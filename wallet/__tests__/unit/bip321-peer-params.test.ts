@@ -99,6 +99,28 @@ describe("BIP-321 values with a literal plus", () => {
     expect(parsed.bip321).toMatchObject({ label: "A+B", message: "1+1 is 2" });
   });
 
+  // A parameter name may be percent-encoded like any other part of the
+  // query. It is the decoded name that says how its value is read: on `main`
+  // `%6cabel=A+B` was the label "A B".
+  it.each([
+    ["bitcoin:?%6cabel=A+B", { label: "A B" }],
+    ["bitcoin:?%4Cabel=A+B", { label: "A B" }],
+    ["bitcoin:?%6c%61%62%65%6c=A+B", { label: "A B" }],
+    ["bitcoin:?%6dessage=1%2B1+is+2", { message: "1+1 is 2" }],
+    ["bitcoin:?%6cabel=A%2BB", { label: "A+B" }],
+  ])("reads the free text of %s by its decoded name", (uri, expected) => {
+    expect(
+      parsePaymentInput(`${uri}&lightning=${BOLT11}`, defaultDetectors).bip321,
+    ).toMatchObject(expected);
+  });
+
+  it("keeps a plus in a payload whose name is percent-encoded", () => {
+    const offer = `${BOLT12.slice(0, 20)}+${BOLT12.slice(20)}`;
+    const parsed = parsePaymentInput(`bitcoin:?%6cno=${offer}`, defaultDetectors);
+    expect(parsed.options.map((option) => option.value)).toEqual([offer]);
+    expect(options(`bitcoin:?%63req=${CREQA_STANDARD}`)).toEqual(["paymentRequest:creq"]);
+  });
+
   it("keeps a percent-encoded plus in a payload as a plus", () => {
     const offer = `${BOLT12.slice(0, 20)}+${BOLT12.slice(20)}`;
     const parsed = parsePaymentInput(

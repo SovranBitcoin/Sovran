@@ -349,16 +349,17 @@ function parseBip321Container(input: string): Bip321Container | null {
     // a BOLT12 offer written into the URI unescaped. Only the free-text
     // fields keep the form reading, for wallets that write spaces that way,
     // and only for a raw `+`: it is rewritten before percent-decoding, so an
-    // escaped `%2B` stays a plus everywhere.
+    // escaped `%2B` stays a plus everywhere. Which field a pair is, is asked
+    // of its name once decoded: `%6cabel` is `label`.
     const [head, ...rest] = trimmed.split("?");
     const query = rest
       .join("?")
       .split("&")
       .map((pair) => {
-        const rawKey = pair.split("=", 1)[0].toLowerCase();
+        const key = safeDecodeURIComponent(pair.split("=", 1)[0]).toLowerCase();
         return pair.replace(
           /\+/g,
-          FORM_ENCODED_BIP321_KEYS.has(rawKey) ? "%20" : "%2B",
+          FORM_ENCODED_BIP321_KEYS.has(key) ? "%20" : "%2B",
         );
       })
       .join("&");
