@@ -759,7 +759,7 @@ export function mergeEntryUpdate(
   // still knows this as the same payment. In memory only: no history row
   // carries it.
   const previewId = getStringField(currentEntry, "id");
-  if (previewId && isLocalPreviewId(previewId) && merged.id !== previewId) {
+  if (previewId && isLocalPreviewId(previewId) && getStringField(merged, "id") !== previewId) {
     (merged as Record<string, unknown>).localPreviewId = previewId;
   }
 

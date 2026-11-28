@@ -11,7 +11,6 @@
 // every frame. It is fixture data, imported only through `wallet/timeline-space`.
 
 import type { PaymentCopyResolver } from '../../copy';
-import type { ActionAvailability } from '../../screen-actions/types';
 import { getAvailableActions, meltQuotePayAvailability } from '../../screen-actions/availability';
 import { canHandOverSendToken } from '../filters';
 import { transactionHeaderPhase, transactionHeaderTitle } from '../header-title';
@@ -119,6 +118,8 @@ interface TimelineSurfaces {
    * the detail screen a history entry opens (no live payment flow behind it).
    */
   actionDisagreement: string | null;
+  /** What that screen offers. Each screen's own test holds it to this list. */
+  offered: readonly string[];
 }
 
 // The title's phases for each way a timeline can end. An open timeline is
@@ -185,28 +186,16 @@ function cardDisagreement(cardLabel: string, model: TimelineModel): string | nul
 }
 
 /**
- * The primary actions and hand-over surfaces a detail screen offers for this node, from the same
- * availability rules the screen uses. Payment-request sends have a screen of
+ * The primary actions and hand-over surfaces a detail screen offers for this
+ * node, from the same availability rules the screen uses. Payment-request sends have a screen of
  * their own and are not read here.
  */
-// Each melt screen's Pay, as its footer builds it, by the method the entry
-// pays with: the Lightning and the onchain send screens are separate screens,
-// and each must withdraw Pay once its own timeline says the quote expired.
-const MELT_SCREEN_PAY: Record<
-  'bolt11' | 'onchain',
-  (pay: ActionAvailability, model: TimelineModel) => ActionAvailability
-> = {
-  bolt11: (pay, model) => meltQuotePayAvailability(pay, model, { canRequote: false }),
-  onchain: (pay, model) => meltQuotePayAvailability(pay, model, { canRequote: false }),
-};
-
 function offeredActions(node: TimelineSpaceNode, model: TimelineModel): string[] {
   const { historyEntry, currentTime, tokenCreated, nostrSent } = node.input;
   const entry = historyEntry as unknown as Record<string, unknown>;
   if (historyEntry.type === 'melt') {
     const actions = getAvailableActions('meltQuote', entry, currentTime);
-    const method = historyEntry.metadata?.method === 'onchain' ? 'onchain' : 'bolt11';
-    const pay = MELT_SCREEN_PAY[method](actions.pay, model);
+    const pay = meltQuotePayAvailability(actions.pay, model, { canRequote: false });
     return [...(pay.available ? ['pay'] : []), ...(actions.cancel.available ? ['cancel'] : [])];
   }
   if (historyEntry.type === 'send' && tokenCreated === undefined && nostrSent === undefined) {
@@ -264,6 +253,7 @@ export function describeTimelineSurfaces(
     // Only with the default wording: the check matches the label's words.
     cardDisagreement: paymentCopy ? null : cardDisagreement(cardLabel, model),
     actionDisagreement: actionDisagreement(frame.node, model),
+    offered: offeredActions(frame.node, model),
   };
 }
 
@@ -468,21 +458,30 @@ function meltNodes(onchain: boolean): TimelineSpaceNode[] {
         [false, true].forEach((offchain) => {
           // Off-chain settlement is only ever asserted on a PAID quote.
           if (offchain && value.rank !== 2) return;
-          // The send screen hands the quote over only while it can still
-          // expire: before anything is broadcast.
-          const clocks =
+          // The screen hands the quote over only while it can still expire:
+          // before anything is broadcast. Whatever else can happen can also
+          // happen after that moment (an expired quote is cancelled; one paid
+          // in its last second settles), seen or not by our explorer.
+          const clocks: (keyof typeof CLOCK_RANK)[] =
             value.rank === 0 && !offchain && !PROGRESS[key]?.hasPayment
-              ? (['no-quote', 'in-time', 'past-expiry'] as const)
-              : (['no-quote'] as const);
+              ? ['no-quote', 'in-time', 'past-expiry']
+              : value.rank > 0 && (key === 'unseen' || key === 'mempool')
+                ? ['no-quote', 'much-later']
+                : ['no-quote'];
           clocks.forEach((clock) => {
             nodes.push({
               name: `${value.state}#${stateIndex}/${key}${offchain ? '/offchain' : ''}${clock === 'no-quote' ? '' : `/${clock}`}`,
               input: {
                 historyEntry: melt,
-                currentTime: clock === 'past-expiry' ? (expiry + 5) * 1000 : CREATED_AT,
+                currentTime:
+                  clock === 'past-expiry'
+                    ? (expiry + 5) * 1000
+                    : clock === 'much-later'
+                      ? CREATED_AT + 3_600_000
+                      : CREATED_AT,
                 onchainConfirmationProgress: PROGRESS[key],
                 onchainSettledInternally: offchain,
-                ...(clock === 'no-quote' ? {} : { meltQuote: quote }),
+                ...(clock === 'no-quote' || clock === 'much-later' ? {} : { meltQuote: quote }),
               },
               at: { stateIndex, progress: key, offchain, clock },
             });
@@ -523,11 +522,9 @@ const meltSpace = (onchain: boolean): TimelineSpace => ({
     stateEdge(MELT_STATES[from.at.stateIndex as number], MELT_STATES[to.at.stateIndex as number], {
       backwards: true,
     }) &&
-    // The clock only runs forwards; an onchain quote that expired is never
-    // broadcast, so nothing follows it but the clock.
+    // The clock only runs forwards.
     CLOCK_RANK[to.at.clock as keyof typeof CLOCK_RANK] >=
       CLOCK_RANK[from.at.clock as keyof typeof CLOCK_RANK] &&
-    to.input.currentTime >= from.input.currentTime &&
     // The off-chain verdict is withdrawn only by an outpoint turning up, and
     // the send screen then reports that transaction as seen (its own count, or
     // the mint's PAID standing in for it). It is never withdrawn into nothing.

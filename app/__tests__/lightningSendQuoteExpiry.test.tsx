@@ -8,6 +8,9 @@
 
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { buildTimelineModel } from 'wallet';
+import { describeTimelineSurfaces, TIMELINE_SPACES } from 'wallet/timeline-space';
+import { getAvailableActions } from '../../wallet/src/screen-actions/availability';
 
 import { LightningSendScreen } from '@/features/send/screens/LightningSendScreen';
 
@@ -338,5 +341,40 @@ describe('LightningSendScreen quote expiry', () => {
     for (const commit of mockCommits) {
       expect(commit).toMatchObject({ awaiting: true, pay: { disabled: true } });
     }
+  });
+
+  it('offers Pay and Cancel exactly where the state space says, in every lightning-melt state', async () => {
+    const space = TIMELINE_SPACES.find(({ flow }) => flow === 'lightning-melt')!;
+    const wrong: string[] = [];
+    for (const node of space.nodes) {
+      const model = buildTimelineModel({ ...node.input, doneRowKeys: [] });
+      const { offered } = describeTimelineSurfaces({ node, model });
+      const { historyEntry, currentTime, meltQuote } = node.input;
+      const expiry = meltQuote?.expiry ?? null;
+      mockQuoteGet.mockResolvedValue(expiry === null ? null : { expiry });
+      const actions = getAvailableActions('meltQuote', historyEntry as never, currentTime);
+      mockUseScreenActions.mockReturnValue({
+        entry: { ...historyEntry, createdAt: { datetime: '', valueOf: () => 0 } },
+        error: null,
+        source: null,
+        mintUrl: historyEntry.mintUrl,
+        actions: {
+          pay: { ...actions.pay, loading: false, execute: jest.fn() },
+          cancel: { ...actions.cancel, loading: false, execute: jest.fn() },
+        },
+      });
+      jest.setSystemTime(currentTime);
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+      });
+      const shown = ['pay', 'cancel'].filter((name) =>
+        mockButtons.some(({ testID }) => testID === `melt-${name}`)
+      );
+      act(() => renderer.unmount());
+      if (shown.join() !== offered.join()) wrong.push(`${node.name}: ${shown} / ${offered}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(space.nodes.length).toBeGreaterThan(40);
   });
 });
