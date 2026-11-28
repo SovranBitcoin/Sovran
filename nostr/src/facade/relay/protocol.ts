@@ -62,6 +62,8 @@ export type RawRelayEvent = {
 const SIGNATURE_CHECKED_KINDS: ReadonlySet<number> = new Set([4, 1059]);
 const LIVE_RECONNECT_INITIAL_MS = 1_000;
 const LIVE_RECONNECT_MAX_MS = 30_000;
+/** How long a socket has to say anything at all after being asked, on return to the foreground. */
+const LIVENESS_PROBE_MS = 5_000;
 /** Verdicts remembered per connection: an id and a signature, about 200 bytes each. */
 const MAX_REMEMBERED_VERDICTS = 5_000;
 
@@ -231,6 +233,19 @@ export interface RelayConnection {
    * Never rejects.
    */
   readEachRelay?(filters: NostrFilter[], options?: RelayReadOptions): Promise<RelayReads>;
+  /**
+   * The app went to the background: live subscriptions stop redialling
+   * dropped relays. Sockets are left as they are (their fate there is the
+   * OS's), and a subscription started while paused still attaches.
+   */
+  pause?(): void;
+  /**
+   * The app is back: every live subscription is listening again at once. A
+   * relay that dropped is redialled now, with no backoff to wait out; one
+   * that still looks attached is asked whether its socket is alive, and is
+   * redialled when it says nothing. A resume with no pause before it does nothing.
+   */
+  resume?(): void;
 }
 
 export type RelayPoolConfig = {
@@ -260,6 +275,10 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
   const verifySignature = createSignatureVerifier(config.verify ?? verifyEvent);
   const random = config.random ?? Math.random;
   let counter = 0;
+  /** The app is in the background: see `pause`. */
+  let paused = false;
+  /** Every open live subscription's way to be paused and resumed. */
+  const liveSubscriptions = new Set<{ pause(): void; resume(): void }>();
   const pool: RelaySocketPool | null = Ctor
     ? createRelaySocketPool({
         WebSocketImpl: Ctor,
@@ -553,14 +572,22 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
 
       const seen = new Set<string>();
       const activeEnds = new Map<string, () => void>();
+      /** Per attached relay: the subscription id it is attached under. */
+      const activeSubIds = new Map<string, string>();
       const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const reconnectDelays = new Map<string, number>();
+      /** Relays that dropped while paused: reattached on resume, not before. */
+      const owed = new Set<string>();
       let closed = false;
       nostrLog.debug('nostr.relay.listen', { relays: relays.size, filters: filters.length });
 
       /** Exponential backoff with jitter, so relays that dropped together do not return together. */
       const scheduleReattach = (url: string) => {
         if (closed || reconnectTimers.has(url)) return;
+        if (paused) {
+          owed.add(url);
+          return;
+        }
         const delay = reconnectDelays.get(url) ?? LIVE_RECONNECT_INITIAL_MS;
         reconnectDelays.set(url, Math.min(delay * 2, LIVE_RECONNECT_MAX_MS));
         const timer = setTimeout(
@@ -598,24 +625,53 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
           },
           onClosed: () => {
             activeEnds.delete(url);
+            activeSubIds.delete(url);
             scheduleReattach(url);
           },
         });
-        if (end) activeEnds.set(url, end);
-        else scheduleReattach(url);
+        if (end) {
+          activeEnds.set(url, end);
+          activeSubIds.set(url, subId);
+        } else scheduleReattach(url);
       };
+
+      const control = {
+        pause() {
+          // A reattach waiting on its backoff becomes one owed on return.
+          for (const [url, timer] of reconnectTimers) {
+            clearTimeout(timer);
+            owed.add(url);
+          }
+          reconnectTimers.clear();
+        },
+        resume() {
+          if (closed) return;
+          for (const url of owed) {
+            reconnectDelays.delete(url);
+            attach(url);
+          }
+          owed.clear();
+          // A socket the OS killed in the background often reports nothing:
+          // the subscription on it looks attached and hears no payment.
+          for (const [url, subId] of activeSubIds) pool.probe(url, subId, LIVENESS_PROBE_MS);
+        },
+      };
+      liveSubscriptions.add(control);
 
       for (const url of relays) attach(url);
 
       const stop: RelaySubscription = () => {
         if (closed) return;
         closed = true;
+        liveSubscriptions.delete(control);
+        owed.clear();
         for (const timer of reconnectTimers.values()) clearTimeout(timer);
         reconnectTimers.clear();
         for (const end of activeEnds.values()) end();
         activeEnds.clear();
       };
       stop.addRelays = (urls) => {
+        // A relay named while paused is dialled now: its socket is needed.
         for (const url of urls) {
           if (closed || url.length === 0 || relays.has(url)) continue;
           relays.add(url);
@@ -623,6 +679,18 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
         }
       };
       return stop;
+    },
+
+    pause() {
+      if (paused) return;
+      paused = true;
+      for (const subscription of liveSubscriptions) subscription.pause();
+    },
+
+    resume() {
+      if (!paused) return;
+      paused = false;
+      for (const subscription of liveSubscriptions) subscription.resume();
     },
   };
 }

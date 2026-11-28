@@ -83,6 +83,15 @@ export class FilteringRelay {
     for (const socket of [...this.sockets]) socket.serverClose();
   }
 
+  /**
+   * Kill every open socket WITHOUT telling the client, as a NAT mapping that
+   * expired while the phone slept does: nothing sent on it is heard, nothing
+   * arrives on it, and no close event fires. New sockets work.
+   */
+  killSocketsSilently(): void {
+    for (const socket of this.sockets) socket.dead = true;
+  }
+
   query(filters: Filter[]): StoredEvent[] {
     const out = new Map<string, StoredEvent>();
     for (const filter of filters) {
@@ -109,6 +118,8 @@ class RelaySocket {
   onclose: ((ev: unknown) => void) | null = null;
   private readonly subs = new Map<string, Filter[]>();
   private closed = false;
+  /** Dead without knowing it: see `FilteringRelay.killSocketsSilently`. */
+  dead = false;
 
   constructor(
     readonly relay: FilteringRelay,
@@ -130,6 +141,7 @@ class RelaySocket {
 
   send(raw: string): void {
     if (this.closed) throw new Error('socket closed');
+    if (this.dead) return;
     const frame = JSON.parse(raw) as unknown[];
     if (frame[0] === 'CLOSE') {
       this.relay.closes.push(frame[1] as string);
@@ -153,7 +165,7 @@ class RelaySocket {
   }
 
   deliverLive(event: StoredEvent): void {
-    if (this.closed || this.relay.silent) return;
+    if (this.closed || this.dead || this.relay.silent) return;
     for (const [subId, filters] of this.subs) {
       if (filters.some((filter) => matches(event, filter))) this.emit(['EVENT', subId, event]);
     }
