@@ -11,10 +11,11 @@
  */
 import { Amount, PaymentRequest, PaymentRequestTransportType } from "@cashu/cashu-ts";
 import { operationHistoryId, type HistoryEntry, type Manager } from "@cashu/coco-core";
+import { nip19 } from "nostr-tools";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestMachine } from "../_harness/createTestMachine";
-import { RESERVATION_HELD } from "../../src/errors";
+import { NOSTR_TRANSPORT_UNSUPPORTED, RESERVATION_HELD } from "../../src/errors";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import { isCancellablePendingEcash } from "../../src/history";
 import type { WalletContext } from "../../src/types";
@@ -390,5 +391,62 @@ describe("a tapped payment request without an amount", () => {
       },
     ]);
     expect(w.adapter.writeToken).not.toHaveBeenCalled();
+  });
+});
+
+// NUT-18 lists transports by the payee's preference. Which Nostr transport is
+// answered, and whose name is on the screens, is one choice: the first in the
+// request's order this wallet can use. An untagged Nostr transport is usable
+// (NIP-17, as macadamia writes it); one tagged for other NIPs is skipped.
+describe("a scanned request that lists several Nostr transports", () => {
+  const inbox = (hex: string) => nip19.nprofileEncode({ pubkey: hex, relays: ["wss://relay.example"] });
+  const A = "aa".repeat(32);
+  const B = "bb".repeat(32);
+  const transport = (hex: string, ...nips: string[]) => ({
+    type: PaymentRequestTransportType.NOSTR,
+    target: inbox(hex),
+    ...(nips.length ? { tags: [["n", ...nips]] } : {}),
+  });
+  const scan = async (transports: ReturnType<typeof transport>[]) => {
+    const w = wallet();
+    const encoded = new PaymentRequest(transports, "sale-1", 50, "sat", [MINT]).toEncodedRequest();
+    await w.tm.machine.scan!(encoded, { source: "qr" });
+    return w;
+  };
+  /** Whose name the preview screen was opened with. */
+  const shown = (w: ReturnType<typeof wallet>) =>
+    (w.tm.handlerCalls.find((call) => call.step === "navigateToPaymentRequest")?.data as
+      | { recipientPubkey?: string }
+      | undefined)?.recipientPubkey;
+
+  it.each([
+    ["an untagged inbox, then one tagged NIP-17", [transport(A), transport(B, "17")], A],
+    ["an inbox tagged NIP-04, then one tagged NIP-17", [transport(A, "4"), transport(B, "17")], B],
+    ["an inbox tagged NIP-17, then an untagged one", [transport(A, "17"), transport(B)], A],
+  ])("%s: shows and pays the same one", async (_name, transports, payee) => {
+    const w = await scan(transports);
+
+    w.tm.assertStep("navigateToPaymentRequest");
+    expect(shown(w)).toBe(payee);
+    expect(w.tm.machine.getContext().recipientPubkey).toBe(payee);
+
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "delivered" });
+    expect(w.published().map(({ to }) => to)).toEqual([inbox(payee)]);
+    expect(w.coco.tokensCreated()).toBe(1);
+  });
+
+  it("an inbox tagged NIP-04 only: names nobody, and Pay is declined before anything is reserved", async () => {
+    const w = await scan([transport(A, "4")]);
+
+    w.tm.assertStep("navigateToPaymentRequest");
+    expect(shown(w)).toBeUndefined();
+
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "failed" });
+    expect(w.coco.reservations()).toBe(0);
+    expect(w.publish).not.toHaveBeenCalled();
+    expect(w.tm.notificationCalls.find((call) => call.key === "onPaymentFailed")?.data).toMatchObject({
+      message: NOSTR_TRANSPORT_UNSUPPORTED,
+      authored: true,
+    });
   });
 });

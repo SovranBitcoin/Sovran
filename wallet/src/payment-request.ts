@@ -140,9 +140,12 @@ export function decodePaymentRequestInfo(
 }
 
 /**
- * The Nostr transport this wallet can answer, which is a NIP-17 gift-wrapped
- * DM and nothing else. NUT-18 (`nuts/18.md:132`): the transport's `n` tag
- * names the NIPs the receiver supports.
+ * The Nostr transport of a request that this wallet answers, and so the
+ * payee its screens name: the one choice behind both. It is the first Nostr
+ * transport, in the request's own order (NUT-18 sorts `t` by preference,
+ * `nuts/18.md:45`), that takes a NIP-17 gift-wrapped DM, the one way this
+ * wallet sends. NUT-18 (`nuts/18.md:132`): the transport's `n` tag names the
+ * NIPs the receiver supports.
  *
  * - An `n` tag that lists `17` (minibits, cashu.me, cashu-wallet, Numo and
  *   Sovran write `["n","17"]`).
@@ -151,21 +154,20 @@ export function decodePaymentRequestInfo(
  *   (`Settings/nostr/NostrService.swift:383`), so these stay payable, as on
  *   `main`.
  *
- * A transport whose `n` tags name other NIPs only (`["n","4"]`) is not one
- * this wallet can use: a NIP-17 message there is ecash the payee never reads.
+ * A transport whose `n` tags name other NIPs only (`["n","4"]`) is skipped: a
+ * NIP-17 message there is ecash the payee never reads.
  */
 export function nip17Transport(
   info: Pick<PaymentRequestInfo, "transports">,
 ): PaymentRequestTransport | null {
-  const nostr = (info.transports ?? []).filter(({ type }) => type === "nostr");
-  const nips = (transport: PaymentRequestTransport) =>
-    (transport.tags ?? []).filter((tag) => tag[0] === "n");
   return (
-    nostr.find((transport) =>
-      nips(transport).some((tag) => tag.slice(1).includes("17")),
-    ) ??
-    nostr.find((transport) => nips(transport).length === 0) ??
-    null
+    (info.transports ?? []).find((transport) => {
+      if (transport.type !== "nostr") return false;
+      const nips = (transport.tags ?? []).filter((tag) => tag[0] === "n");
+      return (
+        nips.length === 0 || nips.some((tag) => tag.slice(1).includes("17"))
+      );
+    }) ?? null
   );
 }
 

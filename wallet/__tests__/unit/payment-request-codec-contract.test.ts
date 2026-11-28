@@ -185,6 +185,20 @@ describe("NUT-18 transport tags reach the caller", () => {
     expect(nip17Transport({ transports: [{ type: "post", target: "https://x" }] })).toBeNull();
     expect(nip17Transport({})).toBeNull();
   });
+
+  // NUT-18 sorts transports by preference: the first usable one is answered,
+  // not the first that happens to carry the tag.
+  it("answers the first usable Nostr transport in the request's order", () => {
+    const untaggedA = { type: "nostr", target: "nprofile1a" };
+    const nip17B = { type: "nostr", target: "nprofile1b", tags: [["n", "17"]] };
+    const nip04A = { type: "nostr", target: "nprofile1a", tags: [["n", "4"]] };
+    const post = { type: "post", target: "https://x" };
+    expect(nip17Transport({ transports: [untaggedA, nip17B] })).toBe(untaggedA);
+    expect(nip17Transport({ transports: [nip17B, untaggedA] })).toBe(nip17B);
+    expect(nip17Transport({ transports: [nip04A, nip17B] })).toBe(nip17B);
+    expect(nip17Transport({ transports: [post, nip04A, untaggedA, nip17B] })).toBe(untaggedA);
+    expect(nip17Transport({ transports: [nip04A] })).toBeNull();
+  });
 });
 
 // Constraints that cannot be enforced are refused, never dropped: `main`
