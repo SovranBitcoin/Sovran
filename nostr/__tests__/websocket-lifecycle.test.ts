@@ -1,7 +1,24 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createPrimalWebSocketConnection } from "../src/facade/primal/protocol";
+import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
 import { createRelayPoolConnection } from "../src/facade/relay/protocol";
 import type { RequestControls } from "../src/timeout";
+
+// A relay event is accepted only when its id is the hash of its own fields, so
+// the frames these tests deliver are real events.
+const signed = (kind: number, content: string) =>
+  JSON.parse(
+    JSON.stringify(
+      finalizeEvent({ kind, created_at: 1_700_000_000, tags: [], content }, generateSecretKey()),
+    ),
+  ) as Record<string, unknown>;
+const LATE = signed(1, "late");
+const NOTE = signed(1, "note");
+const SECOND_RELAY = signed(1, "second-relay");
+const PROFILE = signed(0, "{}");
+const LIVE = signed(1, "live");
+const FIRST = signed(1, "first");
+const SECOND = signed(1, "second");
 
 class Socket {
   static instances: Socket[] = [];
@@ -68,7 +85,7 @@ describe.each(Object.entries(requests))(
       const result = await pending;
       expect(result._unsafeUnwrap()).toEqual([]);
       lateMessage?.({
-        data: JSON.stringify(["EVENT", "sov-1", { id: "late", kind: 1 }]),
+        data: JSON.stringify(["EVENT", "sov-1", LATE]),
       });
       expect(result._unsafeUnwrap()).toEqual([]);
       expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0][1]);
@@ -89,11 +106,11 @@ describe.each(Object.entries(requests))(
         "sov-1",
         { id: "text-kind", pubkey: "p", kind: "1" },
       ]);
-      socket.message(["EVENT", "sov-1", { id: "note", pubkey: "p", kind: 1 }]);
+      socket.message(["EVENT", "sov-1", NOTE]);
       socket.message(["EOSE", "sov-1"]);
       await vi.advanceTimersByTimeAsync(0);
       expect((await pending)._unsafeUnwrap()).toEqual([
-        { id: "note", pubkey: "p", kind: 1 },
+        NOTE,
       ]);
     });
 
@@ -121,11 +138,11 @@ describe("relay pool lifecycle", () => {
     one.message(["EOSE", "sov-1"]);
     await vi.advanceTimersByTimeAsync(5);
     expect(one.close).not.toHaveBeenCalled();
-    two.message(["EVENT", "sov-1", { id: "second-relay", kind: 1 }]);
+    two.message(["EVENT", "sov-1", SECOND_RELAY]);
     two.message(["EOSE", "sov-1"]);
     await vi.advanceTimersByTimeAsync(5);
     expect((await pending)._unsafeUnwrap()).toEqual([
-      { id: "second-relay", kind: 1 },
+      SECOND_RELAY,
     ]);
   });
 
@@ -145,7 +162,7 @@ describe("relay pool lifecycle", () => {
     unsubscribe();
     expect(socket.close).toHaveBeenCalledTimes(1);
     lateMessage?.({
-      data: JSON.stringify(["EVENT", "sov-live-1", { id: "late", kind: 1 }]),
+      data: JSON.stringify(["EVENT", "sov-live-1", LATE]),
     });
     expect(onEvent).not.toHaveBeenCalled();
   });
@@ -174,14 +191,14 @@ describe("one socket per relay", () => {
       ["REQ", "sov-2", { kinds: [0] }],
     ]);
 
-    socket.message(["EVENT", "sov-2", { id: "profile", kind: 0 }]);
-    socket.message(["EVENT", "sov-1", { id: "note", kind: 1 }]);
+    socket.message(["EVENT", "sov-2", PROFILE]);
+    socket.message(["EVENT", "sov-1", NOTE]);
     socket.message(["EOSE", "sov-1"]);
     socket.message(["EOSE", "sov-2"]);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect((await first)._unsafeUnwrap()).toEqual([{ id: "note", kind: 1 }]);
-    expect((await second)._unsafeUnwrap()).toEqual([{ id: "profile", kind: 0 }]);
+    expect((await first)._unsafeUnwrap()).toEqual([NOTE]);
+    expect((await second)._unsafeUnwrap()).toEqual([PROFILE]);
     // Each ends its own subscription; neither closes the socket under the other.
     expect(sent(socket).slice(2)).toEqual([
       ["CLOSE", "sov-1"],
@@ -232,10 +249,10 @@ describe("one socket per relay", () => {
     socket.message(["CLOSED", "sov-1", "rate-limited: too many subscriptions"]);
     expect((await refused).isErr()).toBe(true);
 
-    socket.message(["EVENT", "sov-2", { id: "profile", kind: 0 }]);
+    socket.message(["EVENT", "sov-2", PROFILE]);
     socket.message(["EOSE", "sov-2"]);
     await vi.advanceTimersByTimeAsync(0);
-    expect((await other)._unsafeUnwrap()).toEqual([{ id: "profile", kind: 0 }]);
+    expect((await other)._unsafeUnwrap()).toEqual([PROFILE]);
     expect(socket.close).not.toHaveBeenCalled();
   });
 
@@ -273,9 +290,9 @@ describe("one socket per relay", () => {
     const slow = connection.request([{ kinds: [1] }], { timeoutMs: 1_000 });
     const socket = Socket.instances[0];
     socket.onopen?.({});
-    socket.message(["EVENT", "sov-1", { id: "note", kind: 1 }]);
+    socket.message(["EVENT", "sov-1", NOTE]);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect((await slow)._unsafeUnwrap()).toEqual([{ id: "note", kind: 1 }]);
+    expect((await slow)._unsafeUnwrap()).toEqual([NOTE]);
     expect(socket.close).not.toHaveBeenCalled();
   });
 
@@ -287,8 +304,8 @@ describe("one socket per relay", () => {
     expect(Socket.instances).toHaveLength(1);
     const socket = Socket.instances[0];
     socket.onopen?.({});
-    socket.message(["EVENT", "sov-live-1", { id: "live", kind: 1 }]);
-    expect(onEvent).toHaveBeenCalledWith({ id: "live", kind: 1 });
+    socket.message(["EVENT", "sov-live-1", LIVE]);
+    expect(onEvent).toHaveBeenCalledWith(LIVE);
 
     stop();
     expect(sent(socket).at(-1)).toEqual(["CLOSE", "sov-live-1"]);
@@ -314,15 +331,15 @@ describe("a request the relay never answers, on a socket others are using", () =
     const silent = pool.request([{ kinds: [0] }], { timeoutMs: 1_000 });
     const socket = Socket.instances[0];
     socket.onopen?.({});
-    socket.message(["EVENT", "sov-live-1", { id: "first", kind: 1 }]);
+    socket.message(["EVENT", "sov-live-1", FIRST]);
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect((await silent).isErr()).toBe(true);
 
     // The socket is alive: it delivered an event while the request waited.
     expect(socket.close).not.toHaveBeenCalled();
-    socket.message(["EVENT", "sov-live-1", { id: "second", kind: 1 }]);
-    expect(onEvent.mock.calls.map(([event]) => event.id)).toEqual(["first", "second"]);
+    socket.message(["EVENT", "sov-live-1", SECOND]);
+    expect(onEvent.mock.calls.map(([event]) => event.id)).toEqual([FIRST.id, SECOND.id]);
   });
 
   test("still drops a socket that was silent for everyone", async () => {

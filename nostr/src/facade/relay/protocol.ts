@@ -19,9 +19,12 @@ import { nostrLog } from '../../log';
 //   outbound: ["REQ", subId, filter1, filter2, ...]
 //   inbound:  ["EVENT", subId, event] (repeated) / ["EOSE", subId]
 //
-// Everything is UNTRUSTED and validated at the demux. Events are de-duped by id
-// across relays. The transport sits behind `RelayConnection` so the demux/tier
-// logic is fully testable against fake sockets.
+// Everything is UNTRUSTED. An event is accepted only when a filter of its
+// subscription asked for it and its id is the hash of its own fields; DM
+// envelopes have their signature checked too. Events are de-duped by id across
+// relays, and an id counts as seen only once its event passed those checks.
+// The transport sits behind `RelayConnection` so the demux/tier logic is fully
+// testable against fake sockets.
 //
 // Sockets: one per relay, shared by every request and listener of this
 // connection and told apart by subscription id (`socket-pool.ts` has when one
@@ -50,7 +53,13 @@ export type RawRelayEvent = {
   created_at?: number;
 };
 
-const GIFT_WRAP_KIND = 1059;
+/**
+ * Kinds whose handling depends on who signed them: the DM envelopes, NIP-17
+ * gift wraps and legacy NIP-04. Their signature is checked here, as the frame
+ * arrives. Every other kind has its id recomputed here and its signature
+ * checked in batches before it is used (`verify.ts`).
+ */
+const SIGNATURE_CHECKED_KINDS: ReadonlySet<number> = new Set([4, 1059]);
 const LIVE_RECONNECT_INITIAL_MS = 1_000;
 const LIVE_RECONNECT_MAX_MS = 30_000;
 /** Verdicts remembered per connection: an id and a signature, about 200 bytes each. */
@@ -59,12 +68,12 @@ const MAX_REMEMBERED_VERDICTS = 5_000;
 type SignatureCheck = (event: Parameters<typeof verifyEvent>[0]) => boolean;
 
 /**
- * Gift-wrap signature check that pays for the Schnorr verification once per
- * event per connection. A remembered verdict is reused only for the same
- * bytes: the same signature, and fields that still hash to the id. A frame
- * borrowing a verified id for other content is verified in full, and fails.
+ * Signature check that pays for the Schnorr verification once per event per
+ * connection. A remembered verdict is reused only for the same bytes: the same
+ * signature, and fields that still hash to the id. A frame borrowing a
+ * verified id for other content is verified in full, and fails.
  */
-function createGiftWrapVerifier(verify: SignatureCheck): (payload: object, id: string) => boolean {
+function createSignatureVerifier(verify: SignatureCheck): (payload: object, id: string) => boolean {
   const verdicts = new Map<string, string>();
   return (payload, id) => {
     const event = payload as Parameters<typeof verifyEvent>[0];
@@ -90,22 +99,55 @@ function hashesTo(event: Parameters<typeof getEventHash>[0], id: string): boolea
 }
 
 /**
- * An EVENT payload with the id and kind every consumer keys on; other fields are coerced in `toFeedEvent`.
- * `isDuplicate` runs BEFORE the signature check: an id enters a seen set only
- * after its event verified, so a replayed id costs nothing, and a forged frame
- * under an unseen id still fails and cannot hide the real event after it.
+ * Whether an event is one a filter asked for, by the fields a relay matches
+ * exactly: ids, authors, kinds and `#x` tags. Dates and NIP-50 `search` are
+ * the relay's to judge. A relay answers the filter; it does not get to hand
+ * over a kind, an author or a recipient nobody asked for.
+ */
+function matchesFilter(event: { [key: string]: unknown }, filter: NostrFilter): boolean {
+  if (filter.kinds && !filter.kinds.includes(event.kind as number)) return false;
+  if (filter.ids && !filter.ids.includes(event.id as string)) return false;
+  if (filter.authors && !filter.authors.includes(event.pubkey as string)) return false;
+  for (const key in filter) {
+    if (!key.startsWith('#')) continue;
+    const wanted = filter[key as `#${string}`];
+    if (!wanted) continue;
+    const name = key.slice(1);
+    const tags: unknown[] = Array.isArray(event.tags) ? event.tags : [];
+    const tagged = tags.some(
+      (tag) => Array.isArray(tag) && tag[0] === name && typeof tag[1] === 'string' && wanted.includes(tag[1]),
+    );
+    if (!tagged) return false;
+  }
+  return true;
+}
+
+/**
+ * An EVENT payload the subscription asked for, whose id is the hash of its own
+ * fields; other fields are coerced in `toFeedEvent`. A DM kind has its
+ * signature checked as well.
+ *
+ * `isDuplicate` runs BEFORE any hashing or signature check, and an id enters a
+ * seen set only after its event passed them. So a replayed id costs nothing,
+ * and a frame that borrows an id (another kind under a wrap's id, or altered
+ * content) fails here, occupies nothing, and cannot hide the real event that
+ * follows it.
  */
 function readRelayEvent(
   payload: unknown,
+  filters: readonly NostrFilter[],
   isDuplicate: (id: string) => boolean,
-  verifyGiftWrap: (payload: object, id: string) => boolean,
+  verifySignature: (payload: object, id: string) => boolean,
 ): (RawRelayEvent & { id: string }) | null {
   if (!payload || typeof payload !== 'object') return null;
   const { id, kind }: { id?: unknown; kind?: unknown } = payload;
   if (typeof id !== 'string' || typeof kind !== 'number') return null;
+  if (!filters.some((filter) => matchesFilter(payload as { [key: string]: unknown }, filter))) return null;
   if (isDuplicate(id)) return null;
-  if (kind === GIFT_WRAP_KIND && !verifyGiftWrap(payload, id)) return null;
-  return { ...payload, id, kind };
+  const authentic = SIGNATURE_CHECKED_KINDS.has(kind)
+    ? verifySignature(payload, id)
+    : hashesTo(payload as Parameters<typeof getEventHash>[0], id);
+  return authentic ? { ...payload, id, kind } : null;
 }
 
 /** How one relay fared in a per-relay read. */
@@ -186,7 +228,7 @@ export type RelayPoolConfig = {
   idleCloseMs?: number;
   /** Subscriptions one socket carries before another is opened to the same relay. Default 8. */
   maxSubscriptionsPerSocket?: number;
-  /** Signature check for gift wraps (tests count calls). Defaults to nostr-tools' `verifyEvent`. */
+  /** Signature check for DM envelopes (tests count calls). Defaults to nostr-tools' `verifyEvent`. */
   verify?: SignatureCheck;
   /** Source of the 0..1 reconnect jitter (tests pin it). Defaults to `Math.random`. */
   random?: () => number;
@@ -196,7 +238,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
   const Ctor =
     config.WebSocketImpl ?? (globalThis as { WebSocket?: new (url: string) => WebSocketLike }).WebSocket;
   const settleMs = config.settleMs ?? 50;
-  const verifyGiftWrap = createGiftWrapVerifier(config.verify ?? verifyEvent);
+  const verifySignature = createSignatureVerifier(config.verify ?? verifyEvent);
   const random = config.random ?? Math.random;
   let counter = 0;
   const pool: RelaySocketPool | null = Ctor
@@ -302,7 +344,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
               anyResponded = true;
               state.heard = true;
               if (message[0] === 'EVENT') {
-                const raw = readRelayEvent(message[2], (id) => byId.has(id), verifyGiftWrap);
+                const raw = readRelayEvent(message[2], filters, (id) => byId.has(id), verifySignature);
                 if (raw) byId.set(raw.id, raw);
               } else if (message[0] === 'EOSE' && !receivedEose) {
                 receivedEose = true;
@@ -444,7 +486,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
                 // One another relay already sent: counted towards this page
                 // from the verified copy, without checking it again.
                 const known = typeof payload?.id === 'string' ? byId.get(payload.id) : undefined;
-                const event = known ?? readRelayEvent(message[2], () => false, verifyGiftWrap);
+                const event = known ?? readRelayEvent(message[2], pageFilters, () => false, verifySignature);
                 if (!event) return;
                 count += 1;
                 if (typeof event.created_at === 'number') oldest = Math.min(oldest, event.created_at);
@@ -530,7 +572,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
             reconnectDelays.delete(url);
             // Stay open past EOSE — a live listener only cares about EVENTs.
             if (message[0] !== 'EVENT') return;
-            const candidate = readRelayEvent(message[2], (id) => seen.has(id), verifyGiftWrap);
+            const candidate = readRelayEvent(message[2], filters, (id) => seen.has(id), verifySignature);
             if (!candidate) return;
             seen.add(candidate.id);
             onEvent(candidate);
