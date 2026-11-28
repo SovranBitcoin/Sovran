@@ -193,4 +193,66 @@ describe('useMempoolAddressSummary', () => {
     });
     expect(fetchStats).not.toHaveBeenCalled();
   });
+
+  it('shares one read between every consumer of the same address', async () => {
+    const first = renderHook(() => useMempoolAddressSummary(ADDRESS));
+    const second = renderHook(() => useMempoolAddressSummary(ADDRESS));
+    await flush();
+    expect(fetchStats).toHaveBeenCalledTimes(1);
+    expect(first.result.current.summary).toMatchObject({ address: ADDRESS });
+    expect(second.result.current.summary).toMatchObject({ address: ADDRESS });
+    first.unmount();
+    second.unmount();
+  });
+
+  it('does not read again when shown within a few seconds of a finished read', async () => {
+    const { rerender, unmount } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useMempoolAddressSummary(ADDRESS, { enabled }),
+      { initialProps: { enabled: true } }
+    );
+    await flush();
+    expect(fetchStats).toHaveBeenCalledTimes(1);
+
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    await flush();
+    expect(fetchStats).toHaveBeenCalledTimes(1);
+
+    rerender({ enabled: false });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+    rerender({ enabled: true });
+    await flush();
+    expect(fetchStats).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it('never writes the answer of a read that was abandoned or replaced', async () => {
+    const answers: ((value: MempoolAddressStats) => void)[] = [];
+    fetchStats.mockImplementation(
+      () =>
+        new Promise<MempoolAddressStats>((resolve) => {
+          answers.push(resolve);
+        })
+    );
+    const { result, rerender, unmount } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useMempoolAddressSummary(ADDRESS, { enabled }),
+      { initialProps: { enabled: true } }
+    );
+    await flush();
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    await flush();
+    expect(fetchStats).toHaveBeenCalledTimes(2);
+
+    // The newer read answers first; the abandoned one lands after it.
+    await act(async () => answers[1](stats(0)));
+    await act(async () => answers[0](stats(9_000)));
+    expect(useMempoolAddressCache.getState().byAddress[ADDRESS]?.stats.mempool_stats.tx_count).toBe(
+      0
+    );
+    expect(result.current.summary).toMatchObject({ unconfirmedTxCount: 0 });
+    unmount();
+  });
 });
