@@ -462,8 +462,8 @@ function tellMinted(mint: {
 /**
  * A batch of paid quotes failed for good. That is not yet the end of its
  * members. Coco's automatic claimer then claims each quote again on its own
- * (coco packages/core/operations/batchMint/BatchMintQuoteClaims.ts:149 after
- * :138-148), and that standalone operation's `mint-op:finalized` or
+ * (coco packages/core/operations/batchMint/BatchMintQuoteClaims.ts:152 after
+ * :138-151), and that standalone operation's `mint-op:finalized` or
  * `mint-op:failed` is the member's result. It makes that claim only for a
  * quote it still finds claimable, paid with ecash left to issue
  * (packages/core/operations/mint/MintOperationService.ts:619-634), and emits
