@@ -271,20 +271,25 @@ export function useNearbyDiscovery(): void {
       const handshakes = new Map<string, number>();
       let peerCursor = 0;
       const live = () => run === generation && wanted();
+      /** The capability that makes this device, as authenticated now, a verified wallet. */
+      const verifiedWallet = (peer: BLEPeer, now: number) => {
+        const cap = capabilities.get(peer.peerID);
+        return cap && cap.expiresAt > now && cap.fingerprint === peer.authenticatedNoiseFingerprint
+          ? cap
+          : null;
+      };
       const refresh = () => {
         if (!started || !live()) return;
         const now = Date.now();
         const raw = filterFreshBLEPeers(getBLEPeers(), now);
         const next: BLEPeer[] = raw.map((peer) => {
-          const cap = capabilities.get(peer.peerID);
-          const valid =
-            cap && cap.expiresAt > now && cap.fingerprint === peer.authenticatedNoiseFingerprint;
+          const cap = verifiedWallet(peer, now);
           // Native favorites and announces are self-assertions, not payment identity.
           return {
             ...peer,
-            nostrPubkeyHex: valid ? cap.nostrPubkeyHex : undefined,
-            creq: valid ? (cap.creq ?? undefined) : undefined,
-            walletCapabilityExpiresAt: valid ? cap.expiresAt : undefined,
+            nostrPubkeyHex: cap?.nostrPubkeyHex,
+            creq: cap?.creq ?? undefined,
+            walletCapabilityExpiresAt: cap?.expiresAt,
           };
         });
         if (!areBLEPeerSnapshotsEquivalent(useBLEPeerDirectory.getState().peers, next))
@@ -295,7 +300,7 @@ export function useNearbyDiscovery(): void {
         peerCursor = raw.length ? (peerCursor + page.length) % raw.length : 0;
         for (const peer of page) {
           // Unknown stock clients must never receive wallet control messages.
-          if ((publicMesh || isPublicMeshHeld()) && !capabilities.has(peer.peerID)) continue;
+          if ((publicMesh || isPublicMeshHeld()) && !verifiedWallet(peer, now)) continue;
           const fingerprint = peer.authenticatedNoiseFingerprint;
           if (!fingerprint) {
             if (
@@ -379,12 +384,12 @@ export function useNearbyDiscovery(): void {
       const interval = setInterval(refresh, 3_000);
       current = {
         joined: () => publicMesh,
-        // Native restarts the mesh to change its service: peers and cooldowns
-        // belong to the old one. Verified capabilities stay, because on the
-        // public mesh only a wallet already verified may be sent one.
+        // Native restarts the mesh to change its service: peers, cooldowns and
+        // capabilities belong to the old one, and prove nothing on the new.
         join(next) {
           publicMesh = next;
           started = false;
+          capabilities.clear();
           sent.clear();
           handshakes.clear();
           useBLEPeerDirectory.setState({ peers: [], session: null });

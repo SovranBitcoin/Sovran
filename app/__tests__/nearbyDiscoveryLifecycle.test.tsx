@@ -735,7 +735,70 @@ describe('a Bluetooth chat', () => {
     view.unmount();
   });
 
-  it('opening over a wallet view keeps verified wallets but not the old mesh’s cooldowns', async () => {
+  it('opening over a wallet view forgets verified wallets with the mesh they were verified on', async () => {
+    const payer = 'abcdefabcdefabcd';
+    const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
+    const view = await mount({ viewOpen: false });
+    const wallet = openScreen();
+    await flush();
+    mockNative.getBLEPeers.mockReturnValue([
+      peer(payer, { authenticatedNoiseFingerprint: fingerprint }),
+    ]);
+    emit(
+      'onBLEPrivateMessage',
+      privateMessage(payer, mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, NOW))
+    );
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+
+    const chat = openChat('ble');
+    wallet.blur();
+    await flush();
+
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([true, false]);
+    expect(mod.useBLEPeerDirectory.getState().peers[0]!.nostrPubkeyHex).toBeUndefined();
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+    chat.unmount();
+    wallet.unmount();
+    view.unmount();
+  });
+
+  it('sends a remembered peer id nothing once it is another device or its capability expired', async () => {
+    const payer = 'abcdefabcdefabcd';
+    const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
+    const other = mod.nearbyNoiseIdentity('04'.repeat(32)).fingerprint;
+    const capability = () =>
+      privateMessage(payer, mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, Date.now()));
+    const show = (authenticatedNoiseFingerprint?: string) => {
+      mockNative.getBLEPeers.mockReturnValue([peer(payer, { authenticatedNoiseFingerprint })]);
+      emit('onBLEPeerUpdate', { type: 'list', peers: [] });
+    };
+    const shown = () => mod.useBLEPeerDirectory.getState().peers[0]!.nostrPubkeyHex;
+    const view = await mount({ viewOpen: false });
+    const chat = openChat('ble');
+    await flush();
+    // Verified on this very mesh: the gate, not the clearing, is what is tested.
+    show(fingerprint);
+    emit('onBLEPrivateMessage', capability());
+    expect(shown()).toBe(mod.getPublicKey(PEER_KEY));
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+
+    show(other);
+    expect(shown()).toBeUndefined();
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+    show(undefined);
+    expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+
+    show(fingerprint);
+    await flush(120_000);
+    const sent = mockNative.sendBLEPrivateMessage.mock.calls.length;
+    await flush(30_000);
+    expect(shown()).toBeUndefined();
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(sent);
+    chat.unmount();
+    view.unmount();
+  });
+
+  it('sends a device that kept a verified peer id across the switch nothing', async () => {
     const payer = 'abcdefabcdefabcd';
     const view = await mount({ viewOpen: false });
     const wallet = openScreen();
@@ -749,17 +812,19 @@ describe('a Bluetooth chat', () => {
       'onBLEPrivateMessage',
       privateMessage(payer, mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, NOW))
     );
-    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+    mockNative.sendBLEPrivateMessage.mockClear();
 
+    mockNative.getBLEPeers.mockReturnValue([
+      peer(payer, {
+        authenticatedNoiseFingerprint: mod.nearbyNoiseIdentity('04'.repeat(32)).fingerprint,
+      }),
+    ]);
     const chat = openChat('ble');
     wallet.blur();
-    await flush();
+    await flush(30_000);
 
-    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([true, false]);
-    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(2);
-    expect(mod.useBLEPeerDirectory.getState().peers[0]!.nostrPubkeyHex).toBe(
-      mod.getPublicKey(PEER_KEY)
-    );
+    expect(mod.useBLEPeerDirectory.getState().peers[0]!.nostrPubkeyHex).toBeUndefined();
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
     chat.unmount();
     wallet.unmount();
     view.unmount();
