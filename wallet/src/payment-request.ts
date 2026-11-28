@@ -171,23 +171,20 @@ export function nip17Transport(
 
 /**
  * NUT-18 `sm` this wallet must not pay under, because the constraint cannot
- * be enforced as written: an empty list (no method satisfies it), no unit
- * (`u` MUST be set with `sm`; fees and mint limits are in that unit), or a
- * method named twice (which `mf` applies cannot be told).
+ * be enforced as written: no unit (`u` MUST be set with `sm`; fees and mint
+ * limits are in that unit), or a method named twice (which `mf` applies
+ * cannot be told). An empty list is refused by `supportedMethodsRefusal`.
  */
 function supportedMethodsProblem(
   methods: readonly { method: string }[],
   unit: string | undefined,
 ): Pick<PaymentRequestInfo, "supportedMethodsInvalid"> {
   const names = methods.map(({ method }) => method);
-  const reason =
-    methods.length === 0
-      ? "This request accepts no payout method, so no mint can pay it."
-      : !unit
-        ? "This request names payout methods without a unit, so it cannot be paid safely."
-        : new Set(names).size !== names.length
-          ? "This request names a payout method more than once, so its fee cannot be told."
-          : null;
+  const reason = !unit
+    ? "This request names payout methods without a unit, so it cannot be paid safely."
+    : new Set(names).size !== names.length
+      ? "This request names a payout method more than once, so its fee cannot be told."
+      : null;
   return reason ? { supportedMethodsInvalid: reason } : {};
 }
 
@@ -225,7 +222,7 @@ export function supportedMethodsRefusal(
   const methods = info.supportedMethods;
   if (methods === undefined) return null;
   if (info.supportedMethodsInvalid) return info.supportedMethodsInvalid;
-  // Belt and braces for an info built without the decoder's checks.
+  // An empty list names no method, so no mint meets it.
   if (methods.length === 0) {
     return "This request accepts no payout method, so no mint can pay it.";
   }

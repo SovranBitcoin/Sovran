@@ -78,9 +78,9 @@ export interface PaymentRequestInfo {
    */
   supportedMethods?: PaymentRequestSupportedMethod[];
   /**
-   * Why no mint can honour this request's `sm` as written (an empty list, no
-   * unit, a method named twice). Such a request is refused, never paid as if
-   * it had no constraint.
+   * Why no mint can honour this request's `sm` as written (no unit, a method
+   * named twice). Such a request is refused, never paid as if it had no
+   * constraint.
    */
   supportedMethodsInvalid?: string;
 }
