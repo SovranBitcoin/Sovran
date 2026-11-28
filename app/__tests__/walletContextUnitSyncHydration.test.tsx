@@ -47,7 +47,7 @@ jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
   useIsTestnutMint: () => () => false,
 }));
 jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getReadyProofs: () => Promise.resolve([]),
+  getAvailableProofs: () => Promise.resolve([]),
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => {
   const useMintStore = (selector: (state: { selectedMint?: string }) => unknown) =>

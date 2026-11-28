@@ -24,7 +24,7 @@ import {
   toAccountUnit,
   type WalletContext,
 } from 'wallet';
-import { getReadyProofs } from '@/shared/lib/cashu/managerInternals';
+import { getAvailableProofs } from '@/shared/lib/cashu/managerInternals';
 import { amountToNumber } from 'wallet/amount';
 
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
@@ -39,6 +39,14 @@ import { walletLog, useInitMount, mintUrlLogFields } from '@/shared/lib/logger';
 
 const WalletContextCtx = createContext<WalletContext | null>(null);
 const EMPTY_PROOF_AMOUNTS: Record<string, number[]> = {};
+const EMPTY_NOTES: NoteSnapshot = { amounts: {}, byUnit: {}, unavailable: [] };
+
+/** One read of the held notes: the active unit's, every unit's, and the mints that failed. */
+type NoteSnapshot = {
+  amounts: Record<string, number[]>;
+  byUnit: Record<string, Record<string, number[]>>;
+  unavailable: string[];
+};
 
 type ProofAmountsScope = {
   manager: ReturnType<typeof useManager>;
@@ -166,7 +174,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
 
   const [proofSnapshot, setProofSnapshot] = useState<{
     scope: ProofAmountsScope;
-    amounts: Record<string, number[]>;
+    notes: NoteSnapshot;
   } | null>(null);
 
   // Stabilise coco-react references — they return new objects every render
@@ -216,8 +224,8 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   );
   // Do not expose proof denominations from another unit, manager, mint set, or
   // pre-spend balance even for the first render before the next effect starts.
-  const proofAmounts =
-    proofSnapshot?.scope === proofScope ? proofSnapshot.amounts : EMPTY_PROOF_AMOUNTS;
+  const notes = proofSnapshot?.scope === proofScope ? proofSnapshot.notes : EMPTY_NOTES;
+  const proofAmounts = proofSnapshot?.scope === proofScope ? notes.amounts : EMPTY_PROOF_AMOUNTS;
 
   // Follow the preferred mint with the active unit: when the user switches
   // mints and the new mint doesn't support the current ACCOUNT unit (a testnut
@@ -279,19 +287,22 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
     walletLog.debug('provider.wallet_context.fetch_proof_amounts_start', {
       mintCount: stableMintUrls.length,
     });
-    const next: Record<string, number[]> = {};
+    const next: NoteSnapshot = { amounts: {}, byUnit: {}, unavailable: [] };
     let totalReady = 0;
     // Per-mint reads are independent — run them concurrently.
     await Promise.all(
       stableMintUrls.map(async (url) => {
         try {
-          const proofs = await getReadyProofs(manager, url);
-          const amounts = proofs
-            .filter((p) => (p.unit ?? 'sat') === activeUnit && p.usedByOperationId == null)
-            .map((p) => amountToNumber(p.amount))
-            .sort((a, b) => a - b);
+          const proofs = await getAvailableProofs(manager, url);
+          for (const proof of proofs) {
+            if (proof.usedByOperationId != null) continue;
+            const unit = (proof.unit ?? 'sat').toLowerCase();
+            ((next.byUnit[unit] ??= {})[url] ??= []).push(amountToNumber(proof.amount));
+          }
+          for (const byMint of Object.values(next.byUnit)) byMint[url]?.sort((a, b) => a - b);
+          const amounts = next.byUnit[activeUnit]?.[url] ?? [];
           const proofTotal = amounts.reduce((sum, n) => sum + n, 0);
-          next[url] = amounts;
+          next.amounts[url] = amounts;
           totalReady += proofTotal;
           walletLog.debug('provider.wallet_context.proof_fetch_done', {
             ...mintUrlLogFields(url),
@@ -299,11 +310,13 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
             proofTotal,
           });
         } catch (err) {
-          walletLog.warn('provider.wallet_context.proof_fetch_failed', {
+          // Unknown, not empty: an empty list reads as "holds no notes" and
+          // every offline send, suggestion and note pick silently disappears.
+          walletLog.error('provider.wallet_context.notes_unavailable', {
             ...mintUrlLogFields(url),
             error: err instanceof Error ? err : new Error(String(err)),
           });
-          next[url] = [];
+          next.unavailable.push(url);
         }
       })
     );
@@ -324,8 +337,8 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
       running = true;
       while (current && requested) {
         requested = false;
-        const amounts = await fetchProofAmounts();
-        if (current && !requested) setProofSnapshot({ scope: proofScope, amounts });
+        const read = await fetchProofAmounts();
+        if (current && !requested) setProofSnapshot({ scope: proofScope, notes: read });
       }
       running = false;
     };
@@ -373,6 +386,8 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
       preferredMintUrl,
       mintMethodCapabilities,
       proofAmounts,
+      proofAmountsByUnit: notes.byUnit,
+      notesUnavailable: notes.unavailable,
     };
   }, [
     stableMintUrls,
@@ -381,6 +396,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
     preferredMintUrl,
     mintMethodCapabilities,
     proofAmounts,
+    notes,
   ]);
 
   return <WalletContextCtx.Provider value={value}>{children}</WalletContextCtx.Provider>;

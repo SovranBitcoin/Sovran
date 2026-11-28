@@ -4,7 +4,7 @@
 //
 // coco-core's `Manager` exposes a curated public API (`mint`, `wallet`,
 // `history`, `ops`, …) but several wallet flows still need access to fields
-// that the public surface marks `private`: `proofService`, `walletService`,
+// that the public surface marks `private`: `proofRepository`, `walletService`,
 // `meltOperationRepository`, and `mintOperationRepository`. Without a seam,
 // each caller writes its own `(manager as unknown as { … })` cast, and a
 // future coco rename silently breaks all of them.
@@ -33,6 +33,7 @@ import {
   type CoreProof,
 } from '@cashu/coco-core';
 import type { Wallet } from '@cashu/cashu-ts';
+import { getAvailableProofs as readAvailableProofs } from 'wallet';
 import { cashuLog, initPhase, mintUrlLogFields } from '@/shared/lib/logger';
 
 import { reportCocoApiFailure } from './cocoFeedback';
@@ -54,8 +55,9 @@ interface ManagerInternals {
     getInflightProofs(mintUrls?: string[]): Promise<CoreProof[]>;
     getProofsBySecrets(mintUrl: string, secrets: string[]): Promise<CoreProof[]>;
   };
+  // FOLLOWUP(F261): Coco 58abfae has no `proofService`; the two writes below
+  // have no replacement that also emits `proofs:state-changed`.
   proofService: {
-    getReadyProofs(mintUrl: string, filter?: { units: string[] }): Promise<CoreProof[]>;
     setProofState(
       mintUrl: string,
       secrets: string[],
@@ -212,24 +214,29 @@ export function getStoredProofsBySecrets(
   return internals(manager).proofRepository.getProofsBySecrets(mintUrl, proofSecrets);
 }
 
-/** Ready (UNSPENT, unreserved) proofs for one mint, via the private ProofService. */
-export async function getReadyProofs(
+/**
+ * The notes a send can use at one mint: ready, not reserved, not in flight.
+ * The wallet package's own read (`wallet/src/core/cocoInternals.ts`), which is
+ * the one Coco's selection starts from. Throws when it fails; a caller must
+ * never turn that into an empty list.
+ */
+export async function getAvailableProofs(
   manager: Manager,
   mintUrl: string,
   filter?: { units: string[] }
 ): Promise<CoreProof[]> {
-  cashuLog.debug('cashu.manager_internals.ready_proofs.start', {
+  cashuLog.debug('cashu.manager_internals.available_proofs.start', {
     ...mintUrlLogFields(mintUrl),
   });
   try {
-    const proofs = await internals(manager).proofService.getReadyProofs(mintUrl, filter);
-    cashuLog.debug('cashu.manager_internals.ready_proofs.done', {
+    const proofs = await readAvailableProofs(manager, mintUrl, filter);
+    cashuLog.debug('cashu.manager_internals.available_proofs.done', {
       ...mintUrlLogFields(mintUrl),
       count: proofs.length,
     });
     return proofs;
   } catch (error) {
-    cashuLog.warn('cashu.manager_internals.ready_proofs.failed', {
+    cashuLog.warn('cashu.manager_internals.available_proofs.failed', {
       ...mintUrlLogFields(mintUrl),
       error: errorMessage(error),
     });

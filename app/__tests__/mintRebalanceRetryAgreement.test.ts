@@ -17,7 +17,7 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
   CocoManager: { restoreInflightProofsForMint: async () => undefined },
 }));
 jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getReadyProofs: async () => [],
+  getAvailableProofs: async () => [],
   getWallet: async () => ({
     getFeesForProofs: () => 0,
     createMeltQuoteBolt11: async () => ({ fee_reserve: 0 }),

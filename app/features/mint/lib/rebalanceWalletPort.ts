@@ -6,7 +6,7 @@ import { toRealUnit } from 'wallet/units';
 
 import { releaseTrustWindow } from '@/features/mint/components/rebalance';
 import { trackSwapTrustChange } from '@/shared/lib/cashu/swapGroupPhase';
-import { getReadyProofs, getWallet } from '@/shared/lib/cashu/managerInternals';
+import { getAvailableProofs, getWallet } from '@/shared/lib/cashu/managerInternals';
 
 /**
  * The wallet capabilities the rebalance engine drives, bound to one Coco
@@ -32,7 +32,7 @@ export function createRebalanceWalletPort(
       );
     },
     async worstCaseInputFee(mintUrl) {
-      const proofs = await getReadyProofs(manager, mintUrl, filter);
+      const proofs = await getAvailableProofs(manager, mintUrl, filter);
       const wallet = await getWallet(manager, mintUrl, 'sat');
       return requireAmount(wallet.getFeesForProofs(proofs as unknown as Proof[]));
     },
