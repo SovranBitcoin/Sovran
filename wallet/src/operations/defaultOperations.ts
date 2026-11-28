@@ -60,6 +60,7 @@ import {
   NFC_LOCKED_REQUEST_UNSUPPORTED,
   PaymentRequestUndeliveredError,
   PaymentSupersededError,
+  markReservationHeld,
   UnitRateUnavailableError,
 } from "../errors";
 import { normalizeNostrPubkey, resolveRecipientPubkey } from "../recipient";
@@ -270,6 +271,9 @@ async function executeSendWithRescue(
         operationId: operation.id,
         error: errField(cancelErr),
       });
+      // Whoever catches the original error can still learn that the
+      // reservation is held, and tell the person where to release it.
+      markReservationHeld(e, operation.id);
     }
     throw e;
   }

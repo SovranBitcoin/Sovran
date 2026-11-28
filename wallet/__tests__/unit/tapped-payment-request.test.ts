@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createTestMachine } from "../_harness/createTestMachine";
 import {
+  heldOperationIdOf,
   NOSTR_TRANSPORT_UNSUPPORTED,
   PAYMENT_REQUEST_UNDELIVERABLE,
   RESERVATION_HELD,
@@ -546,5 +547,40 @@ describe("what a scanned request shows and records is where its ecash goes", () 
     expect(
       paymentRequestDelivery({ transports: [{ type: "carrier-pigeon", target: "x" }] }),
     ).toEqual({ via: "none", reason: PAYMENT_REQUEST_UNDELIVERABLE });
+  });
+});
+
+// A send that fails while making its token cancels its reservation. When
+// that cancel fails too, the failure still reaches the caller as it was
+// thrown, and names the send that is left holding the ecash.
+describe("a tapped send that fails and cannot release what it reserved", () => {
+  const failingSend = (cancelWorks: boolean) => {
+    const w = wallet();
+    if (!cancelWorks) w.coco.cancelFails();
+    const failure = new Error("mint returned 500");
+    vi.mocked(w.coco.manager.ops.send.execute).mockRejectedValueOnce(failure);
+    return { w, failure };
+  };
+  const send = (w: ReturnType<typeof wallet>) =>
+    w.operations.executeNfcSend!({ mintUrl: MINT, amount: 50, unit: "sat" }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+  it("names the held send on the error it throws", async () => {
+    const { w, failure } = failingSend(false);
+    const thrown = await send(w);
+    expect(thrown).toBe(failure);
+    expect(w.coco.cancelAttempts()).toBe(1);
+    expect(heldOperationIdOf(thrown)).toBe("op-1");
+    expect(w.coco.sends.get("op-1")?.state).toBe("prepared");
+  });
+
+  it("names nothing when the reservation was cancelled", async () => {
+    const { w, failure } = failingSend(true);
+    const thrown = await send(w);
+    expect(thrown).toBe(failure);
+    expect(heldOperationIdOf(thrown)).toBeUndefined();
+    expect(w.coco.sends.get("op-1")?.state).toBe("rolled_back");
   });
 });

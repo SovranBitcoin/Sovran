@@ -144,6 +144,28 @@ export const RESERVATION_HELD =
   "This payment was stopped, but its ecash is still held. Cancel the pending send in your history to release it.";
 
 /**
+ * Sends that failed and whose reservation then would not cancel, by the error
+ * they threw. Kept beside the error, not on it: the error is the mint's or a
+ * library's, and still reaches whoever reports the failure unchanged.
+ */
+const heldReservations = new WeakMap<object, string>();
+
+/** Records that `error` left the prepared send `operationId` holding ecash. */
+export function markReservationHeld(error: unknown, operationId: string): void {
+  if (typeof error === "object" && error !== null) {
+    heldReservations.set(error, operationId);
+  }
+}
+
+/** The prepared send a failure left holding ecash, if it left one. */
+export function heldOperationIdOf(error: unknown): string | undefined {
+  if (error instanceof PaymentSupersededError) return error.heldOperationId;
+  return typeof error === "object" && error !== null
+    ? heldReservations.get(error)
+    : undefined;
+}
+
+/**
  * The tap that asked for a send no longer owns the flow (a reset or a newer
  * scan took it): no token was made. Nothing is left reserved, unless
  * `heldOperationId` names the prepared send whose reservation could not be
