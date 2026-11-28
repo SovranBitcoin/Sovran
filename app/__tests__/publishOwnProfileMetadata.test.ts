@@ -1,9 +1,12 @@
 import { verifyNip05 } from 'wallet';
+import { accountHolders } from '@/shared/lib/account/accountRegistry';
 import { nostrLog } from '@/shared/lib/logger';
 import type { PublishResult, PublishError } from '@/shared/lib/nostr/publish/types';
-import { errAsync, okAsync, ResultAsync, ok, type Result } from 'neverthrow';
+import { err, errAsync, okAsync, ResultAsync, ok, type Result } from 'neverthrow';
 import {
   publishOwnProfileMetadata,
+  retryUnsentOwnProfile,
+  unsentOwnProfilePatch,
   ingestOwnProfileMetadata,
   loadOwnProfileMetadata,
   type OwnProfileLoadResult,
@@ -249,6 +252,102 @@ it('duplicate saves join the same operation and publish only once', async () => 
   finish(ok(accepted));
   await first;
   expect(publishEvent).toHaveBeenCalledTimes(1);
+});
+describe('saves made while one is still sending', () => {
+  afterEach(() =>
+    accountHolders.find((holder) => holder.name === 'nostr.profile-publish-flights')!.dispose()
+  );
+  /** The relay publish waits until the test answers it. */
+  const holdPublishes = () => {
+    const answers: ((result: Result<PublishResult, PublishError>) => void)[] = [];
+    jest
+      .mocked(publishEvent)
+      .mockImplementation(() => new ResultAsync(new Promise((resolve) => answers.push(resolve))));
+    return answers;
+  };
+  const sent = () =>
+    jest.mocked(publishEvent).mock.calls.map(([options]) => JSON.parse(options.event.content));
+  const save = (patch: Record<string, unknown>, onCommitted?: () => void) =>
+    publishOwnProfileMetadata({
+      client: makeClient(),
+      pubkey,
+      accountIndex: 0,
+      patch,
+      initialLoad: { status: 'absent' },
+      onCommitted,
+    });
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 50 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it('publishes a second edit after the first, on top of it, and each caller hears its own', async () => {
+    const answers = holdPublishes();
+    const committedB = jest.fn();
+    const a = save({ name: 'A' });
+    await until(() => answers.length === 1);
+    const b = save({ about: 'B' }, committedB);
+    expect(b).not.toBe(a);
+    // B is not signed while A is unanswered, so its editor stays open.
+    await until(() => false);
+    expect(committedB).not.toHaveBeenCalled();
+    answers[0](ok(accepted));
+    expect((await a).isOk()).toBe(true);
+    await until(() => answers.length === 2);
+    expect(committedB).toHaveBeenCalledTimes(1);
+    answers[1](ok(accepted));
+    expect((await b).isOk()).toBe(true);
+    // Last on the wire is B, built on A.
+    expect(sent().at(-1)).toEqual({ display_name: 'A', name: 'A', about: 'B' });
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('a failed second edit reports failure to its caller only', async () => {
+    const answers = holdPublishes();
+    const a = save({ name: 'A' });
+    await until(() => answers.length === 1);
+    const b = save({ about: 'B' });
+    answers[0](ok(accepted));
+    await until(() => answers.length === 2);
+    answers[1](err({ type: 'all-failed', relayResults: [] }));
+    expect((await a).isOk()).toBe(true);
+    expect((await b).isErr()).toBe(true);
+    expect(unsentOwnProfilePatch(pubkey)).toEqual({ about: 'B' });
+  });
+
+  it('later edits waiting behind a send fold into one publish, newest value last', async () => {
+    const answers = holdPublishes();
+    const a = save({ name: 'A' });
+    await until(() => answers.length === 1);
+    const b = save({ name: 'B', about: 'B' });
+    const c = save({ name: 'C' });
+    expect(c).toBe(b);
+    answers[0](ok(accepted));
+    await until(() => answers.length === 2);
+    answers[1](ok(accepted));
+    expect((await a).isOk() && (await b).isOk()).toBe(true);
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).toEqual({ display_name: 'C', name: 'C', about: 'B' });
+  });
+
+  it('keeps an edit every relay refused, shows it, and Try again sends it once more', async () => {
+    jest.mocked(publishEvent).mockReturnValue(errAsync({ type: 'all-failed', relayResults: [] }));
+    expect((await save({ name: 'Lost?' })).isErr()).toBe(true);
+    expect(unsentOwnProfilePatch(pubkey)).toEqual({ name: 'Lost?' });
+    jest.mocked(publishEvent).mockReturnValue(okAsync(accepted));
+    expect((await retryUnsentOwnProfile(pubkey)!).isOk()).toBe(true);
+    expect(sent().at(-1)).toEqual({ display_name: 'Lost?', name: 'Lost?' });
+    expect(unsentOwnProfilePatch(pubkey)).toBeNull();
+    expect(retryUnsentOwnProfile(pubkey)).toBeNull();
+  });
+
+  it('a newer save takes over a refused edit, so an old Try again cannot send it last', async () => {
+    jest.mocked(publishEvent).mockReturnValue(errAsync({ type: 'all-failed', relayResults: [] }));
+    await save({ name: 'Old' });
+    jest.mocked(publishEvent).mockReturnValue(okAsync(accepted));
+    await save({ name: 'New' });
+    expect(retryUnsentOwnProfile(pubkey)).toBeNull();
+    expect(sent().at(-1)).toEqual({ display_name: 'New', name: 'New' });
+  });
 });
 it('a same-id relay echo is idempotent and an older echo cannot regress the profile', async () => {
   await publish();

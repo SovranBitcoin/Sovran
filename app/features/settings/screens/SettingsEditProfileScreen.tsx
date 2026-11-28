@@ -30,6 +30,7 @@ import {
 import { useOwnedMediaStore } from '@/shared/stores/profile/ownedMediaStore';
 import {
   useOwnProfileMetadataStore,
+  type OwnProfilePatch,
   type ProfileHistoryField,
 } from '@/shared/stores/profile/ownProfileMetadataStore';
 import { CapsuleButton } from '@/shared/ui/composed/CapsuleButton';
@@ -45,6 +46,8 @@ import {
   ingestOwnProfileMetadata,
   loadOwnProfileMetadata,
   publishOwnProfileMetadata,
+  retryUnsentOwnProfile,
+  unsentOwnProfilePatch,
   type OwnProfileLoadResult,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { uploadMedia } from '@/shared/lib/nostr/media/mediaUpload';
@@ -86,6 +89,43 @@ function patchBetween(base: ProfileDraft, next: ProfileDraft) {
     ...text('about'),
   };
 }
+/** The editor's fields with edits not yet accepted by a relay on top. */
+function withUnsent(draft: ProfileDraft, patch: OwnProfilePatch | null): ProfileDraft {
+  if (!patch) return draft;
+  const text = (field: 'lud16' | 'nip05' | 'about') =>
+    patch[field] === undefined ? draft[field] : (patch[field] ?? '');
+  return {
+    name: patch.name ?? draft.name,
+    picture: patch.picture === undefined ? draft.picture : patch.picture,
+    lud16: text('lud16'),
+    nip05: text('nip05'),
+    about: text('about'),
+  };
+}
+
+/** A relay publish failed after the editor closed: the edit is kept, and
+ *  Try again sends it once more (failing again asks again). */
+function reportUnsentProfile(pubkey: string) {
+  if (activePubkey() !== pubkey) return;
+  popup({
+    message: 'Unable to update profile right now',
+    text: 'Your changes were kept. Try again, or open Edit profile to change them.',
+    icon: 'icon:mdi:alert-circle',
+    type: 'error',
+    buttons: [
+      {
+        text: 'Try again',
+        testID: 'edit-profile-publish-retry',
+        onPress: () =>
+          void retryUnsentOwnProfile(pubkey)?.then((result) => {
+            if (result.isErr()) reportUnsentProfile(pubkey);
+          }),
+      },
+      { text: 'Not now', testID: 'edit-profile-publish-later' },
+    ],
+  });
+}
+
 /** A newer kind-0 arrived while the editor was open: fields the user has not
  *  touched follow it, fields they already edited keep their draft. */
 function rebaseDraft(base: ProfileDraft, draft: ProfileDraft, next: ProfileDraft): ProfileDraft {
@@ -201,7 +241,10 @@ function ProfileEditor({
     ? draftFromContent(stored.content)
     : { name: cachedName ?? '', picture: cachedPicture ?? null, lud16: '', nip05: '', about: '' };
   const [base, setBase] = useState<ProfileDraft>(initialDraft);
-  const [draft, setDraft] = useState<ProfileDraft>(initialDraft);
+  // A save still sending, or one every relay refused, opens as a draft.
+  const [draft, setDraft] = useState<ProfileDraft>(() =>
+    withUnsent(initialDraft, unsentOwnProfilePatch(pubkey))
+  );
   const { name, picture, lud16, nip05, about } = draft;
   const setField = <K extends keyof ProfileDraft>(field: K, value: ProfileDraft[K]) =>
     setDraft((previous) => ({ ...previous, [field]: value }));
@@ -441,10 +484,7 @@ function ProfileEditor({
       },
     });
     if (closed) {
-      if (result.isErr() && activePubkey() === pubkey)
-        paramPopup('engagement-update-failed', 'profile', {
-          failure: { service: 'nostr', error: result.error },
-        });
+      if (result.isErr()) reportUnsentProfile(pubkey);
       return;
     }
     if (!isOwner()) return;
