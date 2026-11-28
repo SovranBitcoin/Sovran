@@ -218,6 +218,12 @@ function buildPaymentCopyGroups(text: PaymentCopyText) {
         title: text("toast.unconfirmed.title"),
         subtitle: text("toast.unconfirmed.subtitle"),
       },
+      // Follows a count: "3 payments received".
+      summary: {
+        received: text("toast.summary.received"),
+        sent: text("toast.summary.sent"),
+        mixed: text("toast.summary.mixed"),
+      },
     },
   } as const;
 }
