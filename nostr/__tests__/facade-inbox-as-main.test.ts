@@ -35,7 +35,9 @@ const B = 'wss://b.test';
 const SLOW = 'wss://slow.test';
 const OFFLINE = 'wss://offline.test';
 const CAPPED = 'wss://capped.test';
-const RELAYS = [A, B, SLOW, OFFLINE, CAPPED];
+/** A relay whose socket cannot even be constructed (a URL the platform refuses). */
+const REFUSED = 'wss://refused.test';
+const RELAYS = [A, B, SLOW, OFFLINE, CAPPED, REFUSED];
 
 function event(kind: number, createdAt: number, to: string, label: string): StoredEvent {
   return JSON.parse(
@@ -97,6 +99,7 @@ function recordingDials(relays: FilteringRelays): SocketCtor {
   return class extends Base {
     constructor(url: string) {
       dials.push([Date.now() - NOW_SEC * 1000, url]);
+      if (url === REFUSED) throw new Error('refused');
       super(url);
     }
   } as unknown as SocketCtor;
@@ -292,7 +295,9 @@ describe('the live inbox: the same subscription, redials and deliveries as main'
     expect(last.relays[OFFLINE]!.reqs).toEqual([]);
     // The relay that is down was dialled at 0 s, then after 1, 2, 4, 8, 16 and
     // from there every 30 s, until the stop.
-    const offlineDials = last.dials.filter(([, url]) => url === OFFLINE).map(([atMs]) => atMs);
-    expect(offlineDials.slice(0, 8)).toEqual([0, 1_000, 3_000, 7_000, 15_000, 31_000, 61_000, 91_000]);
+    for (const down of [OFFLINE, REFUSED]) {
+      const dialled = last.dials.filter(([, url]) => url === down).map(([atMs]) => atMs);
+      expect(dialled.slice(0, 8)).toEqual([0, 1_000, 3_000, 7_000, 15_000, 31_000, 61_000, 91_000]);
+    }
   });
 });
