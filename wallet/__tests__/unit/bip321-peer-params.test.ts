@@ -80,6 +80,16 @@ describe("BIP-321 values with a literal plus", () => {
   });
 
   // The form reading applies to a raw `+` only, before percent-decoding: an
+  // Numo upper-cases the whole URI: the free-text keys are matched in any
+  // case too, so a raw plus under `LABEL` is still a space.
+  it("reads a plus under an upper-case LABEL or MESSAGE as a space", () => {
+    const parsed = parsePaymentInput(
+      `BITCOIN:?LABEL=Coffee+shop&MESSAGE=Two+flat+whites&LIGHTNING=${BOLT11.toUpperCase()}`,
+      defaultDetectors,
+    );
+    expect(parsed.bip321).toMatchObject({ label: "Coffee shop", message: "Two flat whites" });
+  });
+
   // escaped plus is data, in a label as anywhere else.
   it("keeps an escaped plus in a label or message as a plus", () => {
     const parsed = parsePaymentInput(
