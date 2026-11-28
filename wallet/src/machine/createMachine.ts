@@ -6,6 +6,7 @@ import { defaultDetectors } from "../detectors";
 import type { P2pkLockSpec } from "../p2pk";
 import { createMintRowRules } from "../mint-list-rows";
 import {
+  failedOperationOf,
   failureText,
   isMeltUserCancelledError,
   isMintOfflineError,
@@ -763,6 +764,19 @@ export function createPaymentMachine(
     };
   }
 
+  /** The operation a failure was, as `onPaymentFailed` carries it. */
+  function failedOperationFields(err: unknown): {
+    operationId?: string;
+    quoteId?: string;
+  } {
+    const failed = failedOperationOf(err);
+    if (!failed) return {};
+    return {
+      operationId: failed.operationId,
+      ...(failed.quoteId ? { quoteId: failed.quoteId } : {}),
+    };
+  }
+
   /**
    * Route an operation failure. For BIP321 multi-option flows, marks the
    * failed option and routes to fallback or ALL_OPTIONS_DISABLED error.
@@ -811,6 +825,7 @@ export function createPaymentMachine(
         rolledBack: opts?.rolledBack,
         // Ecash that left and could not be taken back may be claimed yet.
         ...(opts?.undelivered ? { outcomeUnknown: true } : {}),
+        ...failedOperationFields(err),
       }),
     );
 
@@ -1302,6 +1317,7 @@ export function createPaymentMachine(
               message: cause.message,
               authored: cause.authored,
               outcomeUnknown: true,
+              ...failedOperationFields(cause),
             }),
           );
         } else {

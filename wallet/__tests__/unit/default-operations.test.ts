@@ -23,7 +23,10 @@ import {
 } from "@cashu/cashu-ts";
 import type { Manager } from "@cashu/coco-core";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
-import { PaymentRequestUndeliveredError } from "../../src/errors";
+import {
+  failedOperationOf,
+  PaymentRequestUndeliveredError,
+} from "../../src/errors";
 
 import { defaultDetectors } from "../../src/detectors";
 
@@ -439,6 +442,39 @@ describe("executePaymentRequest — Nostr transport", () => {
     expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
     expect(mockManager.ops.send.reclaim).not.toHaveBeenCalled();
     expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it("names the send it had to cancel, so the cancel Coco reports is told as this failure", async () => {
+    const mockManager = createMockManager();
+    mockManager.ops.send.prepare = vi
+      .fn()
+      .mockResolvedValue({ id: "prepared-send-1", mintUrl: MINT1 });
+    mockManager.ops.send.execute = vi
+      .fn()
+      .mockRejectedValue(new Error("network drop mid-flight"));
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1abc" }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      sendNostrDM: vi.fn(),
+    });
+
+    const thrown = await ops.executePaymentRequest!({
+      mintUrl: MINT1,
+      paymentRequest: "creqABC",
+      amount: 100,
+      unit: "sat",
+    }).catch((error: unknown) => error);
+
+    expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
+    expect(failedOperationOf(thrown)).toEqual({
+      mintUrl: MINT1,
+      operationId: "prepared-send-1",
+    });
   });
 
   it("keeps the execute error when the cancel after it fails", async () => {
@@ -1118,6 +1154,46 @@ describe("executeMelt — onchain (coco v2)", () => {
       "mint 500",
     );
     expect(cancel).toHaveBeenCalledWith("melt-op-1", "Execute failed");
+  });
+
+  it("names the melt a failed execute was of, so its rollback and this failure are told as one", async () => {
+    const { create } = onchainMocks();
+    const failure = new Error("mint 500");
+    const mockManager = createMockManager({
+      quotes: { melt: { create } },
+      ops: {
+        melt: {
+          prepare: vi.fn().mockResolvedValue({
+            id: "melt-op-1",
+            quoteId: "omq-1",
+            mintUrl: MINT1,
+          }),
+          execute: vi.fn().mockRejectedValue(failure),
+          cancel: vi.fn().mockResolvedValue(undefined),
+          get: vi.fn().mockResolvedValue({ state: "prepared" }),
+        },
+      },
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      selectOnchainFeeIndex: vi.fn().mockResolvedValue(0),
+    });
+
+    const thrown = await ops.executeMelt!({
+      mintUrl: MINT1,
+      meltTarget: ADDRESS,
+      amount: 500,
+      unit: "sat",
+    }).catch((error: unknown) => error);
+    expect(thrown).toBe(failure);
+    expect(failedOperationOf(thrown)).toEqual({
+      mintUrl: MINT1,
+      operationId: "melt-op-1",
+      quoteId: "omq-1",
+    });
+    // An error that is not the failure of an operation names none.
+    expect(failedOperationOf(new Error("unrelated"))).toBeUndefined();
+    expect(failedOperationOf("mint 500")).toBeUndefined();
   });
 
   it("converts fiat-unit cents to sats for onchain amountSats", async () => {

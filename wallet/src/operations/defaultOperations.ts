@@ -58,6 +58,7 @@ import {
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
   PaymentRequestUndeliveredError,
+  tagFailedOperation,
   UnitRateUnavailableError,
 } from "../errors";
 import { normalizeNostrPubkey, resolveRecipientPubkey } from "../recipient";
@@ -145,7 +146,7 @@ function mapMeltOperationState(state: string): string {
  */
 async function executeMeltWithRescue(
   mgr: Manager,
-  operation: { id: string },
+  operation: { id: string; mintUrl: string; quoteId: string },
   input: {
     mockFail: boolean;
     logPrefix: "executeMelt" | "executeMeltOnchain" | "executeMeltBolt12";
@@ -165,6 +166,13 @@ async function executeMeltWithRescue(
       operationId: operation.id,
       error: errField(e),
     });
+    // Whoever reports this failure can name the melt it is about.
+    const failed = {
+      mintUrl: operation.mintUrl,
+      operationId: operation.id,
+      quoteId: operation.quoteId,
+    };
+    tagFailedOperation(e, failed);
     const saved = await mgr.ops.melt.get(operation.id).catch((lookupError) => {
       logger.warn(`operations.${logPrefix}.lookupAfterFailureFailed`, {
         operationId: operation.id,
@@ -175,7 +183,10 @@ async function executeMeltWithRescue(
     const outcome = outcomeOfFailedMeltExecute(e, saved?.state ?? null);
     if (outcome === "paid" && saved?.state === "finalized") return saved;
     if (outcome === "unknown") {
-      throw new MeltOutcomeUnknownError(operation.id, e);
+      throw tagFailedOperation(
+        new MeltOutcomeUnknownError(operation.id, e),
+        failed,
+      );
     }
     if (saved?.state === "prepared") {
       await mgr.ops.melt.cancel(operation.id, "Execute failed").catch((cancelErr) => {
@@ -223,7 +234,7 @@ function buildMeltEntry(
  */
 async function executeSendWithRescue(
   mgr: Manager,
-  operation: { id: string },
+  operation: { id: string; mintUrl: string },
   input: {
     logPrefix:
       | "executeSend"
@@ -253,6 +264,12 @@ async function executeSendWithRescue(
     logger.warn(`operations.${logPrefix}.executeFailed`, {
       operationId: operation.id,
       error: errField(e),
+    });
+    // Whoever reports this failure can name the send it is about: Coco
+    // reports the cancel below like any other rollback.
+    tagFailedOperation(e, {
+      mintUrl: operation.mintUrl,
+      operationId: operation.id,
     });
     // Best-effort rescue: a cancel failure (or a sync throw) must never
     // mask the original execute error.
@@ -800,6 +817,10 @@ export function createDefaultOperations(
         try {
           await bindDelivery(prepared.id);
         } catch (error) {
+          tagFailedOperation(error, {
+            mintUrl: prepared.mintUrl,
+            operationId: prepared.id,
+          });
           // As in the rescue: a cancel that fails must not replace the error
           // that caused it.
           try {
@@ -1989,7 +2010,10 @@ export function createDefaultOperations(
               errorMessage,
             );
           }
-          throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
+          throw tagFailedOperation(
+            new PaymentRequestUndeliveredError(operationId, deliveryErr),
+            { mintUrl, operationId },
+          );
         }
       } else {
         logger.info("operations.executePaymentRequest.transport", {
@@ -2049,7 +2073,10 @@ export function createDefaultOperations(
               errorMessage,
             );
           }
-          throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
+          throw tagFailedOperation(
+            new PaymentRequestUndeliveredError(operationId, deliveryErr),
+            { mintUrl, operationId },
+          );
         }
       }
 

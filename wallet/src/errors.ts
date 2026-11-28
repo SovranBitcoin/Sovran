@@ -93,6 +93,35 @@ export function failureText(cause: unknown, fallback: string): FailureText {
 }
 
 /**
+ * The wallet operation a failed payment was, once Coco had created one: the
+ * same mint and ids every wallet event of that payment carries. Whoever tells
+ * the person about the failure uses it to find the one payment it is about.
+ */
+interface FailedOperation {
+  mintUrl: string;
+  operationId: string;
+  /** The melt quote, for a Lightning or on-chain send. */
+  quoteId?: string;
+}
+
+const failedOperations = new WeakMap<object, FailedOperation>();
+
+/** Remember which operation `error` is the failure of. Returns `error`. */
+export function tagFailedOperation<E>(error: E, operation: FailedOperation): E {
+  if (typeof error === "object" && error !== null) {
+    failedOperations.set(error, operation);
+  }
+  return error;
+}
+
+/** The operation `error` is the failure of, when one had been created. */
+export function failedOperationOf(error: unknown): FailedOperation | undefined {
+  return typeof error === "object" && error !== null
+    ? failedOperations.get(error)
+    : undefined;
+}
+
+/**
  * A payment request's ecash was created, its delivery failed, and taking it
  * back failed too. The ecash may already be out, so the payment must not be
  * offered again. Carries the delivery failure's message and authorship.

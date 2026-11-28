@@ -1,6 +1,11 @@
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 
-import { failureText, isMintOfflineError } from '../errors';
+import {
+  failedOperationOf,
+  failureText,
+  isMintOfflineError,
+  tagFailedOperation,
+} from '../errors';
 import { t } from '../formatting/locales';
 import { errField, logger, mintUrlFields } from '../logger';
 import { parseHistoryEntryOnce } from '../operations/historyEntry';
@@ -773,6 +778,8 @@ function buildNfcWriteBackError(args: {
   rolledBack: boolean;
   stage: 'prepare' | 'write';
   locale: string;
+  /** The send Coco had created, when one was. */
+  failed?: { mintUrl: string; operationId: string };
 }): NfcWriteBackEffectError {
   const tokenOutstanding = args.stage === 'write' && !args.rolledBack;
   // The cause is logged below; what the person needs is that the payment
@@ -806,6 +813,12 @@ function buildNfcWriteBackError(args: {
           authored,
           rolledBack: args.rolledBack,
           stage: args.stage,
+          ...(args.failed
+            ? {
+                mintUrl: args.failed.mintUrl,
+                operationId: args.failed.operationId,
+              }
+            : {}),
         },
       },
     ],
@@ -926,17 +939,22 @@ function toConfirmSendEffectError(args: {
   const failure = mintUnreachable
     ? { message: t('MINT_UNREACHABLE', args.locale), authored: true }
     : failureText(args.cause, t('SEND_FAILED', args.locale));
+  const failed = failedOperationOf(args.cause);
   return {
     kind: 'failed',
     cause: args.cause,
     data: {
       code: 'SEND_FAILED',
       message: failure.message,
-      ...(mintUnreachable || failure.authored
+      ...(mintUnreachable || failure.authored || failed
         ? {
             data: {
               ...(mintUnreachable ? { mintUnreachable: true } : {}),
               ...(failure.authored ? { authored: true } : {}),
+              // The send Coco had prepared: its rollback is told under it.
+              ...(failed
+                ? { mintUrl: failed.mintUrl, operationId: failed.operationId }
+                : {}),
             },
           }
         : {}),
@@ -1482,9 +1500,15 @@ export function runConfirmPaymentRequestEffect({
           hasErrorMessage: !!result.errorMessage,
           ...summarizeHistoryEntry(result.historyEntry),
         });
+        // The send was created and taken back: its failure names it.
+        const cause = new Error(result.errorMessage ?? 'Delivery failed');
+        const operationId = parseHistoryEntryOnce(result.historyEntry)?.operationId;
+        if (typeof operationId === 'string') {
+          tagFailedOperation(cause, { mintUrl: data.mintUrl, operationId });
+        }
         return okAsync({
           kind: 'rolledBack' as const,
-          cause: new Error(result.errorMessage ?? 'Delivery failed'),
+          cause,
           ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
         });
       }
@@ -1788,11 +1812,15 @@ export function runNfcWriteBackEffect({
 
         await releaseSession(true);
 
+        const failed = nfcSendResult
+          ? { mintUrl: data.mintUrl, operationId: nfcSendResult.operationId }
+          : failedOperationOf(cause);
         throw buildNfcWriteBackError({
           cause,
           rolledBack,
           stage: nfcSendResult ? 'write' : 'prepare',
           locale,
+          ...(failed ? { failed } : {}),
         });
       }
 

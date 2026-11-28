@@ -790,6 +790,14 @@ export type NotificationHandlerMap = {
      * failure.
      */
     outcomeUnknown?: boolean;
+    /**
+     * The operation this payment was, when Coco had created one before it
+     * failed (and, for a melt, its quote). Every wallet event of that payment
+     * carries the same ids at `mintUrl`, so the wallet can report this failure
+     * and that operation's rollback as the one failure they are.
+     */
+    operationId?: string;
+    quoteId?: string;
   }) => MaybeAsync;
   /**
    * Called during NFC POS payment to report progress phases.
@@ -813,6 +821,9 @@ export type NotificationHandlerMap = {
      * `write`: the token existed and the tag write itself failed.
      */
     stage?: "prepare" | "write";
+    /** The send this was, when Coco had created one: as in `onPaymentFailed`. */
+    mintUrl?: string;
+    operationId?: string;
   }) => MaybeAsync;
 
   // ── Screen action notifications ─────────────────────────────────────
