@@ -141,6 +141,11 @@ jest.mock('@/shared/hooks/useThemeColor', () => ({
 jest.mock('@/shared/lib/logger', () => ({
   paymentLog: { info: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
+// The re-read of a contact's address before paying has its own tests
+// (contactLightningTarget.test.ts); here it would pull the whole data layer in.
+jest.mock('@/features/send/lib/contactLightningTarget', () => ({
+  noteProfileLightningTarget: jest.fn(),
+}));
 
 const stub =
   (name: string) =>
