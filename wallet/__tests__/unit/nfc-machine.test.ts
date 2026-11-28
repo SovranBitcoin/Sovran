@@ -3,7 +3,7 @@ import { createTestMachine } from "../_harness/createTestMachine";
 import { INPUTS, MINT1, MINT2, WALLETS } from "../_harness/fixtures";
 import type { MachineOperations } from "../../src/machine/types";
 import type { WalletContext, PaymentRequestInfo } from "../../src/types";
-import { PaymentRequestUndeliveredError } from "../../src/errors";
+import { PaymentRequestAlreadySentError } from "../../src/errors";
 import { NUT00_V4_TOKEN } from "../_harness/tokenVectors";
 
 const accepted = "https://mint1.example.com";
@@ -89,6 +89,13 @@ function setup({
 
 const sentMint = (tm: ReturnType<typeof createTestMachine>) =>
   tm.operationCalls.find((call) => call.name === "executeNfcSend");
+/** Which mint, amount and unit the tap's send was asked for. */
+const sentFrom = (tm: ReturnType<typeof createTestMachine>) => {
+  const request = sentMint(tm)?.args[0] as
+    | { mintUrl: string; amount: number; unit: string }
+    | undefined;
+  return request && { mintUrl: request.mintUrl, amount: request.amount, unit: request.unit };
+};
 
 describe("NFC terminal unit and mints", () => {
   it("rejects spending conditions before switching units or creating bearer ecash", async () => {
@@ -112,7 +119,7 @@ describe("NFC terminal unit and mints", () => {
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     expect(switchUnit).toHaveBeenCalledWith("usd");
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: other, amount: 50, unit: "usd" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: other, amount: 50, unit: "usd" });
   });
   it("chooses by the new unit's balances when the wallet context has not caught up", async () => {
     // `accepted` holds nothing in sat and the whole usd balance. A context
@@ -126,7 +133,7 @@ describe("NFC terminal unit and mints", () => {
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: accepted, amount: 50, unit: "usd" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: accepted, amount: 50, unit: "usd" });
   });
   it("keeps the new unit's balances when it has to choose between several mints", async () => {
     // Two accepted mints funded in usd; in sat only `third` holds anything.
@@ -140,7 +147,7 @@ describe("NFC terminal unit and mints", () => {
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: other, amount: 50, unit: "usd" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: other, amount: 50, unit: "usd" });
   });
   it("stops when the host reports a switch that did not change the unit", async () => {
     const { tm, adapter } = setup({ unit: "usd", unitSwitchTakes: false });
@@ -153,7 +160,7 @@ describe("NFC terminal unit and mints", () => {
     const { tm } = setup({ balances: { [accepted]: 100, [other]: 1000 } });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: accepted, amount: 50, unit: "sat" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: accepted, amount: 50, unit: "sat" });
   });
   it("ranks accepted candidates by balance, not trusted order", async () => {
     const { tm } = setup({
@@ -162,7 +169,7 @@ describe("NFC terminal unit and mints", () => {
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: other, amount: 50, unit: "sat" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: other, amount: 50, unit: "sat" });
   });
   it.each([
     INPUTS.paymentRequestBasic,
@@ -176,7 +183,7 @@ describe("NFC terminal unit and mints", () => {
       tm.assertStep("sendComplete");
       // Paid: the flow keeps its unit and nothing of the request.
       tm.assertContext({ unit: "usd" });
-      expect(sentMint(tm)?.args).toEqual([{ mintUrl: accepted, amount: 50, unit: "usd" }]);
+      expect(sentFrom(tm)).toEqual({ mintUrl: accepted, amount: 50, unit: "usd" });
       expect(tm.notificationCalls).toContainEqual({
         key: "onNfcPaymentProgress",
         data: { phase: "selecting" },
@@ -211,7 +218,7 @@ describe("NFC terminal unit and mints", () => {
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: other, amount: 50, unit: "usd" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: other, amount: 50, unit: "usd" });
   });
   it("retains the existing hard-stop without a host switch operation", async () => {
     const { tm } = setup({ unit: "usd", switchEnabled: false });
@@ -355,7 +362,7 @@ describe("NFC mint choice honours the payment-request gate", () => {
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: accepted, amount: 50, unit: "sat" }]);
+    expect(sentFrom(tm)).toEqual({ mintUrl: accepted, amount: 50, unit: "sat" });
     expect(payability.mock.calls.map(([{ mintUrl }]) => mintUrl)).toEqual([other, accepted]);
     expect(adapter.writeToken).toHaveBeenCalledTimes(1);
   });
@@ -1021,55 +1028,88 @@ describe("an NFC read the machine is too busy to take", () => {
 // transport, the one its own NFC payer uses (src/screens/NfcPayScreen.tsx:769).
 // A request that names a transport is paid over it; the tag is only written
 // when the request names none.
+// The tag write is the first choice for every tapped request, as on main:
+// it is the path that has been tapped on real terminals. A request's NIP-17
+// transport is only a fallback for a tag that will not take the write
+// (minibits' tag is read-only: minibits_wallet src/screens/Wallet/QRCode.tsx:
+// 250-254), and it carries the token the tap already made, never a new one.
 describe("an NFC request that offers a nostr transport", () => {
-  const nostr = [{ type: "nostr", target: "nprofile1payee" }];
+  const nip17 = [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }];
   const calls = (tm: ReturnType<typeof createTestMachine>, name: string) =>
     tm.operationCalls.filter((call) => call.name === name).length;
-  /** Every way a token could leave the wallet for this tap. */
+  /** Every way a token could be made or leave the wallet for this tap. */
   const tokensOut = (
     tm: ReturnType<typeof createTestMachine>,
     adapter: ReturnType<typeof setup>["adapter"],
   ) => ({
-    overTransport: calls(tm, "executePaymentRequest"),
-    forTheTag: calls(tm, "executeNfcSend"),
+    made: calls(tm, "executeNfcSend"),
+    madeForTransport: calls(tm, "executePaymentRequest"),
     written: adapter.writeToken.mock.calls.length,
+    overNostr: calls(tm, "deliverSendOverNostr"),
+    takenBack: calls(tm, "rollbackSend"),
   });
+  const readOnly = (adapter: ReturnType<typeof setup>["adapter"]) =>
+    adapter.writeToken.mockRejectedValue(new Error("Tag is read-only"));
 
-  it("pays over the transport and never writes to the tag", async () => {
-    const { tm, adapter } = setup({ transports: nostr });
+  // Numo's unified tab: a nostr creqB on a tag that takes the write.
+  it("writes the token to the tag first, and sends nothing over Nostr", async () => {
+    const { tm, adapter } = setup({ transports: nip17 });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
 
-    expect(tokensOut(tm, adapter)).toEqual({ overTransport: 1, forTheTag: 0, written: 0 });
-    expect(tm.operationCalls.find((c) => c.name === "executePaymentRequest")?.args).toEqual([
-      expect.objectContaining({ mintUrl: accepted, amount: 50, unit: "sat" }),
+    tm.assertStep("sendComplete");
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 1, overNostr: 0, takenBack: 0,
+    });
+    expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(1);
+  });
+
+  // minibits: the tag refuses the write, so the same token goes over NIP-17.
+  it("delivers the token it already made over NIP-17 when the tag refuses the write", async () => {
+    const { tm, adapter } = setup({ transports: nip17 });
+    readOnly(adapter);
+    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
+
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 1, overNostr: 1, takenBack: 0,
+    });
+    // The send delivered is the one the tap made.
+    const made = tm.operationCalls.find((c) => c.name === "executeNfcSend")!;
+    const delivered = tm.operationCalls.find((c) => c.name === "deliverSendOverNostr")!;
+    expect(delivered.args).toEqual([
+      expect.objectContaining({
+        operationId: (made.result as { operationId: string }).operationId,
+        paymentRequest: expect.stringMatching(/^creqA/),
+      }),
     ]);
     tm.assertStep("navigateToPaymentRequest");
     expect(tm.handlerCalls.at(-1)?.data).toMatchObject({ phase: { kind: "settled" } });
     expect(adapter.releaseSession).toHaveBeenCalledTimes(1);
     expect(tm.machine.inspect().isExecuting).toBe(false);
     expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(1);
+    expect(tm.notificationCalls.filter((c) => c.key === "onNfcWriteFailed")).toHaveLength(0);
   });
 
   it("lets go of the tag before the network send", async () => {
     const order: string[] = [];
     const { tm, adapter } = setup({
-      transports: nostr,
+      transports: nip17,
       operations: {
-        executePaymentRequest: async () => {
-          order.push("send");
-          return { historyEntry: JSON.stringify({ id: "pr-1", type: "send", state: "pending" }) };
+        deliverSendOverNostr: async () => {
+          order.push("deliver");
         },
       },
     });
+    readOnly(adapter);
     adapter.releaseSession.mockImplementation(async () => {
       order.push("release");
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    expect(order).toEqual(["release", "send"]);
+    expect(order).toEqual(["release", "deliver"]);
   });
 
-  it("keeps the terminal's unit once it paid", async () => {
-    const { tm, switchUnit } = setup({ unit: "usd", transports: nostr });
+  it("keeps the terminal's unit once it paid over NIP-17", async () => {
+    const { tm, adapter, switchUnit } = setup({ unit: "usd", transports: nip17 });
+    readOnly(adapter);
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     tm.assertStep("navigateToPaymentRequest");
     expect(switchUnit.mock.calls.map(([unit]) => unit)).toEqual(["usd"]);
@@ -1083,97 +1123,127 @@ describe("an NFC request that offers a nostr transport", () => {
       (tm: ReturnType<typeof createTestMachine>) =>
         tm.machine.enterAmount({ value: 50, unit: "sat" }, accepted),
     ]) {
-      const { tm, adapter } = setup({ transports: nostr });
+      const { tm, adapter } = setup({ transports: nip17 });
+      readOnly(adapter);
       await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
       await again(tm);
       await tm.machine.confirmPaymentRequest();
-      expect(tokensOut(tm, adapter)).toEqual({ overTransport: 1, forTheTag: 0, written: 0 });
+      expect(tokensOut(tm, adapter)).toEqual({
+        made: 1, madeForTransport: 0, written: 1, overNostr: 1, takenBack: 0,
+      });
     }
   });
 
-  // The operation took the ecash back itself (its own rollback, unchanged):
-  // the tag is not tried as a second way to deliver.
-  it("does not fall back to the tag when delivery fails and the ecash is taken back", async () => {
+  // Neither the tag nor the transport took the token: it is taken back, as a
+  // failed write is on main, and the payer is told.
+  it("takes the token back when the tag refuses it and NIP-17 delivery fails", async () => {
     const { tm, adapter, switchUnit } = setup({
       unit: "usd",
-      transports: nostr,
+      transports: nip17,
       operations: {
-        executePaymentRequest: async () => ({
-          historyEntry: JSON.stringify({ id: "op-1", type: "send", state: "rolledBack" }),
-          rolledBack: true,
-          errorMessage: "relay refused",
-        }),
+        deliverSendOverNostr: async () => {
+          throw new Error("no relay accepted");
+        },
       },
     });
+    readOnly(adapter);
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
 
-    expect(tokensOut(tm, adapter)).toEqual({ overTransport: 1, forTheTag: 0, written: 0 });
-    expect(tm.notificationCalls).toContainEqual({
-      key: "onPaymentFailed",
-      data: expect.objectContaining({ variant: "paymentRequest", rolledBack: true }),
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 1, overNostr: 1, takenBack: 1,
     });
-    // Nothing went out: the preview still waits for Pay.
-    tm.assertStep("navigateToPaymentRequest");
-    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({ phase: { kind: "preview" } });
+    tm.assertError({ code: "NFC_WRITE_FAILED" });
+    expect(tm.notificationCalls).toContainEqual({
+      key: "onNfcWriteFailed",
+      data: expect.objectContaining({ rolledBack: true, stage: "write" }),
+    });
     expect(adapter.releaseSession).toHaveBeenCalledTimes(1);
     expect(switchUnit.mock.calls.map(([unit]) => unit)).toEqual(["usd", "sat"]);
     expect(tm.machine.inspect().isExecuting).toBe(false);
   });
 
-  it("does not fall back to the tag when the send fails before any ecash exists", async () => {
+  it("makes nothing to deliver when the send fails before any ecash exists", async () => {
     const { tm, adapter } = setup({
-      transports: nostr,
+      transports: nip17,
       operations: {
-        executePaymentRequest: async () => {
+        executeNfcSend: async () => {
           throw new Error("mint unreachable");
         },
       },
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    expect(tokensOut(tm, adapter)).toEqual({ overTransport: 1, forTheTag: 0, written: 0 });
-    tm.assertStep("navigateToPaymentRequest");
-    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({ phase: { kind: "preview" } });
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 0, overNostr: 0, takenBack: 0,
+    });
+    tm.assertError({ code: "NFC_WRITE_FAILED" });
   });
 
-  // Delivery failed and the ecash could not be taken back: it may be out, so
-  // neither the tag nor a second Pay sends another token.
-  it("offers nothing more when the ecash is out and could not be taken back", async () => {
+  // Review finding 4. Only a transport that says NIP-17 in so many words is a
+  // fallback for a tap; without one a refused write ends as it does on main.
+  it.each([
+    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }]],
+    ["names no NIP at all", [{ type: "nostr", target: "nprofile1payee" }]],
+    ["is HTTP POST", [{ type: "post", target: "https://payee.example/pay" }]],
+    ["is absent", []],
+  ])("takes the token back, with no Nostr delivery, when the transport %s", async (_name, transports) => {
+    const { tm, adapter } = setup({ transports });
+    readOnly(adapter);
+    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
+
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 1, overNostr: 0, takenBack: 1,
+    });
+    tm.assertError({ code: "NFC_WRITE_FAILED" });
+  });
+
+  it.each([
+    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }]],
+    ["names no NIP at all", [{ type: "nostr", target: "nprofile1payee" }]],
+    ["is HTTP POST", [{ type: "post", target: "https://payee.example/pay" }]],
+    ["is absent", []],
+  ])("still writes the token to the tag when the transport %s", async (_name, transports) => {
+    const { tm, adapter } = setup({ transports });
+    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
+    tm.assertStep("sendComplete");
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 1, overNostr: 0, takenBack: 0,
+    });
+  });
+
+  // Review finding 3. The send found that an earlier one already answers this
+  // request and made nothing: the tap shows that send, and writes nothing.
+  it("shows the earlier send, and makes nothing, when one already answers the request", async () => {
+    const earlier = JSON.stringify({ id: "send:op-earlier", type: "send", operationId: "op-earlier", state: "pending" });
     const { tm, adapter } = setup({
-      transports: nostr,
+      transports: nip17,
       operations: {
-        executePaymentRequest: async () => {
-          throw new PaymentRequestUndeliveredError("op-1", new Error("relay refused"));
+        executeNfcSend: async () => {
+          throw new PaymentRequestAlreadySentError("op-earlier", earlier);
         },
       },
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
 
-    tm.assertStep("navigateToPaymentRequest");
-    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({
-      phase: { kind: "undelivered", operationId: "op-1" },
+    tm.assertStep("sendComplete");
+    expect(tm.handlerCalls.at(-1)).toMatchObject({ step: "sendComplete", data: { historyEntry: earlier } });
+    expect(tokensOut(tm, adapter)).toEqual({
+      made: 1, madeForTransport: 0, written: 0, overNostr: 0, takenBack: 0,
     });
-    expect(await tm.machine.confirmPaymentRequest()).toEqual({ kind: "ignored" });
-    await tm.machine.changeMint(accepted);
+    // It says why, and it is not a payment made now.
+    expect(tm.notificationCalls).toContainEqual({
+      key: "onNfcWriteFailed",
+      data: expect.objectContaining({
+        stage: "prepare",
+        authored: true,
+        message: expect.stringMatching(/already made ecash for this request/),
+      }),
+    });
+    expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(0);
+    // Nothing brings the tap back as a preview Pay could send.
     await tm.machine.confirmPaymentRequest();
-    expect(tokensOut(tm, adapter)).toEqual({ overTransport: 1, forTheTag: 0, written: 0 });
-  });
-
-  it("still writes the token to the tag for a request without a transport", async () => {
-    const { tm, adapter } = setup({ transports: [] });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    tm.assertStep("sendComplete");
-    expect(tokensOut(tm, adapter)).toEqual({ overTransport: 0, forTheTag: 1, written: 1 });
-  });
-
-  // Coco POSTs a bare token, not the NUT-18 payload: the tag keeps being
-  // written for these, as before, until the POST body is right.
-  it("still writes the token to the tag when the only transport is HTTP POST", async () => {
-    const { tm, adapter } = setup({
-      transports: [{ type: "post", target: "https://payee.example/pay" }],
-    });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    tm.assertStep("sendComplete");
-    expect(tokensOut(tm, adapter)).toEqual({ overTransport: 0, forTheTag: 1, written: 1 });
+    await tm.machine.changeMint(accepted);
+    expect(calls(tm, "executeNfcSend")).toBe(1);
+    expect(calls(tm, "executePaymentRequest")).toBe(0);
   });
 });
 
@@ -1264,10 +1334,17 @@ describe("an NFC request locked to a P2PK key", () => {
     expect(adapter.writeToken).not.toHaveBeenCalled();
   });
 
-  it("does not name the request for an unlocked one", async () => {
+  it("tells the send which request an unlocked tap answers", async () => {
     const { tm } = setup();
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    expect(sentMint(tm)?.args).toEqual([{ mintUrl: accepted, amount: 50, unit: "sat" }]);
+    expect(sentMint(tm)?.args).toEqual([
+      expect.objectContaining({
+        mintUrl: accepted,
+        amount: 50,
+        unit: "sat",
+        paymentRequest: expect.stringMatching(/^creqA/),
+      }),
+    ]);
   });
 });
 
@@ -1309,7 +1386,7 @@ describe("an NFC request that names supported methods", () => {
       tm.operationCalls.find((c) => c.name === "paymentRequestPayabilityFrom")?.args,
     ).toEqual([{ mintUrl: accepted, unit: "sat", paymentRequest: request, amount: 50 }]);
     expect(sentMint(tm)?.args).toEqual([
-      { mintUrl: accepted, amount: 50, unit: "sat", paymentRequest: request },
+      expect.objectContaining({ mintUrl: accepted, amount: 50, unit: "sat", paymentRequest: request }),
     ]);
   });
 

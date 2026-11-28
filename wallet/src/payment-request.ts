@@ -8,6 +8,8 @@
 // ---------------------------------------------------------------------------
 
 import { decodePaymentRequest } from "@cashu/cashu-ts";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { amountToNumberOrUndefined } from "./amount";
 import { P2PK_PUBKEY_RE, p2pkXOnly } from "./p2pk";
@@ -137,6 +139,31 @@ export function decodePaymentRequestInfo(
     hasLock: !!lockP2pkPubkey,
   });
   return info;
+}
+
+/**
+ * What makes two scans the same payment request, for "is there already a
+ * send for this one?": the request's own `id` when it has one, however the
+ * request is spelled or encoded, else a hash of the request in its canonical
+ * spelling. Null for anything that is not a readable request.
+ *
+ * Requests without an `id` that differ only in encoding (the same fields as
+ * `creqA` and as `creqB`) are not recognised as one.
+ */
+export function paymentRequestIdentity(
+  value: string,
+  info: Pick<PaymentRequestInfo, "requestId"> | null = decodePaymentRequestInfo(
+    value,
+  ),
+): string | null {
+  if (!info) return null;
+  if (info.requestId) return `id:${info.requestId}`;
+  const canonical = canonicalizePaymentRequest(value);
+  // bech32m is one case; base64 is not.
+  const spelled = CREQB_PREFIX.test(canonical)
+    ? canonical.toLowerCase()
+    : canonical;
+  return `sha256:${bytesToHex(sha256(utf8ToBytes(spelled)))}`;
 }
 
 /**

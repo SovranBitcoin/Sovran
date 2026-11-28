@@ -2182,6 +2182,327 @@ describe("executeNfcSend — request with a NUT-10 lock", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The same token over NIP-17, and one unresolved send per request
+// ---------------------------------------------------------------------------
+
+/** Coco's send operations with `get` answering as the test says. */
+const sendOpsWith = (get: ReturnType<typeof vi.fn>) => ({
+  prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1" }),
+  execute: vi.fn().mockResolvedValue({
+    operation: { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 },
+    token: {
+      mint: MINT1,
+      unit: "sat",
+      proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "new" }],
+    },
+  }),
+  get,
+  cancel: vi.fn(),
+  reclaim: vi.fn(),
+});
+
+describe("deliverSendOverNostr — an existing send's token, never a new one", () => {
+  const token = {
+    mint: MINT1,
+    unit: "sat",
+    proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "the-secret" }],
+  };
+  const pending = { id: "op-1", state: "pending", mintUrl: MINT1, unit: "sat", amount: Amount.from(100), token };
+  const nip17 = {
+    requestId: "sale-1",
+    mints: [`${MINT1}/`],
+    requestedMints: [`${MINT1}/`],
+    amount: 100,
+    unit: "sat",
+    transports: [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }],
+  };
+  const setup = (operation: unknown, config: Record<string, unknown> = {}) => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager({
+      ops: { send: sendOpsWith(vi.fn().mockResolvedValue(operation)) },
+    });
+    mockGetPRInfo.mockReturnValue(nip17);
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+      ...config,
+    });
+    return { ops, manager, sendNostrDM };
+  };
+
+  it("publishes the NUT-18 payload of the token the send already holds", async () => {
+    const { ops, manager, sendNostrDM } = setup(pending);
+    await ops.deliverSendOverNostr!({ operationId: "op-1", paymentRequest: "creqTapped" });
+
+    expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    expect(sendNostrDM.mock.calls[0][0].nprofile).toBe("nprofile1payee");
+    // The same payload shape a scanned request is paid with.
+    expect(JSON.parse(sendNostrDM.mock.calls[0][0].message)).toEqual({
+      id: "sale-1",
+      mint: `${MINT1}/`,
+      unit: "sat",
+      proofs: [{ id: "00aa", amount: 100, C: `02${"b".repeat(64)}`, secret: "the-secret" }],
+    });
+    // No ecash is made or reserved to do it.
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["is gone", null],
+    ["was taken back", { ...pending, state: "rolled_back" }],
+    ["has no token yet", { ...pending, state: "executing", token: undefined }],
+  ])("publishes nothing when the send %s", async (_name, operation) => {
+    const { ops, sendNostrDM } = setup(operation);
+    await expect(
+      ops.deliverSendOverNostr!({ operationId: "op-1", paymentRequest: "creqTapped" }),
+    ).rejects.toThrow("no token to deliver");
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it("publishes nothing once the tap that asked no longer owns the flow", async () => {
+    const { ops, sendNostrDM } = setup(pending);
+    await expect(
+      ops.deliverSendOverNostr!({ operationId: "op-1", paymentRequest: "creqTapped", isCurrent: () => false }),
+    ).rejects.toThrow(/superseded/);
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it("publishes nothing to a transport that does not mean NIP-17", async () => {
+    const { ops, sendNostrDM } = setup(pending);
+    mockGetPRInfo.mockReturnValue({
+      ...nip17,
+      transports: [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }],
+    });
+    await expect(
+      ops.deliverSendOverNostr!({ operationId: "op-1", paymentRequest: "creqTapped" }),
+    ).rejects.toThrow(/Nostr message type this wallet cannot send/);
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it("hands the payload to the durable delivery when the host has one", async () => {
+    const deliver = vi.fn().mockResolvedValue(undefined);
+    const isCurrent = () => true;
+    const { ops, sendNostrDM } = setup(pending, {
+      paymentRequestSends: { list: vi.fn().mockResolvedValue([]), bind: vi.fn(), deliver },
+    });
+    await ops.deliverSendOverNostr!({ operationId: "op-1", paymentRequest: "creqTapped", isCurrent });
+    expect(deliver).toHaveBeenCalledWith(
+      "op-1",
+      { nprofile: "nprofile1payee", message: expect.stringContaining("the-secret") },
+      isCurrent,
+    );
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+});
+
+describe("one unresolved send per payment request", () => {
+  const info = { requestId: "sale-1", mints: [MINT1], amount: 100, unit: "sat" };
+  const token = {
+    mint: MINT1,
+    unit: "sat",
+    proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "s" }],
+  };
+  const earlier = (state: string) => ({
+    id: "op-earlier",
+    state,
+    mintUrl: MINT1,
+    unit: "sat",
+    amount: Amount.from(100),
+    createdAt: 1,
+    ...(state === "pending" ? { token } : {}),
+  });
+  const setup = (state: string | null, getThrows = false) => {
+    const get = getThrows
+      ? vi.fn().mockRejectedValue(new Error("database is locked"))
+      : vi.fn().mockResolvedValue(state ? earlier(state) : null);
+    const manager = createMockManager({ ops: { send: sendOpsWith(get) } });
+    mockGetPRInfo.mockReturnValue(info);
+    const paymentRequestSends = {
+      list: vi.fn().mockResolvedValue([{ operationId: "op-earlier", paymentRequest: "creqStored" }]),
+      bind: vi.fn().mockResolvedValue(undefined),
+    };
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      paymentRequestSends,
+    });
+    const pay = () => ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqTapped" });
+    return { manager, paymentRequestSends, pay };
+  };
+
+  it("makes nothing and hands back the earlier send's token while that send is pending", async () => {
+    const { manager, pay } = setup("pending");
+    const error = await pay().catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: "PaymentRequestAlreadySentError", operationId: "op-earlier", authored: true });
+    expect(JSON.parse((error as { historyEntry: string }).historyEntry).token.proofs).toHaveLength(1);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each(["executing", "rolling_back"])(
+    "makes nothing while the earlier send is %s, with no token to show yet",
+    async (state) => {
+      const { manager, pay } = setup(state);
+      await expect(pay()).rejects.toMatchObject({
+        name: "PaymentRequestAlreadySentError",
+        historyEntry: null,
+        message: expect.stringMatching(/still being worked out/),
+      });
+      expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["taken back", "rolled_back"],
+    ["claimed by the payee", "finalized"],
+    ["no longer known", null],
+  ])("pays when the earlier send is %s", async (_name, state) => {
+    const { manager, paymentRequestSends, pay } = setup(state);
+    await pay();
+    expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
+    expect(paymentRequestSends.bind).toHaveBeenCalledWith("prepared-send-1", "creqTapped");
+  });
+
+  // Reserved by a send that never ran: nothing left the wallet, so it is
+  // released and does not stand in the way.
+  it("releases an earlier send that was only ever reserved, then pays", async () => {
+    const { manager, pay } = setup("prepared");
+    await pay();
+    expect(manager.ops.send.cancel).toHaveBeenCalledWith("op-earlier");
+    expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes nothing when the earlier send cannot be read", async () => {
+    const { manager, pay } = setup(null, true);
+    await expect(pay()).rejects.toThrow(/Couldn't check for an earlier payment/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+  });
+
+  it("makes nothing for a request a send is being made for right now", async () => {
+    const { manager, pay } = setup(null);
+    let reserved!: (value: { id: string }) => void;
+    const prepare = manager.ops.send.prepare as ReturnType<typeof vi.fn>;
+    prepare.mockReturnValueOnce(
+      new Promise((resolve) => {
+        reserved = resolve;
+      }),
+    );
+    const first = pay();
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    await expect(pay()).rejects.toMatchObject({ name: "PaymentRequestAlreadySentError" });
+    reserved({ id: "prepared-send-1" });
+    await first;
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
+  });
+
+  // Review finding 1: a tap that no longer owns the flow reserves nothing.
+  it("reserves nothing for a tap that is no longer the machine's own", async () => {
+    const { manager, pay: _pay } = setup(null);
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+    await expect(
+      ops.executeNfcSend!({
+        mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqTapped", isCurrent: () => false,
+      }),
+    ).rejects.toThrow(/superseded/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("cancels the reservation of a tap overtaken while it was being recorded", async () => {
+    let current = true;
+    const get = vi.fn().mockResolvedValue({ id: "prepared-send-1", state: "prepared" });
+    const manager = createMockManager({ ops: { send: sendOpsWith(get) } });
+    mockGetPRInfo.mockReturnValue(info);
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      paymentRequestSends: {
+        list: vi.fn().mockResolvedValue([]),
+        bind: vi.fn(async () => {
+          current = false;
+        }),
+      },
+    });
+    await expect(
+      ops.executeNfcSend!({
+        mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqTapped", isCurrent: () => current,
+      }),
+    ).rejects.toThrow(/superseded/);
+    expect(manager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("guards a scanned request paid with Pay the same way", async () => {
+    const { manager } = setup("pending");
+    const sendNostrDM = vi.fn();
+    mockGetPRInfo.mockReturnValue({
+      ...info,
+      transports: [{ type: "nostr", target: "nprofile1abc", tags: [["n", "17"]] }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+      paymentRequestSends: {
+        list: vi.fn().mockResolvedValue([{ operationId: "op-earlier", paymentRequest: "creqStored" }]),
+        bind: vi.fn(),
+      },
+    });
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqScanned", amount: 100, unit: "sat" }),
+    ).rejects.toMatchObject({ name: "PaymentRequestAlreadySentError", operationId: "op-earlier" });
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["over Nostr", [{ type: "nostr", target: "nprofile1abc", tags: [["n", "17"]] }], "prepared-send-1"],
+    ["over HTTP or by hand-over", [], "op-1"],
+  ])("records a scanned request's send %s before its token exists", async (_name, transports, operationId) => {
+    const manager = createMockManager({
+      paymentRequests: {
+        execute: vi.fn().mockResolvedValue({
+          type: "inband",
+          token,
+          operation: { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 },
+        }),
+      },
+    });
+    mockGetPRInfo.mockReturnValue({ ...info, transports });
+    const bind = vi.fn().mockResolvedValue(undefined);
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM: vi.fn().mockResolvedValue(undefined),
+      paymentRequestSends: { list: vi.fn().mockResolvedValue([]), bind },
+    });
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqScanned", amount: 100, unit: "sat" });
+
+    expect(bind).toHaveBeenCalledWith(operationId, "creqScanned");
+    const created = (
+      transports.length ? manager.ops.send.execute : manager.paymentRequests.execute
+    ) as ReturnType<typeof vi.fn>;
+    expect(bind.mock.invocationCallOrder[0]).toBeLessThan(created.mock.invocationCallOrder[0]);
+  });
+
+  it("reserves nothing for a scanned request once Pay no longer owns the flow", async () => {
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      ...info,
+      transports: [{ type: "nostr", target: "nprofile1abc", tags: [["n", "17"]] }],
+    });
+    const sendNostrDM = vi.fn();
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager, sendNostrDM });
+    await expect(
+      ops.executePaymentRequest!({
+        mintUrl: MINT1, paymentRequest: "creqScanned", amount: 100, unit: "sat", isCurrent: () => false,
+      }),
+    ).rejects.toThrow(/superseded/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // After the token exists, a history read must never lose the send
 // ---------------------------------------------------------------------------
 

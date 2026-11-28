@@ -1108,8 +1108,13 @@ export interface MachineOperations {
    * `handOver` is set for a request that names no transport: nothing carried
    * the ecash to the payee, so `historyEntry` is the send holding its token
    * and the machine shows it for the payer to hand over.
+   *
+   * Rejects with `PaymentRequestAlreadySentError`, having made nothing, when
+   * an earlier send for the same request is neither claimed nor taken back.
    */
   executePaymentRequest?: (request: {
+    /** Asked after the last wait before ecash is reserved: false reserves nothing. */
+    isCurrent?: () => boolean;
     mintUrl: string;
     paymentRequest: string;
     amount: number;
@@ -1132,17 +1137,32 @@ export interface MachineOperations {
    * Execute a send for NFC POS payment. Unlike `executeSend`, returns the
    * encoded V4 token (for NFC write-back) and the operationId (for rollback).
    *
-   * `paymentRequest` is set only for a request that constrains the payment:
-   * one that locks the ecash (NUT-10), whose lock the token must then carry,
-   * or one that names supported methods (NUT-18 `sm`), which the paying mint
-   * must meet. The send honours them or refuses before reserving anything.
+   * `paymentRequest` is the tapped request the send answers. The send refuses
+   * before reserving anything when the request locks the ecash (NUT-10), names
+   * supported methods the mint does not meet (NUT-18 `sm`), or is already
+   * answered by an earlier send that is neither claimed nor taken back
+   * (`PaymentRequestAlreadySentError`). `isCurrent` is asked after the last
+   * wait before ecash is reserved: false reserves nothing.
    */
   executeNfcSend?: (request: {
     mintUrl: string;
     amount: number;
     unit?: string;
     paymentRequest?: string;
+    isCurrent?: () => boolean;
   }) => Promise<{ token: string; historyEntry: string; operationId: string }>;
+  /**
+   * Deliver the token of an existing send to the payee over the request's
+   * NIP-17 transport: the same token, never a new one. Used when the tag a
+   * request was read from would not take the write. `isCurrent` is asked
+   * after the last wait before anything is published: false publishes
+   * nothing. Rejects when the token was not handed to any relay.
+   */
+  deliverSendOverNostr?: (request: {
+    operationId: string;
+    paymentRequest: string;
+    isCurrent?: () => boolean;
+  }) => Promise<void>;
   /**
    * Take back a send: reclaim its ecash, or cancel it before it executed.
    * Says what it did; a caller reads only `reclaimed` and `neverExecuted` as
@@ -1388,6 +1408,9 @@ export interface CreateMachineConfig {
  * - `delivered`: the transport took the ecash.
  * - `handOver`: the request names no transport; the ecash was created and
  *   the machine moved on to show its token for the payer to hand over.
+ * - `alreadySent`: an earlier send for the same request is neither claimed
+ *   nor taken back, so nothing new was created; the machine moved on to
+ *   that send's token when it has one.
  * - `rolledBack`: delivery failed and the ecash was taken back.
  * - `failed`: it failed before any ecash existed; Pay can be tried again.
  * - `undelivered`: ecash was created, delivery failed and taking it back
@@ -1398,6 +1421,7 @@ export interface CreateMachineConfig {
 export type PaymentRequestConfirmOutcome =
   | { kind: "delivered" }
   | { kind: "handOver" }
+  | { kind: "alreadySent" }
   | { kind: "rolledBack" }
   | { kind: "failed" }
   | { kind: "undelivered"; operationId: string }

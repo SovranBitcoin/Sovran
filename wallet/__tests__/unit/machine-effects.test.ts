@@ -536,7 +536,13 @@ describe('runConfirmPaymentRequestEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executePaymentRequest).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', paymentRequest: 'creq1request', amount: 250, unit: 'sat' });
+    expect(executePaymentRequest).toHaveBeenCalledWith({
+      mintUrl: 'https://mint.example',
+      paymentRequest: 'creq1request',
+      amount: 250,
+      unit: 'sat',
+      isCurrent: expect.any(Function),
+    });
     expect(result.value).toMatchObject({
       kind: 'completed',
       step: 'navigateToPaymentRequest',
@@ -660,7 +666,15 @@ describe('runNfcWriteBackEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeNfcSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 250, unit: 'sat' });
+    // The send is told which request it answers, and how to ask whether the
+    // tap still owns the flow.
+    expect(executeNfcSend).toHaveBeenCalledWith({
+      mintUrl: 'https://mint.example',
+      amount: 250,
+      unit: 'sat',
+      paymentRequest: 'creq1request',
+      isCurrent: expect.any(Function),
+    });
     expect(writeToken).toHaveBeenCalledWith('cashuBnfc-token');
     expect(releaseSession).toHaveBeenCalledTimes(1);
     expect(onProgress).toHaveBeenNthCalledWith(1, { phase: 'creating' });
@@ -748,6 +762,242 @@ describe('runNfcWriteBackEffect', () => {
           data: { message: 'Tag removed', rolledBack: true },
         },
       ],
+    });
+  });
+
+  // One token per tap. The tag is tried first; only when it will not take the
+  // write does that same token go to the payee over the request's NIP-17
+  // transport. It is never a second token, so the two cannot pay twice.
+  describe('when the request offers a NIP-17 transport', () => {
+    const token = {
+      token: 'cashuBnfc-token',
+      historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+      operationId: 'operation-1',
+    };
+    const readOnlyTag = (releaseSession = vi.fn(async () => {})) => ({
+      writeToken: vi.fn(async () => {
+        throw new Error('Tag is read-only');
+      }),
+      releaseSession,
+    });
+
+    it('writes to the tag and sends nothing over Nostr when the tag takes it', async () => {
+      const executeNfcSend = vi.fn(async () => token);
+      const deliverOverNostr = vi.fn(async () => {});
+      const writeToken = vi.fn(async () => {});
+
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend,
+        deliverOverNostr,
+        nfcAdapter: { writeToken, releaseSession: vi.fn(async () => {}) },
+        context: sendContext,
+        isStale: () => false,
+      });
+
+      expect(result.isOk() && result.value).toMatchObject({ kind: 'completed', step: 'sendComplete' });
+      expect(executeNfcSend).toHaveBeenCalledTimes(1);
+      expect(writeToken).toHaveBeenCalledTimes(1);
+      expect(deliverOverNostr).not.toHaveBeenCalled();
+    });
+
+    it('delivers the same send over Nostr when the tag refuses the write', async () => {
+      const order: string[] = [];
+      const executeNfcSend = vi.fn(async () => token);
+      const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+      const deliverOverNostr = vi.fn(async () => {
+        order.push('deliver');
+      });
+      const tag = readOnlyTag(
+        vi.fn(async () => {
+          order.push('release');
+        }),
+      );
+
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend,
+        rollbackSend,
+        deliverOverNostr,
+        nfcAdapter: tag,
+        context: { ...sendContext, source: 'nfc' },
+        isStale: () => false,
+      });
+
+      // One token was made, and it is the one delivered.
+      expect(executeNfcSend).toHaveBeenCalledTimes(1);
+      expect(deliverOverNostr).toHaveBeenCalledTimes(1);
+      expect(deliverOverNostr).toHaveBeenCalledWith({
+        operationId: 'operation-1',
+        isCurrent: expect.any(Function),
+      });
+      // The tag is let go before the network send, once.
+      expect(order).toEqual(['release', 'deliver']);
+      expect(tag.releaseSession).toHaveBeenCalledTimes(1);
+      // Delivered: nothing is taken back.
+      expect(rollbackSend).not.toHaveBeenCalled();
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: 'completed',
+        step: 'navigateToPaymentRequest',
+        data: { phase: { kind: 'settled', historyEntry: token.historyEntry } },
+        notifications: [
+          { type: 'onPaymentConfirmed', data: { variant: 'paymentRequest' } },
+          { type: 'onTransactionCreated', data: { source: 'nfc' } },
+        ],
+      });
+    });
+
+    it('takes the token back, as a failed write does, when Nostr does not take it either', async () => {
+      const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+      const deliverOverNostr = vi.fn(async () => {
+        throw new Error('no relay accepted');
+      });
+      const tag = readOnlyTag();
+
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => token,
+        rollbackSend,
+        deliverOverNostr,
+        nfcAdapter: tag,
+        context: sendContext,
+        isStale: () => false,
+      });
+
+      expect(deliverOverNostr).toHaveBeenCalledTimes(1);
+      expect(rollbackSend).toHaveBeenCalledWith('operation-1');
+      expect(tag.releaseSession).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error).toMatchObject({
+        kind: 'failed',
+        rolledBack: true,
+        tokenOutstanding: false,
+      });
+    });
+
+    it('says the token may be out when neither took it and it could not be taken back', async () => {
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => token,
+        rollbackSend: async () => ({ kind: 'unknown' as const, reason: 'lookupFailed' as const }),
+        deliverOverNostr: async () => {
+          throw new Error('publish timed out');
+        },
+        nfcAdapter: readOnlyTag(),
+        context: sendContext,
+        isStale: () => false,
+      });
+      expect(result.isErr() && result.error).toMatchObject({ rolledBack: false, tokenOutstanding: true });
+    });
+
+    // Review finding 1: the wait for the tag session to close is followed by
+    // a check that this tap still owns the flow, before anything is published.
+    it('publishes nothing when a reset overtakes it while the tag session closes', async () => {
+      let stale = false;
+      let closed!: () => void;
+      const releaseSession = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            closed = resolve;
+          }),
+      );
+      const executeNfcSend = vi.fn(async () => token);
+      const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+      const deliverOverNostr = vi.fn(async () => {});
+
+      const pending = runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend,
+        rollbackSend,
+        deliverOverNostr,
+        nfcAdapter: readOnlyTag(releaseSession),
+        context: sendContext,
+        isStale: () => stale,
+      });
+      await vi.waitFor(() => expect(releaseSession).toHaveBeenCalledTimes(1));
+      stale = true;
+      closed();
+      const result = await pending;
+
+      expect(executeNfcSend).toHaveBeenCalledTimes(1);
+      expect(deliverOverNostr).not.toHaveBeenCalled();
+      // The write began and failed: the terminal may hold the token, so it is
+      // not taken back either, exactly as a stale failed write on main.
+      expect(rollbackSend).not.toHaveBeenCalled();
+      expect(result.isOk() && result.value).toEqual({ kind: 'stale', delivered: false });
+    });
+
+    it('reports the payment delivered when a reset overtakes the publish itself', async () => {
+      let stale = false;
+      const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => token,
+        rollbackSend,
+        deliverOverNostr: async () => {
+          stale = true;
+        },
+        nfcAdapter: readOnlyTag(),
+        context: sendContext,
+        isStale: () => stale,
+      });
+      expect(rollbackSend).not.toHaveBeenCalled();
+      expect(result.isOk() && result.value).toEqual({ kind: 'stale', delivered: true });
+    });
+
+    it('hands the delivery a way to ask whether the tap still owns the flow', async () => {
+      let stale = false;
+      const asked: boolean[] = [];
+      await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => token,
+        deliverOverNostr: async ({ isCurrent }) => {
+          asked.push(isCurrent());
+          stale = true;
+          asked.push(isCurrent());
+        },
+        nfcAdapter: readOnlyTag(),
+        context: sendContext,
+        isStale: () => stale,
+      });
+      expect(asked).toEqual([true, false]);
+    });
+
+    // A newer NFC read took the tag session: that tap decides what is paid.
+    it('does not deliver over Nostr when a newer read took the tag session', async () => {
+      const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+      const deliverOverNostr = vi.fn(async () => {});
+      const writeToken = vi.fn(async () => {});
+
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => token,
+        rollbackSend,
+        deliverOverNostr,
+        nfcAdapter: { writeToken, releaseSession: vi.fn(async () => {}), ownsSession: () => false },
+        context: sendContext,
+        isStale: () => false,
+      });
+
+      expect(writeToken).not.toHaveBeenCalled();
+      expect(deliverOverNostr).not.toHaveBeenCalled();
+      expect(rollbackSend).toHaveBeenCalledWith('operation-1');
+      expect(result.isErr()).toBe(true);
+    });
+
+    it('has nothing to deliver when no token could be made', async () => {
+      const deliverOverNostr = vi.fn(async () => {});
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => {
+          throw new Error('mint unreachable');
+        },
+        deliverOverNostr,
+        nfcAdapter: readOnlyTag(),
+        context: sendContext,
+        isStale: () => false,
+      });
+      expect(deliverOverNostr).not.toHaveBeenCalled();
+      expect(result.isErr() && result.error).toMatchObject({ rolledBack: false, tokenOutstanding: false });
     });
   });
 

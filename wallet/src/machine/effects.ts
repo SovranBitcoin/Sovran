@@ -227,6 +227,7 @@ type MintListEnrichmentEffectError = {
 
 type NfcWriteBackEffectSuccess =
   | {
+      /** The tag took the token. */
       kind: 'completed';
       step: 'sendComplete';
       data: StepDataMap['sendComplete'];
@@ -234,11 +235,22 @@ type NfcWriteBackEffectSuccess =
       notifications: MachineEffectNotification[];
     }
   | {
+      /**
+       * The tag would not take the token, and the same token reached the
+       * payee over the request's NIP-17 transport instead.
+       */
+      kind: 'completed';
+      step: 'navigateToPaymentRequest';
+      data: StepDataMap['navigateToPaymentRequest'];
+      links: MachineEffectLink[];
+      notifications: MachineEffectNotification[];
+    }
+  | {
       kind: 'stale';
       /**
-       * Whether the write succeeded before the turn went stale. A write that
-       * began and failed is not delivered here, but its token is not taken
-       * back either: the terminal may hold it.
+       * Whether the token was delivered before the turn went stale. A write
+       * that began and failed is not delivered here, but its token is not
+       * taken back either: the terminal may hold it.
        */
       delivered: boolean;
     };
@@ -362,10 +374,15 @@ interface RunNfcWriteBackEffectConfig {
   executeNfcSend: NonNullable<MachineOperations['executeNfcSend']>;
   rollbackSend?: MachineOperations['rollbackSend'];
   /**
-   * The request constrains the payment (a NUT-10 lock, NUT-18 supported
-   * methods): the send is told which request it answers.
+   * Set when the request offers a NIP-17 transport: delivers the token of the
+   * send this effect made, the same one the tag refused, to the payee there.
+   * It is never a second token, so a write that did land and this delivery
+   * cannot pay twice: the mint redeems those proofs once.
    */
-  constrainedRequest?: boolean;
+  deliverOverNostr?: (send: {
+    operationId: string;
+    isCurrent: () => boolean;
+  }) => Promise<void>;
   nfcAdapter: Pick<NfcIOAdapter, 'writeToken' | 'releaseSession'> & {
     ownsSession?: () => boolean;
   };
@@ -733,6 +750,7 @@ function buildNfcWriteBackResult(
   result: NfcSendOperationResult,
   data: StepDataMap['navigateToPaymentRequest'],
   context: FlowContext,
+  via: 'tag' | 'nostr' = 'tag',
 ): NfcWriteBackEffectSuccess {
   const parsed = parseHistoryEntryOnce(result.historyEntry);
   const links: MachineEffectLink[] =
@@ -749,7 +767,7 @@ function buildNfcWriteBackResult(
     {
       type: 'onPaymentConfirmed',
       data: {
-        variant: 'send',
+        variant: via === 'nostr' ? 'paymentRequest' : 'send',
         mintUrl: data.mintUrl,
         amount: data.amount,
         unit: data.unit,
@@ -774,6 +792,7 @@ function buildNfcWriteBackResult(
   }
 
   logger.info('effects.nfcWriteBack.result', {
+    via,
     ...mintUrlFields(data.mintUrl),
     amount: data.amount,
     unit: data.unit,
@@ -783,6 +802,21 @@ function buildNfcWriteBackResult(
     notifications: summarizeNotifications(notifications),
     context: summarizeContext(context),
   });
+
+  // Delivered to the payee over the request's transport: the request screen
+  // opens saying so, not the token screen asking for a hand-over.
+  if (via === 'nostr') {
+    return {
+      kind: 'completed',
+      step: 'navigateToPaymentRequest',
+      data: {
+        ...data,
+        phase: { kind: 'settled', historyEntry: result.historyEntry },
+      },
+      links,
+      notifications,
+    };
+  }
 
   return {
     kind: 'completed',
@@ -1481,6 +1515,7 @@ export function runConfirmPaymentRequestEffect({
         paymentRequest: data.paymentRequest,
         amount: data.amount,
         unit: data.unit,
+        isCurrent: () => !isStale('executePaymentRequest.beforeReserve'),
       }),
     (cause): ConfirmPaymentRequestEffectError => {
       logger.warn('effects.paymentRequest.threw', {
@@ -1680,7 +1715,7 @@ export function runNfcWriteBackEffect({
   data,
   executeNfcSend,
   rollbackSend,
-  constrainedRequest = false,
+  deliverOverNostr,
   nfcAdapter,
   context,
   onProgress,
@@ -1696,13 +1731,17 @@ export function runNfcWriteBackEffect({
     unit: data.unit,
     paymentRequestLength: data.paymentRequest.length,
     hasRollback: !!rollbackSend,
+    hasNostrFallback: !!deliverOverNostr,
     context: summarizeContext(context),
   });
 
-  // The write-back holds the tag session from here and lets it go on every
-  // way out, a stale one included: no one else releases it. A release that
-  // fails is logged; the session is gone either way.
+  // The write-back holds the tag session from here and lets it go, once, on
+  // every way out, a stale one included: no one else releases it. A release
+  // that fails is logged; the session is gone either way.
+  let released = false;
   const releaseSession = async (failurePath: boolean): Promise<void> => {
+    if (released) return;
+    released = true;
     try {
       await nfcAdapter.releaseSession();
       logger.info('effects.nfcWriteBack.release.completed', { failurePath });
@@ -1747,6 +1786,23 @@ export function runNfcWriteBackEffect({
       // From here the terminal may hold the token, whatever the write reports.
       let writeStarted = false;
 
+      // A tap a reset or a newer turn overtook, holding a token that is not
+      // known to be on the tag. One that never began its write is taken back.
+      // One whose write began and failed may still have reached the terminal
+      // (its last acknowledgement can be lost): the outcome is unknown, and
+      // taking the token back could undo a payment made. The reset that
+      // overtook the tap already left nothing that could rebuild it.
+      const endOvertaken = async (op: string, failurePath: boolean) => {
+        logger.info('effects.nfcWriteBack.stale', { op, writeStarted });
+        if (nfcSendResult && !writeStarted) {
+          await rollBack(nfcSendResult.operationId, true);
+        } else if (writeStarted) {
+          logger.warn('effects.nfcWriteBack.outcomeUnknown', { stale: true });
+        }
+        await releaseSession(failurePath);
+        return { kind: 'stale', delivered: false } as const;
+      };
+
       try {
         logger.info('effects.nfcWriteBack.progress', { phase: 'creating' });
         onProgress?.({ phase: 'creating' });
@@ -1754,9 +1810,11 @@ export function runNfcWriteBackEffect({
           mintUrl: data.mintUrl,
           amount: data.amount,
           unit: data.unit,
-          ...(constrainedRequest
-            ? { paymentRequest: data.paymentRequest }
-            : {}),
+          // The send is told which request it answers: it refuses one it
+          // cannot honour, or that an earlier send already answers, and it
+          // reserves nothing once this tap is no longer the machine's own.
+          paymentRequest: data.paymentRequest,
+          isCurrent: () => !isStale('executeNfcSend.beforeReserve'),
         });
         logger.info('effects.nfcWriteBack.tokenCreated', {
           operationIdPresent: nfcSendResult.operationId.length > 0,
@@ -1765,10 +1823,7 @@ export function runNfcWriteBackEffect({
         // Overtaken with a token that is not on the tag: take it back, as a
         // failed write does, and leave the machine to whoever overtook it.
         if (isStale('executeNfcSend')) {
-          logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend' });
-          await rollBack(nfcSendResult.operationId, true);
-          await releaseSession(false);
-          return { kind: 'stale', delivered: false } as const;
+          return await endOvertaken('executeNfcSend', false);
         }
 
         logger.info('effects.nfcWriteBack.progress', { phase: 'writing' });
@@ -1776,10 +1831,7 @@ export function runNfcWriteBackEffect({
         // Re-check staleness after the synchronous progress callback: a host
         // listener may have reset the flow before native write I/O begins.
         if (isStale('nfc.beforeWrite')) {
-          logger.info('effects.nfcWriteBack.stale', { op: 'nfc.beforeWrite' });
-          await rollBack(nfcSendResult.operationId, true);
-          await releaseSession(false);
-          return { kind: 'stale', delivered: false } as const;
+          return await endOvertaken('nfc.beforeWrite', false);
         }
         // Check session ownership BEFORE marking writeStarted = true so a
         // refused pre-write never prevents rollback.
@@ -1790,22 +1842,55 @@ export function runNfcWriteBackEffect({
         await nfcAdapter.writeToken(nfcSendResult.token);
       } catch (cause) {
         if (isStale('executeNfcSend.catch')) {
-          logger.info('effects.nfcWriteBack.stale', {
-            op: 'executeNfcSend.catch',
+          return await endOvertaken('executeNfcSend.catch', true);
+        }
+
+        // The tag would not take the token (read-only, write refused, gone
+        // before the write). When the request names a NIP-17 transport, the
+        // same token goes to the payee there. A newer read took the tag
+        // session: that tap decides, and this token is only taken back.
+        const send = nfcSendResult;
+        const stillThisTap = !nfcAdapter.ownsSession || nfcAdapter.ownsSession();
+        if (send && deliverOverNostr && stillThisTap) {
+          logger.info('effects.nfcWriteBack.nostrFallback.start', {
             writeStarted,
+            writeError: errField(cause),
           });
-          // A write that began and then failed may still have reached the
-          // terminal (its last acknowledgement can be lost): the outcome is
-          // unknown, and taking the token back could undo a payment made.
-          // The reset that overtook the tap already left nothing that could
-          // rebuild it.
-          if (nfcSendResult && !writeStarted) {
-            await rollBack(nfcSendResult.operationId, true);
-          } else if (writeStarted) {
-            logger.warn('effects.nfcWriteBack.outcomeUnknown', { stale: true });
-          }
+          // The tag is let go first, so a slow relay never holds the phone
+          // to the terminal. Each wait from here is followed by a check that
+          // this tap still owns the flow, before anything is published.
           await releaseSession(true);
-          return { kind: 'stale', delivered: false } as const;
+          if (isStale('nfc.nostrFallback.beforeDelivery')) {
+            return await endOvertaken('nfc.nostrFallback.beforeDelivery', true);
+          }
+          let delivered = false;
+          try {
+            await deliverOverNostr({
+              operationId: send.operationId,
+              isCurrent: () => !isStale('nfc.nostrFallback.beforePublish'),
+            });
+            delivered = true;
+          } catch (deliveryCause) {
+            logger.warn('effects.nfcWriteBack.nostrFallback.failed', {
+              error: errField(deliveryCause),
+            });
+          }
+          if (delivered) {
+            // The payee holds the token: delivered, also when a reset
+            // overtook the publish.
+            if (isStale('nfc.nostrFallback.delivered')) {
+              logger.info('effects.nfcWriteBack.stale', {
+                op: 'nfc.nostrFallback.delivered',
+              });
+              return { kind: 'stale', delivered: true } as const;
+            }
+            return buildNfcWriteBackResult(send, data, context, 'nostr');
+          }
+          if (isStale('nfc.nostrFallback.catch')) {
+            return await endOvertaken('nfc.nostrFallback.catch', true);
+          }
+          // Neither the tag nor the transport took it: taken back below, as
+          // a failed write is.
         }
 
         logger.warn('effects.nfcWriteBack.failed', {

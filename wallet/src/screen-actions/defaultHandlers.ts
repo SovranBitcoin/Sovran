@@ -625,10 +625,13 @@ export function createDefaultScreenActionHandlers(
           return;
         }
 
-        // The machine moved on to the token screen: this preview is behind
-        // it and has nothing to report.
-        if (outcome.kind === "handOver") {
-          logger.info("screenAction.paymentRequest.confirm.handOver");
+        // The machine moved on (to the new token, or to the earlier send
+        // that already answers this request): this preview is behind it and
+        // has nothing to report.
+        if (outcome.kind === "handOver" || outcome.kind === "alreadySent") {
+          logger.info("screenAction.paymentRequest.confirm.movedOn", {
+            kind: outcome.kind,
+          });
           return;
         }
 
