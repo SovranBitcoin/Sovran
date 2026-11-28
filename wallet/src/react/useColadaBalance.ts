@@ -155,12 +155,12 @@ function createBalanceStore(
     let running = false;
     let requested = false;
     let published: WalletBalanceBreakdown | null = null;
-    const reload = async () => {
+    const reload = async (event: boolean) => {
       requested = true;
       if (running) return;
       running = true;
-      // Events emitted in the same turn share this read.
-      await Promise.resolve();
+      // Events emitted in the same turn share one read; the first is at once.
+      if (event) await Promise.resolve();
       while (requested && !cancelled) {
         requested = false;
         const next = await readBreakdown(manager, unit, includeMint);
@@ -178,7 +178,7 @@ function createBalanceStore(
       }
       running = false;
     };
-    const onChange = () => void reload();
+    const onChange = () => void reload(true);
     const events = [
       "proofs:saved",
       "proofs:state-changed",
@@ -191,7 +191,7 @@ function createBalanceStore(
       "receive-op:rolled-back",
     ] as const;
     for (const event of events) manager.on(event, onChange);
-    void reload();
+    void reload(false);
     return () => {
       cancelled = true;
       for (const event of events) manager.off(event, onChange);
