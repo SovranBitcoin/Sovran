@@ -88,6 +88,12 @@ export type ProfileMiss = {
   missUntil: number;
   /** Consecutive fetches in which every source answered and none had it. */
   misses: number;
+  /**
+   * Set to `missUntil` when that time passed. It changes nothing about the
+   * miss; it exists so that the record changes, which is what tells a row
+   * watching this key to look again.
+   */
+  wokenAt?: number;
 };
 
 /** Every source answered and none had the profile: 1 min, then 10 min, then 1 h. */
@@ -257,6 +263,36 @@ export function createNostrEntityCache(
     name: 'profileMisses',
     maxEntries: limits.profiles ?? DEFAULT_LIMITS.profiles,
   });
+  // One timer for every miss. A row on screen reads "is it still missed?" from
+  // the clock and looks again only when its record changes; when a miss runs
+  // out nothing changes by itself, so the row would stay blank until it
+  // remounted. The timer marks each miss as it expires, which notifies the
+  // row watching it, and the row asks for the profile again.
+  const missExpiries = new Map<string, number>();
+  let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  let wakeAt = Infinity;
+  const armWake = () => {
+    let earliest = Infinity;
+    for (const until of missExpiries.values()) earliest = Math.min(earliest, until);
+    if (earliest === wakeAt && wakeTimer) return;
+    if (wakeTimer) clearTimeout(wakeTimer);
+    wakeTimer = null;
+    wakeAt = earliest;
+    if (!Number.isFinite(earliest)) return;
+    wakeTimer = setTimeout(() => {
+      wakeTimer = null;
+      wakeAt = Infinity;
+      const now = Date.now();
+      for (const [pubkey, until] of [...missExpiries]) {
+        if (until > now) continue;
+        missExpiries.delete(pubkey);
+        const miss = profileMisses.peek(pubkey);
+        if (miss && miss.missUntil === until) profileMisses.set(pubkey, { wokenAt: until });
+      }
+      armWake();
+    }, Math.max(0, earliest - Date.now()));
+  };
+
   const pending = createPendingSet();
   const pendingProfiles: PendingSet = {
     ...pending,
@@ -328,18 +364,27 @@ export function createNostrEntityCache(
       );
     },
     clearProfileMisses(pubkeys) {
-      for (const pubkey of pubkeys) profileMisses.delete(pubkey);
+      for (const pubkey of pubkeys) {
+        profileMisses.delete(pubkey);
+        missExpiries.delete(pubkey);
+      }
+      armWake();
     },
     recordProfileMisses(pubkeys, outcome, now = Date.now()) {
       for (const pubkey of pubkeys) {
         const misses = profileMisses.peek(pubkey)?.misses ?? 0;
-        if (outcome === 'failed') {
-          profileMisses.set(pubkey, { missUntil: now + FAILED_FETCH_RETRY_MS, misses });
-          continue;
-        }
-        const step = MISS_BACKOFF_MS[Math.min(misses, MISS_BACKOFF_MS.length - 1)]!;
-        profileMisses.set(pubkey, { missUntil: now + step, misses: misses + 1 });
+        const step =
+          outcome === 'failed'
+            ? FAILED_FETCH_RETRY_MS
+            : MISS_BACKOFF_MS[Math.min(misses, MISS_BACKOFF_MS.length - 1)]!;
+        const missUntil = now + step;
+        profileMisses.set(pubkey, {
+          missUntil,
+          misses: outcome === 'failed' ? misses : misses + 1,
+        });
+        missExpiries.set(pubkey, missUntil);
       }
+      armWake();
     },
     isProfileMissed(pubkey, now = Date.now()) {
       const miss = profileMisses.peek(pubkey);
@@ -370,6 +415,8 @@ export function createNostrEntityCache(
       profiles.clear();
       settledProfiles.clear();
       profileMisses.clear();
+      missExpiries.clear();
+      armWake();
       profileStats.clear();
     },
   };

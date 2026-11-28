@@ -136,6 +136,59 @@ describe('useNostrProfileMetadata isResolving', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it('a row that STAYS mounted asks again when its miss expires, and paints the profile that is there now', async () => {
+    // The relays did not have the profile the first time (they were behind,
+    // or briefly unreachable). Nothing else on screen changes after that.
+    let attempts = 0;
+    const request = jest.fn(async () => {
+      attempts += 1;
+      return ok(attempts === 1 ? [] : [kind0({ name: 'now here', picture: 'https://img' })]);
+    });
+    mockLayer = facade.createNostrDataLayer({
+      tiers: [facade.relay.createRelayTier({ connection: { request } })],
+    });
+    const { result } = renderHook(() => useNostrProfileMetadata(PUBKEY));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(100);
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.current.metadata).toBeUndefined();
+    expect(result.current.isResolving).toBe(false);
+
+    // Inside the miss window nothing is asked.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(59_000);
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // The minute passes. No remount, no other cache write.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2_000);
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(result.current.metadata).toMatchObject({ name: 'now here', picture: 'https://img' });
+  });
+
+  it('fifty mounted rows whose misses expire together ask again as one batched request', async () => {
+    const request = jest.fn(async () => ok([]));
+    mockLayer = facade.createNostrDataLayer({
+      tiers: [facade.relay.createRelayTier({ connection: { request } })],
+    });
+    const rows = Array.from({ length: 50 }, (_, index) =>
+      renderHook(() => useNostrProfileMetadata(person(300 + index).pubkey))
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(100);
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    // One timer wakes them all (facade-miss-wake.test.ts counts it).
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_100);
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const row of rows) row.unmount();
+  });
+
   it('is not resolving, and holds no placeholder, when every tier is switched off', () => {
     mockLayer = null;
     const { result } = renderHook(() => useNostrProfileMetadata(PUBKEY));
