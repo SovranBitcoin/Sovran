@@ -50,12 +50,6 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
     },
   },
 }));
-jest.mock('@/runtime/receiveRecovery', () => ({
-  startReceiveRecovery: () => {
-    mockCalls.push('receiveRecoveryLoop');
-    return () => undefined;
-  },
-}));
 jest.mock('@/shared/blocks/StartupFailedScreen', () => ({ StartupFailedScreen: () => null }));
 jest.mock('@cashu/coco-react', () => ({
   CocoCashuProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -142,7 +136,6 @@ const FULL_ORDER = [
   'operationRecovery',
   'npcSync',
   'receiveRecovery',
-  'receiveRecoveryLoop',
   'routstrPaymentRecovery',
   'routstrReclaim',
   'routstrSdkRecords',
