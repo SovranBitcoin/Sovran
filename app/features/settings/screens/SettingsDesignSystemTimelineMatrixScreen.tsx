@@ -31,6 +31,15 @@ interface MatrixCell {
   frames: number;
 }
 
+/**
+ * What on this frame's screen disagrees with its timeline, if anything. Read
+ * with the default wording, which is what the check matches.
+ */
+function frameDisagreement(frame: TimelineFrame): string | null {
+  const verdict = describeTimelineSurfaces(frame);
+  return verdict.disagreement ?? verdict.cardDisagreement ?? verdict.actionDisagreement;
+}
+
 function collectCells(flow: string, everyFrame: boolean): MatrixCell[] {
   const space = TIMELINE_SPACES.find((candidate) => candidate.flow === flow) ?? TIMELINE_SPACES[0];
   const frames = walkTimelineSpace(space);
@@ -38,8 +47,13 @@ function collectCells(flow: string, everyFrame: boolean): MatrixCell[] {
   const cells = new Map<string, MatrixCell>();
   for (const frame of frames) {
     // The title is part of what is on screen, so two frames with the same rows
-    // under different titles are different cells.
-    const key = `${timelineFrameAppearance(frame)}#${describeTimelineSurfaces(frame).headerTitle}`;
+    // under different titles are different cells. So is one that disagrees: it
+    // must not be folded into one that looks the same and does not.
+    const key = [
+      timelineFrameAppearance(frame),
+      describeTimelineSurfaces(frame).headerTitle,
+      frameDisagreement(frame) ?? '',
+    ].join('#');
     const cell = cells.get(key);
     if (cell) cell.frames += 1;
     else cells.set(key, { frame, frames: 1 });
@@ -56,9 +70,7 @@ function MatrixCard({ cell, index }: { cell: MatrixCell; index: number }) {
   // stand in for the device's.
   const model = buildTimelineModel({ ...node.input, paymentCopy, doneRowKeys: drawn });
   const surfaces = describeTimelineSurfaces({ node, model }, paymentCopy);
-  // Checked against the default wording, which is what the check matches.
-  const verdict = describeTimelineSurfaces(cell.frame);
-  const disagreement = verdict.disagreement ?? verdict.cardDisagreement;
+  const disagreement = frameDisagreement(cell.frame);
   const badgeColor = useStatusHeaderColor(surfaces.statusColor);
   const now = currentTime ?? 0;
   const conditions =
@@ -119,11 +131,7 @@ export function SettingsDesignSystemTimelineMatrixScreen() {
 
   const cells = useMemo(() => collectCells(flow, everyFrame), [flow, everyFrame]);
   const disagreeing = useMemo(
-    () =>
-      cells.filter((cell) => {
-        const verdict = describeTimelineSurfaces(cell.frame);
-        return verdict.disagreement !== null || verdict.cardDisagreement !== null;
-      }),
+    () => cells.filter((cell) => frameDisagreement(cell.frame) !== null),
     [cells]
   );
   const shown = onlyDisagreements ? disagreeing : cells;

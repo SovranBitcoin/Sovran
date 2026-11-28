@@ -606,7 +606,25 @@ describe('Timeline screen', () => {
   });
 });
 
+// The space has no disagreement of its own left: the filter is shown ones here.
+const mockDisagreements = new Map<string, Record<string, string>>();
+jest.mock('wallet/timeline-space', () => {
+  const actual =
+    jest.requireActual<typeof import('wallet/timeline-space')>('wallet/timeline-space');
+  return {
+    ...actual,
+    describeTimelineSurfaces: (
+      ...args: Parameters<typeof actual.describeTimelineSurfaces>
+    ): ReturnType<typeof actual.describeTimelineSurfaces> => ({
+      ...actual.describeTimelineSurfaces(...args),
+      ...mockDisagreements.get(args[0].node.name),
+    }),
+  };
+});
+
 describe('Timeline state matrix screen', () => {
+  afterEach(() => mockDisagreements.clear());
+
   const count = () => {
     const text = byTestId('timeline-matrix-count').props.children as unknown[];
     return text.join('');
@@ -640,7 +658,45 @@ describe('Timeline state matrix screen', () => {
     }
   });
 
-  it('narrows to the states whose title and timeline disagree', () => {
+  it.each([
+    ['title', { disagreement: 'title says settled, timeline says pending' }],
+    ['card', { cardDisagreement: 'card says ready, timeline is working' }],
+    ['actions', { actionDisagreement: 'offers pay, timeline says expired' }],
+  ])('narrows to the states whose %s and timeline disagree', (_name, disagreement) => {
+    // One node, drawn cold and over drawn rows.
+    mockDisagreements.set('UNPAID#0/in-time', disagreement);
+    const view = render(<SettingsDesignSystemTimelineMatrixScreen />, { wrapper: Wrapper });
+    try {
+      const total = Number(count().split(' of ')[1].split(' ')[0]);
+      pressAndFlush('timeline-matrix-only-disagreements');
+      expect(count()).toBe(`2 of ${total} distinct states`);
+      const labels = allByTestId('timeline-matrix-disagreement');
+      expect(labels.map((label) => label.props.children)).toEqual([
+        ...Object.values(disagreement),
+        ...Object.values(disagreement),
+      ]);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('folds no disagreeing frame into one that looks the same', () => {
+    const view = render(<SettingsDesignSystemTimelineMatrixScreen />, { wrapper: Wrapper });
+    const before = count();
+    view.unmount();
+    // Another state drawn like the first card, and not the one that draws it.
+    mockDisagreements.set('pending#2/in-time', { actionDisagreement: 'offers pay' });
+    const again = render(<SettingsDesignSystemTimelineMatrixScreen />, { wrapper: Wrapper });
+    try {
+      expect(count().split(' of ')[1]).not.toBe(before.split(' of ')[1]);
+      pressAndFlush('timeline-matrix-only-disagreements');
+      expect(allByTestId('timeline-matrix-disagreement').length).toBeGreaterThan(0);
+    } finally {
+      again.unmount();
+    }
+  });
+
+  it('has no state left whose title, card or actions disagree', () => {
     const view = render(<SettingsDesignSystemTimelineMatrixScreen />, { wrapper: Wrapper });
     try {
       const total = Number(count().split(' of ')[1].split(' ')[0]);
