@@ -140,13 +140,48 @@ export function meltMethodOffersFromInfo(
  * A NUT-05 `min_amount` / `max_amount` exactly as the mint states it
  * (`<int|null>`, `nuts/05.md:266`): null when it states none (null or
  * absent), the number when it states one, zero included (a maximum of zero
- * melts nothing), and undefined when what it states is not a safe
- * non-negative integer.
+ * melts nothing), and undefined when what it states is not a non-negative
+ * whole number.
+ *
+ * A limit past `MAX_SAFE_INTEGER` is read as the whole number it is and
+ * comes back as Infinity: above every amount this wallet can pay, which is
+ * all a comparison needs. So a very large maximum admits the payment and a
+ * very large minimum refuses it, and neither is rounded on the way.
  */
 function readStatedLimit(value: unknown): number | null | undefined {
   if (value == null) return null;
-  const amount = amountLikeToNumber(value);
-  return Number.isSafeInteger(amount) && amount >= 0 ? amount : undefined;
+  const units = wholeUnits(value);
+  if (units === null || units < 0n) return undefined;
+  return units > BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number.POSITIVE_INFINITY
+    : Number(units);
+}
+
+/**
+ * An `AmountLike` as a whole number of units, without passing through a JS
+ * number: the SDK's `Amount` gives its bigint (`toBigInt`), where its
+ * `toNumber()` throws past 2^53. Null for anything that is not a whole
+ * number, and for an object whose accessor throws.
+ */
+function wholeUnits(value: unknown): bigint | null {
+  try {
+    if (typeof value === "bigint") return value;
+    if (typeof value === "number") {
+      return Number.isInteger(value) ? BigInt(value) : null;
+    }
+    if (typeof value === "string") {
+      return /^\d+$/.test(value.trim()) ? BigInt(value.trim()) : null;
+    }
+    if (!isRecord(value)) return null;
+    if (typeof value.toBigInt === "function") {
+      const units: unknown = (value.toBigInt as () => unknown).call(value);
+      return typeof units === "bigint" ? units : null;
+    }
+    const amount = amountLikeToNumber(value);
+    return Number.isSafeInteger(amount) ? BigInt(amount) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
