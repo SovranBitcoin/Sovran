@@ -184,7 +184,7 @@ export class FilteringRelays {
   readonly Socket: new (url: string) => never;
 
   constructor(urls: readonly string[] = []) {
-    for (const url of urls) this.byUrl.set(url, new FilteringRelay(url));
+    for (const url of urls) this.at(url);
     const relays = this;
     this.Socket = class extends RelaySocket {
       constructor(url: string) {
@@ -193,12 +193,13 @@ export class FilteringRelays {
     } as unknown as new (url: string) => never;
   }
 
-  /** The relay at `url`, created on first use. */
+  /** The relay at `url`, created on first use. A trailing slash names the same relay. */
   at(url: string): FilteringRelay {
-    let relay = this.byUrl.get(url);
+    const key = url.replace(/\/+$/, '');
+    let relay = this.byUrl.get(key);
     if (!relay) {
-      relay = new FilteringRelay(url);
-      this.byUrl.set(url, relay);
+      relay = new FilteringRelay(key);
+      this.byUrl.set(key, relay);
     }
     return relay;
   }

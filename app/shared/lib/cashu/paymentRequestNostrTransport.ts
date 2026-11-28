@@ -44,6 +44,7 @@ import { paymentRequestEncodingsHandedOut, paymentRequestEncodingsVersion } from
 
 import { giftWrapCache } from '@/shared/lib/nostr/giftWrapCache';
 import { getPaymentInbox, type PaymentInbox } from '@/shared/lib/nostr/paymentInbox';
+import { setPaymentRequestRelays } from '@/shared/lib/nostr/paymentInboxRelays';
 import { PAYMENT_RELAYS } from '@/shared/lib/nostr/sendDirectMessage';
 import { cashuLog, monotonicNow } from '@/shared/lib/logger';
 import { newReadId, readErrorType, readEvents, readKeyHash } from '@/shared/lib/read/readLog';
@@ -119,6 +120,27 @@ function isEncodedPaymentRequest(value: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * The relays a payment request tells its payer to deliver to: the hints in the
+ * nprofile of its Nostr transport. Empty for a request that cannot be decoded
+ * or names none. The inbox listens on them for as long as the request is open,
+ * whichever build created it.
+ */
+export function paymentRequestRelayHints(encodedRequest: string | undefined): string[] {
+  if (!encodedRequest) return [];
+  try {
+    const hints: string[] = [];
+    for (const transport of decodePaymentRequest(encodedRequest).transport ?? []) {
+      if (transport.type !== PaymentRequestTransportType.NOSTR) continue;
+      const decoded = nip19.decode(transport.target);
+      if (decoded.type === 'nprofile') hints.push(...(decoded.data.relays ?? []));
+    }
+    return hints;
+  } catch {
+    return [];
   }
 }
 
@@ -236,6 +258,11 @@ export function createPaymentRequestNostrTransportPlugin(
         session.seenWraps.has(wrapId) ||
         session.inFlightWraps.has(wrapId) ||
         session.unclaimableWraps.get(wrapId)?.version === knownRequestsVersion();
+      /** The inbox listens on every relay an open request names. */
+      const listenWhereRequestsPointPayers = () =>
+        setPaymentRequestRelays(
+          [...activeOps.values()].flatMap((op) => paymentRequestRelayHints(op.encodedRequest))
+        );
       const appState = config.appState ?? AppState;
       let timer: ReturnType<typeof setInterval> | null = null;
       let polling = false;
@@ -606,6 +633,7 @@ export function createPaymentRequestNostrTransportPlugin(
             encodedRequest: operation.encodedRequest,
           });
           activations += 1;
+          listenWhereRequestsPointPayers();
           cashuLog.info('cashu.creq.transport.activated', {
             operationId: operation.id,
             activeOps: activeOps.size,
@@ -616,6 +644,7 @@ export function createPaymentRequestNostrTransportPlugin(
         },
         deactivate(operation) {
           activeOps.delete(operation.id);
+          listenWhereRequestsPointPayers();
           cashuLog.info('cashu.creq.transport.deactivated', {
             operationId: operation.id,
             activeOps: activeOps.size,
@@ -655,6 +684,7 @@ export function createPaymentRequestNostrTransportPlugin(
         stopPolling();
         stopLive();
         activeOps.clear();
+        listenWhereRequestsPointPayers();
         unregister();
       };
     },

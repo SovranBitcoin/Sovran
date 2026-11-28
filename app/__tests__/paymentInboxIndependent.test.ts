@@ -11,6 +11,15 @@
  */
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
 
+import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
+import { DEFAULT_RELAYS } from '@/shared/lib/nostr/outbox/defaults';
+import { getPaymentInbox } from '@/shared/lib/nostr/paymentInbox';
+import { PAYMENT_RELAYS } from '@/shared/lib/nostr/sendDirectMessage';
+import {
+  fetchDmEnvelopes,
+  subscribeDmEnvelopesLive,
+} from '@/features/payments/data/dmEnvelopeClient';
+
 type Frame = unknown[];
 
 class FakeSocket {
@@ -67,15 +76,6 @@ jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
   }),
 }));
 
-import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
-import { DEFAULT_RELAYS } from '@/shared/lib/nostr/outbox/defaults';
-import { getPaymentInbox } from '@/shared/lib/nostr/paymentInbox';
-import { PAYMENT_RELAYS } from '@/shared/lib/nostr/sendDirectMessage';
-import {
-  fetchDmEnvelopes,
-  subscribeDmEnvelopesLive,
-} from '@/features/payments/data/dmEnvelopeClient';
-
 const VIEWER = 'b'.repeat(64);
 const flush = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -97,6 +97,13 @@ afterEach(async () => {
   await jest.advanceTimersByTimeAsync(60_000);
   jest.useRealTimers();
 });
+
+/**
+ * The REQ for the viewer's wraps. The inbox also looks up the viewer's own
+ * kind 10050 relay list on the same sockets; that is not the one meant here.
+ */
+const isInboxReq = (frame: Frame) =>
+  frame[0] === 'REQ' && ((frame[2] as { kinds?: number[] }).kinds ?? []).includes(1059);
 
 const giftWrap = () =>
   finalizeEvent(
@@ -139,7 +146,7 @@ describe('payment ingress with the relay tier switched off', () => {
       [...DEFAULT_RELAYS].sort()
     );
     const socket = FakeSocket.instances[0]!;
-    const req = socket.sent.find((frame) => frame[0] === 'REQ')!;
+    const req = socket.sent.find(isInboxReq)!;
     expect(req[2]).toEqual({ kinds: [4, 1059], '#p': [VIEWER] });
     const wrap = giftWrap();
     socket.emit(['EVENT', req[1], wrap]);
@@ -153,7 +160,7 @@ describe('payment ingress with the relay tier switched off', () => {
     const reading = fetchDmEnvelopes({ viewer: VIEWER });
     await flush();
     for (const socket of FakeSocket.instances) {
-      const req = socket.sent.find((frame) => frame[0] === 'REQ')!;
+      const req = socket.sent.find(isInboxReq)!;
       socket.emit(['EVENT', req[1], wrap]);
       socket.emit(['EOSE', req[1]]);
     }

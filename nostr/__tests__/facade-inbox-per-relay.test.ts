@@ -252,3 +252,113 @@ async function readNow(
   await vi.advanceTimersByTimeAsync(5_001);
   return reading;
 }
+
+// A NIP-17 sender delivers to the relays in the RECIPIENT's kind 10050 list
+// (NIP-17 "Publishing"). An inbox that reads a fixed default set never sees a
+// wrap sent only to the user's own DM relays.
+describe('an inbox whose relays are not only the defaults', () => {
+  const DEFAULTS = ['wss://default-a.test', 'wss://default-b.test'];
+  const CUSTOM = 'wss://my-dm-relay.test';
+
+  function growingInbox(relays: FilteringRelays, initial: string[]) {
+    let current = [...initial];
+    const listeners = new Set<() => void>();
+    const connection = createRelayPoolConnection({
+      relays: DEFAULTS,
+      WebSocketImpl: relays.Socket,
+      settleMs: 0,
+    });
+    const layer = createNostrDataLayer({
+      tiers: [
+        createRelayTier({
+          connection,
+          inboxRelays: {
+            current: () => current,
+            subscribe: (listener) => {
+              listeners.add(listener);
+              return () => listeners.delete(listener);
+            },
+          },
+        }),
+      ],
+    });
+    const add = (url: string) => {
+      current = [...current, url];
+      for (const listener of listeners) listener();
+    };
+    return { layer, add };
+  }
+
+  test('a wrap delivered only to the user’s own DM relay is read', async () => {
+    const relays = new FilteringRelays([...DEFAULTS, CUSTOM]);
+    const only = wrap(NOW_SEC - 30, 'only-on-custom');
+    relays.at(CUSTOM).store(only);
+    const { layer } = growingInbox(relays, [...DEFAULTS, CUSTOM]);
+    const result = (await readNow(layer, {}))._unsafeUnwrap();
+    expect(result.envelopes.map((e) => e.id)).toEqual([only.id]);
+    expect(relays.at(CUSTOM).reqs).toHaveLength(1);
+  });
+
+  test('and arrives live on it', async () => {
+    const relays = new FilteringRelays([...DEFAULTS, CUSTOM]);
+    const { layer } = growingInbox(relays, [...DEFAULTS, CUSTOM]);
+    const received: DmEnvelope[] = [];
+    const stop = layer.subscribeDmEnvelopes({ viewerPubkey: VIEWER }, (e) => received.push(e));
+    await settle();
+    const paid = wrap(NOW_SEC - 5, 'paid-on-custom');
+    relays.at(CUSTOM).publish(paid);
+    expect(received.map((e) => e.id)).toEqual([paid.id]);
+    stop();
+  });
+
+  test('a relay learnt later is attached to the live subscription with an unbounded first REQ', async () => {
+    const relays = new FilteringRelays([...DEFAULTS, CUSTOM]);
+    const waiting = wrap(NOW_SEC - 20 * DAY, 'old-on-custom');
+    relays.at(CUSTOM).store(waiting);
+    const { layer, add } = growingInbox(relays, DEFAULTS);
+    const received: DmEnvelope[] = [];
+    const stop = layer.subscribeDmEnvelopes({ viewerPubkey: VIEWER }, (e) => received.push(e));
+    await settle();
+    expect(received).toHaveLength(0);
+    expect(relays.at(CUSTOM).reqs).toHaveLength(0);
+
+    // The user's kind 10050 list arrives and names it.
+    add(CUSTOM);
+    await settle();
+    expect(received.map((e) => e.id)).toEqual([waiting.id]);
+    expect(relays.at(CUSTOM).filtersAsked()).toEqual([{ kinds: [4, 1059], '#p': [VIEWER] }]);
+    // Naming it twice attaches nothing more.
+    add(CUSTOM);
+    await settle();
+    expect(relays.at(CUSTOM).reqs).toHaveLength(1);
+    stop();
+  });
+
+  test('a relay learnt later gets a full read while the relays already read take the window', async () => {
+    const relays = new FilteringRelays([...DEFAULTS, CUSTOM]);
+    const recent = wrap(NOW_SEC - 50);
+    for (const url of DEFAULTS) relays.at(url).store(recent);
+    const old = wrap(NOW_SEC - 20 * DAY, 'old-on-custom');
+    relays.at(CUSTOM).store(old);
+    const { layer, add } = growingInbox(relays, DEFAULTS);
+    await readNow(layer, {});
+    add(CUSTOM);
+    const windowed = (await readNow(layer, { since: NOW_SEC - 2 * DAY }))._unsafeUnwrap();
+    expect(windowed.envelopes.map((e) => e.id).sort()).toEqual([recent.id, old.id].sort());
+    expect('since' in relays.at(CUSTOM).filtersAsked().at(-1)!).toBe(false);
+    for (const url of DEFAULTS) {
+      expect(relays.at(url).filtersAsked().at(-1)).toMatchObject({ since: NOW_SEC - 2 * DAY });
+    }
+  });
+
+  test('stopping the subscription stops watching the relay set', async () => {
+    const relays = new FilteringRelays([...DEFAULTS, CUSTOM]);
+    const { layer, add } = growingInbox(relays, DEFAULTS);
+    const stop = layer.subscribeDmEnvelopes({ viewerPubkey: VIEWER }, () => {});
+    await settle();
+    stop();
+    add(CUSTOM);
+    await settle();
+    expect(relays.at(CUSTOM).reqs).toHaveLength(0);
+  });
+});

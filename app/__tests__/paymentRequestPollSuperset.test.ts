@@ -24,6 +24,9 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 
 import { FilteringRelays, type StoredEvent } from '../../nostr/__tests__/filteringRelay';
 
+// The persisted relay-list store is not under test: no relays beyond the defaults.
+jest.mock('@/shared/lib/nostr/outbox/relayListStore', () => ({ getOwnWriteRelays: () => [] }));
+
 import { createPaymentRequestNostrTransportPlugin } from '@/shared/lib/cashu/paymentRequestNostrTransport';
 import { DEFAULT_RELAYS } from '@/shared/lib/nostr/outbox/defaults';
 import { getPaymentInbox } from '@/shared/lib/nostr/paymentInbox';

@@ -2,6 +2,7 @@ import { facade } from 'nostr';
 
 import { bridgeNostrLoggerOnce } from '@/shared/lib/nostr/nostrLogBridge';
 import { DEFAULT_RELAYS } from '@/shared/lib/nostr/outbox/defaults';
+import { paymentInboxRelays, refreshOwnDmRelays } from '@/shared/lib/nostr/paymentInboxRelays';
 import { sharedRelayConnection } from '@/shared/lib/nostr/relayConnection';
 
 // ---------------------------------------------------------------------------
@@ -16,26 +17,37 @@ import { sharedRelayConnection } from '@/shared/lib/nostr/relayConnection';
 // switch silently stopped payments arriving. The inbox always uses the relays,
 // whatever the tier switches say.
 //
-// The relays are the ones a payment request advertises (`PAYMENT_RELAYS`, the
-// default relay set), over the connection the relay tier uses, so no second
-// set of sockets is opened for it.
+// The relays are the default set, the viewer's own kind 10050 relays and the
+// relays named in open payment requests (`paymentInboxRelays.ts`), over the
+// connection the relay tier uses, so a default relay is not given a second
+// socket for it.
 // ---------------------------------------------------------------------------
 
 export type PaymentInbox = Pick<facade.NostrDataLayer, 'getDmEnvelopes' | 'subscribeDmEnvelopes'>;
 
-let memo: { key: string; inbox: PaymentInbox } | null = null;
+let memo: PaymentInbox | null = null;
 
 /** The inbox, or null when no relay is configured at all. */
 export function getPaymentInbox(): PaymentInbox | null {
   bridgeNostrLoggerOnce();
-  const relays = DEFAULT_RELAYS;
-  if (relays.length === 0) return null;
-  const key = relays.join(',');
-  if (memo?.key === key) return memo.inbox;
-  const tier = facade.relay.createRelayTier({ connection: sharedRelayConnection(relays) });
+  if (DEFAULT_RELAYS.length === 0) return null;
+  if (memo) return memo;
+  const connection = sharedRelayConnection(DEFAULT_RELAYS);
+  const tier = facade.relay.createRelayTier({ connection, inboxRelays: paymentInboxRelays });
   // A data layer of the one tier: the same read logging and failure shape the
   // callers already handle. Its entity cache is never written to.
-  const inbox = facade.createNostrDataLayer({ tiers: [tier] });
-  memo = { key, inbox };
-  return inbox;
+  const layer = facade.createNostrDataLayer({ tiers: [tier] });
+  memo = {
+    // Each use is also the moment to make sure the viewer's own DM relays are
+    // known: looked up once per account, then every half hour of use.
+    getDmEnvelopes(request) {
+      refreshOwnDmRelays(request.viewerPubkey, connection);
+      return layer.getDmEnvelopes(request);
+    },
+    subscribeDmEnvelopes(request, onEnvelope) {
+      refreshOwnDmRelays(request.viewerPubkey, connection);
+      return layer.subscribeDmEnvelopes(request, onEnvelope);
+    },
+  };
+  return memo;
 }

@@ -150,6 +150,21 @@ function readRelayEvent(
   return authentic ? { ...payload, id, kind } : null;
 }
 
+export type RelaySubscribeOptions = {
+  /** Listen on these relays; the connection's own when absent. */
+  relays?: readonly string[];
+};
+
+/** Ends a live subscription. A connection that can take more relays later says so with `addRelays`. */
+export type RelaySubscription = (() => void) & {
+  /**
+   * Listen on these relays as well. One not already listened on is attached
+   * now, with the subscription's filters unchanged: its first REQ is a read of
+   * everything it holds.
+   */
+  addRelays?: (urls: readonly string[]) => void;
+};
+
 /** How one relay fared in a per-relay read. */
 export type RelayReadReport = {
   url: string;
@@ -204,7 +219,11 @@ export interface RelayConnection {
    * is the one explicit relay seam — the live listener behind a surface session's
    * "Load new". Optional: a connection that can't stream omits it.
    */
-  subscribe?(filters: NostrFilter[], onEvent: (event: RawRelayEvent) => void): () => void;
+  subscribe?(
+    filters: NostrFilter[],
+    onEvent: (event: RawRelayEvent) => void,
+    options?: RelaySubscribeOptions,
+  ): RelaySubscription;
   /**
    * Read EACH relay to the end of its own answer. Nothing is decided by
    * quorum: a relay is `complete` only when it itself reached EOSE, so the one
@@ -528,16 +547,16 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
       });
     },
 
-    subscribe(filters, onEvent) {
-      const relays = config.relays.filter((r) => r.length > 0);
-      if (!pool || relays.length === 0) return () => {};
+    subscribe(filters, onEvent, options) {
+      const relays = new Set((options?.relays ?? config.relays).filter((r) => r.length > 0));
+      if (!pool) return () => {};
 
       const seen = new Set<string>();
       const activeEnds = new Map<string, () => void>();
       const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const reconnectDelays = new Map<string, number>();
       let closed = false;
-      nostrLog.debug('nostr.relay.listen', { relays: relays.length, filters: filters.length });
+      nostrLog.debug('nostr.relay.listen', { relays: relays.size, filters: filters.length });
 
       /** Exponential backoff with jitter, so relays that dropped together do not return together. */
       const scheduleReattach = (url: string) => {
@@ -588,7 +607,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
 
       for (const url of relays) attach(url);
 
-      return () => {
+      const stop: RelaySubscription = () => {
         if (closed) return;
         closed = true;
         for (const timer of reconnectTimers.values()) clearTimeout(timer);
@@ -596,6 +615,14 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
         for (const end of activeEnds.values()) end();
         activeEnds.clear();
       };
+      stop.addRelays = (urls) => {
+        for (const url of urls) {
+          if (closed || url.length === 0 || relays.has(url)) continue;
+          relays.add(url);
+          attach(url);
+        }
+      };
+      return stop;
     },
   };
 }

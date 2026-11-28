@@ -49,8 +49,21 @@ import { sharedEventVerifier, type EventVerifier } from '../verify';
  */
 const INBOX_PAGE_FULL_AT = 50;
 
+/**
+ * The relays an inbox is read from, when they are not simply the connection's
+ * own and can grow while the app runs (the viewer's kind 10050 list arrives, a
+ * payment request names another relay).
+ */
+export interface InboxRelaySet {
+  current(): readonly string[];
+  /** Called whenever `current()` may have grown. Returns the way to stop. */
+  subscribe(listener: () => void): () => void;
+}
+
 export type RelayTierConfig = {
   connection: RelayConnection;
+  /** Where DM envelopes are read from and listened for. Default: the connection's relays. */
+  inboxRelays?: InboxRelaySet;
   /** Checks the events behind profiles and lists. Defaults to the shared verifier. */
   verifier?: EventVerifier;
 };
@@ -160,11 +173,14 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
         else read.delete(url);
       };
       const { onLateEnvelopes } = request;
+      const inboxRelays = request.relays ?? config.inboxRelays?.current();
       const result = await config.connection.readEachRelay([filter], {
         signal: request.signal,
         timeoutMs: request.timeoutMs,
         pageFullAt: INBOX_PAGE_FULL_AT,
-        ...(request.relays ? { relays: request.relays } : {}),
+        // A relay that joined the set since the last read has no mark in
+        // `fullyReadBy`, so it is asked for everything it holds.
+        ...(inboxRelays ? { relays: inboxRelays } : {}),
         filtersFor: (url) => (windowed.has(url) ? [{ ...filter, since }] : undefined),
         ...(onLateEnvelopes
           ? {
@@ -200,10 +216,22 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
       // the replay costs bandwidth and nothing else.
       if (!config.connection.subscribe) return () => {};
       const filters: NostrFilter[] = [{ kinds: DM_ENVELOPE_KINDS, '#p': [request.viewerPubkey] }];
-      return config.connection.subscribe(filters, (raw) => {
-        const [envelope] = toDmEnvelopes([raw]);
-        if (envelope) onEnvelope(envelope);
-      });
+      const relaySet = config.inboxRelays;
+      const stop = config.connection.subscribe(
+        filters,
+        (raw) => {
+          const [envelope] = toDmEnvelopes([raw]);
+          if (envelope) onEnvelope(envelope);
+        },
+        ...(relaySet ? [{ relays: relaySet.current() }] : []),
+      );
+      // A relay that joins the set later is listened on from then; its first
+      // REQ is unbounded, so everything it already holds for the viewer arrives.
+      const stopWatching = relaySet?.subscribe(() => stop.addRelays?.(relaySet.current()));
+      return () => {
+        stopWatching?.();
+        stop();
+      };
     },
 
     async getProfiles(request: ProfilesRequest): Promise<TierOutcome<ProfilesBundle>> {
