@@ -16,6 +16,7 @@ import { LightningSendScreen } from '@/features/send/screens/LightningSendScreen
 
 import {
   createMeltScreenWallet,
+  MELT_MINT,
   takenOver,
   type MeltEntry,
   type MeltScreenWallet,
@@ -379,6 +380,44 @@ describe('LightningSendScreen quote expiry', () => {
       expect.objectContaining({ quoteId: 'quote-2' })
     );
     expect(mockCommits.map((commit) => commit.outcome)).not.toContain('expired');
+  });
+
+  // Every melt's updates reach every melt screen; only its own may change it.
+  describe('live updates', () => {
+    const operation = (fields: Record<string, unknown> = {}) => ({
+      id: 'op-B',
+      type: 'melt',
+      state: 'UNPAID',
+      mintUrl: MELT_MINT,
+      unit: 'sat',
+      amount: 5_000,
+      quoteId: 'quote-B',
+      metadata: { operationId: 'op-B' },
+      ...fields,
+    });
+    const deliver = (fields: Record<string, unknown>) =>
+      act(async () => mockWallet.deliver(operation(fields) as never));
+    const shows = (renderer: TestRenderer.ReactTestRenderer) => {
+      const { entry } = renderer.root.findByProps({ screenName: 'LightningSendScreen' }).props;
+      return { ...entry, mintUrl: String(entry.mintUrl) };
+    };
+
+    it('ignores the same quote id from another mint', async () => {
+      const entry = await quoted();
+      const quoteId = (entry.metadata as Record<string, string>).meltQuoteId;
+      const renderer = await open(entry);
+      await deliver({ quoteId, mintUrl: 'https://other.example.com' });
+      expect(shows(renderer)).toMatchObject({ id: entry.id, quoteId: '', mintUrl: MELT_MINT });
+      // Its own operation, on that quote at its own mint, is applied.
+      await deliver({ id: 'op-A', metadata: { operationId: 'op-A' }, quoteId });
+      expect(shows(renderer)).toMatchObject({ id: 'op-A', quoteId, localPreviewId: entry.id });
+      // From then on by either identity, and by no other.
+      await deliver({ quoteId, mintUrl: 'https://other.example.com', state: 'PAID' });
+      expect(shows(renderer)).toMatchObject({ id: 'op-A', state: 'UNPAID' });
+      await deliver({ id: 'op-A', metadata: { operationId: 'op-A' }, quoteId, state: 'PAID' });
+      expect(shows(renderer)).toMatchObject({ id: 'op-A', state: 'PAID' });
+      act(() => renderer.unmount());
+    });
   });
 
   // The read is local, and still may never settle: the screen waits a second.

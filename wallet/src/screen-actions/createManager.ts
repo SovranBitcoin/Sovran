@@ -690,9 +690,16 @@ export function shouldApplyEntryUpdate(
   }
 
   if (currentType === "melt") {
-    const cq = getStringField(currentEntry, "quoteId");
-    const uq = getStringField(updatedEntry, "quoteId");
-    if (cq && uq && cq === uq) return true;
+    const mintUrl = getStringField(currentEntry, "mintUrl");
+    const sameMint = !!mintUrl && mintUrl === getStringField(updatedEntry, "mintUrl");
+    // The quote the entry stands on: its operation's, else the one its
+    // preview was made with (BTC-05). A mint gives out its own quote ids.
+    const quoteId =
+      getStringField(currentEntry, "quoteId") ||
+      getStringField(getMetadata(currentEntry), "meltQuoteId");
+    if (quoteId && sameMint && quoteId === getStringField(updatedEntry, "quoteId")) {
+      return true;
+    }
 
     const co =
       getStringField(getMetadata(currentEntry), "operationId") ??
@@ -704,27 +711,12 @@ export function shouldApplyEntryUpdate(
       getStringField(updatedEntry, "id");
     if (co && uo && co === uo) return true;
 
-    // Preview entries (no quoteId yet) match by mintUrl + amount
-    const isPreview = currentId ? isMeltPreviewId(currentId) : false;
-    if (!isPreview) return false;
-
-    // Quote-first previews (BTC-05) carry the pre-created quote's id in
-    // metadata — a unique correlation id. Match updates by it and NEVER
-    // fall back to mintUrl+amount, which cross-matches same-mint
-    // same-amount operations (BTC-08).
-    const previewQuoteId = getStringField(
-      getMetadata(currentEntry),
-      "meltQuoteId",
-    );
-    if (previewQuoteId) {
-      return uq === previewQuoteId;
-    }
-
-    const cm = getStringField(currentEntry, "mintUrl");
-    const um = getStringField(updatedEntry, "mintUrl");
+    // Without a quote a preview still matches by mintUrl + amount. With one,
+    // never: that cross-matches same-mint same-amount operations (BTC-08).
+    if (quoteId || !currentId || !isMeltPreviewId(currentId)) return false;
     const ca = getNumberField(currentEntry, "amount");
     const ua = getNumberField(updatedEntry, "amount");
-    return !!cm && cm === um && typeof ca === "number" && ca === ua;
+    return sameMint && typeof ca === "number" && ca === ua;
   }
 
   if (currentType === "receive") {

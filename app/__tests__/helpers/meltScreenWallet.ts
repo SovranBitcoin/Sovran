@@ -10,11 +10,15 @@ import {
   type MachineOperations,
   type StepDataMap,
 } from 'wallet';
+import type { JsonRecord } from 'wallet';
 import { createDefaultOperations } from 'wallet/operations';
 
 import { INPUTS, WALLETS } from '../../../wallet/__tests__/_harness/fixtures';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../../wallet/src/mint-capabilities';
-import { createSubscriptionBus } from '../../../wallet/src/subscriptions';
+import {
+  createSubscriptionBus,
+  type ColadaSubscriptionBus,
+} from '../../../wallet/src/subscriptions';
 
 export const MELT_MINT = 'https://mint.example.com';
 const AMOUNT = 5_000;
@@ -63,6 +67,7 @@ export function createMeltScreenWallet() {
   const operations = createDefaultOperations({ getManager: () => stub as Manager });
   const previews: StepDataMap['navigateToMeltPreview'][] = [];
   const notifications = { onPaymentNotCurrent: jest.fn() };
+  const bus = createSubscriptionBus();
   const machine = createPaymentMachine({
     handlers: {
       navigateToMeltPreview: (data) => {
@@ -132,6 +137,8 @@ export function createMeltScreenWallet() {
     notifications,
     quote,
     shown,
+    /** A melt update from coco, of this payment or any other. */
+    deliver: (entry: JsonRecord) => bus.publish({ type: 'melt.updated', entry }),
     /** Puts the machine on a new preview, and returns the entry its screen shows. */
     async preview(rail: 'lightning' | 'onchain' = 'lightning'): Promise<MeltEntry> {
       await machine.execute(rail === 'onchain' ? INPUTS.onchainAddress : INPUTS.bolt12Offer, {
@@ -146,13 +153,20 @@ export function createMeltScreenWallet() {
     colada: {
       machine,
       screenActionHandlers: {},
-      screenActionsBridge: {},
+      screenActionsBridge: {
+        // What the app's bridge hands a melt screen: every melt, not only its own.
+        subscribeEntryUpdates: (
+          _screen: string,
+          callback: (entry: Record<string, unknown>) => void,
+          on: ColadaSubscriptionBus
+        ) => on.subscribe({ type: ['melt.updated'] }, (event) => callback(event.entry)),
+      },
       getLocaleRef: { current: () => 'en' },
       getOfflineRef: { current: () => false },
       getBtcPriceRef: { current: undefined },
       getDisplayCurrencyRef: { current: undefined },
       adaptersRef: { current: undefined },
-      subscriptionBusRef: { current: createSubscriptionBus() },
+      subscriptionBusRef: { current: bus },
       notificationsRef: { current: notifications },
       operationsRef: { current: operations },
       navigationRef: { current: { goBack: jest.fn() } },
