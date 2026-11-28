@@ -978,10 +978,13 @@ export function createPaymentMachine(
    */
   function methodConstraint(
     paymentRequest: string | undefined,
-  ): { paymentRequest: string } | undefined {
+    amount: number | undefined,
+  ): { paymentRequest: string; amount?: number } | undefined {
+    // An empty `sm` list is still a constraint: one no mint meets.
     return paymentRequest &&
-      detectors.getPaymentRequestInfo(paymentRequest)?.supportedMethods?.length
-      ? { paymentRequest }
+      detectors.getPaymentRequestInfo(paymentRequest)?.supportedMethods !==
+        undefined
+      ? { paymentRequest, ...(amount ? { amount } : {}) }
       : undefined;
   }
 
@@ -1873,7 +1876,10 @@ export function createPaymentMachine(
                   ? await operations.paymentRequestPayabilityFrom({
                       mintUrl: candidate.mintUrl,
                       unit: flowCtx.unit,
-                      ...methodConstraint(flowCtx.paymentRequest),
+                      ...methodConstraint(
+                        flowCtx.paymentRequest,
+                        flowCtx.amount,
+                      ),
                     })
                   : { payable: true as const };
                 // Overtaken: the tap's end lets go of the tag and the unit.
@@ -1989,7 +1995,7 @@ export function createPaymentMachine(
                   await operations.paymentRequestPayabilityFrom({
                     mintUrl: data.mintUrl,
                     unit: data.unit,
-                    ...methodConstraint(data.paymentRequest),
+                    ...methodConstraint(data.paymentRequest, data.amount),
                   });
                 // Overtaken: the tap's end lets go of the tag and the unit.
                 if (stale("nfc.payability")) {
@@ -2120,7 +2126,7 @@ export function createPaymentMachine(
                   rollbackSend: operations.rollbackSend,
                   constrainedRequest:
                     !!flowCtx.paymentRequestLockPubkey ||
-                    !!methodConstraint(data.paymentRequest),
+                    !!methodConstraint(data.paymentRequest, data.amount),
                   nfcAdapter: {
                     writeToken: (token) => writeNfcToken(nfcTap, token),
                     releaseSession: () => releaseNfcSession(nfcTap),

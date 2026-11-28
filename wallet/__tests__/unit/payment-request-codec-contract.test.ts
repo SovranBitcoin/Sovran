@@ -98,29 +98,135 @@ describe("NUT-18 supported methods are read at Colada's boundary", () => {
     const info = decodePaymentRequestInfo(creqA)!;
     const listed = "https://mint.example.com";
     const outside = "https://other.example.com";
+    const offers = (...methods: string[]) =>
+      methods.map((method) => ({ method, minAmount: null, maxAmount: null }));
 
     it("accepts a listed mint that melts by a listed method, with no fee owed", () => {
-      expect(supportedMethodsRefusal(info, listed, ["bolt12"])).toBeNull();
-      expect(supportedMethodsRefusal(info, listed, ["bolt11", "onchain"])).toBeNull();
+      expect(supportedMethodsRefusal(info, listed, offers("bolt12"))).toBeNull();
+      expect(supportedMethodsRefusal(info, listed, offers("bolt11", "onchain"))).toBeNull();
     });
     it("accepts a mint outside the list when its cheapest listed method is free", () => {
-      expect(supportedMethodsRefusal(info, outside, ["bolt11", "bolt12"])).toBeNull();
+      expect(supportedMethodsRefusal(info, outside, offers("bolt11", "bolt12"))).toBeNull();
     });
     it("refuses a mint that cannot melt by any listed method", () => {
-      expect(supportedMethodsRefusal(info, listed, ["onchain"])).toMatch(
+      expect(supportedMethodsRefusal(info, listed, offers("onchain"))).toMatch(
         /pay out by bolt11 or bolt12/,
       );
       expect(supportedMethodsRefusal(info, listed, [])).toMatch(/pay out by/);
     });
     it("refuses a mint outside the list that owes a method fee it cannot add", () => {
-      expect(supportedMethodsRefusal(info, outside, ["bolt12"])).toMatch(
+      expect(supportedMethodsRefusal(info, outside, offers("bolt12"))).toMatch(
         /extra fee/,
       );
+    });
+    // NUT-05 (nuts/05.md:266): `min_amount` / `max_amount` bound an operation
+    // of the method-unit pair. The payee must be able to melt what it is paid.
+    it.each([
+      ["below the mint's minimum", { minAmount: 500, maxAmount: null }],
+      ["above the mint's maximum", { minAmount: null, maxAmount: 50 }],
+    ])("refuses an amount %s for the only listed method it offers", (_name, limits) => {
+      expect(
+        supportedMethodsRefusal(info, listed, [{ method: "bolt11", ...limits }], 100),
+      ).toMatch(/cannot pay out this amount by bolt11 or bolt12/);
+    });
+    it("accepts an amount inside the limits, and any amount when none is stated", () => {
+      const bounded = [{ method: "bolt11", minAmount: 100, maxAmount: 100 }];
+      expect(supportedMethodsRefusal(info, listed, bounded, 100)).toBeNull();
+      expect(supportedMethodsRefusal(info, listed, offers("bolt11"), 100)).toBeNull();
+    });
+    it("does not let a method the limits rule out supply the fee", () => {
+      // bolt11 is free but cannot carry the amount; bolt12 can, and costs 5.
+      const mint = [
+        { method: "bolt11", minAmount: null, maxAmount: 50 },
+        { method: "bolt12", minAmount: null, maxAmount: null },
+      ];
+      expect(supportedMethodsRefusal(info, outside, mint, 100)).toMatch(/extra fee/);
     });
     it("has nothing to say about a request without methods", () => {
       expect(
         supportedMethodsRefusal(decodePaymentRequestInfo(SPEC_VECTOR)!, outside, []),
       ).toBeNull();
+    });
+  });
+});
+
+// Constraints that cannot be enforced are refused, never dropped: `main`
+// refused every request with `sm`.
+describe("NUT-18 supported methods that cannot be enforced", () => {
+  const text = (value: string) => [0x60 + value.length, ...Buffer.from(value)];
+  const creqA = (bytes: number[]) =>
+    `creqA${Buffer.from(bytes).toString("base64url")}`;
+  const method = (name: string, fee?: number) =>
+    fee === undefined
+      ? [0xa1, ...text("mn"), ...text(name)]
+      : [0xa2, ...text("mn"), ...text(name), ...text("mf"), fee];
+  const anyMint = [{ method: "bolt11", minAmount: null, maxAmount: null }];
+  const refusal = (encoded: string) => {
+    const info = decodePaymentRequestInfo(encoded);
+    expect(info).not.toBeNull();
+    return supportedMethodsRefusal(info!, "https://mint.example.com", anyMint, 100);
+  };
+
+  it("treats an empty list as a constraint no mint meets", () => {
+    // { "u": "sat", "sm": [] }
+    const encoded = creqA([0xa2, ...text("u"), ...text("sat"), ...text("sm"), 0x80]);
+    expect(decodePaymentRequestInfo(encoded)?.supportedMethods).toEqual([]);
+    expect(refusal(encoded)).toMatch(/accepts no payout method/);
+  });
+
+  // NUT-18: `u` MUST be set if `sm` is set. cdk rejects it
+  // (crates/cdk/src/wallet/payment_request.rs:767).
+  it("refuses methods without a unit", () => {
+    // { "sm": [{ "mn": "bolt11" }] }
+    const encoded = creqA([0xa1, ...text("sm"), 0x81, ...method("bolt11")]);
+    expect(refusal(encoded)).toMatch(/without a unit/);
+  });
+
+  it("refuses a method named twice instead of letting the lower fee win", () => {
+    // { "u": "sat", "sm": [{ mn: bolt11, mf: 5 }, { mn: bolt11 }] }
+    const encoded = creqA([
+      0xa2, ...text("u"), ...text("sat"), ...text("sm"),
+      0x82, ...method("bolt11", 5), ...method("bolt11"),
+    ]);
+    expect(refusal(encoded)).toMatch(/more than once/);
+  });
+
+  it("still pays a well-formed list", () => {
+    const encoded = creqA([
+      0xa2, ...text("u"), ...text("sat"), ...text("sm"), 0x81, ...method("bolt11"),
+    ]);
+    expect(refusal(encoded)).toBeNull();
+  });
+
+  // cashu-ts decodes NUT-26 with `@scure/base`, which refuses left-over bits
+  // that are not zero padding. Splitting `sm` off re-encodes the request, so
+  // it must refuse them too or it would hand the SDK a cleaned-up string.
+  describe("a creqB whose bech32 padding is not canonical", () => {
+    // cashu-ts test/wallet/paymentRequests.test.ts:247, lower-cased.
+    const creqB =
+      "creqb1qyqp2urjv4nx2unjv4j97en9v40k6et5dphkguczqqyqqqqqqqqqqqryqvqqzqq9qqvxsar5wpen5te0d45kuapwv4uxzmtsd3jjucm0d5ysqqgppgqqjqgqqe3x7mr5xycs5qq5qyqqvcn0d36rzvszqqyqqqqqqqqqqqq9fj2568";
+    const { prefix, words } = bech32m.decode(creqB as `${string}1${string}`, false);
+    const spare = (words.length * 5) % 8;
+
+    it("is the vector, and decodes while its padding is zero", () => {
+      expect(decodePaymentRequestInfo(creqB)?.supportedMethods).toHaveLength(2);
+    });
+
+    it("refuses a whole extra word of padding", () => {
+      const padded = bech32m.encode(prefix, [...words, 0], false);
+      expect(() => bech32m.fromWords([...words, 0])).toThrow();
+      expect(decodePaymentRequestInfo(padded)).toBeNull();
+    });
+
+    it("refuses padding bits that are not zero", () => {
+      // Make room for padding if the vector has none, then set its last bit.
+      const base = spare === 0 ? [...words, 0] : [...words];
+      const nonZero = [...base.slice(0, -1), base.at(-1)! | 1];
+      // Only meaningful when that bit is padding, not data.
+      const padBits = (nonZero.length * 5) % 8;
+      expect(padBits).toBeGreaterThan(0);
+      expect(() => bech32m.fromWords(nonZero)).toThrow();
+      expect(decodePaymentRequestInfo(bech32m.encode(prefix, nonZero, false))).toBeNull();
     });
   });
 });

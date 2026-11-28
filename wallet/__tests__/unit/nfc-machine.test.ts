@@ -1293,7 +1293,7 @@ describe("an NFC request that names supported methods", () => {
     const request = expect.stringMatching(/^creqA/);
     expect(
       tm.operationCalls.find((c) => c.name === "paymentRequestPayabilityFrom")?.args,
-    ).toEqual([{ mintUrl: accepted, unit: "sat", paymentRequest: request }]);
+    ).toEqual([{ mintUrl: accepted, unit: "sat", paymentRequest: request, amount: 50 }]);
     expect(sentMint(tm)?.args).toEqual([
       { mintUrl: accepted, amount: 50, unit: "sat", paymentRequest: request },
     ]);

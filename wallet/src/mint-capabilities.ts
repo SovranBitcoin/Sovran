@@ -3,6 +3,7 @@ import { logger, mintUrlFields } from "./logger";
 import { isSwitchableUnit, SWITCHABLE_UNITS } from "./units/registry";
 import type {
   AmountEntryConstraints,
+  MeltMethodOffer,
   AmountEntryMethodContext,
   MintCandidate,
   MintMethodCapabilityMap,
@@ -106,26 +107,34 @@ function readCapability(
 }
 
 /**
- * Every NUT-05 method name the mint advertises for melting `unit`, whether or
- * not this wallet implements it. Empty when NUT-05 is disabled or unreadable.
+ * Every NUT-05 method the mint advertises for melting `unit`, whether or not
+ * this wallet implements it, with the amount limits it states. Empty when
+ * NUT-05 is disabled or unreadable.
  */
-export function meltMethodNamesFromInfo(
+export function meltMethodOffersFromInfo(
   mintInfo: unknown,
   unit: string,
-): string[] {
+): MeltMethodOffer[] {
   const settings = getNutSettings(mintInfo, 5);
   if (settings?.disabled === true || !Array.isArray(settings?.methods)) {
     return [];
   }
   const normalizedUnit = normalizeUnit(unit);
-  const names = settings.methods.flatMap((entry) => {
+  return settings.methods.flatMap((entry) => {
     if (!isRecord(entry)) return [];
     const method = methodToString(entry.method);
     const entryUnit =
       typeof entry.unit === "string" ? normalizeUnit(entry.unit) : null;
-    return method && entryUnit === normalizedUnit ? [method] : [];
+    return method && entryUnit === normalizedUnit
+      ? [
+          {
+            method,
+            minAmount: readAmountBound(entry.min_amount),
+            maxAmount: readAmountBound(entry.max_amount),
+          },
+        ]
+      : [];
   });
-  return [...new Set(names)];
 }
 
 /**

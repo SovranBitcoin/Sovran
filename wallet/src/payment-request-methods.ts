@@ -9,7 +9,8 @@
 // request without them. Nothing else in the request is rewritten.
 //
 // A request whose methods cannot be read is left as it was, so the SDK still
-// refuses it: unreadable constraints are never treated as none.
+// refuses it: unreadable constraints are never treated as none. An empty
+// `sm` list is read as a list: it names no method, so no mint meets it.
 // ---------------------------------------------------------------------------
 
 import {
@@ -152,6 +153,11 @@ function regroup(data: number[], from: number, to: number, pad: boolean) {
     acc &= (1 << bits) - 1;
   }
   if (pad && bits > 0) out.push((acc << (to - bits)) & ((1 << to) - 1));
+  // Reading (no padding added): what is left over must be padding, fewer
+  // bits than one input word and all zero, as `@scure/base` requires. A
+  // request re-encoded from here would otherwise launder a string the SDK
+  // refuses.
+  if (!pad && (bits >= from || acc !== 0)) throw new Unreadable("padding");
   return out;
 }
 
@@ -229,7 +235,8 @@ function splitCreqB(value: string): SplitRequest | null {
 
 /**
  * Splits the supported methods off a canonical `creqA` or a `creqB` request.
- * Null when it carries none, or when they cannot be read.
+ * Null when it carries no `sm`, or when it cannot be read. `methods` is empty
+ * for a `creqA` whose `sm` is an empty list.
  */
 export function splitSupportedMethods(value: string): SplitRequest | null {
   try {

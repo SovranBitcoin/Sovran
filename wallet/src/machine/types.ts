@@ -1161,6 +1161,8 @@ export interface MachineOperations {
     unit: string;
     /** Set for a request that names supported methods (NUT-18 `sm`). */
     paymentRequest?: string;
+    /** The amount to pay, checked against the mint's limits for those methods. */
+    amount?: number;
   }) => Promise<{ payable: true } | { payable: false; reason: string }>;
 
   // ── Screen action operations ────────────────────────────────────────

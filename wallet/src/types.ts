@@ -72,10 +72,25 @@ export interface PaymentRequestInfo {
   lockP2pkPubkey?: string | null;
   /**
    * NUT-18 `sm`: the payee only takes ecash from a mint that can melt by one
-   * of these. Absent when the request names none. See
-   * `supportedMethodsRefusal` for what a payer owes them.
+   * of these. Absent when the request has no `sm`; an empty list is a
+   * constraint no mint meets. See `supportedMethodsRefusal` for what a payer
+   * owes them.
    */
   supportedMethods?: PaymentRequestSupportedMethod[];
+  /**
+   * Why no mint can honour this request's `sm` as written (an empty list, no
+   * unit, a method named twice). Such a request is refused, never paid as if
+   * it had no constraint.
+   */
+  supportedMethodsInvalid?: string;
+}
+
+/** A NUT-05 melt method a mint offers for a unit, with its limits. */
+export interface MeltMethodOffer {
+  method: string;
+  /** NUT-05 `min_amount` / `max_amount`; null when the mint states none. */
+  minAmount: number | null;
+  maxAmount: number | null;
 }
 
 /** One NUT-18 `SupportedMethod`: `mn`, and `mf` (0 when omitted). */

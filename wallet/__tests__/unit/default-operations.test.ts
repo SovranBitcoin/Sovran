@@ -2251,6 +2251,55 @@ describe("payment request supported methods", () => {
     },
   );
 
+  // NUT-05 limits: the payee has to melt what it is paid by a listed method.
+  it("refuses a mint whose limits for the listed method exclude the amount", async () => {
+    const manager = createMockManager({
+      mint: {
+        getMintInfo: vi.fn().mockResolvedValue({
+          nuts: { "5": { methods: [{ method: "bolt11", unit: "sat", max_amount: 50 }] } },
+        }),
+      },
+    });
+    mockGetPRInfo.mockReturnValue(info([MINT1]));
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/cannot pay out this amount/);
+    expect(
+      await ops.paymentRequestPayabilityFrom!({
+        mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST, amount: 100,
+      }),
+    ).toEqual({ payable: false, reason: expect.stringMatching(/cannot pay out this amount/) });
+    // Inside the limit the same mint pays.
+    expect(
+      await ops.paymentRequestPayabilityFrom!({
+        mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST, amount: 50,
+      }),
+    ).toEqual({ payable: true });
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty list", { supportedMethods: [], supportedMethodsInvalid: "This request accepts no payout method, so no mint can pay it." }],
+    ["a list that cannot be enforced", { supportedMethodsInvalid: "This request names payout methods without a unit, so it cannot be paid safely." }],
+  ])("refuses %s before asking the mint or reserving anything", async (_name, malformed) => {
+    const manager = createMockManager({ mint: melts("bolt11", "bolt12"), paymentRequests: inband });
+    mockGetPRInfo.mockReturnValue({ ...info([MINT1]), ...malformed });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(malformed.supportedMethodsInvalid);
+    await expect(
+      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: SM_REQUEST }),
+    ).rejects.toThrow(malformed.supportedMethodsInvalid);
+    expect(manager.mint.getMintInfo).not.toHaveBeenCalled();
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
   it("refuses when the mint's methods cannot be read", async () => {
     const manager = createMockManager({
       mint: { getMintInfo: vi.fn().mockRejectedValue(new Error("offline")) },

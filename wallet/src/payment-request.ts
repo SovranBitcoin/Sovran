@@ -14,7 +14,11 @@ import { P2PK_PUBKEY_RE, p2pkXOnly } from "./p2pk";
 import { logger } from "./logger";
 import { canonicalizePaymentRequest } from "./payment-request-canonical";
 import { splitSupportedMethods } from "./payment-request-methods";
-import type { PaymentRequestInfo, PaymentRequestTransport } from "./types";
+import type {
+  MeltMethodOffer,
+  PaymentRequestInfo,
+  PaymentRequestTransport,
+} from "./types";
 
 const CREQ_PREFIX = /^creq[ab]/i;
 const CREQB_PREFIX = /^creqb1/i;
@@ -113,7 +117,10 @@ export function decodePaymentRequestInfo(
     unit: decoded.unit ?? "sat",
     transports,
     lockP2pkPubkey,
-    ...(split?.methods.length ? { supportedMethods: split.methods } : {}),
+    ...(split ? { supportedMethods: split.methods } : {}),
+    ...(split
+      ? supportedMethodsProblem(split.methods, decoded.unit)
+      : {}),
   };
   logger.debug("paymentRequest.decode.ok", {
     inputLength: trimmed.length,
@@ -124,6 +131,28 @@ export function decodePaymentRequestInfo(
     hasLock: !!lockP2pkPubkey,
   });
   return info;
+}
+
+/**
+ * NUT-18 `sm` this wallet must not pay under, because the constraint cannot
+ * be enforced as written: an empty list (no method satisfies it), no unit
+ * (`u` MUST be set with `sm`; fees and mint limits are in that unit), or a
+ * method named twice (which `mf` applies cannot be told).
+ */
+function supportedMethodsProblem(
+  methods: readonly { method: string }[],
+  unit: string | undefined,
+): Pick<PaymentRequestInfo, "supportedMethodsInvalid"> {
+  const names = methods.map(({ method }) => method);
+  const reason =
+    methods.length === 0
+      ? "This request accepts no payout method, so no mint can pay it."
+      : !unit
+        ? "This request names payout methods without a unit, so it cannot be paid safely."
+        : new Set(names).size !== names.length
+          ? "This request names a payout method more than once, so its fee cannot be told."
+          : null;
+  return reason ? { supportedMethodsInvalid: reason } : {};
 }
 
 /**
@@ -142,21 +171,46 @@ export function sdkPaymentRequest(value: string): string {
  * Why `mintUrl` may not pay a request under its NUT-18 supported methods, or
  * null when it may. NUT-18: the ecash MUST come from a mint that melts the
  * request unit by a listed method (`meltMethods` are the ones this mint
- * offers for that unit). A mint outside the request's list also owes the
- * lowest `mf` among the listed methods it supports; this wallet cannot add
- * that to a payment yet, so such a mint is refused rather than underpaying.
+ * offers for that unit). The payee has to melt what it is paid, so a method
+ * counts only when the mint's NUT-05 limits admit `amount`. A mint outside
+ * the request's list also owes the lowest `mf` among the listed methods it
+ * supports; this wallet cannot add that to a payment yet, so such a mint is
+ * refused rather than underpaying.
  */
 export function supportedMethodsRefusal(
-  info: Pick<PaymentRequestInfo, "supportedMethods" | "mints">,
+  info: Pick<
+    PaymentRequestInfo,
+    "supportedMethods" | "supportedMethodsInvalid" | "mints"
+  >,
   mintUrl: string,
-  meltMethods: readonly string[],
+  meltMethods: readonly MeltMethodOffer[],
+  amount?: number,
 ): string | null {
   const methods = info.supportedMethods;
-  if (!methods?.length) return null;
-  const usable = methods.filter(({ method }) => meltMethods.includes(method));
-  if (usable.length === 0) {
-    const names = methods.map(({ method }) => method).join(" or ");
+  if (methods === undefined) return null;
+  if (info.supportedMethodsInvalid) return info.supportedMethodsInvalid;
+  // Belt and braces for an info built without the decoder's checks.
+  if (methods.length === 0) {
+    return "This request accepts no payout method, so no mint can pay it.";
+  }
+  const names = methods.map(({ method }) => method).join(" or ");
+  const offered = methods.filter(({ method }) =>
+    meltMethods.some((offer) => offer.method === method),
+  );
+  if (offered.length === 0) {
     return `This request only accepts ecash from a mint that can pay out by ${names}. Choose another mint.`;
+  }
+  const usable = offered.filter(({ method }) =>
+    meltMethods.some(
+      (offer) =>
+        offer.method === method &&
+        (amount === undefined ||
+          ((offer.minAmount === null || amount >= offer.minAmount) &&
+            (offer.maxAmount === null || amount <= offer.maxAmount))),
+    ),
+  );
+  if (usable.length === 0) {
+    return `This mint cannot pay out this amount by ${names}, which the request requires. Choose another mint.`;
   }
   if (info.mints.includes(canonicalMintUrl(mintUrl))) return null;
   if (Math.min(...usable.map(({ fee }) => fee)) > 0) {

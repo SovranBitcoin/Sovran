@@ -72,7 +72,7 @@ import {
   compareMintDisplayOrder,
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
-  meltMethodNamesFromInfo,
+  meltMethodOffersFromInfo,
 } from "../mint-capabilities";
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
@@ -553,33 +553,38 @@ type RequestInfo = NonNullable<
 
 /**
  * NUT-18 `sm`: the ecash must come from a mint that melts the request unit by
- * a listed method, and a mint outside the request's list owes a method fee
- * this wallet cannot add. Refused here, before any ecash is reserved; a mint
- * whose methods cannot be read is one that meets none.
+ * a listed method within its NUT-05 limits for `amount`, and a mint outside
+ * the request's list owes a method fee this wallet cannot add. Refused here,
+ * before any ecash is reserved; a mint whose methods cannot be read is one
+ * that meets none, and an `sm` that cannot be enforced is never paid.
  */
 async function assertSupportedMethodsHonoured(
   mgr: Manager,
   info: RequestInfo,
   mintUrl: string,
   unit: string,
+  amount: number | undefined,
 ): Promise<void> {
-  if (!info.supportedMethods?.length) return;
-  const meltMethods = await mgr.mint
-    .getMintInfo(mintUrl)
-    .then((mintInfo) => meltMethodNamesFromInfo(mintInfo, unit))
-    .catch((error: unknown) => {
-      logger.warn("operations.paymentRequest.methods.mintInfoFailed", {
-        ...mintUrlFields(mintUrl),
-        error: errField(error),
-      });
-      return [];
-    });
-  const refusal = supportedMethodsRefusal(info, mintUrl, meltMethods);
+  if (info.supportedMethods === undefined) return;
+  const meltMethods = info.supportedMethodsInvalid
+    ? []
+    : await mgr.mint
+        .getMintInfo(mintUrl)
+        .then((mintInfo) => meltMethodOffersFromInfo(mintInfo, unit))
+        .catch((error: unknown) => {
+          logger.warn("operations.paymentRequest.methods.mintInfoFailed", {
+            ...mintUrlFields(mintUrl),
+            error: errField(error),
+          });
+          return [];
+        });
+  const refusal = supportedMethodsRefusal(info, mintUrl, meltMethods, amount);
   if (refusal) {
     logger.warn("operations.paymentRequest.methods.refused", {
       ...mintUrlFields(mintUrl),
       requested: info.supportedMethods.map(({ method }) => method),
-      meltMethods,
+      meltMethods: meltMethods.map(({ method }) => method),
+      malformed: !!info.supportedMethodsInvalid,
     });
     throw new AuthoredError(refusal);
   }
@@ -1288,14 +1293,21 @@ export function createDefaultOperations(
       logger.info("operations.trustMint.done", { ...mintUrlFields(mintUrl) });
     },
 
-    paymentRequestPayabilityFrom: async ({ mintUrl, unit, paymentRequest }) => {
+    paymentRequestPayabilityFrom: async ({
+      mintUrl,
+      unit,
+      paymentRequest,
+      amount,
+    }) => {
       const mgr = requireManager();
       try {
         await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
         const info = paymentRequest
           ? defaultDetectors.getPaymentRequestInfo(paymentRequest)
           : null;
-        if (info) await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit);
+        if (info) {
+          await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
+        }
         return { payable: true };
       } catch (error) {
         return {
@@ -1323,7 +1335,13 @@ export function createDefaultOperations(
         throw new AuthoredError("Invalid payment request");
       }
       if (requestInfo) {
-        await assertSupportedMethodsHonoured(mgr, requestInfo, mintUrl, unit);
+        await assertSupportedMethodsHonoured(
+          mgr,
+          requestInfo,
+          mintUrl,
+          unit,
+          amount,
+        );
       }
       const { operation, token } = paymentRequest &&
       (requestInfo?.hasSpendingCondition || requestInfo?.lockP2pkPubkey)
@@ -1982,7 +2000,7 @@ export function createDefaultOperations(
       }
 
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
-      await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit);
+      await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
 
       let operationId: string;
       let handOver: Extract<
