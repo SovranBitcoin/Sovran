@@ -10,7 +10,8 @@ import {
   type RawPrimalEvent,
 } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
-import { isSignatureBy, kind0, person, signed, signedByAnotherKey, type SignedEvent } from './signedEvents';
+import { isSignatureBy, signedByAnotherKey } from './forgedEvents';
+import { kind0, person, signed, type SignedEvent } from './signedEvents';
 
 // ---------------------------------------------------------------------------
 // A contact's kind-0 names the Lightning address Send pays. A relay, the Primal
