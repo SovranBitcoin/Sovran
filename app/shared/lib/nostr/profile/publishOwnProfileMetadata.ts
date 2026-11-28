@@ -257,13 +257,16 @@ export function publishOwnProfileMetadata({
       useOwnProfileMetadataStore.getState().latest,
       initialLoad.status === 'found' ? initialLoad.snapshot : null,
     ].filter((snapshot): snapshot is OwnProfileSnapshot => snapshot !== null);
-    // One of them is dated ahead of this device's clock. It is not a base: an
-    // edit built on it would have to be dated ahead too, and no client that
-    // checks dates would show it. Nor is an older one a base beside it: the
-    // relays would keep the later-dated profile, and the edit would drop
-    // whatever that profile added. The save waits until the date has come
-    // round (or a real profile has replaced the saved one).
-    const ahead = known.find((snapshot) => ownProfileDatedAhead(snapshot.createdAt, nowSeconds));
+    // One of them is dated so far ahead of this device's clock that an edit
+    // dated after it (one second later, as relays require) would be beyond
+    // what the verifier accepts: no client that checks dates would show it,
+    // this one included. It is not a base. Nor is an older one a base beside
+    // it: the relays would keep the later-dated profile, and the edit would
+    // drop whatever that profile added. The save waits until the date has
+    // come round (or a real profile has replaced the saved one).
+    const ahead = known.find((snapshot) =>
+      ownProfileDatedAhead(snapshot.createdAt + 1, nowSeconds)
+    );
     if (ahead) {
       nostrLog.warn('nostr.profile.publish.clock_skew', {
         deltaSeconds: ahead.createdAt - nowSeconds,

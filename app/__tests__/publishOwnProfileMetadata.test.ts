@@ -464,15 +464,33 @@ describe('an own profile dated ahead of this device', () => {
     expect(publishEvent).not.toHaveBeenCalled();
   });
 
-  it('at the edge of the tolerance it is a base, and the edit is dated one second after it', async () => {
-    const edge = NOW + facade.MAX_FUTURE_SKEW_SEC;
+  it('a base a little ahead is built on while the edit itself stays within the tolerance, and that edit is kept', async () => {
+    const edge = NOW + facade.MAX_FUTURE_SKEW_SEC - 1;
     useOwnProfileMetadataStore
       .getState()
       .setLatest({ content: kept, createdAt: edge, eventId: 'b'.repeat(64) });
     expect((await publish()).isOk()).toBe(true);
-    const event = jest.mocked(publishEvent).mock.calls[0][0].event;
+    const event = jest.mocked(publishEvent).mock.calls[0][0].event as {
+      id: string;
+      created_at: number;
+    };
     expect(event.created_at).toBe(edge + 1);
-    expect(JSON.parse(event.content)).toMatchObject(kept);
+    expect(JSON.parse((event as unknown as { content: string }).content)).toMatchObject(kept);
+    // The edit this device just published is one it accepts.
+    expect(useOwnProfileMetadataStore.getState().latest).toMatchObject({
+      createdAt: edge + 1,
+      eventId: event.id,
+    });
+  });
+
+  it('a base whose successor would be beyond the tolerance is not built on', async () => {
+    useOwnProfileMetadataStore.getState().setLatest({
+      content: kept,
+      createdAt: NOW + facade.MAX_FUTURE_SKEW_SEC,
+      eventId: 'b'.repeat(64),
+    });
+    expect((await publish())._unsafeUnwrapErr().type).toBe('base-unavailable');
+    expect(publishEvent).not.toHaveBeenCalled();
   });
 
   it('an ordinary edit is dated by the device clock', async () => {
