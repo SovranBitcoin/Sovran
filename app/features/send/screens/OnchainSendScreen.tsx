@@ -14,6 +14,7 @@
 
 import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import { withAlpha } from '@/shared/lib/color';
 
 import type { MeltHistoryEntry } from '@cashu/coco-core';
@@ -53,6 +54,7 @@ import {
   buildSatisfiedOnchainConfirmationProgress,
 } from '@/shared/lib/cashu/onchainMint';
 import { hasFeature } from '@/shared/config/features';
+import { useAppInForeground } from '@/shared/hooks/useForegroundFocusEffect';
 import { useMempoolAcceleration } from '@/shared/hooks/useMempoolAcceleration';
 import { useMempoolTxConfirmations } from '@/shared/hooks/useMempoolTxConfirmations';
 import { useMintInfo } from '@/shared/hooks/useMintInfo';
@@ -103,11 +105,15 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
   // quote row. Annotation-first: the persisted verdict short-circuits the
   // hook's live re-derivation entirely.
   const annotation = useColadaTransactionAnnotation(entry);
+  // The quote is polled only while this page is focused and the app is in the foreground.
+  const isFocused = useIsFocused();
+  const appInForeground = useAppInForeground();
   const quote = useOnchainMeltQuote(mintUrl, entry?.quoteId, {
     persistedOnchainMelt: annotation.onchainMelt,
     // The coco op state, NOT the resolved timeline state — a quote flipping
     // PAID live must keep the full 2-read debounce.
     entrySettledAtMount: isOnchainMeltSettled(entry?.state as string | undefined),
+    active: isFocused && appInForeground,
   });
   const outpoint = parseOutpoint(quote.outpoint ?? annotation.onchainMelt?.outpoint ?? null);
   // A heuristic match is useful for progress/explorer visibility, but it is
