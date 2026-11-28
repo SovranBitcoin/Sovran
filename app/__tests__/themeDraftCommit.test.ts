@@ -22,9 +22,9 @@ import {
   type WallpaperCatalogEntry,
 } from '@/shared/stores/global/wallpaperStore';
 import { useThemeStore } from '@/shared/stores/profile/themeStore';
-import { popup } from '@/shared/lib/popup';
+import { popup } from '@/shared/lib/popup/popups/engine';
 
-jest.mock('@/shared/lib/popup', () => ({ popup: jest.fn() }));
+jest.mock('@/shared/lib/popup/popups/engine', () => ({ popup: jest.fn() }));
 // The fixture palettes are empty; registering one is the wallpaper store's own concern.
 jest.mock('@/shared/lib/downloadedThemeRegistry', () => ({
   registerDownloadedTheme: jest.fn(() => true),

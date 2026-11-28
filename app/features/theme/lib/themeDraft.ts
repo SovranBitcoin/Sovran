@@ -22,7 +22,7 @@ import {
 } from '@/shared/lib/theme/resolveUnitWallpaper';
 import { useWallpaperStore } from '@/shared/stores/global/wallpaperStore';
 import { log } from '@/shared/lib/logger';
-import { popup } from '@/shared/lib/popup';
+import { popup } from '@/shared/lib/popup/popups/engine';
 
 /** What one Apply saves, fixed when it was tapped. */
 type ThemeSnapshot = Pick<ThemeDraftState, 'activeAlbumSlug' | 'unitWallpapers' | 'mode'>;
