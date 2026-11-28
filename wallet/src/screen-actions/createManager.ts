@@ -32,6 +32,7 @@ import {
   resolveEntryState,
 } from "../history/states";
 import { defaultDetectors } from "../detectors";
+import { canHandOverSendToken } from "../history/filters";
 import { encodeTokenChecked, type TokenEncodeResult } from "../ecash";
 import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
@@ -230,6 +231,19 @@ export function createScreenActionManager<S extends ScreenType>(
         notify();
         return;
       }
+    }
+
+    // The token was offered earlier: an NFC tap waits, and a copy menu stays
+    // open. Whatever hands it over asks again, here, as it is dispatched.
+    if (
+      screenType === "sendToken" &&
+      (action === "copy" || action === "share" || action === "nfc") &&
+      !canHandOverSendToken(getEffectiveEntry(), {
+        cancelling: loadingActions.has("cancel"),
+      })
+    ) {
+      logger.warn("screenActionManager.execute.tokenNotHandedOver", { action });
+      return;
     }
 
     const handlerMap = handlers as
