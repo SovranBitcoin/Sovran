@@ -56,6 +56,13 @@ not the bundle diff.
    published names and rewrite the references to them.
 3. `bun patch @cashu/coco-core`, copy the patched `dist/` in,
    `bun patch --commit node_modules/@cashu/coco-core --patches-dir app/patches`.
+4. Update the digests in `app/__tests__/cocoCoreUnmodified.test.ts`: the
+   SHA-256 of the patch file (`PATCH_SHA256`) and of every file it changes as
+   installed (`PATCHED_FILE_SHA256`), taken after
+   `rm -rf node_modules/@cashu/coco-core && bun install --frozen-lockfile`:
+   `sha256sum "app/patches/@cashu+coco-core+<version>.patch" node_modules/@cashu/coco-core/dist/*`.
+   The guard fails until they match, and on any later change to the patch or
+   the installed bundle.
 
 Built on 2026-11-28 with 2,512 Coco unit tests passing.
 `wallet/__tests__/integration/offline-send-stale-mint.test.ts` runs the app's
