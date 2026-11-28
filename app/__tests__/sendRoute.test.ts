@@ -16,7 +16,10 @@ describe('sendRouteOf', () => {
   });
 
   it('messages a contact the send was addressed to', () => {
-    expect(sendRouteOf({ nearby: null, contact, ...toContact })).toEqual({ kind: 'contact', target: contact });
+    expect(sendRouteOf({ nearby: null, contact, ...toContact })).toEqual({
+      kind: 'contact',
+      target: contact,
+    });
   });
 
   // A contact picked for an earlier send and left armed is not this send's.
@@ -34,7 +37,10 @@ describe('sendRouteOf', () => {
   });
 
   it('sends to a nearby recipient over the mesh', () => {
-    expect(sendRouteOf({ nearby, contact: null, ...toNobody })).toEqual({ kind: 'nearby', recipient: nearby });
+    expect(sendRouteOf({ nearby, contact: null, ...toNobody })).toEqual({
+      kind: 'nearby',
+      recipient: nearby,
+    });
   });
 
   it('prefers the nearby recipient when both are somehow set', () => {

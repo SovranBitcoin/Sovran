@@ -17,7 +17,10 @@ import {
   type StepHandlerMap,
 } from 'wallet';
 
-import { createSovranHandlers, createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
+import {
+  createSovranHandlers,
+  createSovranNotifications,
+} from '@/features/send/lib/sovranPaymentConfig';
 import { startContactSend } from '@/features/send/lib/startContactSend';
 import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 
@@ -164,7 +167,9 @@ const sendEntry = (id: string) =>
   });
 
 function wallet() {
-  const deliverContactEcashDm = jest.fn(async (_dm: { recipientPubkey: string; token: string }) => {});
+  const deliverContactEcashDm = jest.fn(
+    async (_dm: { recipientPubkey: string; token: string }) => {}
+  );
   const executePaymentRequest = jest.fn(async () => ({
     historyEntry: sendEntry('op-request'),
     handOver: true,
@@ -173,7 +178,8 @@ function wallet() {
   // The handlers need the machine and the machine its handlers: the machine
   // looks its handlers up through this, once both exist.
   let handlers: StepHandlerMap = {};
-  const lateHandlers = new Proxy({} as StepHandlerMap, {
+  const none: StepHandlerMap = {};
+  const lateHandlers = new Proxy(none, {
     get: (_target, step: string) => (handlers as Record<string, unknown>)[step],
   });
   const machine = createPaymentMachine({
