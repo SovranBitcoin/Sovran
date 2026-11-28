@@ -21,10 +21,11 @@ import {
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
   pickHighestBalanceUnit,
+  readNotesByUnit,
   toAccountUnit,
+  type HeldNotes,
   type WalletContext,
 } from 'wallet';
-import { getAvailableProofs } from '@/shared/lib/cashu/managerInternals';
 import { amountToNumber } from 'wallet/amount';
 
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
@@ -38,13 +39,12 @@ import { useShallowMemo } from '@/shared/hooks/useShallowMemo';
 import { walletLog, useInitMount, mintUrlLogFields } from '@/shared/lib/logger';
 
 const WalletContextCtx = createContext<WalletContext | null>(null);
-const EMPTY_PROOF_AMOUNTS: Record<string, number[]> = {};
 const EMPTY_NOTES: NoteSnapshot = { amounts: {}, byUnit: {}, unavailable: [] };
 
 /** One read of the held notes: the active unit's, every unit's, and the mints that failed. */
 type NoteSnapshot = {
   amounts: Record<string, number[]>;
-  byUnit: Record<string, Record<string, number[]>>;
+  byUnit: Record<string, Record<string, HeldNotes>>;
   unavailable: string[];
 };
 
@@ -225,7 +225,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   // Do not expose proof denominations from another unit, manager, mint set, or
   // pre-spend balance even for the first render before the next effect starts.
   const notes = proofSnapshot?.scope === proofScope ? proofSnapshot.notes : EMPTY_NOTES;
-  const proofAmounts = proofSnapshot?.scope === proofScope ? notes.amounts : EMPTY_PROOF_AMOUNTS;
+  const proofAmounts = notes.amounts;
 
   // Follow the preferred mint with the active unit: when the user switches
   // mints and the new mint doesn't support the current ACCOUNT unit (a testnut
@@ -284,46 +284,28 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   ]);
 
   const fetchProofAmounts = useCallback(async () => {
-    walletLog.debug('provider.wallet_context.fetch_proof_amounts_start', {
-      mintCount: stableMintUrls.length,
-    });
     const next: NoteSnapshot = { amounts: {}, byUnit: {}, unavailable: [] };
-    let totalReady = 0;
     // Per-mint reads are independent — run them concurrently.
     await Promise.all(
       stableMintUrls.map(async (url) => {
+        let held: Record<string, HeldNotes>;
         try {
-          const proofs = await getAvailableProofs(manager, url);
-          for (const proof of proofs) {
-            if (proof.usedByOperationId != null) continue;
-            const unit = (proof.unit ?? 'sat').toLowerCase();
-            ((next.byUnit[unit] ??= {})[url] ??= []).push(amountToNumber(proof.amount));
-          }
-          for (const byMint of Object.values(next.byUnit)) byMint[url]?.sort((a, b) => a - b);
-          const amounts = next.byUnit[activeUnit]?.[url] ?? [];
-          const proofTotal = amounts.reduce((sum, n) => sum + n, 0);
-          next.amounts[url] = amounts;
-          totalReady += proofTotal;
-          walletLog.debug('provider.wallet_context.proof_fetch_done', {
-            ...mintUrlLogFields(url),
-            proofCount: amounts.length,
-            proofTotal,
-          });
+          held = await readNotesByUnit(manager, url);
         } catch (err) {
-          // Unknown, not empty: an empty list reads as "holds no notes" and
-          // every offline send, suggestion and note pick silently disappears.
+          // Unknown, not empty: an empty list reads as "holds no notes".
           walletLog.error('provider.wallet_context.notes_unavailable', {
             ...mintUrlLogFields(url),
             error: err instanceof Error ? err : new Error(String(err)),
           });
           next.unavailable.push(url);
+          return;
         }
+        for (const [unit, notes] of Object.entries(held)) {
+          next.byUnit[unit] = { ...next.byUnit[unit], [url]: notes };
+        }
+        next.amounts[url] = held[activeUnit] ?? [];
       })
     );
-    walletLog.debug('provider.wallet_context.fetch_proof_amounts_done', {
-      mintCount: stableMintUrls.length,
-      totalReady,
-    });
     return next;
   }, [manager, stableMintUrls, activeUnit]);
 

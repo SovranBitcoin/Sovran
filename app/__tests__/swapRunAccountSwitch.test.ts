@@ -26,7 +26,6 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
   CocoManager: { restoreInflightProofsForMint: async () => undefined },
 }));
 jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getAvailableProofs: async () => [],
   getWallet: async () => ({
     getFeesForProofs: () => 0,
     createMeltQuoteBolt11: async () => ({ fee_reserve: 0 }),
@@ -91,6 +90,8 @@ function makeSwapOp(id: string, state: string) {
 
 function createManager() {
   return {
+    // Notes are read from the proof repository, as on the pinned Coco.
+    proofRepository: { getAvailableProofs: async () => [] },
     wallet: {
       balances: {
         byMint: jest.fn(async () => ({

@@ -24,6 +24,18 @@ Every send names its unit; Coco reads an amount without one as sats.
 Once the send is pending, Coco's proof-state watcher may ask the mint for its
 state (`/v1/checkstate`); the send stands whether or not that is answered.
 
+Amended 2026-11-28 (second review): the app never reached the local path. The
+wallet read its notes through `manager.proofService`, which the pinned Coco
+does not have, and published an empty list, so every offline send answered
+"Mint unreachable". Notes are now read with `proofRepository.getAvailableProofs`,
+the read Coco's selection starts from, and a failed read is shown as "notes
+unavailable", never as none. A payment is checked against the notes of its own
+unit, not the active unit's. When Coco refuses a local send (no exact match, or
+fewer notes than the screen held), the notes are read again and the amounts
+that can be sent now are offered; the refusal stays the message if the online
+fallback cannot reach the mint. An amount whose notes would cost the recipient
+all of it to redeem is not offered, although Coco would send it.
+
 Amends [ADR 0017](0017-the-wallet-core-ships-unmodified.md): the wallet core
 carries one patch, named here. Everything else in 0017 stands.
 

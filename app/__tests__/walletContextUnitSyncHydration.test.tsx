@@ -42,12 +42,10 @@ jest.mock('wallet', () => ({
       : ['sat'],
   pickHighestBalanceUnit: (units: string[]) => units[0],
   toAccountUnit: (unit: string) => unit,
+  readNotesByUnit: () => Promise.resolve({}),
 }));
 jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
   useIsTestnutMint: () => () => false,
-}));
-jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getAvailableProofs: () => Promise.resolve([]),
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => {
   const useMintStore = (selector: (state: { selectedMint?: string }) => unknown) =>

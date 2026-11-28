@@ -7,7 +7,11 @@
  */
 import { Amount, getEncodedToken } from '@cashu/cashu-ts';
 
-import { amountAfterReceiveFee, tokenReceiveFee } from '@/features/receive/lib/tokenReceiveFee';
+import {
+  amountAfterReceiveFee,
+  receiveFeeConsumesToken,
+  tokenReceiveFee,
+} from '@/features/receive/lib/tokenReceiveFee';
 
 const KEYSET = '009a1f293253e41e';
 const OTHER = '00ad268c4d1f5826';
@@ -76,5 +80,22 @@ describe('what a redemption fee leaves', () => {
     ['more than the amount', 5],
   ])('is not a figure when the fee is %s', (_name, fee) => {
     expect(amountAfterReceiveFee(4, fee)).toBeUndefined();
+  });
+});
+
+describe('a redemption fee that is the whole token', () => {
+  it.each([
+    [1, 1],
+    [4, 5],
+  ])('consumes a token of %i when the fee is %i', (amount, fee) => {
+    expect(receiveFeeConsumesToken(amount, fee)).toBe(true);
+  });
+
+  it.each([
+    ['smaller than the token', 1],
+    ['nothing', 0],
+    ['unknown', undefined],
+  ])('does not when the fee is %s', (_name, fee) => {
+    expect(receiveFeeConsumesToken(4, fee)).toBe(false);
   });
 });

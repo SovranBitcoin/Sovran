@@ -57,7 +57,6 @@ function confirmOffline(
     data: { mintUrl: MINT_URL, amount },
     operations: createDefaultOperations({
       getManager: () => manager,
-      getProofAmounts: () => tracker.getContext().proofAmounts,
     }) as Parameters<typeof runConfirmSendEffect>[0]["operations"],
     context: { unit: "sat", offline: true },
     proofAmounts: tracker.getContext().proofAmounts[MINT_URL] ?? [],
@@ -393,6 +392,123 @@ describe("a local send Coco refuses because the screen's notes were stale", () =
       expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       instance.dispose();
+      await manager.dispose();
+    }
+  });
+});
+
+/**
+ * A 1-sat note of a keyset charging 100 ppk costs 1 sat to redeem. Coco will
+ * send it offline; the recipient's wallet rejects it. The wallet does not
+ * offer that amount, or send it locally.
+ */
+describe("a note the redemption fee would consume", () => {
+  const fetchSpy = vi.fn(async () => {
+    throw new TypeError("Network request failed");
+  });
+
+  beforeEach(() => {
+    fetchSpy.mockClear();
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function feeWallet(proofs: { amount: number; keyset?: string }[]) {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: staleSec(),
+      keysets: {
+        paid: { unit: "sat", feePpk: 100 },
+        free: { unit: "sat" },
+      },
+      proofs,
+    });
+    const tracker = createWalletContextTracker(manager);
+    await published(tracker);
+    const notes = () => heldNotes(tracker.getContext(), MINT_URL, "sat");
+    const confirm = (amount: number) =>
+      runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount },
+        operations: createDefaultOperations({
+          getManager: () => manager,
+        }) as Parameters<typeof runConfirmSendEffect>[0]["operations"],
+        context: { unit: "sat", offline: true },
+        proofAmounts: notes(),
+        getOffline: () => true,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+    const screen = (input: string) => {
+      const amounts = createAmountActionManager({
+        getMintUrl: () => MINT_URL,
+        getProofAmounts: notes,
+        getBtcPrice: () => 100_000,
+        offlineOptimization: true,
+        unit: "sat",
+      });
+      amounts.setInput(input);
+      return amounts.inspect();
+    };
+    return { manager, tracker, notes, confirm, screen };
+  }
+
+  it("is not called sendable on the amount screen, and is not sent locally", async () => {
+    const { manager, tracker, notes, confirm, screen } = await feeWallet([
+      { amount: 1 },
+    ]);
+    try {
+      expect([...notes()]).toEqual([1]);
+      expect(notes().feesPpk).toEqual([100]);
+      expect(screen("1").canSendOffline).toBe(false);
+
+      const result = await confirm(1);
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: "SEND_FAILED",
+      });
+      expect(await reservedCount(manager)).toBe(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("is still sent as part of an amount the fee leaves something of", async () => {
+    const { manager, tracker, confirm, screen } = await feeWallet([
+      { amount: 1 },
+      { amount: 4, keyset: "free" },
+    ]);
+    try {
+      expect(screen("1").canSendOffline).toBe(false);
+      expect(screen("5").canSendOffline).toBe(true);
+
+      const one = await confirm(1);
+      expect(one.isOk() && one.value).toMatchObject({
+        kind: "chooseProofs",
+        data: { suggestions: { roundDown: null, roundUp: { amount: 4 } } },
+      });
+      const five = await confirm(5);
+      expect(sentSecrets(five)).toEqual(["p-0-1", "p-1-4"]);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("differs from Coco only there: Coco itself would send the lone note", async () => {
+    const { manager, tracker } = await feeWallet([{ amount: 1 }]);
+    try {
+      const prepared = await manager.ops.send.prepare({
+        mintUrl: MINT_URL,
+        amount: 1,
+        unit: "sat",
+        offline: true,
+      });
+      expect(prepared.state).toBe("prepared");
+    } finally {
+      tracker.dispose();
       await manager.dispose();
     }
   });

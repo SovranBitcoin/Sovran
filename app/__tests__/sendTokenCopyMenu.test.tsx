@@ -313,6 +313,30 @@ describe('SendTokenScreen recipient fee', () => {
     expect(renderer.root.findAllByProps({ testID: 'send-token-recipient-fee' })).toHaveLength(0);
   });
 
+  it.each([
+    ['is the whole token', 63],
+    ['is more than the token', 64],
+  ])('says the recipient cannot redeem it on its own when the fee %s', async (_name, fee) => {
+    mockRedeemFee = fee;
+    const renderer = await render();
+
+    const warning = renderer.root.findByProps({ testID: 'send-token-fee-consumes' });
+    expect(warning.props.title).toBe("The recipient can't redeem this on its own");
+    expect(warning.props.description).toBe(
+      `The mint's fee to redeem it is ${fee} sat, which is all of it. Take it back, or send a larger amount.`
+    );
+  });
+
+  it.each([
+    ['leaves something', 1],
+    ['is nothing', 0],
+    ['cannot be read', undefined],
+  ])('gives no such warning when the fee %s', async (_name, fee) => {
+    mockRedeemFee = fee;
+    const renderer = await render();
+    expect(renderer.root.findAllByProps({ testID: 'send-token-fee-consumes' })).toHaveLength(0);
+  });
+
   it('does not look the fee up once the token has been redeemed', async () => {
     mockRedeemFee = 1;
     mockComplete = true;

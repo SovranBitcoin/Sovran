@@ -1,13 +1,8 @@
-// ---------------------------------------------------------------------------
-// Coco internals — the wallet package's one reach past Coco's public API
-//
-// Coco exposes balances, not the notes behind them, and not a mint's stored
-// keysets. The wallet needs both from the local database, with no network, so
-// it reads the manager's `private` fields here and nowhere else in `wallet/`.
-// A field Coco renames is reported by name (`CocoInternalsError`) instead of
-// being read as "nothing held"; `coco-internals-shape.test.ts` runs every read
-// against the installed manager, so an upgrade that moves one fails there.
-// ---------------------------------------------------------------------------
+// The wallet package's one reach past Coco's public API: a mint's stored
+// keysets and the notes a send can use, read from the local database. A field
+// Coco renames throws by name (`CocoInternalsError`) instead of reading as
+// "nothing held"; `coco-internals-shape.test.ts` runs both reads against the
+// installed manager.
 
 import type { CoreProof, Keyset, Manager } from "@cashu/coco-core";
 
@@ -28,7 +23,7 @@ interface CocoInternals {
       filter?: ProofUnitFilter,
     ): Promise<CoreProof[]>;
   };
-  /** Coco before 3.0: a service in front of the repository, which listed reserved proofs too. */
+  /** Older Coco: a service that listed reserved proofs too. */
   proofService?: {
     getReadyProofs?(
       mintUrl: string,
@@ -40,9 +35,7 @@ interface CocoInternals {
 /** The installed Coco no longer has an internal this wallet reads. */
 export class CocoInternalsError extends Error {
   constructor(readonly missing: string) {
-    super(
-      `Coco manager has no ${missing}: wallet/src/core/cocoInternals.ts needs updating for this Coco version`,
-    );
+    super(`Coco manager has no ${missing}: update cocoInternals.ts`);
     this.name = "CocoInternalsError";
   }
 }
@@ -64,10 +57,8 @@ export async function getMintKeysets(
 }
 
 /**
- * The notes a send can use at one mint: ready, not reserved by a prepared
- * operation, not in flight. The same read Coco's own selection starts from
- * (`ScopedProofs.selectAndReserve`), so what the wallet offers is what Coco
- * can take. Local read.
+ * The notes a send can use at one mint: ready, not reserved, not in flight.
+ * The read Coco's own selection starts from (`ScopedProofs.selectAndReserve`).
  */
 export async function getAvailableProofs(
   manager: Manager,

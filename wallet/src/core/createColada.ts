@@ -207,7 +207,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
 
   const operations = createDefaultOperations({
     getManager: () => manager,
-    getProofAmounts: () => tracker.getContext().proofAmounts,
     getPreferredMintUrl: config.getPreferredMintUrl,
     sendNostrDM,
     captureSendDelivery: config.captureSendDelivery,
@@ -229,9 +228,8 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     shouldMockFailSend: config.shouldMockFailSend,
     lightningTimeoutMs: config.lightningTimeoutMs,
   });
-  // A send asks for the notes again only after Coco refused what the
-  // published view called sendable, so that view is out of date: reload it
-  // for the amount screen while the fresh read answers the send.
+  // A send asks again only after Coco refused what the published view called
+  // sendable: that view is out of date, so reload it too.
   const readHeldNotes = operations.readHeldNotes;
   if (readHeldNotes) {
     operations.readHeldNotes = (request) => {

@@ -37,12 +37,18 @@ jest.mock('wallet', () => ({
   deriveSupportedUnitsFromInfo: () => ['sat', 'usd'],
   pickHighestBalanceUnit: () => 'sat',
   toAccountUnit: (unit: string, testnut: boolean) => (testnut ? `t${unit}` : unit),
+  // The wallet's own grouping, over the proofs each test hands back.
+  readNotesByUnit: async (...args: unknown[]) =>
+    jest.requireActual('../../wallet/src/heldNotes').groupNotesByUnit(
+      (await mockGetReadyProofs(...args)).map((proof: { amount: number }) => ({
+        id: 'k',
+        ...proof,
+      })),
+      []
+    ),
 }));
 jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
   useIsTestnutMint: () => (mintUrl: string) => mintUrl.includes('testnut'),
-}));
-jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getAvailableProofs: (...args: unknown[]) => mockGetReadyProofs(...args),
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => ({
   useMintStore: (selector: (state: { selectedMint?: string }) => unknown) => selector({}),
@@ -284,7 +290,7 @@ it('reports a mint whose notes cannot be read as unavailable, at error level, ne
   );
 });
 
-it('keeps every unit\'s notes beside the active unit\'s', async () => {
+it("keeps every unit's notes beside the active unit's", async () => {
   mockGetReadyProofs.mockResolvedValue([
     { amount: 8 },
     { amount: 2, unit: 'usd' },

@@ -245,7 +245,7 @@ test('a payment that is not an ecash send offers no picker', () => {
   expect(mockAmountProps.onPickNotes).toBeUndefined();
 });
 
-test('the picker is handed the notes of the payment\'s unit, not the active unit\'s', () => {
+test("the picker is handed the notes of the payment's unit, not the active unit's", () => {
   // The active view holds cents; the payment on screen is in sats.
   mockWalletExtras = {
     proofAmountsByUnit: {

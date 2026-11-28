@@ -5,7 +5,6 @@ import {
   AuthoredError,
   failureText,
   isMintOfflineError,
-  localSendRefusal,
   offlineSendRefusal,
   type OfflineSendRefusal,
 } from '../errors';
@@ -944,14 +943,12 @@ function toConfirmSendEffectError(args: {
   fallbackFailure?: unknown;
 }): ConfirmSendEffectError {
   const mintUnreachable = isMintOfflineError(args.cause);
-  // Coco's refusal to make the amount from the notes it holds is why the send
-  // stopped, whether the local send ran first or as the fallback for an
-  // unreachable mint, and whatever the ordinary send ran into afterwards:
-  // "mint unreachable" alone leaves out that the amount is the problem.
-  const refusal =
-    args.localFailure === undefined
-      ? offlineSendRefusal(args.cause)
-      : localSendRefusal(args.localFailure);
+  // Coco's refusal to make the amount from its notes is why the send stopped,
+  // whatever the ordinary send then ran into: "mint unreachable" alone leaves
+  // out that the amount is the problem.
+  const refusal = args.localFailure
+    ? offlineSendRefusal(args.localFailure, true)
+    : offlineSendRefusal(args.cause);
   logger.warn('effects.confirmSend.error', {
     mintUnreachable,
     offlineSendRefusal: refusal,
@@ -1040,18 +1037,15 @@ function handleConfirmSendFailure(args: {
    * ordinary send was tried in its place: neither is tried again.
    */
   localRefused?: boolean;
-  /**
-   * What the local send threw, when it ran and failed. Kept through the
-   * online fallback: if that fails too, the refusal is still why the amount
-   * could not be sent, and what the person is told.
-   */
+  /** What the local send threw. Kept through the online fallback: if that fails too, the refusal is still what the person is told. */
   localFailure?: unknown;
-  /** The local send's error when it ran as the fallback for an unreachable mint. */
+  /** The same error, when the local send ran as the fallback for an unreachable mint. */
   fallbackFailure?: unknown;
 }): ResultAsync<ConfirmSendEffectSuccess, ConfirmSendEffectError> {
   const { config } = args;
-  const localRefusal =
-    args.localFailure === undefined ? null : localSendRefusal(args.localFailure);
+  const localRefusal = args.localFailure
+    ? offlineSendRefusal(args.localFailure, true)
+    : null;
   logger.warn('effects.confirmSend.failure', {
     ...mintUrlFields(config.data.mintUrl),
     amount: config.data.amount,
@@ -1258,10 +1252,9 @@ function handleConfirmSendFailure(args: {
 }
 
 /**
- * The notes to build suggestions from once a send has failed. After Coco
- * refused the local send the screen's notes are known to be out of date, so
- * they are read again from the wallet's store; a host with no such read, or a
- * read that fails, leaves the screen's notes in place.
+ * The notes to build suggestions from once a send has failed: read again from
+ * the wallet's store after Coco refused the local send, since the screen's
+ * were then out of date; the screen's where there is no such read or it fails.
  */
 function notesAfterRefusal(
   config: RunConfirmSendEffectConfig,
@@ -1474,9 +1467,8 @@ export function runConfirmMeltEffect({
   });
 
   // NUT-30 reads an on-chain quote's amount in the request's unit, and
-  // `executeMelt` asks for the sat equivalent under the wallet's unit (Coco
-  // sends `amountSats` as that amount): 4 cents would be quoted as 80. Refused
-  // here, before the operation asks the mint for anything.
+  // `executeMelt` asks for the sat equivalent under the wallet's unit: 4 cents
+  // would be quoted as 80. Refused before the mint is asked for anything.
   if (
     data.unit.toLowerCase() !== 'sat' &&
     extractOnchainAddress(data.meltTarget)

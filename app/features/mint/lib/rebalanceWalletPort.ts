@@ -1,12 +1,12 @@
 import type { Proof } from '@cashu/cashu-ts';
 import type { Manager } from '@cashu/coco-core';
-import type { RebalanceWalletPort } from 'wallet';
+import { getAvailableProofs, type RebalanceWalletPort } from 'wallet';
 import { amountToNumber, requireAmount } from 'wallet/amount';
 import { toRealUnit } from 'wallet/units';
 
 import { releaseTrustWindow } from '@/features/mint/components/rebalance';
 import { trackSwapTrustChange } from '@/shared/lib/cashu/swapGroupPhase';
-import { getAvailableProofs, getWallet } from '@/shared/lib/cashu/managerInternals';
+import { getWallet } from '@/shared/lib/cashu/managerInternals';
 
 /**
  * The wallet capabilities the rebalance engine drives, bound to one Coco

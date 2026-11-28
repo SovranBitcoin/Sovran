@@ -2,7 +2,9 @@ import { CheckStateEnum } from '@cashu/cashu-ts';
 import type { CoreProof, Manager } from '@cashu/coco-core';
 
 import { parseE2EReadyProofAssets } from './e2eProofReconciliationConfig';
-import { getAvailableProofs, getWallet, markProofsSpent } from './managerInternals';
+import { getAvailableProofs } from 'wallet';
+
+import { getWallet, markProofsSpent } from './managerInternals';
 import {
   publishE2EReadyProofStatus,
   type E2EReadyProofRemainingAsset,

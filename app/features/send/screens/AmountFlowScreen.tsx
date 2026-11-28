@@ -352,8 +352,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
     }
   }, [contactTarget, entryPaymentRequest, nearPayRecipient]);
   // The notes held at the mint being sent from, in the payment's own unit:
-  // the active unit can change under an open amount screen, the payment's
-  // cannot. Only an ecash send picks from them by hand.
+  // the active unit can change under an open amount screen.
   const entryUnit = typeof entry?.unit === 'string' ? entry.unit : 'sat';
   const notes = heldNotes(walletContext, mintUrl, entryUnit);
   const notesUnavailable = notesUnavailableAt(walletContext, mintUrl);
@@ -388,11 +387,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   // the keypad's function column jump. An empty picker says so itself.
   const canPickNotes = entryDestination === 'sendEcash' && !!mintUrl;
   const handlePickNotes = useCallback(() => {
-    paymentLog.info('amount_flow.notes.open', {
-      held: notes.length,
-      unit: entryUnit,
-      notesUnavailable,
-    });
+    paymentLog.info('amount_flow.notes.open', { held: notes.length, unit: entryUnit });
     useNotePickerStore.getState().present({
       notes,
       unavailable: notesUnavailable,

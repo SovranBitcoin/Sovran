@@ -155,7 +155,8 @@ export function NotePickerScreen() {
   // The next amount these notes can make, either way. Worked out for both
   // directions on every pick so a step that leads nowhere is drawn faint.
   const nearest = (target: number) => {
-    const found = composeSatoshis([...notes], target);
+    // The store's own list, uncopied: it carries each note's redemption fee.
+    const found = composeSatoshis(notes as number[], target);
     return { exactMatch: found.exactMatch, lower: found.nearestLower, upper: found.nearestUpper };
   };
   const down = stepTotal(denominations, total, -1, nearest);

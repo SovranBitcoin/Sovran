@@ -59,7 +59,10 @@ import { useSpendingConditions } from '../hooks/useSpendingConditions';
 import { spendingConditionDetailItems } from '../components/SpendingConditionsCard';
 import { hasFeature } from '@/shared/config/features';
 import { useTokenReceiveFee } from '@/features/receive/hooks/useTokenReceiveFee';
-import { amountAfterReceiveFee } from '@/features/receive/lib/tokenReceiveFee';
+import {
+  amountAfterReceiveFee,
+  receiveFeeConsumesToken,
+} from '@/features/receive/lib/tokenReceiveFee';
 import { formatTokenAmount } from '@/shared/lib/currency';
 import { amountToNumber } from 'wallet/amount';
 
@@ -211,6 +214,10 @@ export function SendTokenScreen({
   const afterFee = outstanding
     ? amountAfterReceiveFee(amountToNumber(entry.amount), redeemFee)
     : undefined;
+  // The fee is the whole token: the line above has no figure to show, and
+  // saying nothing would pass off ecash the recipient's wallet will refuse.
+  const feeConsumesToken =
+    outstanding && receiveFeeConsumesToken(amountToNumber(entry.amount), redeemFee);
   const tokenMemo =
     typeof entry.token?.memo === 'string' && entry.token.memo.trim().length > 0
       ? entry.token.memo.trim()
@@ -354,6 +361,17 @@ export function SendTokenScreen({
               animated={(entry.tokenString?.length ?? 0) >= 500}
             />
           )}
+
+          {feeConsumesToken && redeemFee !== undefined ? (
+            <View style={styles.reachabilityWarning}>
+              <Notice
+                testID="send-token-fee-consumes"
+                status="warning"
+                title="The recipient can't redeem this on its own"
+                description={`The mint's fee to redeem it is ${formatTokenAmount(redeemFee, entry.unit)}, which is all of it. Take it back, or send a larger amount.`}
+              />
+            </View>
+          ) : null}
 
           {afterFee ? (
             <Text size={13} className="text-muted text-center" testID="send-token-recipient-fee">

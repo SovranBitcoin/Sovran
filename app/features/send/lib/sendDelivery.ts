@@ -51,11 +51,7 @@ interface SendDeliveryInput {
   recipientName: string | null;
   /** Whether held proofs make the amount exactly; null when not worked out. */
   canSendOffline: boolean | null;
-  /**
-   * The wallet could not read its notes at this mint. Whether the amount needs
-   * the mint is then unknown, and the screen says so instead of looking like a
-   * wallet that holds none.
-   */
+  /** The notes at this mint could not be read, so whether the mint is needed is unknown. */
   notesUnavailable?: boolean;
   carrier: SendCarrier;
 }

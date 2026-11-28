@@ -14,6 +14,7 @@
 // and the walk takes the 4), and it is not offered.
 // ---------------------------------------------------------------------------
 
+import type { HeldNotes } from './heldNotes';
 import { logger } from './logger';
 import type {
   ExactOfflineAmountIndex,
@@ -121,6 +122,41 @@ function largestFirstBounds(
   };
 }
 
+/**
+ * Whether redeeming the notes Coco would send for `amount` costs all of it
+ * (NUT-02, per input): the recipient's wallet rejects such a token. Replays
+ * Coco's selection, which does not weigh the fee. False without fees.
+ */
+function feeConsumes(coins: HeldNotes, amount: number): boolean {
+  const fees = coins.feesPpk;
+  if (!fees) return false;
+  const order = coins
+    .map((_, index) => index)
+    .sort(
+      (a, b) =>
+        coins[b]! - coins[a]! ||
+        (fees[a] ?? Infinity) - (fees[b] ?? Infinity),
+    );
+  let remaining = amount;
+  let ppk = 0;
+  for (const index of order) {
+    const coin = coins[index]!;
+    if (coin <= 0 || coin > remaining) continue;
+    remaining -= coin;
+    ppk += fees[index] ?? 0;
+  }
+  return remaining === 0 && Math.ceil(ppk / 1000) >= amount;
+}
+
+/** The most any selection of these notes can cost to redeem; 0 without fees. */
+function maxRedemptionFee(coins: HeldNotes): number {
+  const ppk = (coins.feesPpk ?? []).reduce<number>(
+    (total, fee) => total + (fee ?? 0),
+    0,
+  );
+  return Math.ceil(ppk / 1000);
+}
+
 // ---------------------------------------------------------------------------
 // Public: Satoshi composition
 // ---------------------------------------------------------------------------
@@ -130,7 +166,7 @@ function largestFirstBounds(
  * nearest amounts below and above it that it can.
  */
 export function composeSatoshis(
-  coins: number[],
+  coins: HeldNotes,
   target: number,
 ): CompositionResult {
   const t0 = performance.now();
@@ -176,16 +212,32 @@ export function composeSatoshis(
     return done(false, null, Math.min(...valid), 'non-positive-target');
   }
 
-  const bounds = largestFirstBounds(
-    [...valid].sort((a, b) => b - a),
-    target,
-  );
-  return done(
-    bounds.lower === target,
-    bounds.lower || null,
-    bounds.upper,
-    'largest-first',
-  );
+  const largestFirst = [...valid].sort((a, b) => b - a);
+  const bounds = largestFirstBounds(largestFirst, target);
+  // Only an amount no larger than the dearest redemption can be consumed.
+  const dearest = maxRedemptionFee(coins);
+  if (
+    dearest === 0 ||
+    (bounds.lower > dearest && (bounds.upper ?? Infinity) > dearest)
+  ) {
+    return done(
+      bounds.lower === target,
+      bounds.lower || null,
+      bounds.upper,
+      'largest-first',
+    );
+  }
+  // The nearest amounts either side that a recipient can still redeem.
+  let lower = bounds.lower;
+  while (lower > 0 && feeConsumes(coins, lower)) {
+    lower = largestFirstBounds(largestFirst, lower - 1).lower;
+  }
+  let upper = bounds.upper;
+  while (upper !== null && feeConsumes(coins, upper)) {
+    const next = largestFirstBounds(largestFirst, upper + 1);
+    upper = next.lower === upper + 1 ? next.lower : next.upper;
+  }
+  return done(lower === target, lower || null, upper, 'largest-first-less-fee');
 }
 
 // ---------------------------------------------------------------------------
@@ -198,7 +250,7 @@ export function composeSatoshis(
  * as the same fiat amount.
  */
 export function composeFiat(
-  coins: number[],
+  coins: HeldNotes,
   fiatAmount: number,
   satsPerFiat: number,
 ): FiatCompositionResult {
@@ -331,7 +383,7 @@ export function composeFiat(
  * for a sum smaller than the proof.
  */
 export function buildExactOfflineAmountIndex(
-  proofAmounts: number[],
+  proofAmounts: HeldNotes,
 ): ExactOfflineAmountIndex {
   const valid = proofAmounts.filter(isPositiveInteger);
   const total = valid.reduce((a, b) => a + b, 0);
@@ -354,7 +406,10 @@ export function buildExactOfflineAmountIndex(
     }
     sums = next;
   }
-  const reachableSums = [...sums].filter((s) => s > 0).sort((a, b) => a - b);
+  const dearest = maxRedemptionFee(proofAmounts);
+  const reachableSums = [...sums]
+    .filter((s) => s > 0 && !(s <= dearest && feeConsumes(proofAmounts, s)))
+    .sort((a, b) => a - b);
   logger.debug('offline.exactAmountIndex.result', {
     ...proofSummary(proofAmounts),
     reachableCount: reachableSums.length,

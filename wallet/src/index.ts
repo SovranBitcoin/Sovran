@@ -7,7 +7,8 @@ export { createColada } from "./core";
 
 // The notes a send can use, read the way Coco's own selection reads them.
 export { getAvailableProofs } from "./core/cocoInternals";
-export { heldNotes, notesUnavailableAt } from "./heldNotes";
+export { heldNotes, notesUnavailableAt, readNotesByUnit } from "./heldNotes";
+export type { HeldNotes } from "./heldNotes";
 
 // Re-export Manager type so consumers don't need to import coco-cashu-core
 export type { Manager } from "@cashu/coco-core";

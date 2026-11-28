@@ -45,10 +45,7 @@ import {
   deriveCashuMnemonic,
   deriveCashuMnemonicForImported,
 } from '@/shared/lib/nostr/keyDerivation';
-import {
-  openLocalCocoManager,
-  startCocoOperationRecovery,
-} from './managerInternals';
+import { openLocalCocoManager, startCocoOperationRecovery } from './managerInternals';
 import { reconcileE2EReadyProofs } from './e2eReadyProofReconciliation';
 import { maybeCreateMintFaultWebSocketFactory } from '@/shared/lib/e2e/mintFaults/webSocketFactory';
 import * as FileSystem from 'expo-file-system/legacy';

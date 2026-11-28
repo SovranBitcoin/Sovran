@@ -76,8 +76,16 @@ const OFFLINE_SEND_REFUSALS: readonly string[] = [
  * or null for any other failure. Coco throws it before reserving anything, so
  * the send can be made another way. Read by name, like the mint errors above:
  * the class is the patched bundle's.
+ *
+ * `local` is for an error the LOCAL send threw: Coco stops there with a
+ * `ProofValidationError`, before its offline selection, when it holds less
+ * than the amount (the screen's notes were out of date). No stored note
+ * matches the amount either way, and nothing was reserved.
  */
-export function offlineSendRefusal(err: unknown): OfflineSendRefusal | null {
+export function offlineSendRefusal(
+  err: unknown,
+  local = false,
+): OfflineSendRefusal | null {
   let current: unknown = err;
   for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current != null; depth += 1) {
     if (current instanceof Error && current.name === "OfflineSendError") {
@@ -86,24 +94,7 @@ export function offlineSendRefusal(err: unknown): OfflineSendRefusal | null {
         ? (reason as OfflineSendRefusal)
         : null;
     }
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return null;
-}
-
-/**
- * Why Coco would not make a send from the notes it holds, for an error the
- * LOCAL send threw. Besides `OfflineSendError`, Coco stops with a
- * `ProofValidationError` before its offline selection is reached when it holds
- * less than the amount: the screen's notes were out of date. Either way no
- * stored note matches the amount, and nothing was reserved.
- */
-export function localSendRefusal(err: unknown): OfflineSendRefusal | null {
-  const refusal = offlineSendRefusal(err);
-  if (refusal) return refusal;
-  let current: unknown = err;
-  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current != null; depth += 1) {
-    if (current instanceof Error && current.name === "ProofValidationError") {
+    if (local && current instanceof Error && current.name === "ProofValidationError") {
       return "no_exact_match";
     }
     current = current instanceof Error ? current.cause : undefined;

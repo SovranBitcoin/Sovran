@@ -73,7 +73,7 @@ import {
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
 } from "../mint-capabilities";
-import { getAvailableProofs } from "../core/cocoInternals";
+import { readNotesByUnit } from "../heldNotes";
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
@@ -604,7 +604,6 @@ export interface DefaultOperationsConfig {
   selectOnchainFeeIndex?: (
     options: readonly OnchainMeltFeeOption[],
   ) => Promise<number | null>;
-  getProofAmounts?: () => Record<string, number[]>;
   getPreferredMintUrl?: () => string | undefined;
   /** Required for Nostr payment request transport. Wallet supplies a NIP-17 publisher bound to the user's private key. */
   sendNostrDM?: (dm: { nprofile: string; message: string }) => Promise<void>;
@@ -859,10 +858,7 @@ export function createDefaultOperations(
 
     readHeldNotes: async ({ mintUrl, unit: requestedUnit }) => {
       const unit = requireUnit(requestedUnit);
-      const proofs = await getAvailableProofs(requireManager(), mintUrl, { unit });
-      return proofs
-        .map((proof) => amountToNumber(proof.amount))
-        .sort((a, b) => a - b);
+      return (await readNotesByUnit(requireManager(), mintUrl))[unit] ?? [];
     },
 
     executeOfflineSend: async ({ mintUrl, amount, unit: requestedUnit, memo }) => {

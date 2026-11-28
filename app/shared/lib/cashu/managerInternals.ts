@@ -33,7 +33,6 @@ import {
   type CoreProof,
 } from '@cashu/coco-core';
 import type { Wallet } from '@cashu/cashu-ts';
-import { getAvailableProofs as readAvailableProofs } from 'wallet';
 import { cashuLog, initPhase, mintUrlLogFields } from '@/shared/lib/logger';
 
 import { reportCocoApiFailure } from './cocoFeedback';
@@ -210,36 +209,6 @@ export function getStoredProofsBySecrets(
   proofSecrets: string[]
 ): Promise<CoreProof[]> {
   return internals(manager).proofRepository.getProofsBySecrets(mintUrl, proofSecrets);
-}
-
-/**
- * The notes a send can use at one mint: ready, not reserved, not in flight.
- * The wallet package's own read (`wallet/src/core/cocoInternals.ts`), which is
- * the one Coco's selection starts from. Throws when it fails; a caller must
- * never turn that into an empty list.
- */
-export async function getAvailableProofs(
-  manager: Manager,
-  mintUrl: string,
-  filter?: { units: string[] }
-): Promise<CoreProof[]> {
-  cashuLog.debug('cashu.manager_internals.available_proofs.start', {
-    ...mintUrlLogFields(mintUrl),
-  });
-  try {
-    const proofs = await readAvailableProofs(manager, mintUrl, filter);
-    cashuLog.debug('cashu.manager_internals.available_proofs.done', {
-      ...mintUrlLogFields(mintUrl),
-      count: proofs.length,
-    });
-    return proofs;
-  } catch (error) {
-    cashuLog.warn('cashu.manager_internals.available_proofs.failed', {
-      ...mintUrlLogFields(mintUrl),
-      error: errorMessage(error),
-    });
-    throw error;
-  }
 }
 
 /** Mark only mint-proven spent proofs through ProofService so Coco emits its

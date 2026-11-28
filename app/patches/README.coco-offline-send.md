@@ -35,6 +35,14 @@ screen states it (`Mint fee to redeem: -1 sat · Recipient receives 3 sats`),
 read from the keyset fees Coco stored; nothing is shown when the fee is zero or
 a keyset is not stored.
 
+Where the fee is the whole token (a lone 1-sat proof of a keyset charging 100
+ppk costs 1 sat to redeem), the recipient's wallet rejects it. Coco will still
+send it offline, so the app does not offer it: `wallet/src/offline.ts` replays
+Coco's selection with each note's fee and leaves such an amount out of "exact"
+and of the nearest amounts, and the token screen of one that already exists
+says the recipient cannot redeem it on its own. This is the one place the
+screen is stricter than Coco.
+
 Selection does not weigh that fee. Holding a 4 from a keyset charging 100 ppk
 and two free 2s, it sends the 4 and the recipient receives 3, where the two 2s
 would have delivered all 4. Among equal amounts it already prefers the cheaper
@@ -70,9 +78,23 @@ not the bundle diff.
    The guard fails until they match, and on any later change to the patch or
    the installed bundle.
 
+## How the app reads its notes
+
+The amount screen and the send machine decide from the notes the wallet holds.
+Both read them with `proofRepository.getAvailableProofs`, the read Coco's own
+selection starts from (ready, not reserved, not in flight), through
+`wallet/src/core/cocoInternals.ts`; Coco has no public call for it. Until
+2026-11-28 they called `manager.proofService`, which this Coco does not have,
+caught the error and read "no notes", so no offline send was ever attempted in
+the app whatever this patch did. A read that fails is now reported as "notes
+unavailable", and `wallet/__tests__/integration/coco-internals-shape.test.ts`
+fails by name if an upgrade moves the internal.
+
 Built on 2026-11-28 with 2,512 Coco unit tests passing.
 `wallet/__tests__/integration/offline-send-stale-mint.test.ts` runs the app's
-send against the installed bundle with a dead network, and
+send against the installed bundle with a dead network,
+`offline-send-held-notes.test.ts` runs it from the notes the real tracker
+reads, and
 `app/__tests__/cocoCoreUnmodified.test.ts` checks the patch reaches no further.
 
 ## Before proposing upstream
