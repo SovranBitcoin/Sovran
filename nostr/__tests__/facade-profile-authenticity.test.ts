@@ -10,7 +10,7 @@ import {
   type RawPrimalEvent,
 } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
-import { kind0, person, signed, type SignedEvent } from './signedEvents';
+import { isSignatureBy, kind0, person, signed, signedByAnotherKey, type SignedEvent } from './signedEvents';
 
 // ---------------------------------------------------------------------------
 // A contact's kind-0 names the Lightning address Send pays. A relay, the Primal
@@ -35,10 +35,14 @@ const staleId = (event: SignedEvent, content: object, createdAt = event.created_
   content: JSON.stringify(content),
   created_at: createdAt,
 });
-/** A kind-0 for `pubkey` with a correct id and a signature that is not theirs. */
+/**
+ * A kind-0 for `pubkey` with a correct id and a signature that is not theirs:
+ * Mallory's, made over HER OWN event of the same content, so it is by the
+ * wrong key and over another digest too. `signedByAnotherKey` is the forgery
+ * that is wrong in the key alone.
+ */
 function forgeFor(pubkey: string, kind: number, content: string, createdAt: number): SignedEvent {
   const unsigned = { pubkey, kind, content, created_at: createdAt, tags: [] as string[][] };
-  // Mallory's signature over the same hash: a real signature, the wrong key.
   const sig = signed(mallory, kind, content, createdAt).sig;
   return { ...unsigned, id: getEventHash(unsigned), sig };
 }
@@ -116,6 +120,49 @@ describe('a forged kind-0 from a relay', () => {
     const layer = layerOver({ relay: () => [relabelled, authentic] });
     await load(layer);
     expect(address(layer)).toBe(REAL);
+  });
+
+  // Key mismatch on its own. The id is the hash of exactly these fields
+  // (Alice's pubkey included), and the signature is a real Schnorr signature
+  // over exactly that id: every check but "was it made by this pubkey" passes.
+  describe('a kind-0 naming Alice, correctly hashed, signed over that id by Mallory', () => {
+    const content = JSON.stringify({ name: 'alice', lud16: THIEF, nip05: 'alice@evil.example' });
+    const forged = signedByAnotherKey(alice.pubkey, mallory, 0, content, NOW_SEC - 10);
+
+    test('the forgery is wrong in the key alone', () => {
+      expect(forged.pubkey).toBe(alice.pubkey);
+      expect(getEventHash(forged)).toBe(forged.id);
+      expect(isSignatureBy(forged.sig, forged.id, mallory.pubkey)).toBe(true);
+      expect(isSignatureBy(forged.sig, forged.id, alice.pubkey)).toBe(false);
+    });
+
+    test('from a relay, newer than the authentic profile: refused, in either order', async () => {
+      for (const events of [
+        [forged, authentic],
+        [authentic, forged],
+      ]) {
+        const layer = layerOver({ relay: () => events });
+        await load(layer);
+        expect(layer.cache.getProfile(alice.pubkey)).toMatchObject({ lud16: REAL, seenAt: authentic.created_at });
+        expect(layer.cache.getProfile(alice.pubkey)?.nip05).toBeUndefined();
+      }
+    });
+
+    test('from Primal, through user_infos and through the profile header: refused', async () => {
+      const layer = layerOver({ primal: () => [forged], relay: () => [authentic] });
+      await load(layer);
+      expect(address(layer)).toBe(REAL);
+      const stats = layer.getProfileStats({ pubkey: alice.pubkey, refresh: true });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await stats).match((resolved) => resolved.metadata?.lud16, () => undefined)).not.toBe(THIEF);
+      expect(address(layer)).toBe(REAL);
+    });
+
+    test('with nothing authentic beside it, nothing is cached for Alice at all', async () => {
+      const layer = layerOver({ primal: () => [forged], relay: () => [forged] });
+      await load(layer);
+      expect(layer.cache.getProfile(alice.pubkey)).toBeUndefined();
+    });
   });
 
   test('a valid profile by an author nobody asked for is not cached, under any key', async () => {

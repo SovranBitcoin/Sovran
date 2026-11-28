@@ -5,6 +5,7 @@ import { ok, err, type Result } from 'neverthrow';
 import { DEFAULT_TIMEOUT_MS, type RequestControls } from '../../timeout';
 import type { NaggError } from '../../errors';
 import { nostrLog } from '../../log';
+import { signedFieldsOf } from '../verify';
 
 // ---------------------------------------------------------------------------
 // Raw-relay pool protocol (tier 3, the floor)
@@ -20,7 +21,7 @@ import { nostrLog } from '../../log';
 //   inbound:  ["EVENT", subId, event] (repeated) / ["EOSE", subId]
 //
 // Everything is UNTRUSTED. A frame is used only when a filter of its own
-// subscription asked for it (kinds, ids, authors, `#x` tags)
+// subscription asked for it (kinds, ids, authors, `#x` tags, `since`, `until`)
 // and its id is the hash of its own fields; a DM envelope (kinds 4 and 1059)
 // has its signature checked as well. All of that happens BEFORE the frame can
 // touch anything: an id is recorded as seen only for an event that passed, so
@@ -83,8 +84,7 @@ function createSignatureVerifier(verify: SignatureCheck): (event: SignedEvent) =
     if (verdicts.get(event.id) === event.sig && hashesToId(event)) return true;
     let valid = false;
     try {
-      // A copy: nostr-tools caches its verdict on the object it is given.
-      valid = verify({ ...event });
+      valid = verify(signedFieldsOf(event));
     } catch {
       valid = false;
     }
@@ -108,15 +108,22 @@ function hashesToId(event: Parameters<typeof getEventHash>[0] & { id: string }):
 }
 
 /**
- * Whether an event is one a filter asked for, by the fields a relay matches
- * exactly: ids, authors, kinds and `#x` tags. Dates and NIP-50 `search` are
- * the relay's to judge. A relay answers the filter; it does not get to hand
- * over a kind, an author or a recipient nobody asked for.
+ * Whether an event is one a filter asked for, by every field a relay matches
+ * exactly (NIP-01): ids, authors, kinds, `#x` tags, and the `since`/`until`
+ * bounds on `created_at` when the filter has them. NIP-50 `search` and `limit`
+ * are the relay's to judge. A relay answers the filter; it does not get to
+ * hand over a kind, an author, a recipient or a date nobody asked for.
  */
 function matchesFilter(event: { [key: string]: unknown }, filter: NostrFilter): boolean {
   if (filter.kinds && !filter.kinds.includes(event.kind as number)) return false;
   if (filter.ids && !filter.ids.includes(event.id as string)) return false;
   if (filter.authors && !filter.authors.includes(event.pubkey as string)) return false;
+  if (filter.since !== undefined || filter.until !== undefined) {
+    const at = event.created_at;
+    if (typeof at !== 'number') return false;
+    if (filter.since !== undefined && at < filter.since) return false;
+    if (filter.until !== undefined && at > filter.until) return false;
+  }
   for (const key in filter) {
     if (!key.startsWith('#')) continue;
     const wanted = filter[key as `#${string}`];
@@ -154,7 +161,25 @@ function readRelayEvent(
   return authentic ? { ...payload, id, kind } : null;
 }
 
+/**
+ * What one collected event is told apart by. A DM envelope was verified in
+ * full on arrival, so its id is enough. Any other kind has only had its id
+ * recomputed, and its signature is checked later (`verify.ts`): two frames
+ * with one id and different signatures are both kept, so a copy with a bad
+ * signature cannot take the place of the valid one that follows it.
+ */
+function collectKey(event: RawRelayEvent & { id: string }): string {
+  if (SIGNATURE_CHECKED_KINDS.has(event.kind)) return event.id;
+  const sig: unknown = (event as { sig?: unknown }).sig;
+  return typeof sig === 'string' ? `${event.id}:${sig}` : event.id;
+}
+
 export interface RelayConnection {
+  /**
+   * One coherent read. A DM envelope appears once per id. Any other kind is
+   * NOT yet signature-checked and can appear once per (id, signature): pass
+   * the result through `EventVerifier.authentic` before choosing among them.
+   */
   request(
     filters: NostrFilter[],
     controls?: RequestControls,
@@ -227,7 +252,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
 
       return new Promise<Result<RawRelayEvent[], NaggError>>((resolve) => {
         const subId = `sov-${++counter}`;
-        /** Validated events, by id. */
+        /** Validated events, by `collectKey`. */
         const collected = new Map<string, RawRelayEvent>();
         /** Per relay: how to end the subscription, and whether the relay said anything. */
         const subscriptions: { url: string; end: () => void; heard: boolean }[] = [];
@@ -298,7 +323,8 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
               if (message[0] === 'EVENT') {
                 const raw = readRelayEvent(message[2], filters, verifySignature);
                 if (!raw) return;
-                if (!collected.has(raw.id)) collected.set(raw.id, raw);
+                const key = collectKey(raw);
+                if (!collected.has(key)) collected.set(key, raw);
               } else if (message[0] === 'EOSE' && !receivedEose) {
                 receivedEose = true;
                 eoseCount += 1;

@@ -17,6 +17,12 @@ import type { RawWireEvent } from './event';
 // the newest `created_at` wins a merge and a forged far-future date would win
 // it forever.
 //
+// Every candidate is checked in full BEFORE anything is chosen among them or
+// counted as a duplicate: the newest is picked from events that passed
+// (`latestKind0`), and an id is a repeat only of an event that passed. A copy
+// with the right id and a bad signature, or a future date, therefore cannot
+// take the place of the real event.
+//
 // A signature check is milliseconds of JavaScript, on the one thread the UI
 // also runs on. So checks run in small chunks with a pause between them, and
 // a verdict is remembered: a profile seen again (from a second source, or on
@@ -51,8 +57,9 @@ export type AuthenticOptions = {
 export interface EventVerifier {
   /**
    * The events that are what they claim: asked for, correctly hashed, signed
-   * by their pubkey and not dated in the future. Order is kept. Events that
-   * fail are left out, never repaired. Never rejects.
+   * by their pubkey and not dated in the future. Order is kept, and an id
+   * appears once: the first copy of it that passed. Events that fail are left
+   * out, never repaired. Never rejects.
    */
   authentic<T extends RawWireEvent>(events: readonly T[], options?: AuthenticOptions): Promise<T[]>;
 }
@@ -77,6 +84,17 @@ function isSignedShape(event: RawWireEvent): event is RawWireEvent & SignedEvent
     Array.isArray(event.tags) &&
     event.tags.every((tag) => Array.isArray(tag) && tag.every((part) => typeof part === 'string'))
   );
+}
+
+/**
+ * The seven signed fields and nothing else. nostr-tools remembers a verdict on
+ * the object it checked, under a symbol that a spread copies along: an object
+ * built from an already-verified event with one field changed would be waved
+ * through. A fresh object is checked for what it says.
+ */
+export function signedFieldsOf(event: SignedEvent): SignedEvent {
+  const { id, pubkey, created_at, kind, tags, content, sig } = event;
+  return { id, pubkey, created_at, kind, tags, content, sig };
 }
 
 function hashesToId(event: SignedEvent): boolean {
@@ -109,6 +127,13 @@ export function createEventVerifier(options: EventVerifierOptions = {}): EventVe
       const kinds = wanted.kinds ? new Set(wanted.kinds) : null;
       const latest = now() + MAX_FUTURE_SKEW_SEC;
       const out: (typeof events)[number][] = [];
+      /** Ids already in `out`. Only an event that passed every check is recorded. */
+      const passed = new Set<string>();
+      const keep = (event: (typeof events)[number] & SignedEvent) => {
+        if (passed.has(event.id)) return;
+        passed.add(event.id);
+        out.push(event);
+      };
       let checked = 0;
       for (const event of events) {
         if (!isSignedShape(event)) continue;
@@ -116,22 +141,21 @@ export function createEventVerifier(options: EventVerifierOptions = {}): EventVe
         if (authors && !authors.has(event.pubkey)) continue;
         if (event.created_at <= 0 || event.created_at > latest) continue;
         if (remembered(event)) {
-          out.push(event);
+          keep(event);
           continue;
         }
         if (checked > 0 && checked % chunkSize === 0) {
           await pause();
           // Another caller may have verified it while this one stood aside.
           if (remembered(event)) {
-            out.push(event);
+            keep(event);
             continue;
           }
         }
         checked += 1;
         let valid = false;
         try {
-          // A copy: nostr-tools caches its verdict on the object it is given.
-          valid = verify({ ...event });
+          valid = verify(signedFieldsOf(event));
         } catch {
           valid = false;
         }
@@ -141,7 +165,7 @@ export function createEventVerifier(options: EventVerifierOptions = {}): EventVe
           const oldest = verdicts.keys().next().value;
           if (oldest !== undefined) verdicts.delete(oldest);
         }
-        out.push(event);
+        keep(event);
       }
       return out;
     },
