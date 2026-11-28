@@ -43,6 +43,8 @@ export function CopyableValue({ value, display, copyTarget, testID }: CopyableVa
   return (
     <Pressable
       onPress={handleCopyPress}
+      // The copy's success toast is the one haptic, not a tap before it.
+      haptics={false}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       testID={testID ?? `copy-value-${copyTarget}`}
       accessibilityRole="button"

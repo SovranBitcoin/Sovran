@@ -143,6 +143,7 @@ const CurrentKeyItem: React.FC<{
           variant="secondary"
           className="flex-1"
           testID="keyring-active-copy"
+          haptics={false}
           onPress={handleCopy}>
           <Icon name="lets-icons:copy" size={16} color={foreground} />
           <PillButton.Label className="text-foreground">Copy</PillButton.Label>
@@ -193,7 +194,10 @@ const KeyItem: React.FC<{
   return (
     // The whole-row tap is a shortcut for the Copy button inside it; the row
     // stays out of the AX tree so VoiceOver and the harness reach both buttons.
-    <PressableFeedback onPress={() => onCopy(keypair.publicKeyHex)} accessible={false}>
+    <PressableFeedback
+      onPress={() => onCopy(keypair.publicKeyHex)}
+      haptics={false}
+      accessible={false}>
       <PressableFeedback.Highlight />
       <View className="flex-row items-center gap-3 p-4">
         <View className="bg-default items-center justify-center rounded-lg p-2">
@@ -218,6 +222,7 @@ const KeyItem: React.FC<{
             isIconOnly
             accessibilityLabel="Copy key"
             testID={`keyring-key-copy-${keypair.publicKeyHex}`}
+            haptics={false}
             onPress={() => onCopy(keypair.publicKeyHex)}>
             <Icon name="lets-icons:copy" size={16} />
           </PillButton>

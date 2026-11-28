@@ -1524,6 +1524,8 @@ export function UserProfileScreen() {
                         accessibilityRole={item.key === 'website' ? 'link' : 'button'}
                         accessibilityLabel={item.accessibilityLabel}
                         testID={`profile-info-${item.key}`}
+                        // A copy row's success toast is its one haptic; the website row opens a link.
+                        haptics={item.key === 'website' ? undefined : false}
                         onPress={item.onPress}>
                         <PressableFeedback.Scale>
                           <ListGroup.Item disabled>

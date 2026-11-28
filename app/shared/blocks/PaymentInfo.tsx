@@ -189,7 +189,11 @@ export function PaymentInfo({
           onAccessibilityAction={copyDisabled ? undefined : handleAccessibilityAction}
           importantForAccessibility="yes"
           collapsable={false}>
-          <Pressable accessible={false} disabled={copyDisabled} onPress={handleCopyPress}>
+          <Pressable
+            accessible={false}
+            disabled={copyDisabled}
+            haptics={false}
+            onPress={handleCopyPress}>
             <AnimatedQRCode
               padding={PAYMENT_QR_PADDING}
               unit={unit}

@@ -510,6 +510,8 @@ function ReceiveScreenForUnit({
                 icon: 'lets-icons:copy',
                 variant: 'primary',
                 onPress: handleFooterCopy,
+                // The copy's success toast is this button's one haptic.
+                haptics: false,
                 disabled: !hasReceiveEntryData || !activePayload,
                 condition: true,
               },

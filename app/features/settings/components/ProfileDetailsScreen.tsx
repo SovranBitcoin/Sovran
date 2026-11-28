@@ -163,6 +163,8 @@ export function ProfileDetailsScreen({
                   disabled={!value || loading || isLoading}
                   testID={`profile-copy-${copyTarget}`}
                   accessibilityLabel={`Copy ${label}`}
+                  // The copy's success toast is the one haptic.
+                  haptics={false}
                   onPress={() => handleCopy(value, copyTarget)}
                 />
               </View>

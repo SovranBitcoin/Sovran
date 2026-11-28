@@ -116,6 +116,8 @@ export function LightningReceiveScreen({
               variant: 'primary',
               testID: 'lightning-receive-copy',
               onPress: () => actions.copy.execute(),
+              // The copy's success toast is this button's one haptic.
+              haptics: false,
               condition: hasFeature('lightning') && actions.copy.available,
             },
             {

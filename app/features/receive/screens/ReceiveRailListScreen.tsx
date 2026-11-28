@@ -96,6 +96,11 @@ const NON_COPYABLE_TOAST: Record<
   expired: { title: 'Expired', message: 'This address is no longer valid.' },
 };
 
+/** Copying and the blocked-tap toast each answer with their own haptic; only opening a transaction taps. */
+function railRowHaptics(item: ReceiveRailItem): false | undefined {
+  return item.linkEntry && !isRailItemCopyable(item.status) ? undefined : false;
+}
+
 async function loadRailItems(
   manager: Manager,
   rail: ReceiveRail,
@@ -178,6 +183,7 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
         ...descriptionParts,
       ].join(', ')}
       accessibilityState={{ selected: item.isCurrent }}
+      haptics={railRowHaptics(item)}
       onPress={() => onPress(item)}>
       <PressableFeedback.Scale>
         <ListGroup.Item disabled>

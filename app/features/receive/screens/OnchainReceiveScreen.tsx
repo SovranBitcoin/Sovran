@@ -189,6 +189,8 @@ export function OnchainReceiveScreen({
                 });
                 return actions.copy.execute();
               },
+              // The copy's success toast is this button's one haptic.
+              haptics: false,
               condition: hasFeature('onchain') && actions.copy.available,
             },
             {
