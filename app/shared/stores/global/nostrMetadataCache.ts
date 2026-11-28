@@ -49,6 +49,13 @@ export interface NostrProfileMetadata {
    * only, with no payment address, and its real kind-0 is fetched again.
    */
   verified?: boolean;
+  /**
+   * Id of that kind-0. Saved so the NIP-01 tie-break between two events of one
+   * second (the lowest id stands) holds across a restart. Absent on an entry
+   * saved before it was kept: such an entry is not replaced by any event of
+   * its own second, only by a newer one.
+   */
+  eventId?: string;
 }
 
 export const NOSTR_METADATA_STALE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -112,6 +119,11 @@ const PersistedNostrMetadataEntry = z.looseObject({
   fetchedAt: z.number().int().nonnegative(),
   createdAt: z.number().int().positive().optional().catch(undefined),
   verified: z.boolean().optional().catch(undefined),
+  eventId: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional()
+    .catch(undefined),
 });
 
 const PersistedNostrMetadataCache = z.object({
@@ -161,7 +173,13 @@ export function cachedProfileToMetadata(
     about: record.about,
     fetchedAt: record.fetchedAt ?? 0,
     // Only a verified kind-0 has an event time; a hint has none (`seenAt` 0).
-    ...(record.verified && record.seenAt > 0 ? { createdAt: record.seenAt, verified: true } : {}),
+    ...(record.verified && record.seenAt > 0
+      ? {
+          createdAt: record.seenAt,
+          verified: true,
+          ...(record.eventId !== undefined ? { eventId: record.eventId } : {}),
+        }
+      : {}),
   };
 }
 

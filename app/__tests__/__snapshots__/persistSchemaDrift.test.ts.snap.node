@@ -2772,6 +2772,10 @@ exports[`persisted schema drift nostr-metadata-cache schema matches the golden s
                 "maxLength": 512,
                 "type": "string",
               },
+              "eventId": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string",
+              },
               "fetchedAt": {
                 "maximum": 9007199254740991,
                 "minimum": 0,
@@ -2843,6 +2847,10 @@ exports[`persisted schema drift nostr-metadata-cache schema matches the golden s
               },
               "displayName": {
                 "maxLength": 512,
+                "type": "string",
+              },
+              "eventId": {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string",
               },
               "fetchedAt": {

@@ -179,6 +179,87 @@ describe('a saved profile keeps its age across a cold start (D3)', () => {
   });
 });
 
+// Two verified kind-0s of one second: NIP-01 keeps the lower id. Here that one
+// had removed the Lightning address and the higher-id one still carries it.
+describe('the same-second tie-break survives a restart', () => {
+  const PERSON = SAVED[7]!;
+  const T = 1_750_000_000;
+  const LOW_ID = '1'.repeat(64);
+  const HIGH_ID = '9'.repeat(64);
+  const higherIdEventAlone = (built: facade.NostrDataLayer) =>
+    built.cache.ingestVerifiedProfiles(
+      { [PERSON]: { name: 'high', lud16: 'old@pay.example' } },
+      { [PERSON]: T },
+      'relay',
+      undefined,
+      { [PERSON]: HIGH_ID }
+    );
+
+  it('the winning event id is saved and restored, so the higher-id event alone cannot replace the winner', async () => {
+    const first = layer();
+    higherIdEventAlone(first);
+    first.cache.ingestVerifiedProfiles(
+      { [PERSON]: { name: 'low' } },
+      { [PERSON]: T },
+      'relay',
+      undefined,
+      {
+        [PERSON]: LOW_ID,
+      }
+    );
+    jest.advanceTimersByTime(5_000);
+    await settle();
+    expect(diskEntries()[PERSON]).toMatchObject({ name: 'low', createdAt: T, eventId: LOW_ID });
+
+    // Restart: a new layer over what is on disk.
+    await dataLayerHolder().dispose();
+    await useNostrMetadataCache.persist.rehydrate();
+    const second = layer();
+    registerNostrDataLayer(second);
+    expect(second).not.toBe(first);
+    expect(second.cache.profiles.peek(PERSON)).toMatchObject({ name: 'low', eventId: LOW_ID });
+    higherIdEventAlone(second);
+    expect(second.cache.profiles.peek(PERSON)).toMatchObject({ name: 'low', eventId: LOW_ID });
+    expect(peekCachedLightningTarget(PERSON)).toBeNull();
+  });
+
+  it('an entry saved without an id is kept against an event of the same second, and replaced by a newer one', async () => {
+    saveToDisk({
+      [PERSON]: { name: 'low', fetchedAt: NOW - HOUR, createdAt: T, verified: true },
+    });
+    await useNostrMetadataCache.persist.rehydrate();
+    const built = layer();
+    registerNostrDataLayer(built);
+    higherIdEventAlone(built);
+    expect(built.cache.profiles.peek(PERSON)).toMatchObject({ name: 'low', seenAt: T });
+    expect(peekCachedLightningTarget(PERSON)).toBeNull();
+    built.cache.ingestVerifiedProfiles(
+      { [PERSON]: { name: 'newer', lud16: 'new@pay.example' } },
+      { [PERSON]: T + 1 },
+      'relay',
+      undefined,
+      { [PERSON]: HIGH_ID }
+    );
+    expect(peekCachedLightningTarget(PERSON)).toBe('new@pay.example');
+  });
+
+  it('a saved id that is not an event id is dropped, not the entry', async () => {
+    saveToDisk({
+      [PERSON]: {
+        name: 'low',
+        fetchedAt: NOW - HOUR,
+        createdAt: T,
+        verified: true,
+        eventId: 'nope',
+      },
+    });
+    await useNostrMetadataCache.persist.rehydrate();
+    const restored = layer().cache.profiles.peek(PERSON);
+    expect(restored).toMatchObject({ name: 'low', verified: true });
+    expect(restored?.eventId).toBeUndefined();
+  });
+});
+
 // A mirror written by a build that did not check signatures can hold a forged
 // kind-0: a relay's or a cache's answer was taken at its word, the newest date
 // won, and the result was saved. These are the entries such a mirror holds.

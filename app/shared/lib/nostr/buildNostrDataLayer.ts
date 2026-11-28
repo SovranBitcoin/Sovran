@@ -99,7 +99,8 @@ let memo: LayerMemo | null = null;
  * What is restored depends on what the saved entry can show for itself:
  *
  * - Saved from a verified kind-0 (`verified`, with the event's `created_at`):
- *   restored whole at its real merge order and with the time it was fetched,
+ *   restored whole at its real merge order, with the event's id where it was
+ *   saved (the same-second tie-break) and with the time it was fetched,
  *   so a profile saved an hour ago is still fresh and is NOT refetched (only
  *   entries past the 24 h window are).
  * - Dated in the future: dropped. The newest date wins a merge, so such an
@@ -116,6 +117,7 @@ function seedPersistedProfiles(layer: facade.NostrDataLayer): void {
   const hints: Record<string, facade.ProfileMetadata> = {};
   const createdAt: Record<string, number> = {};
   const fetchedAt: Record<string, number> = {};
+  const eventId: Record<string, string> = {};
   const latest = Math.floor(Date.now() / 1000) + facade.MAX_FUTURE_SKEW_SEC;
   let dropped = 0;
   for (const [pubkey, entry] of Object.entries(byPubkey)) {
@@ -124,6 +126,7 @@ function seedPersistedProfiles(layer: facade.NostrDataLayer): void {
       fetchedAt: savedFetchedAt,
       createdAt: savedCreatedAt,
       verified: savedVerified,
+      eventId: savedEventId,
       ...rest
     } = entry;
     if (savedCreatedAt !== undefined && savedCreatedAt > latest) {
@@ -134,6 +137,7 @@ function seedPersistedProfiles(layer: facade.NostrDataLayer): void {
       verified[pubkey] = rest;
       createdAt[pubkey] = savedCreatedAt;
       fetchedAt[pubkey] = savedFetchedAt;
+      if (savedEventId !== undefined) eventId[pubkey] = savedEventId;
     } else {
       hints[pubkey] = rest;
     }
@@ -144,7 +148,7 @@ function seedPersistedProfiles(layer: facade.NostrDataLayer): void {
     dropped,
   };
   if (counts.verified + counts.hints + dropped === 0) return;
-  layer.cache.ingestVerifiedProfiles(verified, createdAt, 'cache', fetchedAt);
+  layer.cache.ingestVerifiedProfiles(verified, createdAt, 'cache', fetchedAt, eventId);
   layer.cache.ingestProfileHints(hints, 'cache');
   log.debug('nostr.facade.profiles_boot_seeded', counts);
 }

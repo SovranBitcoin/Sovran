@@ -47,8 +47,10 @@ describe('stampSupersedes', () => {
   test('the same event again replaces nothing', () => {
     expect(stampSupersedes({ createdAt: 1, id: LOW_ID }, { createdAt: 1, id: LOW_ID })).toBe(false);
   });
-  test('a known id stands over an unknown one of that second, and never the other way', () => {
-    expect(stampSupersedes({ createdAt: 1, id: HIGH_ID }, { createdAt: 1 })).toBe(true);
+  test('nothing of the same second replaces a record whose id is unknown: what was checked is kept', () => {
+    expect(stampSupersedes({ createdAt: 1, id: HIGH_ID }, { createdAt: 1 })).toBe(false);
+    expect(stampSupersedes({ createdAt: 1, id: LOW_ID }, { createdAt: 1 })).toBe(false);
+    expect(stampSupersedes({ createdAt: 2, id: HIGH_ID }, { createdAt: 1 })).toBe(true);
     expect(stampSupersedes({ createdAt: 1 }, { createdAt: 1, id: HIGH_ID })).toBe(false);
     expect(stampSupersedes({ createdAt: 1 }, { createdAt: 1 })).toBe(false);
   });
@@ -149,19 +151,30 @@ describe('entity cache: two verified kind-0s of one second', () => {
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
   });
 
-  test('a record restored from disk has no id: an event of that second replaces it, then the lowest id stands', () => {
+  test('a record restored from disk with its id keeps the tie-break: the higher id of that second does not replace it', () => {
     const cache = createNostrEntityCache();
-    // As `seedPersistedProfiles` restores a saved, marked entry.
+    // As `seedPersistedProfiles` restores an entry saved with the winner's id:
+    // the lower-id event, which had removed the address.
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'low' } }, { [PK]: T }, 'cache', { [PK]: 1 }, { [PK]: LOW_ID });
+    expect(cache.getProfile(PK)).toMatchObject({ name: 'low', verified: true, eventId: LOW_ID });
+    ingest(cache, HIGH, 'relay');
+    expect(cache.getProfile(PK)).toMatchObject({ name: 'low', eventId: LOW_ID });
+    expect(cache.getProfile(PK)?.lud16).toBeUndefined();
+  });
+
+  test('a record restored WITHOUT an id is kept against any event of that second; a newer one replaces it', () => {
+    const cache = createNostrEntityCache();
+    // An entry saved before the id was kept: verified, dated, no id.
     cache.ingestVerifiedProfiles({ [PK]: { name: 'saved' } }, { [PK]: T }, 'cache', { [PK]: 1 });
     expect(cache.getProfile(PK)).toMatchObject({ name: 'saved', verified: true });
     expect(cache.getProfile(PK)?.eventId).toBeUndefined();
+    // Which of the two it was saved from is not known, so neither may replace it.
     ingest(cache, HIGH, 'relay');
-    expect(cache.getProfile(PK)).toMatchObject({ name: 'high', eventId: HIGH_ID });
     ingest(cache, LOW, 'relay');
-    expect(cache.getProfile(PK)).toMatchObject({ name: 'low', eventId: LOW_ID });
-    // And a second restore of the same second cannot put the saved copy back.
-    cache.ingestVerifiedProfiles({ [PK]: { name: 'saved' } }, { [PK]: T }, 'cache', { [PK]: 1 });
-    expect(cache.getProfile(PK)).toMatchObject({ name: 'low', eventId: LOW_ID });
+    expect(cache.getProfile(PK)).toMatchObject({ name: 'saved', seenAt: T });
+    expect(cache.getProfile(PK)?.lud16).toBeUndefined();
+    ingest(cache, kind0({ name: 'newer' }, HIGH_ID, T + 1), 'relay');
+    expect(cache.getProfile(PK)).toMatchObject({ name: 'newer', seenAt: T + 1, eventId: HIGH_ID });
   });
 
   test('search hits carry the id, so a hit cannot displace the lowest id either', () => {

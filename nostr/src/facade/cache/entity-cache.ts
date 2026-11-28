@@ -70,8 +70,8 @@ export type CachedProfile = ProfileMetadata & {
   verified?: true;
   /**
    * Id of that kind-0, to break a tie between two events of one second
-   * (NIP-01: the lowest id stands). Memory only: a record restored from disk
-   * has none until a source returns its event again.
+   * (NIP-01: the lowest id stands). Absent only on a record restored from an
+   * entry saved before the id was kept.
    */
   eventId?: string;
   /** Epoch milliseconds of the latest settled metadata answer; seeds omit it. */
@@ -151,8 +151,8 @@ function laterFetchedAt(existing: number | undefined, incoming: number | undefin
  *   or stale source wrote.
  * - The same event again (two sources agreeing is the ordinary case): what is
  *   held stays; only the fetch time moves.
- * - A record restored from disk has a date and no id: an event of that second
- *   whose id is known replaces it, and from then on the lowest id stands.
+ * - A record restored without an id (saved before ids were kept): no event of
+ *   that second replaces it; a strictly newer one does.
  * - Superseded verified event: ignored. It may not fill a blank: that blank
  *   is a removal.
  * - Hint onto a verified record: ignored, for the same reason.
