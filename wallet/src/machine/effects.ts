@@ -872,6 +872,8 @@ function buildSendCompleteResult(args: {
 function executeSendOperation(
   operation: SendOperation,
   data: StepDataMap['confirmSend'],
+  /** The flow's unit: the one the amount and the proofs it was checked against are in. */
+  unit: string,
   options?: { p2pkLockPubkey?: string; p2pkLock?: P2pkLockSpec },
   path: ConfirmSendEffectPath = 'online',
 ): ResultAsync<SendOperationResult, unknown> {
@@ -879,6 +881,7 @@ function executeSendOperation(
     path,
     ...mintUrlFields(data.mintUrl),
     amount: data.amount,
+    unit,
     hasMemo: !!data.memo,
     p2pkLocked: isLockedSend(options ?? {}),
     hasLocktime: !!options?.p2pkLock?.locktimeSec,
@@ -891,6 +894,7 @@ function executeSendOperation(
       operation({
         mintUrl: data.mintUrl,
         amount: data.amount,
+        unit,
         ...(data.memo ? { memo: data.memo } : {}),
         ...(isLockedSend(options ?? {}) ? options : {}),
       }),
@@ -1046,6 +1050,7 @@ function handleConfirmSendFailure(args: {
       return executeSendOperation(
         config.operations.executeOfflineSend,
         config.data,
+        config.context.unit,
         undefined,
         'offlineFallback',
       )
@@ -2013,6 +2018,7 @@ export function runConfirmSendEffect({
     return executeSendOperation(
       operations.executeOfflineSend,
       data,
+      context.unit,
       undefined,
       'localFirst',
     )
@@ -2067,6 +2073,7 @@ export function runConfirmSendEffect({
   return executeSendOperation(
     operations.executeSend,
     data,
+    context.unit,
     p2pkLocked
       ? {
           ...(context.p2pkLockPubkey

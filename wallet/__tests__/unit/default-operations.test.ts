@@ -633,7 +633,7 @@ describe("executePaymentRequest — HTTP transport", () => {
     expect(mockManager.paymentRequests.parse).toHaveBeenCalledWith("creqHTTP");
     expect(mockManager.paymentRequests.prepare).toHaveBeenCalledWith(
       { id: "parsed-creq" },
-      { mintUrl: MINT1, amount: 100 },
+      { mintUrl: MINT1, amount: { amount: 100, unit: "sat" } },
     );
     expect(mockManager.paymentRequests.execute).toHaveBeenCalledOnce();
   });
@@ -668,7 +668,7 @@ describe("executePaymentRequest — inband fallback", () => {
     );
     expect(mockManager.paymentRequests.prepare).toHaveBeenCalledWith(
       { id: "parsed-creq" },
-      { mintUrl: MINT1, amount: 100 },
+      { mintUrl: MINT1, amount: { amount: 100, unit: "sat" } },
     );
     expect(mockManager.paymentRequests.execute).toHaveBeenCalledOnce();
   });
@@ -1378,7 +1378,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => manager as unknown as Manager,
     });
 
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, p2pkLock: { pubkey: `02${"ab".repeat(32)}`, locktimeSec: 1_800_003_600 } })).rejects.toThrow("Invalid P2PK lock");
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat", p2pkLock: { pubkey: `02${"ab".repeat(32)}`, locktimeSec: 1_800_003_600 } })).rejects.toThrow("Invalid P2PK lock");
     expect(manager.ops.send.prepare).not.toHaveBeenCalled();
     expect(manager.ops.send.execute).not.toHaveBeenCalled();
   });
@@ -1402,7 +1402,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       const ops = createDefaultOperations({
         getManager: () => manager as unknown as Manager,
       });
-      const result = await ops.executeSend!({ mintUrl: MINT1, amount: 100, memo: "memo retained" });
+      const result = await ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat", memo: "memo retained" });
       expect(JSON.parse(result.historyEntry)).toMatchObject({
         operationId: "op-1",
         mintUrl: MINT1,
@@ -1438,6 +1438,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       const result = await ops[method]!({
         mintUrl: MINT1,
         amount: 100,
+        unit: "usd",
         memo: "memo retained",
       });
       expect(manager.history.getHistoryEntryById).toHaveBeenCalledWith(
@@ -1465,7 +1466,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "network drop mid-flight",
     );
     // The prepared op's reservation must be released, not abandoned.
@@ -1480,7 +1481,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
         throw new Error("storage unavailable");
       },
     });
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "storage unavailable",
     );
     expect(mockManager.ops.send.execute).not.toHaveBeenCalled();
@@ -1498,7 +1499,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
         throw new Error("storage unavailable");
       },
     });
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "storage unavailable",
     );
     expect(mockManager.ops.send.execute).not.toHaveBeenCalled();
@@ -1512,7 +1513,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await ops.executeSend!({ mintUrl: MINT1, amount: 100 });
+    await ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
     expect(mockManager.ops.send.cancel).not.toHaveBeenCalled();
   });
 
@@ -1529,7 +1530,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "network drop mid-flight",
     );
     expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
@@ -1545,7 +1546,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await expect(ops.executeOfflineSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeOfflineSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "local failure",
     );
     expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
@@ -1632,7 +1633,7 @@ describe("executePaymentRequest preferred mint adapter", () => {
       if (!mintsPreferred) expect(input).toBe(encoded);
       expect(manager.paymentRequests.prepare).toHaveBeenCalledWith(
         { id: "parsed-creq" },
-        { mintUrl: MINT1, amount: 100 },
+        { mintUrl: MINT1, amount: { amount: 100, unit: "sat" } },
       );
     },
   );

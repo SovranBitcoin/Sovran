@@ -20,7 +20,7 @@ import type {
   MintHistoryEntry,
 } from '@cashu/coco-core';
 
-import { amountToNumber, type AmountValue } from '../amount';
+import { amountToNumber, requireUnit, type AmountValue } from '../amount';
 import { serializeHistoryEntry } from '../history/normalize';
 import { logger, mintUrlFields } from '../logger';
 import type { MachineOperations } from '../machine/types';
@@ -60,7 +60,7 @@ interface MintQuoteDeps {
     method: 'bolt11' | 'onchain',
     mintUrl: string,
     amount: number,
-    unit: string | undefined
+    unit: string
   ) => Promise<PreparedMintQuote>;
 }
 
@@ -359,7 +359,13 @@ export function createExecuteMintQuote(
     // coco v2 supports onchain minting (reusable quote, fresh address per
     // call); the poll-for-persisted-row flow below is method-agnostic.
     const mintOp = await withTimeout(
-      deps.prepareMintQuote(manager, method === 'onchain' ? 'onchain' : 'bolt11', mintUrl, amount, _unit),
+      deps.prepareMintQuote(
+        manager,
+        method === 'onchain' ? 'onchain' : 'bolt11',
+        mintUrl,
+        amount,
+        requireUnit(_unit)
+      ),
       MINT_QUOTE_PREPARE_TIMEOUT_MS,
       'executeMintQuote.prepare'
     );

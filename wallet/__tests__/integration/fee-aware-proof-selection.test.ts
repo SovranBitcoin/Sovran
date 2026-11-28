@@ -132,13 +132,14 @@ describe("Sovran -> coco fee-selection boundary", () => {
     const manager = { ops: { send: { prepare } } } as unknown as Manager;
     const operations = createDefaultOperations({ getManager: () => manager });
 
-    await expect(operations.executeSend!({ mintUrl: MINT_URL, amount: 103 })).rejects.toBe(
+    await expect(operations.executeSend!({ mintUrl: MINT_URL, amount: 103, unit: "sat" })).rejects.toBe(
       stopAfterPrepare,
     );
 
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
       mintUrl: MINT_URL,
       amount: 103,
+      unit: "sat",
     });
   });
 

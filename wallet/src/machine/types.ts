@@ -1009,9 +1009,15 @@ export type SendRollbackResult =
 export interface MachineOperations {
   /** Update the active unit and make its cached context readable before resolving. */
   switchUnit?: (unit: string) => void | Promise<void>;
+  /**
+   * Every operation that moves value takes the unit its amount is in: the
+   * flow's unit, which the amount was shown and validated in. Coco reads an
+   * amount with no unit as `sat`.
+   */
   executeSend: (request: {
     mintUrl: string;
     amount: number;
+    unit: string;
     memo?: string;
     /** See `FlowContext.p2pkLockPubkey` — lock outputs to this pubkey via a mint swap. */
     p2pkLockPubkey?: string;
@@ -1026,6 +1032,7 @@ export interface MachineOperations {
   executeOfflineSend?: (request: {
     mintUrl: string;
     amount: number;
+    unit: string;
     memo?: string;
   }) => Promise<{ historyEntry: string }>;
   executeMintQuote: (request: {
@@ -1130,7 +1137,7 @@ export interface MachineOperations {
   executeNfcSend?: (request: {
     mintUrl: string;
     amount: number;
-    unit?: string;
+    unit: string;
   }) => Promise<{ token: string; historyEntry: string; operationId: string }>;
   /**
    * Take back a send: reclaim its ecash, or cancel it before it executed.

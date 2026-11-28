@@ -355,7 +355,7 @@ describe("send: executeSend against a real Coco Manager", () => {
   it("returns Coco's pending send row with a 10 sat token and swaps once", async () => {
     const { manager, mint, ops } = await harness();
 
-    const result = await ops.executeSend!({ mintUrl: MINT_URL, amount: 10 });
+    const result = await ops.executeSend!({ mintUrl: MINT_URL, amount: 10, unit: "sat" });
 
     const entry = JSON.parse(result.historyEntry);
     const operationId = await onlyOperationId(manager);
@@ -384,7 +384,7 @@ describe("send: executeSend against a real Coco Manager", () => {
     mint.faults.swap = "refuse";
 
     await expect(
-      ops.executeSend!({ mintUrl: MINT_URL, amount: 10 }),
+      ops.executeSend!({ mintUrl: MINT_URL, amount: 10, unit: "sat" }),
     ).rejects.toMatchObject({ name: "MintOperationError", code: 11005 });
 
     expect(await historyRows(manager)).toEqual([["send", "rolled_back"]]);
@@ -399,7 +399,7 @@ describe("send: executeSend against a real Coco Manager", () => {
       mint.faults.swap = fault;
 
       await expect(
-        ops.executeSend!({ mintUrl: MINT_URL, amount: 10 }),
+        ops.executeSend!({ mintUrl: MINT_URL, amount: 10, unit: "sat" }),
       ).rejects.toMatchObject({ name: "NetworkError" });
 
       // QUIRK: nothing undoes an uncertain swap here (the rescue's cancel

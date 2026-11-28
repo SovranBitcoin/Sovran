@@ -941,7 +941,7 @@ describe('runConfirmSendEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100 });
+    expect(executeSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100, unit: 'sat' });
     expect(executeOfflineSend).not.toHaveBeenCalled();
     expect(result.value).toMatchObject({
       kind: 'completed',
@@ -989,9 +989,41 @@ describe('runConfirmSendEffect', () => {
     if (result.isErr()) return;
 
     expect(executeSend).not.toHaveBeenCalled();
-    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100 });
+    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100, unit: 'sat' });
     expect(result.value).toMatchObject({ kind: 'completed', path: 'localFirst' });
   });
+
+  it.each([
+    { path: 'localFirst', proofAmounts: [64, 32, 4], called: 'executeOfflineSend' },
+    { path: 'online', proofAmounts: [64, 32, 8], called: 'executeSend' },
+  ] as const)(
+    'hands the $path send the unit of the flow, not sats',
+    async ({ path, proofAmounts, called }) => {
+      const operations = {
+        executeSend: vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') })),
+        executeOfflineSend: vi.fn(async () => ({
+          historyEntry: sendHistoryEntry('offline-entry-1'),
+        })),
+      };
+
+      const result = await runConfirmSendEffect({
+        data: confirmSendData,
+        operations,
+        context: { ...sendContext, unit: 'usd' },
+        proofAmounts: [...proofAmounts],
+        getOffline: () => false,
+        getLocale: () => 'en',
+        isStale: () => false,
+      });
+
+      expect(result.isOk() && result.value).toMatchObject({ kind: 'completed', path });
+      expect(operations[called]).toHaveBeenCalledExactlyOnceWith({
+        mintUrl: 'https://mint.example',
+        amount: 100,
+        unit: 'usd',
+      });
+    },
+  );
 
   it('creates a local token without the online path while the device is offline', async () => {
     const executeSend = vi.fn(async () => ({
@@ -1014,7 +1046,7 @@ describe('runConfirmSendEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100 });
+    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100, unit: 'sat' });
     expect(executeSend).not.toHaveBeenCalled();
     expect(result.value).toMatchObject({
       kind: 'completed',
@@ -1113,7 +1145,7 @@ describe('runConfirmSendEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 96 });
+    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 96, unit: 'sat' });
     expect(result.value).toMatchObject({
       kind: 'completed',
       path: 'localFirst',

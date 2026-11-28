@@ -61,7 +61,12 @@ import {
   UnitRateUnavailableError,
 } from "../errors";
 import { normalizeNostrPubkey, resolveRecipientPubkey } from "../recipient";
-import { amountToNumber, requireAmount, type AmountLike } from "../amount";
+import {
+  amountToNumber,
+  requireAmount,
+  requireUnit,
+  type AmountLike,
+} from "../amount";
 import { toAccountUnit } from "../units/accounts";
 import {
   compareMintDisplayOrder,
@@ -751,8 +756,16 @@ export function createDefaultOperations(
   >();
 
   return {
-    executeSend: async ({ mintUrl, amount, memo, p2pkLock, p2pkLockPubkey }) => {
+    executeSend: async ({
+      mintUrl,
+      amount,
+      unit: requestedUnit,
+      memo,
+      p2pkLock,
+      p2pkLockPubkey,
+    }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       const requestedLock = p2pkLock ?? p2pkLockPubkey;
       const lock = normalizeP2pkLock(requestedLock);
       if (requestedLock !== undefined && !lock) {
@@ -766,6 +779,7 @@ export function createDefaultOperations(
       logger.info("operations.executeSend.prepare", {
         ...mintUrlFields(mintUrl),
         amount,
+        unit,
         p2pkLocked: !!lock,
         hasLocktime: !!lock?.locktimeSec,
         refundKeyCount: lock?.refundKeys?.length ?? 0,
@@ -773,6 +787,7 @@ export function createDefaultOperations(
       const prepared = await mgr.ops.send.prepare({
         mintUrl,
         amount,
+        unit,
         // `pubkey` and `options` are mutually exclusive in coco's target
         // type, so the terms replace the shorthand rather than joining it.
         // n_sigs and sigflag are deliberately left unset: cashu-ts omits
@@ -841,11 +856,13 @@ export function createDefaultOperations(
       return sendEntryWithToken(mgr, operation, tokenWithMemo, "executeSend");
     },
 
-    executeOfflineSend: async ({ mintUrl, amount, memo }) => {
+    executeOfflineSend: async ({ mintUrl, amount, unit: requestedUnit, memo }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       logger.info("operations.executeOfflineSend.prepare", {
         ...mintUrlFields(mintUrl),
         amount,
+        unit,
         hadMemo: !!normalizeMemo(memo),
       });
       // Prepared from stored proofs without contacting the mint (coco patch,
@@ -856,6 +873,7 @@ export function createDefaultOperations(
       const prepared = await mgr.ops.send.prepare({
         mintUrl,
         amount,
+        unit,
         offline: true,
       });
       logger.info("operations.executeOfflineSend.prepared", {
@@ -1128,8 +1146,9 @@ export function createDefaultOperations(
     // sane. The request names the REAL unit, which a testnut mint shares with
     // its real counterpart — listing both sides would let a payer settle a
     // real `sat` request in worthless test ecash.
-    createPaymentRequestReceive: async ({ amount, unit }) => {
+    createPaymentRequestReceive: async ({ amount, unit: requestedUnit }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       const trusted = await mgr.mint.getAllTrustedMints();
       const testnutAccount = config.isTestnutAccount?.() ?? false;
       const mints = trusted
@@ -1191,8 +1210,9 @@ export function createDefaultOperations(
       }
     },
 
-    executeNfcSend: async ({ mintUrl, amount, unit = "sat" }) => {
+    executeNfcSend: async ({ mintUrl, amount, unit: requestedUnit }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
       logger.info("operations.executeNfcSend.prepare", {
         ...mintUrlFields(mintUrl),
@@ -1426,7 +1446,7 @@ export function createDefaultOperations(
 
     quoteMelt: async ({ mintUrl, meltTarget, amount, unit: _unit }) => {
       const mgr = requireManager();
-      const unit = _unit || "sat";
+      const unit = requireUnit(_unit);
 
       // Onchain targets keep their at-execution fee picker (NUT-30
       // fee_options) — quote-first covers bolt11/lnurl/bolt12 only.
@@ -1508,7 +1528,7 @@ export function createDefaultOperations(
 
     executeMelt: async ({ mintUrl, meltTarget, amount, unit: _unit, quoteId }) => {
       const mgr = requireManager();
-      const unit = _unit || "sat";
+      const unit = requireUnit(_unit);
 
       // Onchain targets (bare address or bitcoin:/BIP-321 URI) take the
       // onchain melt path; everything else is Lightning (bolt11 or lnurl).
@@ -2014,9 +2034,11 @@ export function createDefaultOperations(
           amount,
           paymentRequestLength: paymentRequest.length,
         });
+        // The amount travels with its unit: Coco refuses one that is not the
+        // request's, where a bare number would take the request's unit unasked.
         const transaction = await mgr.paymentRequests.prepare(parsed, {
           mintUrl,
-          amount,
+          amount: { amount, unit: requireUnit(unit) },
         });
         operationId = transaction.sendOperation.id;
         logger.info("operations.executePaymentRequest.http.prepared", {

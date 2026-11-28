@@ -74,7 +74,7 @@ describe('ecash send — P2PK locked', () => {
 
       tm.assertStep('sendComplete');
       expect(tm.operationCalls.find((call) => call.name === 'executeSend')?.args).toEqual([
-        { mintUrl: MINT1, amount: 100, p2pkLockPubkey: key, p2pkLock: { pubkey: key } },
+        { mintUrl: MINT1, amount: 100, unit: 'sat', p2pkLockPubkey: key, p2pkLock: { pubkey: key } },
       ]);
     }
   );
@@ -103,7 +103,7 @@ describe('ecash send — P2PK locked', () => {
     // The terms are what the operation acts on; the bare key rides along for
     // the many call sites that only ask "is this locked".
     expect(sendCall?.args).toEqual([
-        { mintUrl: MINT1, amount: 100, p2pkLockPubkey: LOCK_PUBKEY, p2pkLock: { pubkey: LOCK_PUBKEY } },
+        { mintUrl: MINT1, amount: 100, unit: 'sat', p2pkLockPubkey: LOCK_PUBKEY, p2pkLock: { pubkey: LOCK_PUBKEY } },
       ]);
 
     const lastHandler = tm.handlerCalls[tm.handlerCalls.length - 1];
