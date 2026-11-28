@@ -349,6 +349,21 @@ describe('cancel, clear and the person', () => {
     expect(screen()).toEqual(['melt:q1:done:paid']);
   });
 
+  it('shows a failure the person was never shown when they swipe its spinner away', () => {
+    const { machine, screen, drawn } = setup();
+    machine.start('melt:q1', 'pay');
+    advance(spinnerDelayMs);
+    machine.report('melt:q1', 'failed', 'no');
+    // Still the spinner, for its minimum time.
+    expect(screen()).toEqual(['melt:q1:working:pay']);
+    machine.userDismissed(machine.views()[0]!.id);
+    expect(screen()).toEqual(['melt:q1:failed:no']);
+    advance(resultMs - 1);
+    expect(screen()).toEqual(['melt:q1:failed:no']);
+    advance(1);
+    expect(drawn('melt:q1')).toEqual(['hidden', 'working:pay', 'failed:no', 'hidden']);
+  });
+
   it('is finished with once the person swipes a result away', () => {
     const { machine, screen, finished } = setup();
     machine.report('melt:q1', 'done', 'paid');

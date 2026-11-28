@@ -1191,6 +1191,59 @@ describe('more payments than the stack holds (R5)', () => {
   });
 });
 
+// A dismissal is of what was drawn when the person swiped.
+describe('swiping a spinner whose payment has already ended', () => {
+  const key = toastKey.melt(MINT, 'mq1');
+  const spin = () => {
+    startMelt('mq1');
+    advance(400);
+    expect(stages()).toEqual(['melt-processing']);
+  };
+
+  it('shows the failure that arrived during the spinner’s minimum time, for its full time', () => {
+    spin();
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'op-mq1',
+      operation: { id: 'op-mq1', quoteId: 'mq1', amount: 200, unit: 'sat', error: 'No route' },
+    });
+    // The payment is known to have failed; the spinner is what is drawn.
+    expect(stages()).toEqual(['melt-processing']);
+    expect(paymentToasts.get(key)?.phase).toBe('failed');
+
+    swipe(0);
+    expect(stages()).toEqual(['melt-failed']);
+    advance(2900);
+    expect(stages()).toEqual(['melt-failed']);
+    advance(200);
+    expect(stages()).toEqual([]);
+  });
+
+  it('lets a failure that was drawn be swiped away for good', () => {
+    spin();
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'op-mq1',
+      operation: { id: 'op-mq1', quoteId: 'mq1', amount: 200, unit: 'sat', error: 'No route' },
+    });
+    advance(600);
+    expect(stages()).toEqual(['melt-failed']);
+    swipe(0);
+    advance(1000);
+    expect(stages()).toEqual([]);
+    expect(paymentToasts.get(key)).toBeUndefined();
+  });
+
+  it('drops a success that arrived the same way: the person dismissed that payment’s toast', () => {
+    spin();
+    emit('melt-op:finalized', meltFinalized('mq1'));
+    swipe(0);
+    advance(1000);
+    expect(stages()).toEqual([]);
+    expect(paymentToasts.get(key)).toBeUndefined();
+  });
+});
+
 // Scenario 6 (Rule E): the stack going away dismisses nothing.
 describe('the toast stack being unmounted and mounted again', () => {
   const onScreen = () => paymentToasts.views().map((view) => view.key);

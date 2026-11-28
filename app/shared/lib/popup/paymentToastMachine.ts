@@ -617,14 +617,20 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   const byId = (id: string) => [...recs.values()].find((rec) => rec.id === id);
 
   /**
-   * The person removed the toast `id` (a swipe, a tap). A result is finished
-   * with; a toast still in flight is only parked, so its result is still told.
+   * The person removed the toast `id` (a swipe, a tap). They dismissed what
+   * was drawn: a result is finished with, and a toast still in flight is only
+   * parked, so its result is still told. A failure that was known but not yet
+   * drawn (the spinner was in its minimum time) is shown now.
    */
   function userDismissed(id: string): void {
     claim();
     const rec = byId(id);
     if (!rec || !rec.shown) return;
-    if (isResult(rec.phase)) finish(rec);
+    if (rec.phase === 'failed' && rec.shown.phase !== 'failed') {
+      rec.shown = null;
+      rec.queued = true;
+      settle(rec);
+    } else if (isResult(rec.phase)) finish(rec);
     else park(rec);
     emit();
   }
