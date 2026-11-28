@@ -580,20 +580,34 @@ describe('a payment in steps (swap, rebalance)', () => {
 describe('the transaction screen in front', () => {
   it('shows no toast for the transaction whose screen is focused', () => {
     const { machine, screen } = setup();
-    machine.setFocus({ token: 'screen-1', ids: ['q1'] });
-    machine.start('mint:q1', 'receiving', { ids: ['q1'] });
+    machine.setFocus({ token: 'screen-1', keys: ['mint:q1'] });
+    machine.start('mint:q1', 'receiving');
     advance(spinnerDelayMs);
     machine.report('mint:q1', 'done', 'received');
     advance(minVisibleMs);
     expect(screen()).toEqual([]);
     // Another payment's toast is not affected.
-    machine.report('melt:q9', 'done', 'paid', { ids: ['q9'] });
+    machine.report('melt:q9', 'done', 'paid');
     expect(screen()).toEqual(['melt:q9:done:paid']);
+  });
+
+  it('is quiet only for that one payment: another that shares part of its key is shown', () => {
+    const { machine, screen } = setup();
+    // Deposit A of the reusable quote `q` is in front.
+    machine.setFocus({ token: 'screen-1', keys: ['mint:m:q', 'mint:m:q:op-a'] });
+    machine.report('mint:m:q:op-b', 'done', 'deposit b');
+    machine.report('mint:other:q', 'done', 'same quote id, other mint');
+    expect(screen()).toEqual([
+      'mint:m:q:op-b:done:deposit b',
+      'mint:other:q:done:same quote id, other mint',
+    ]);
+    machine.report('mint:m:q:op-a', 'done', 'deposit a');
+    expect(screen()).toHaveLength(2);
   });
 
   it('stays quiet for a payment started from the focused screen before its ids are known', () => {
     const { machine, screen } = setup();
-    machine.setFocus({ token: 'screen-1', ids: ['preview-entry'] });
+    machine.setFocus({ token: 'screen-1', keys: [] });
     machine.start('pending:x', 'pay', { fromFocus: true, unbound: { group: 'melt' } });
     advance(spinnerDelayMs);
     expect(screen()).toEqual([]);
@@ -605,8 +619,8 @@ describe('the transaction screen in front', () => {
 
   it('shows the toast once the screen is left, if its time is not up', () => {
     const { machine, screen } = setup();
-    machine.setFocus({ token: 'screen-1', ids: ['q1'] });
-    machine.report('mint:q1', 'done', 'received', { ids: ['q1'] });
+    machine.setFocus({ token: 'screen-1', keys: ['mint:q1'] });
+    machine.report('mint:q1', 'done', 'received');
     advance(1000);
     machine.setFocus(null);
     expect(screen()).toEqual(['mint:q1:done:received']);
@@ -617,30 +631,47 @@ describe('the transaction screen in front', () => {
 
   it('hides a toast already on screen when its transaction screen is opened', () => {
     const { machine, screen } = setup();
-    machine.report('mint:q1', 'done', 'received', { ids: ['q1'] });
+    machine.report('mint:q1', 'done', 'received');
     expect(screen()).toHaveLength(1);
-    machine.setFocus({ token: 'screen-1', ids: ['q1'] });
+    machine.setFocus({ token: 'screen-1', keys: ['mint:q1'] });
     expect(screen()).toEqual([]);
   });
 
-  it('matches ids learned after the toast started', () => {
+  it('takes a toast off the screen once it is bound to the payment in front', () => {
     const { machine, screen } = setup();
-    machine.setFocus({ token: 'screen-1', ids: ['op-7'] });
+    machine.setFocus({ token: 'screen-1', keys: ['send:op-7'] });
     machine.start('pending:x', 'pay');
     advance(spinnerDelayMs);
     expect(screen()).toHaveLength(1);
-    machine.bind('pending:x', 'send:op-7', ['op-7']);
+    machine.bind('pending:x', 'send:op-7');
     expect(screen()).toEqual([]);
+  });
+
+  it('shows a payment still in flight again when its screen is left', () => {
+    const { machine, screen } = setup();
+    machine.setFocus({ token: 'screen-1', keys: ['melt:q1'] });
+    machine.start('melt:q1', 'pay');
+    advance(spinnerDelayMs * 2);
+    expect(screen()).toEqual([]);
+    machine.setFocus(null);
+    expect(screen()).toEqual(['melt:q1:working:pay']);
   });
 });
 
 describe('more toasts than fit on screen', () => {
-  it('closes the oldest success to show one more', () => {
+  it('closes a success for room only once it has been in view its minimum time', () => {
     const { machine, screen, finished } = setup();
-    for (const key of ['a', 'b', 'c', 'd']) {
+    for (const key of ['a', 'b', 'c']) {
       machine.report(key, 'done', 'ok');
       advance(100);
     }
+    machine.report('d', 'done', 'ok');
+    // `a` has been up 300 ms: nobody could have read it yet, so `d` waits.
+    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'c:done:ok']);
+    expect(finished).toEqual([]);
+    advance(minVisibleMs - 300 - 1);
+    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'c:done:ok']);
+    advance(1);
     expect(screen()).toEqual(['b:done:ok', 'c:done:ok', 'd:done:ok']);
     expect(finished).toEqual(['a:done']);
     // Closed for room, it is still a result already told.
@@ -667,6 +698,22 @@ describe('more toasts than fit on screen', () => {
     expect(screen()).toEqual([]);
   });
 
+  it('queues a fourth failure: the limit holds for failures too, and each gets its full time', () => {
+    const { machine, screen } = setup();
+    for (const key of ['a', 'b', 'c', 'd', 'e']) machine.report(key, 'failed', 'no');
+    expect(screen()).toEqual(['a:failed:no', 'b:failed:no', 'c:failed:no']);
+    expect(machine.tracked().map((toast) => toast.key)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    advance(resultMs - 1);
+    expect(screen()).toEqual(['a:failed:no', 'b:failed:no', 'c:failed:no']);
+    advance(1);
+    // In order, never more than three, and the two that waited start their time now.
+    expect(screen()).toEqual(['d:failed:no', 'e:failed:no']);
+    advance(resultMs - 1);
+    expect(screen()).toEqual(['d:failed:no', 'e:failed:no']);
+    advance(1);
+    expect(screen()).toEqual([]);
+  });
+
   it('puts the oldest spinner aside for a result, and brings it back with its own result', () => {
     const { machine, screen } = setup();
     for (const key of ['a', 'b', 'c']) machine.start(key, 'pay');
@@ -688,26 +735,90 @@ describe('more toasts than fit on screen', () => {
     expect(screen()).toEqual(['b:working:pay', 'c:working:pay', 'd:failed:no']);
   });
 
-  it('says a payment in flight and a failure are kept, and a success is not', () => {
+  it('never drops a payment that was set aside while it waits for its result, however many there are', () => {
+    const { machine, screen } = setup();
+    const keys = Array.from({ length: 60 }, (_unused, i) => `pay-${i}`);
+    for (const key of keys) machine.start(key, 'pay');
+    advance(spinnerDelayMs);
+    expect(screen()).toHaveLength(3);
+    expect(machine.tracked()).toHaveLength(60);
+    // The first one set aside, long before the rest: its failure is still told.
+    advance(workingMaxMs * 3);
+    expect(machine.tracked()).toHaveLength(60);
+    machine.report('pay-3', 'failed', 'no');
+    expect(screen()).toContain('pay-3:failed:no');
+  });
+
+  it('keeps anything but a success that has been in view its minimum time', () => {
     const { machine } = setup();
     machine.start('a', 'pay');
     machine.report('b', 'failed', 'no');
     machine.report('c', 'done', 'ok');
     advance(spinnerDelayMs);
     const id = (key: string) => machine.views().find((view) => view.key === key)!.id;
-    expect([machine.kept(id('a')), machine.kept(id('b')), machine.kept(id('c'))]).toEqual([
-      true,
-      true,
-      false,
+    const kept = () => [machine.kept(id('a')), machine.kept(id('b')), machine.kept(id('c'))];
+    expect(kept()).toEqual([true, true, true]);
+    advance(minVisibleMs - spinnerDelayMs);
+    expect(kept()).toEqual([true, true, false]);
+  });
+});
+
+describe('a long queue of successes', () => {
+  function setupSummarising() {
+    const machine = createPaymentToastMachine<string>({
+      onChange: () => undefined,
+      // "n" for n payments; a summary is folded into the next as its count.
+      summarise: (into, added) => String(Number(into ?? 0) + added.length),
+    });
+    const screen = () =>
+      machine.views().map((v) => `${v.key.split(':')[0]}:${v.phase}:${v.content}`);
+    return { machine, screen };
+  }
+
+  it('is told as one toast, while every failure is told on its own', () => {
+    const { machine, screen } = setupSummarising();
+    for (const key of ['f1', 'f2', 'f3', 'f4']) machine.report(key, 'failed', 'no');
+    for (const key of ['s1', 's2', 's3', 's4', 's5']) machine.report(key, 'done', 'ok');
+    // Three failures up; a fourth failure and five successes wait.
+    expect(screen()).toEqual(['f1:failed:no', 'f2:failed:no', 'f3:failed:no']);
+    expect(machine.tracked().map((toast) => toast.phase)).toEqual([
+      'failed',
+      'failed',
+      'failed',
+      'failed',
+      'done',
     ]);
+    advance(resultMs);
+    expect(screen()).toEqual(['f4:failed:no', 'summary:done:5']);
+    // Each success it stood for is told: a repeat of one shows nothing more.
+    machine.report('s2', 'done', 'ok');
+    expect(screen()).toEqual(['f4:failed:no', 'summary:done:5']);
+  });
+
+  it('lets a few successes wait their own turn', () => {
+    const { machine, screen } = setupSummarising();
+    for (const key of ['f1', 'f2', 'f3']) machine.report(key, 'failed', 'no');
+    for (const key of ['s1', 's2', 's3']) machine.report(key, 'done', 'ok');
+    advance(resultMs);
+    expect(screen()).toEqual(['s1:done:ok', 's2:done:ok', 's3:done:ok']);
+  });
+
+  it('takes later successes into the summary that is still waiting', () => {
+    const { machine, screen } = setupSummarising();
+    for (const key of ['f1', 'f2', 'f3']) machine.report(key, 'failed', 'no');
+    for (const key of ['s1', 's2', 's3', 's4']) machine.report(key, 'done', 'ok');
+    advance(1000);
+    machine.report('s5', 'done', 'ok');
+    advance(resultMs);
+    expect(screen()).toEqual(['summary:done:5']);
   });
 });
 
 describe('a result’s time runs only while it can be seen', () => {
   it('holds a failure hidden by its transaction screen, and shows it for its full time once the screen is left', () => {
     const { machine, screen } = setup();
-    machine.setFocus({ token: 's1', ids: ['q1'] });
-    machine.start('melt:q1', 'pay', { ids: ['q1'] });
+    machine.setFocus({ token: 's1', keys: ['melt:q1'] });
+    machine.start('melt:q1', 'pay');
     machine.report('melt:q1', 'failed', 'no');
     advance(resultMs * 10);
     expect(screen()).toEqual([]);
@@ -723,9 +834,9 @@ describe('a result’s time runs only while it can be seen', () => {
 
   it('counts only the time a failure was actually in view, across screens coming and going', () => {
     const { machine, screen } = setup();
-    machine.report('melt:q1', 'failed', 'no', { ids: ['q1'] });
+    machine.report('melt:q1', 'failed', 'no');
     advance(1000);
-    machine.setFocus({ token: 's1', ids: ['q1'] });
+    machine.setFocus({ token: 's1', keys: ['melt:q1'] });
     advance(resultMs * 10);
     machine.setFocus(null);
     advance(resultMs - 1000 - 1);
@@ -736,8 +847,8 @@ describe('a result’s time runs only while it can be seen', () => {
 
   it('lets a success run out behind the screen that is showing it', () => {
     const { machine, screen, finished } = setup();
-    machine.setFocus({ token: 's1', ids: ['q1'] });
-    machine.report('melt:q1', 'done', 'paid', { ids: ['q1'] });
+    machine.setFocus({ token: 's1', keys: ['melt:q1'] });
+    machine.report('melt:q1', 'done', 'paid');
     advance(resultMs);
     expect(finished).toEqual(['melt:q1:done']);
     machine.setFocus(null);
@@ -762,14 +873,70 @@ describe('a result’s time runs only while it can be seen', () => {
     expect(screen()).toEqual([]);
   });
 
+  it('closes none of the results that arrived while the app was away before it was seen', () => {
+    const { machine, screen, finished } = setup();
+    machine.setActive(false);
+    for (const key of ['a', 'b', 'c', 'd']) machine.report(key, 'done', 'ok');
+    advance(resultMs * 20);
+    // The fourth waits: making room would close one nobody has seen.
+    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'c:done:ok']);
+    expect(finished).toEqual([]);
+    expect(machine.tracked().map((toast) => toast.key)).toEqual(['a', 'b', 'c', 'd']);
+
+    machine.setActive(true);
+    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'c:done:ok']);
+    advance(minVisibleMs);
+    // Seen its minimum time, the oldest gives its place to the one that waited.
+    expect(screen()).toEqual(['b:done:ok', 'c:done:ok', 'd:done:ok']);
+    expect(finished).toEqual(['a:done']);
+    advance(resultMs);
+    expect(finished.sort()).toEqual(['a:done', 'b:done', 'c:done', 'd:done']);
+  });
+
+  it('stops a result’s clock while another toast is over it on the stack', () => {
+    const { machine, screen } = setup();
+    machine.report('a', 'failed', 'no');
+    const id = machine.views()[0]!.id;
+    advance(1000);
+    machine.setObscured(id, true);
+    advance(resultMs * 10);
+    expect(screen()).toEqual(['a:failed:no']);
+    machine.setObscured(id, false);
+    advance(resultMs - 1000 - 1);
+    expect(screen()).toEqual(['a:failed:no']);
+    advance(1);
+    expect(screen()).toEqual([]);
+  });
+
+  it('does not close for room a success that sat behind another toast unseen', () => {
+    const { machine, screen } = setup();
+    machine.report('a', 'done', 'ok');
+    machine.report('b', 'done', 'ok');
+    machine.report('c', 'done', 'ok');
+    const id = (key: string) => machine.views().find((view) => view.key === key)!.id;
+    machine.setObscured(id('a'), true);
+    machine.setObscured(id('b'), true);
+    advance(minVisibleMs);
+    machine.report('d', 'done', 'ok');
+    // `c`, the one in front, was seen; `a` and `b` were not.
+    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'd:done:ok']);
+  });
+
   it('keeps to the limit on screen when a hidden failure comes into view', () => {
     const { machine, screen } = setup();
-    machine.setFocus({ token: 's1', ids: ['q0'] });
-    machine.report('melt:q0', 'failed', 'no', { ids: ['q0'] });
-    for (const key of ['a', 'b', 'c']) machine.report(key, 'done', 'ok');
-    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'c:done:ok']);
+    machine.setFocus({ token: 's1', keys: ['melt:q0'] });
+    machine.report('melt:q0', 'failed', 'no');
+    for (const key of ['a', 'b', 'c']) machine.report(key, 'failed', 'no');
+    expect(screen()).toEqual(['a:failed:no', 'b:failed:no', 'c:failed:no']);
     machine.setFocus(null);
-    // The failure is seen now; the oldest success gave up its place.
-    expect(screen()).toEqual(['melt:q0:failed:no', 'b:done:ok', 'c:done:ok']);
+    // Still three: the failure that was behind its screen waits its turn.
+    expect(screen()).toEqual(['a:failed:no', 'b:failed:no', 'c:failed:no']);
+    expect(machine.get('melt:q0')?.phase).toBe('failed');
+    advance(resultMs);
+    expect(screen()).toEqual(['melt:q0:failed:no']);
+    advance(resultMs - 1);
+    expect(screen()).toEqual(['melt:q0:failed:no']);
+    advance(1);
+    expect(screen()).toEqual([]);
   });
 });

@@ -7,6 +7,8 @@
  * Session-scoped and never persisted.
  */
 
+import { normalizeMintUrl } from '@cashu/coco-core';
+
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
 
 import { activeAccountKey, registerAccountScoped } from '@/shared/lib/account/accountRegistry';
@@ -47,22 +49,55 @@ export type PaymentToastContent =
       subtitle?: string;
       /** SwapTransactions group, for opening it. */
       groupId?: string;
+    }
+  | {
+      /**
+       * Several payments that completed while there was no room to show each:
+       * how many came in and how many went out. History lists every one.
+       */
+      kind: 'summary';
+      received: number;
+      sent: number;
     };
 
 export type PaymentToastView = ToastView<PaymentToastContent>;
 
-/** The key of a payment's toast: the id every wallet event of that payment carries. */
+/**
+ * A mint's URL as Coco spells it in every event (coco
+ * packages/core/utils.ts:463 `normalizeMintUrl`), so a key built from what a
+ * payment flow was given equals the key built from that payment's events.
+ */
+function mintOf(mintUrl: string): string {
+  try {
+    return normalizeMintUrl(mintUrl);
+  } catch {
+    return mintUrl;
+  }
+}
+
+/**
+ * The key of a payment's toast: the payment's exact identity, and the only
+ * thing a wallet event, a flow's callback, a transaction screen or the swap
+ * filter is matched on. It is always the mint together with the id the wallet
+ * issued. A quote id alone is not one: quote ids are the mint's, and two mints
+ * may issue the same. An amount never is.
+ */
 export const toastKey = {
-  melt: (quoteId: string) => `melt:${quoteId}`,
-  mint: (quoteId: string) => `mint:${quoteId}`,
+  /** A Lightning or on-chain send: a melt quote is paid once. */
+  melt: (mintUrl: string, quoteId: string) => `melt:${mintOf(mintUrl)}:${quoteId}`,
+  /** A BOLT11 invoice: its quote is paid once, whichever operation mints it. */
+  mint: (mintUrl: string, quoteId: string) => `mint:${mintOf(mintUrl)}:${quoteId}`,
   /**
    * One deposit to a reusable quote (a BOLT12 offer, an on-chain address):
    * the quote is paid many times, and each payment is its own mint operation.
+   * Several quotes minted in one batch share the batch's operation id (coco
+   * packages/core/models/History.ts:274), so the quote is part of the key.
    */
-  deposit: (quoteId: string, operationId: string) => `mint:${quoteId}:${operationId}`,
-  send: (operationId: string) => `send:${operationId}`,
+  deposit: (mintUrl: string, quoteId: string, operationId: string) =>
+    `mint:${mintOf(mintUrl)}:${quoteId}:${operationId}`,
+  send: (mintUrl: string, operationId: string) => `send:${mintOf(mintUrl)}:${operationId}`,
   /** An ecash receive, by its receive operation: the id its wallet events carry. */
-  receive: (operationId: string) => `receive:${operationId}`,
+  receive: (mintUrl: string, operationId: string) => `receive:${mintOf(mintUrl)}:${operationId}`,
   /** A redeem its starter began (a token's local id or hash), until `bind` gives it its operation. */
   redeem: (localId: string) => `redeem:${localId}`,
   swap: (id: string) => `swap:${id}`,
@@ -85,6 +120,9 @@ export const usePaymentStatusStore = create<PaymentStatusStore>({
  * Unset outside e2e dev sessions. */
 const E2E_DISMISS_MS = __DEV__ ? Number(process.env.EXPO_PUBLIC_E2E_TOAST_DISMISS_MS) : NaN;
 
+const isIncoming = (variant: PaymentToastVariant) =>
+  variant === 'receive' || variant === 'receive-ecash';
+
 export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
   // Toasts are the active account's: an event that arrives under another
   // account finds none of them.
@@ -106,6 +144,20 @@ export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
           ...((early.target ?? own.target) ? { target: early.target ?? own.target } : {}),
         }
       : early,
+  // Successes that found no room are told as one toast, by direction.
+  summarise: (into, added) => {
+    const summary =
+      into?.kind === 'summary' ? into : { kind: 'summary' as const, received: 0, sent: 0 };
+    let { received, sent } = summary;
+    for (const content of added) {
+      if (content.kind === 'summary') {
+        received += content.received;
+        sent += content.sent;
+      } else if (content.kind === 'payment' && isIncoming(content.variant)) received += 1;
+      else sent += 1;
+    }
+    return { kind: 'summary', received, sent };
+  },
   onChange: (toasts) => {
     paymentLog.info('payment.toast.changed', {
       toasts: toasts.map((toast) => `${toast.key.split(':')[0]}:${toast.phase}`),
@@ -126,14 +178,15 @@ registerAccountScoped(
 let focusedToken: string | null = null;
 
 /**
- * A transaction's screen is in front: its toasts stay quiet until the returned
- * function is called (the screen blurred). `token` names the screen instance,
- * so the entry it shows may change (a preview becoming a payment) without the
- * toast of a payment started from it showing in between.
+ * A transaction's screen is in front: the toasts of that one transaction (its
+ * `keys`, see `transactionToastKeys`) stay quiet until the returned function is
+ * called (the screen blurred). `token` names the screen instance, so the entry
+ * it shows may change (a preview becoming a payment) without the toast of a
+ * payment started from it showing in between.
  */
-export function focusTransaction(token: string, ids: readonly string[]): () => void {
+export function focusTransaction(token: string, keys: readonly string[]): () => void {
   focusedToken = token;
-  paymentToasts.setFocus({ token, ids });
+  paymentToasts.setFocus({ token, keys });
   return () => {
     // Another screen has taken the front since: it is not this one's to clear.
     if (focusedToken !== token) return;

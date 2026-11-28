@@ -156,11 +156,13 @@ export function PaymentStatusToast({ paymentToastId, ...toastProps }: PaymentSta
       : undefined;
   const probeVariant = content.kind === 'payment' ? content.variant : undefined;
   const selectorVariant =
-    probeVariant === undefined
-      ? 'swap'
-      : probeVariant === 'receive-ecash'
-        ? 'receive'
-        : probeVariant;
+    content.kind === 'summary'
+      ? 'summary'
+      : probeVariant === undefined
+        ? 'swap'
+        : probeVariant === 'receive-ecash'
+          ? 'receive'
+          : probeVariant;
 
   return (
     <>

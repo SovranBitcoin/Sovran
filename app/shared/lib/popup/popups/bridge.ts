@@ -35,6 +35,14 @@ function describeSubmessage(value: unknown): string | undefined {
 
 type ToastVariant = 'default' | 'accent' | 'success' | 'warning' | 'danger';
 
+/**
+ * Why a toast left the stack: the person swiped or tapped it away (`gesture`),
+ * its time ran out, the stack needed room, whoever showed it hid it (`owner`),
+ * or the stack itself was unmounted. Only the first is the person's doing, and
+ * an unmounted stack has dismissed nothing.
+ */
+export type ToastHideReason = 'gesture' | 'timeout' | 'room' | 'owner' | 'unmount';
+
 type ToastManager = {
   show: (options: Record<string, unknown>) => string;
   /** Hides the toast `show` returned this id for; a no-op once it is gone. */
@@ -85,7 +93,10 @@ type CustomToastConfig = {
   ) => React.ReactElement;
   durationMs?: number | 'persistent';
   onShow?: () => void;
-  onHide?: () => void;
+  /** `reason` says why it left the stack (`ToastHideReason`): an unmounted stack dismissed nothing. */
+  onHide?: (reason: ToastHideReason) => void;
+  /** Told when this toast becomes the one in front of the stack, and when it no longer is. */
+  onFront?: (front: boolean) => void;
   /** Answers true while the stack must not take this toast down to make room. */
   keep?: () => boolean;
   debugLabel?: string;
@@ -113,7 +124,10 @@ export type SheetConfig = {
  * null when it was dropped.
  */
 function submitToast(
-  config: Pick<CustomToastConfig, 'durationMs' | 'onShow' | 'onHide' | 'keep' | 'debugFields'>,
+  config: Pick<
+    CustomToastConfig,
+    'durationMs' | 'onShow' | 'onHide' | 'onFront' | 'keep' | 'debugFields'
+  >,
   toastId: string,
   component: (props: Record<string, unknown>) => React.ReactElement,
   [shown, hidden]: [string, string],
@@ -127,16 +141,19 @@ function submitToast(
   }
 
   let managerToastId: string | undefined;
-  const lifecycle = (event: string, callback: (() => void) | undefined) => () => {
-    popupLog.info(event, { toastId, managerToastId, ...fields, ...(config.debugFields ?? {}) });
-    callback?.();
-  };
+  const lifecycle =
+    <A extends unknown[]>(event: string, callback: ((...args: A) => void) | undefined) =>
+    (...args: A) => {
+      popupLog.info(event, { toastId, managerToastId, ...fields, ...(config.debugFields ?? {}) });
+      callback?.(...args);
+    };
   managerToastId = manager.show({
     component,
     duration: config.durationMs,
     onShow: lifecycle(shown, config.onShow),
     onHide: lifecycle(hidden, config.onHide),
     ...(config.keep ? { keep: config.keep } : {}),
+    ...(config.onFront ? { onFront: config.onFront } : {}),
   });
   const shownId = managerToastId;
   return () => manager.hide(shownId);

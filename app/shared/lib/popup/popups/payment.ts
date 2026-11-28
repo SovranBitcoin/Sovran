@@ -18,8 +18,10 @@ const mounted = new Map<string, () => void>();
  * toast it says is on screen, take down each it no longer lists. The toast
  * itself re-draws from the store, so a change of phase never remounts it.
  *
- * A toast the person swipes away (or the stack evicts) is reported back, so
- * the machine knows it is no longer on screen.
+ * A toast the person swipes away (or the stack closes for room, which it may
+ * only once the machine says so: `keep`) is reported back, so the machine
+ * knows it is no longer on screen. The stack being unmounted is not that: the
+ * toast is still the machine's, and is put up again when a stack connects.
  */
 function syncOnce(toasts: readonly PaymentToastView[]): void {
   const listed = new Set(toasts.map((toast) => toast.id));
@@ -35,20 +37,25 @@ function syncOnce(toasts: readonly PaymentToastView[]): void {
     // Recorded before the stack is asked: showing it can take another toast
     // down, and that toast's report must find this one already accounted for.
     mounted.set(id, () => undefined);
+    // Not to be seen until the stack says it is the toast in front.
+    paymentToasts.setObscured(id, true);
     const takeDown = showCustomToast({
       component: (toastProps) =>
         React.createElement(PaymentStatusToast, { ...toastProps, paymentToastId: id }),
       // The machine owns every timer: the stack only holds the toast.
       durationMs: 'persistent',
-      // The stack makes room by taking down a success, never a payment still
-      // in flight or a failure.
+      // The stack makes room by taking down a success the person has had
+      // time to see, never a payment still in flight or a failure.
       keep: () => paymentToasts.kept(id),
+      onFront: (front) => paymentToasts.setObscured(id, !front),
       debugLabel: 'payment-status',
       debugFields: { paymentToastId: id },
-      onHide: () => {
+      onHide: (reason) => {
         // Taken down by the sync above: nothing to report.
         if (!mounted.delete(id)) return;
-        popupLog.info('popup.payment_status.dismissed', { paymentToastId: id });
+        popupLog.info('popup.payment_status.hidden', { paymentToastId: id, reason });
+        // The stack went away, the toast did not: nobody dismissed it.
+        if (reason === 'unmount') return;
         paymentToasts.userDismissed(id);
       },
     });

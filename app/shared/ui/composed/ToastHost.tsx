@@ -12,7 +12,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { registerToast } from '@/shared/lib/popup/popups/bridge';
+import { registerToast, type ToastHideReason } from '@/shared/lib/popup/popups/bridge';
 import { OverlayWindow } from './Sheet';
 
 type Hide = () => void;
@@ -20,7 +20,13 @@ type ToastRequest = {
   component: (props: { id: string; hide: Hide }) => ReactElement;
   duration?: number | 'persistent';
   onShow?: () => void;
-  onHide?: () => void;
+  onHide?: (reason: ToastHideReason) => void;
+  /**
+   * Told when this toast becomes the one in front, and when it no longer is.
+   * The stack draws older toasts behind the front one, so only the front
+   * toast can be seen.
+   */
+  onFront?: (front: boolean) => void;
   /** Answers true while this toast must not be taken down to make room for another. */
   keep?: () => boolean;
 };
@@ -65,24 +71,37 @@ export function ToastHost() {
   const [toasts, setToasts] = useState<Entry[]>([]);
   const [lingering, setLingering] = useState(false);
   const live = useRef(new Map<string, { entry: Entry; timer?: ReturnType<typeof setTimeout> }>());
+  const front = useRef<string | null>(null);
 
   useEffect(() => {
-    const remove = (id: string) => {
+    /** Tell the toast now in front, and the one that no longer is. */
+    const syncFront = () => {
+      const next = [...live.current.keys()].pop() ?? null;
+      if (next === front.current) return;
+      const previous = front.current ? live.current.get(front.current) : undefined;
+      front.current = next;
+      previous?.entry.onFront?.(false);
+      if (next) live.current.get(next)?.entry.onFront?.(true);
+    };
+    const remove = (id: string, reason: ToastHideReason) => {
       const record = live.current.get(id);
       if (!record) return;
       clearTimeout(record.timer);
       live.current.delete(id);
-      record.entry.onHide?.();
+      record.entry.onHide?.(reason);
       setToasts((list) => list.filter((entry) => entry.id !== id));
       setLingering(true);
+      syncFront();
     };
     const show = (request: Record<string, unknown>): string => {
       sequence += 1;
       const id = `host-toast-${sequence}`;
-      const entry = { ...(request as ToastRequest), id, hide: () => remove(id) };
+      const entry = { ...(request as ToastRequest), id, hide: () => remove(id, 'gesture') };
       const duration = entry.duration ?? DEFAULT_DURATION_MS;
       const timer =
-        duration === 'persistent' ? undefined : setTimeout(() => remove(entry.id), duration);
+        duration === 'persistent'
+          ? undefined
+          : setTimeout(() => remove(entry.id, 'timeout'), duration);
       live.current.set(entry.id, { entry, timer });
       setToasts((list) => [...list.filter((item) => live.current.has(item.id)), entry]);
       // Make room only once this toast is registered: taking one down runs its
@@ -92,19 +111,24 @@ export function ToastHost() {
       for (const [staleId, stale] of [...live.current]) {
         if (over <= 0) break;
         if (staleId === entry.id || stale.entry.keep?.()) continue;
-        remove(staleId);
+        remove(staleId, 'room');
         over -= 1;
       }
+      syncFront();
       entry.onShow?.();
       return entry.id;
     };
-    registerToast({ show, hide: remove });
+    registerToast({ show, hide: (id) => remove(id, 'owner') });
     const records = live.current;
     return () => {
       registerToast(null);
+      // The stack is going, not the toasts: nothing here was dismissed. Each
+      // owner is told so, and may show its toast again on the next stack.
+      front.current = null;
       for (const { entry, timer } of [...records.values()]) {
         clearTimeout(timer);
-        entry.onHide?.();
+        entry.onFront?.(false);
+        entry.onHide?.('unmount');
       }
       records.clear();
     };
@@ -129,14 +153,14 @@ export function ToastHost() {
         }}>
         {toasts.map((entry, index) => (
           // A toast's own `hide()` hides that toast, wherever it sits in the stack.
-          <ToastItem key={entry.id} entry={entry} front={index === toasts.length - 1} />
+          <ToastItem key={entry.id} entry={entry} inFront={index === toasts.length - 1} />
         ))}
       </View>
     </OverlayWindow>
   );
 }
 
-function ToastItem({ entry, front }: { entry: Entry; front: boolean }) {
+function ToastItem({ entry, inFront }: { entry: Entry; inFront: boolean }) {
   const { hide } = entry;
   const offset = useSharedValue(0);
   const swipe = Gesture.Pan()
@@ -157,7 +181,7 @@ function ToastItem({ entry, front }: { entry: Entry; front: boolean }) {
         entering={ENTERING}
         exiting={EXITING}
         // The front toast lays out the stack's height; older ones sit behind it.
-        className={front ? undefined : 'absolute left-0 right-0 top-0'}
+        className={inFront ? undefined : 'absolute left-0 right-0 top-0'}
         style={style}>
         {entry.component({ id: entry.id, hide })}
       </Animated.View>
