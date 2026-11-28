@@ -945,7 +945,7 @@ exports[`timeline scenario pins (redesign acceptance surface) ln-send-failed (Li
     "Payment prepared",
     "2026-05-22",
     "Returning ecash",
-    "The payment didn't go through",
+    "Your wallet is reversing this payment",
   ],
 }
 `;
@@ -5827,7 +5827,7 @@ exports[`timeline scenario pins (redesign acceptance surface) onchain-send-faile
     "Payment prepared",
     "2026-05-22",
     "Returning ecash",
-    "The payment didn't go through",
+    "Your wallet is reversing this payment",
   ],
 }
 `;

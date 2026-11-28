@@ -122,14 +122,19 @@ describe('history timeline — lightning SEND (melt)', () => {
     expect(getCardLabel(melt('UNPAID') as never, timeline)).toBe('Send • Expired');
   });
 
-  // I-10: the user's own cancel goes straight from prepared to rolled_back;
-  // a melt is only ever rolling_back while coco recovers a payment that did
-  // not go through. Nobody cancelled it, so the row does not say so.
-  it('rolling_back is the reversal in flight, not its result', () => {
-    expect(rows(build(melt('rolling_back')))).toEqual([
+  // I-10: `rolling_back` says only that a reversal is under way. In this coco
+  // it is a recovery of a payment that did not go through, but coco 2.0.0
+  // (which Sovran shipped) wrote it before saving the reason when the USER
+  // cancelled a prepared melt, and today's coco leaves such a record alone
+  // while the refreshed quote is PENDING or PAID. So the row claims neither a
+  // cancel nor a failure: the reason belongs to the row that ends it.
+  it('rolling_back is the reversal in flight, not its result or its cause', () => {
+    const reversing = rows(build(melt('rolling_back')));
+    expect(reversing).toEqual([
       'complete | Payment prepared',
-      "current | Returning ecash | The payment didn't go through",
+      'current | Returning ecash | Your wallet is reversing this payment',
     ]);
+    expect(reversing.join('\n')).not.toMatch(/didn.t go through|failed|cancel/i);
   });
 
   // coco records the user backing out as `rolled_back` with a reason; a melt

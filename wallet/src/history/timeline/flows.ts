@@ -350,9 +350,10 @@ const meltPaid = (ctx: TimelineContext) =>
 
 /** `rolling_back` is the reversal in flight, not its result. */
 const meltReversing = (ctx: TimelineContext) => ctx.state === ROLLING_BACK;
-/** The user's cancel takes a melt from prepared straight to rolled_back; a
- *  melt is only rolling_back while coco recovers a payment that did not go
- *  through. So its reversal is never a cancel. */
+/** A reversal in flight says what is happening and nothing about why: coco
+ *  2.0.0 (which Sovran shipped) wrote `rolling_back` before the reason when
+ *  the user cancelled a prepared melt, and today's coco leaves such a record
+ *  alone while the quote is PENDING or PAID. The ending row has the reason. */
 const meltReversalCopy: FlowDef["reversalCopy"] = (ctx) => ({
   label: ctx.paymentCopy.text("timeline.melt.returning.label"),
   info: ctx.paymentCopy.text("timeline.melt.returning.info"),
