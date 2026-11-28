@@ -526,6 +526,12 @@ describe("what a scanned request shows and records is where its ecash goes", () 
         unit: "sat",
       })).historyEntry,
     ) as { metadata?: { transportType?: string; nostrSent?: string } };
+    // A hand-over is named as one before its indicator is closed, so the
+    // close is not read as a cancellation; a delivery names no hand-over.
+    const closes = w.tm.notificationCalls
+      .map((call) => call.key)
+      .filter((key) => key === "onPaymentHandedOver" || key === "onPaymentCancelled");
+    expect(closes).toEqual(goesTo === "handOver" ? ["onPaymentHandedOver", "onPaymentCancelled"] : []);
     if (goesTo === "handOver") {
       expect(outcome).toMatchObject({ kind: "handOver" });
       expect(recorded.metadata?.transportType).toBeUndefined();

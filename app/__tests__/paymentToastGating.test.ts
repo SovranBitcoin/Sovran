@@ -12,6 +12,7 @@ import { createPaymentMachine } from 'wallet';
 
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
 import { ERROR_COPY } from '@/shared/lib/errors/catalog';
+import { paymentLog } from '@/shared/lib/logger';
 import { paymentStatusPopup } from '@/shared/lib/popup';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { usePaymentStatusStore } from '@/shared/stores/runtime/paymentStatusStore';
@@ -344,6 +345,29 @@ describe('a payment flow changes only the toast it opened', () => {
     void own.onPaymentProcessing!({ variant: 'melt', ...BASE });
     void own.onPaymentCancelled!({ variant: 'melt', ...BASE });
     expect(activeStatus()).toBeNull();
+  });
+
+  // A request with no transport ends with its token for the payer to hand
+  // over. The wallet names that, then closes the indicator through the cancel
+  // callback: the toast closes once, and the log never calls it a cancel.
+  it('closes the toast for a hand-over and logs it under its own name', () => {
+    const logged = () => (paymentLog.info as jest.Mock).mock.calls.map(([event]) => event);
+    const request = { variant: 'paymentRequest' as const, ...BASE };
+    const notifications = createSovranNotifications();
+    void notifications.onPaymentProcessing!(request);
+    expect(activeStatus()).not.toBeNull();
+    (paymentLog.info as jest.Mock).mockClear();
+
+    void notifications.onPaymentHandedOver!(request);
+    void notifications.onPaymentCancelled!(request);
+
+    expect(activeStatus()).toBeNull();
+    expect(logged()).toContain('payment.handed_over');
+    expect(logged()).not.toContain('payment.cancelled');
+
+    // A cancel that is not the hand-over's close is still logged as one.
+    void notifications.onPaymentCancelled!(request);
+    expect(logged()).toContain('payment.cancelled');
   });
 
   it('opens each toast under its own key, even in the same millisecond', () => {

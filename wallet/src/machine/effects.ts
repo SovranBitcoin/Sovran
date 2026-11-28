@@ -50,6 +50,10 @@ export type MachineEffectNotification =
       data: PaymentCancelledNotificationData;
     }
   | {
+      type: 'onPaymentHandedOver';
+      data: Parameters<NonNullable<NotificationHandlerMap['onPaymentHandedOver']>>[0];
+    }
+  | {
       type: 'onTransactionCreated';
       data: TransactionCreatedNotificationData;
     }
@@ -685,18 +689,22 @@ function buildConfirmPaymentRequestResult(
         },
       ]
     : [];
-  const notifications: MachineEffectNotification[] = [
-    result.handOver
-      ? // Nothing was delivered, so there is no success to show: the
-        // indicator is closed, and the token screen that follows says the
-        // token is the payer's to hand over. Not `onPaymentConfirmed`: the
-        // host reads that as a delivery ("Sent"), and records the send as one.
-        { type: 'onPaymentCancelled', data: payment }
-      : {
+  const notifications: MachineEffectNotification[] = result.handOver
+    ? // Nothing was delivered, so there is no success to show: the
+      // indicator is closed, and the token screen that follows says the
+      // token is the payer's to hand over. Not `onPaymentConfirmed`: the
+      // host reads that as a delivery ("Sent"), and records the send as one.
+      // Named for what it is first, so the close is not read as a cancel.
+      [
+        { type: 'onPaymentHandedOver', data: payment },
+        { type: 'onPaymentCancelled', data: payment },
+      ]
+    : [
+        {
           type: 'onPaymentConfirmed',
           data: { ...payment, historyEntry: result.historyEntry },
         },
-  ];
+      ];
 
   if (parsed?.id) {
     notifications.push({

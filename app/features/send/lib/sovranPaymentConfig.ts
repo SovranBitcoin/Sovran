@@ -145,6 +145,8 @@ export function createSovranNotifications(
     amount: number;
     unit: string;
   } | null = null;
+  /** The hand-over just named, until the close that follows it arrives. */
+  let handedOver: PaymentNotice | null = null;
   const startedFor = (data: PaymentNotice) =>
     started &&
     started.variant === data.variant &&
@@ -406,7 +408,33 @@ export function createSovranNotifications(
         store.setConfirmed(active.id);
       }
     },
+    onPaymentHandedOver: (data) => {
+      // A request with no transport: the token was made for the payer to
+      // hand over. The toast closes as it does for a cancel, but this is
+      // not one, and the log says so.
+      const store = usePaymentStatusStore.getState();
+      paymentLog.info('payment.handed_over', {
+        variant: data.variant,
+        ...mintUrlLogFields(data.mintUrl),
+        amount: data.amount,
+        unit: data.unit,
+        activeId: store.active?.id ?? null,
+      });
+      const own = startedFor(data);
+      if (own) store.clearActive(own.key);
+      handedOver = data;
+    },
     onPaymentCancelled: (data) => {
+      // The wallet closes a hand-over's indicator through this callback too,
+      // right after naming it above: already logged and closed there.
+      const wasHandOver =
+        handedOver !== null &&
+        handedOver.variant === data.variant &&
+        handedOver.mintUrl === data.mintUrl &&
+        handedOver.amount === data.amount &&
+        handedOver.unit === data.unit;
+      handedOver = null;
+      if (wasHandOver) return;
       // Deliberate user cancel (e.g. dismissed the onchain fee sheet):
       // dismiss the processing toast quietly — no failure surface.
       const store = usePaymentStatusStore.getState();

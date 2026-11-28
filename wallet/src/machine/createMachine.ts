@@ -471,6 +471,8 @@ export function createPaymentMachine(
             return notifications?.onPaymentConfirmed?.(notification.data);
           case "onPaymentCancelled":
             return notifications?.onPaymentCancelled?.(notification.data);
+          case "onPaymentHandedOver":
+            return notifications?.onPaymentHandedOver?.(notification.data);
           case "onTransactionCreated":
             return notifications?.onTransactionCreated?.(notification.data);
           case "onMeltQuoteCreated":

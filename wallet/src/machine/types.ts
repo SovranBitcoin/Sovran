@@ -780,6 +780,19 @@ export type NotificationHandlerMap = {
     unit: string;
   }) => MaybeAsync;
   /**
+   * Called when a payment request that names no transport ended with its
+   * token for the payer to hand over. Not a cancellation and not a delivery:
+   * the ecash was made and is out of the balance. It comes just before the
+   * `onPaymentCancelled` that closes the indicator for the same payment, so a
+   * host that handles this one can tell that close apart from a cancel.
+   */
+  onPaymentHandedOver?: (data: {
+    variant: "paymentRequest";
+    mintUrl: string;
+    amount: number;
+    unit: string;
+  }) => MaybeAsync;
+  /**
    * Called when a multi-step operation fails and no fallback options exist.
    * When BIP321 fallback IS available, the machine transitions to
    * `chooseFallbackOption` instead of firing this notification.
