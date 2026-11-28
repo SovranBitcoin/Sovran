@@ -53,7 +53,7 @@ interface ManagerInternals {
     getReservedProofs(): Promise<CoreProof[]>;
     getProofsBySecrets(mintUrl: string, secrets: string[]): Promise<CoreProof[]>;
   };
-  // FOLLOWUP(F261): Coco 58abfae has no `proofService`, and nothing that both
+  // FOLLOWUP(F290): Coco 58abfae has no `proofService`, and nothing that both
   // writes a proof's state and emits `proofs:state-changed`.
   proofService: {
     setProofState(
