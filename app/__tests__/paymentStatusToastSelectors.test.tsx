@@ -6,6 +6,11 @@ import TestRenderer, { act } from 'react-test-renderer';
 
 import { PaymentStatusToast } from '@/shared/lib/popup/PaymentStatusToast';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
+import {
+  claimCeremonyOutcomes,
+  releaseCeremonyOutcomes,
+  resetOutcomeAnnouncementsForTests,
+} from '@/shared/lib/popup/outcomeAnnouncements';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -117,29 +122,43 @@ describe('PaymentStatusToast selectors', () => {
     mockNearPay.radarVisible = false;
   });
 
-  it('owns the outcome haptic, except an ecash receive on the Nut Drop radar', async () => {
-    mockPaymentStatus.active = { id: 'quote-1', state: 'confirmed' };
-    const render = async (variant: 'receive' | 'receive-ecash') => {
-      let renderer: TestRenderer.ReactTestRenderer;
-      await act(async () => {
-        renderer = TestRenderer.create(
-          <PaymentStatusToast
-            variant={variant}
-            paymentId="quote-1"
-            mintUrl="https://mint.sovran.money"
-            amount={33}
-            unit="sat"
-            hide={jest.fn()}
-          />
-        );
-      });
-      return renderer!.root.find((node) => (node.type as unknown) === 'MockStatusToast').props
-        .outcomeHaptics;
-    };
-    expect(await render('receive-ecash')).toBe(true);
+  it('defers the outcome haptic only for a payment the Nut Drop ceremony owns', async () => {
+    mockPaymentStatus.active = { id: 'token-hash', state: 'confirmed' };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    const props = () =>
+      renderer.root.find((node) => (node.type as unknown) === 'MockStatusToast').props;
+    const element = (variant: 'receive' | 'receive-ecash') => (
+      <PaymentStatusToast
+        variant={variant}
+        paymentId="token-hash"
+        mintUrl="https://mint.sovran.money"
+        amount={33}
+        unit="sat"
+        hide={jest.fn()}
+      />
+    );
+    // A DM token redeemed while the radar is up has no strike: the toast announces it.
     mockNearPay.radarVisible = true;
-    expect(await render('receive')).toBe(true);
-    expect(await render('receive-ecash')).toBe(false);
+    await act(async () => {
+      renderer = TestRenderer.create(element('receive-ecash'));
+    });
+    expect(props().outcomeKey).toBe('token-hash');
+    expect(props().outcomeDeferred).toBe(false);
+    expect(props().outcomeHaptics).toBeUndefined();
+
+    // A strike for this token: the ceremony announces it.
+    await act(async () => claimCeremonyOutcomes(['token-hash']));
+    expect(props().outcomeDeferred).toBe(true);
+
+    // The radar closes before the ceremony played it: the toast takes it back.
+    await act(async () => releaseCeremonyOutcomes(['token-hash']));
+    expect(props().outcomeDeferred).toBe(false);
+
+    // A lightning receive never defers, whatever the ceremony claims.
+    await act(async () => claimCeremonyOutcomes(['token-hash']));
+    await act(async () => renderer.update(element('receive')));
+    expect(props().outcomeDeferred).toBe(false);
+    resetOutcomeAnnouncementsForTests();
   });
 
   it('names the root and receive processing stage', async () => {

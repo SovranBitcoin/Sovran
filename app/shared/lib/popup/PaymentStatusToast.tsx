@@ -21,6 +21,7 @@ import { useToastSurface } from './useToastSurface';
 import { fmt, isAmountSegment, type PopupTextSegment } from './format';
 import { StatusToast, type StatusToastStatus } from './StatusToast';
 import { E2EPaymentToastRenderMarker } from './E2EToastProbe';
+import { useCeremonyOwnsOutcome } from './outcomeAnnouncements';
 
 type PaymentStatusToastVariant = 'receive' | 'send' | 'melt' | 'receive-ecash' | 'payment-request';
 
@@ -377,6 +378,9 @@ export function PaymentStatusToast({
   // Reactive on purpose: leave the radar and the title reverts.
   const radarVisible = useNearPaySessionStore((s) => s.radarVisible);
   const onNutDropRadar = variant === 'receive-ecash' && radarVisible;
+  const ceremonyOwnsOutcome = useCeremonyOwnsOutcome(
+    variant === 'receive-ecash' ? paymentId : undefined
+  );
   const title =
     effectiveActive?.titleOverride ?? (onNutDropRadar ? 'Received payment' : config.message);
   const selectorVariant =
@@ -407,10 +411,11 @@ export function PaymentStatusToast({
         action={action}
         statusTestID={`payment-status-${selectorVariant}-${selectorStage}`}
         debugFields={statusToastDebugFields}
-        // On the radar the Nut Drop ceremony owns the receive haptic (synced
-        // to its impact frame); a second one from the toast would double it.
-        outcomeHaptics={!onNutDropRadar}
+        // A receive the Nut Drop ceremony is playing is announced by it (synced
+        // to its impact frame); any other receive, a DM token redeemed while
+        // the radar is up included, is announced here.
         outcomeKey={paymentId}
+        outcomeDeferred={ceremonyOwnsOutcome}
         toastProps={{ ...toastProps, hide, testID: 'payment-status-toast' }}
       />
     </>

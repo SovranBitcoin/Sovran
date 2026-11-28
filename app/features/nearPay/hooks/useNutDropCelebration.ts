@@ -15,8 +15,19 @@ import {
 } from '@/features/nearPay/lib/nutDropCelebration';
 import type { StrikeState } from '@/features/nearPay/lib/nutDropStrikeState';
 import { paymentLog } from '@/shared/lib/logger';
-import { markOutcomesAnnounced } from '@/shared/lib/popup/outcomeAnnouncements';
+import {
+  claimCeremonyOutcomes,
+  markOutcomesAnnounced,
+  releaseCeremonyOutcomes,
+} from '@/shared/lib/popup/outcomeAnnouncements';
 import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
+
+/** Hand these payments' outcome haptics back to their toasts. */
+function releaseClaims(claimed: Set<string>, hashes: readonly string[] | undefined): void {
+  if (!hashes) return;
+  for (const hash of hashes) claimed.delete(hash);
+  releaseCeremonyOutcomes(hashes);
+}
 
 /**
  * Bridges the per-peer strike map to the celebration reducer and owns the
@@ -65,6 +76,18 @@ export function useNutDropCelebration({
     hasAmount: boolean;
   }>({ peerID: null, waiting: false, hasAmount: false });
 
+  // Payments whose success/warning haptic this ceremony owns: every token
+  // behind a live strike. The payment toast defers to it for those, and gets
+  // them back (to announce itself) when the strike fades or the radar closes.
+  const claimedRef = useRef(new Set<string>());
+  useEffect(() => {
+    const claimed = claimedRef.current;
+    return () => {
+      releaseCeremonyOutcomes(claimed);
+      claimed.clear();
+    };
+  }, []);
+
   // Re-runs on gate/phase ticks are harmless no-ops: an unchanged strike map
   // diffs against itself, so no transition can fire twice.
   useEffect(() => {
@@ -73,6 +96,11 @@ export function useNutDropCelebration({
 
     for (const [peerID, state] of strikeMap) {
       const prevStatus = prev.get(peerID)?.status;
+
+      if (state.status === 'active' && state.tokenHashes) {
+        for (const hash of state.tokenHashes) claimedRef.current.add(hash);
+        claimCeremonyOutcomes(state.tokenHashes);
+      }
 
       if (state.status === 'active' && prevStatus === undefined && state.entrance === 'strike') {
         // Incoming-drop tick — and the takeover begins while the redeem runs.
@@ -101,6 +129,7 @@ export function useNutDropCelebration({
         }
         // This success is announced here: its payment toast must not replay it.
         markOutcomesAnnounced(state.tokenHashes ?? [], 'success');
+        releaseClaims(claimedRef.current, state.tokenHashes);
         paymentLog.info('near_pay.celebration.success_observed', {
           peerID,
           amount,
@@ -116,6 +145,7 @@ export function useNutDropCelebration({
       if (state.status === 'waiting' && prevStatus === 'active') {
         void EnhancedHaptics.warningHaptic();
         markOutcomesAnnounced(state.tokenHashes ?? [], 'warning');
+        releaseClaims(claimedRef.current, state.tokenHashes);
         paymentLog.info('near_pay.celebration.waiting_observed', {
           peerID,
           reducedMotion,
@@ -126,6 +156,8 @@ export function useNutDropCelebration({
       }
 
       if (prevStatus === 'active' && state.status === 'fading') {
+        // No haptic for a fade: the toast announces what became of it.
+        releaseClaims(claimedRef.current, state.tokenHashes);
         if (reducedMotion) continue;
         dispatch({ type: 'strike-failed', peerID, now: Date.now() });
       }
@@ -134,7 +166,9 @@ export function useNutDropCelebration({
     // Entries can leave the map without passing through 'fading' (pruned
     // mid-derive). A vanished active strike must still release the stage.
     for (const [peerID, state] of prev) {
-      if (state.status !== 'active' || strikeMap.has(peerID) || reducedMotion) continue;
+      if (state.status !== 'active' || strikeMap.has(peerID)) continue;
+      releaseClaims(claimedRef.current, state.tokenHashes);
+      if (reducedMotion) continue;
       dispatch({ type: 'strike-failed', peerID, now: Date.now() });
     }
   }, [celebrationPeerID, celebrationPhase, gated, reducedMotion, strikeMap]);

@@ -260,7 +260,12 @@ describe('status toast outcome haptics', () => {
 
   function toast(
     status: StatusToastStatus,
-    options: { title?: string; outcomeHaptics?: boolean; outcomeKey?: string } = {}
+    options: {
+      title?: string;
+      outcomeHaptics?: boolean;
+      outcomeKey?: string;
+      outcomeDeferred?: boolean;
+    } = {}
   ) {
     const { title = 'Sending', ...rest } = options;
     return <StatusToast status={status} title={title} {...rest} toastProps={{ hide: jest.fn() }} />;
@@ -327,5 +332,23 @@ describe('status toast outcome haptics', () => {
     act(() => markOutcomesAnnounced(['token-hash'], 'success'));
     act(() => r.update(toast('confirmed', { outcomeKey: 'token-hash' })));
     expect(haptics()).toEqual([]);
+  });
+
+  it('a receive the ceremony owns waits for it, and is announced if it never plays', () => {
+    const owned = { outcomeKey: 'token-hash', outcomeDeferred: true };
+    const r = render(toast('pending', owned));
+    act(() => r.update(toast('confirmed', owned)));
+    expect(haptics()).toEqual([]);
+    // The radar closed before the ceremony played it: the toast announces it.
+    act(() => r.update(toast('confirmed', { outcomeKey: 'token-hash' })));
+    act(() => r.update(toast('confirmed', { outcomeKey: 'token-hash' })));
+    expect(haptics()).toEqual(['notification:success']);
+  });
+
+  it('a failure is for the toast to announce even while the ceremony owns the receive', () => {
+    const owned = { outcomeKey: 'token-hash', outcomeDeferred: true };
+    const r = render(toast('pending', owned));
+    act(() => r.update(toast('failed', owned)));
+    expect(haptics()).toEqual(['notification:error']);
   });
 });
