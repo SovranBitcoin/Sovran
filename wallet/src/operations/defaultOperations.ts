@@ -57,7 +57,7 @@ import {
   AuthoredError,
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
-  LOCKED_REQUEST_UNSUPPORTED,
+  NFC_LOCKED_REQUEST_UNSUPPORTED,
   NOSTR_TRANSPORT_UNSUPPORTED,
   PaymentRequestUndeliveredError,
   UnitRateUnavailableError,
@@ -445,7 +445,9 @@ function buildSyntheticSendEntry(
   token: CoreToken,
 ): SyntheticSendEntry {
   return {
-    id: operation.id,
+    // The id the real row has, so what is linked to this entry (scan,
+    // location) is found again under the row.
+    id: operationHistoryId("send", operation.id),
     type: "send",
     createdAt: operation.createdAt,
     mintUrl: operation.mintUrl,
@@ -479,26 +481,48 @@ function ensureSendEntryToken(historyEntry: string, token: CoreToken): string {
   return JSON.stringify({ ...parsed, token });
 }
 
+const HISTORY_READ_ATTEMPTS = 3;
+const HISTORY_READ_RETRY_MS = 40;
+
 /**
- * What a send hands back: its history row (there after execute), or an entry
- * built from the operation when the row is not there yet. Either carries the
- * token.
+ * What a send hands back once its token exists: its history row, read by the
+ * canonical operation history id, or an entry built from the operation when
+ * the row cannot be read. The ecash has left the balance by now, so this
+ * never throws and never loses the operation id: a read that fails or finds
+ * nothing is tried again a bounded number of times, then stood in for.
  */
 async function sendEntryWithToken(
   mgr: Manager,
   operation: SendOperationLike,
   token: CoreToken,
-  logPrefix: "executeSend" | "executeOfflineSend" | "executePaymentRequest",
+  logPrefix:
+    | "executeSend"
+    | "executeOfflineSend"
+    | "executeNfcSend"
+    | "executePaymentRequest",
 ): Promise<{ historyEntry: string }> {
-  const historyEntry = await findSendHistoryEntryByOperationId(
-    mgr,
-    operation.id,
-  );
-  if (historyEntry) {
-    logger.info(`operations.${logPrefix}.historyFound`, {
-      operationId: operation.id,
+  for (let attempt = 1; attempt <= HISTORY_READ_ATTEMPTS; attempt++) {
+    const historyEntry = await findSendHistoryEntryByOperationId(
+      mgr,
+      operation.id,
+    ).catch((error: unknown) => {
+      logger.warn(`operations.${logPrefix}.historyLookupFailed`, {
+        operationId: operation.id,
+        attempt,
+        error: errField(error),
+      });
+      return null;
     });
-    return { historyEntry: ensureSendEntryToken(historyEntry, token) };
+    if (historyEntry) {
+      logger.info(`operations.${logPrefix}.historyFound`, {
+        operationId: operation.id,
+        attempt,
+      });
+      return { historyEntry: ensureSendEntryToken(historyEntry, token) };
+    }
+    if (attempt < HISTORY_READ_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, HISTORY_READ_RETRY_MS));
+    }
   }
 
   logger.warn(`operations.${logPrefix}.historyMissing`, {
@@ -603,67 +627,6 @@ function requestForCoco(paymentRequest: string, info: RequestInfo): string {
   const sdkRequest = decodePaymentRequest(sdkReadable);
   sdkRequest.mints = undefined;
   return sdkRequest.toEncodedRequest();
-}
-
-/**
- * The token for a request that locks the ecash and names no transport, to be
- * handed over in band (written to its NFC tag). Coco's payment-request send
- * builds the lock from the request's own NUT-10 option: key, further keys,
- * locktime, refund keys, signature counts, flag and any other tag
- * (`PaymentRequest.toP2PKOptions`), and requires NUT-11 of the mint. Anything
- * it cannot build is refused before ecash is reserved.
- */
-async function createLockedRequestToken(
-  mgr: Manager,
-  input: {
-    paymentRequest: string;
-    mintUrl: string;
-    amount: number;
-    unit: string;
-  },
-): Promise<Awaited<ReturnType<Manager["ops"]["send"]["execute"]>>> {
-  const { paymentRequest, mintUrl, amount, unit } = input;
-  const info = defaultDetectors.getPaymentRequestInfo(paymentRequest);
-  if (!info) throw new AuthoredError("Invalid payment request");
-  if ((info.unit ?? "sat").trim().toLowerCase() !== unit.trim().toLowerCase()) {
-    throw new AuthoredError(
-      `Payment request unit (${info.unit}) does not match the wallet unit (${unit})`,
-    );
-  }
-  // With a transport Coco would send the token there instead of returning it.
-  if (info.transports?.length) {
-    throw new AuthoredError(LOCKED_REQUEST_UNSUPPORTED);
-  }
-  const parsed = await mgr.paymentRequests.parse(
-    requestForCoco(paymentRequest, info),
-  );
-  if (parsed.spendingCondition?.kind !== "P2PK") {
-    logger.warn("operations.executeNfcSend.lockUnsupported", {
-      kind: parsed.spendingCondition?.kind ?? "none",
-    });
-    throw new AuthoredError(LOCKED_REQUEST_UNSUPPORTED);
-  }
-  const transaction = await mgr.paymentRequests.prepare(parsed, {
-    mintUrl,
-    amount,
-  });
-  const operationId = transaction.sendOperation.id;
-  logger.info("operations.executeNfcSend.lockedPrepared", { operationId });
-  try {
-    const executed = await mgr.paymentRequests.execute(transaction);
-    if (executed.type !== "inband") {
-      throw new Error("Locked request was not created for hand-over");
-    }
-    return { operation: executed.operation, token: executed.token };
-  } catch (error) {
-    logger.warn("operations.executeNfcSend.lockedExecuteFailed", {
-      operationId,
-      error: errField(error),
-    });
-    // Nothing has been handed over: take the send back like any other.
-    await attemptRollback(mgr, operationId);
-    throw error;
-  }
 }
 
 function buildRolledBackResult(
@@ -1336,6 +1299,12 @@ export function createDefaultOperations(
       if (paymentRequest && !requestInfo) {
         throw new AuthoredError("Invalid payment request");
       }
+      // A lock is refused before anything is reserved: an executed locked
+      // send cannot be taken back if the tag then fails to take it.
+      if (requestInfo?.hasSpendingCondition || requestInfo?.lockP2pkPubkey) {
+        logger.warn("operations.executeNfcSend.lockRefused");
+        throw new AuthoredError(NFC_LOCKED_REQUEST_UNSUPPORTED);
+      }
       if (requestInfo) {
         await assertSupportedMethodsHonoured(
           mgr,
@@ -1345,48 +1314,27 @@ export function createDefaultOperations(
           amount,
         );
       }
-      const { operation, token } = paymentRequest &&
-      (requestInfo?.hasSpendingCondition || requestInfo?.lockP2pkPubkey)
-        ? await createLockedRequestToken(mgr, {
-            paymentRequest,
-            mintUrl,
-            amount,
-            unit,
-          })
-        : await (async () => {
-            const prepared = await mgr.ops.send.prepare({
-              mintUrl,
-              amount,
-              unit,
-            });
-            logger.info("operations.executeNfcSend.prepared", {
-              operationId: prepared.id,
-              needsSwap: !!prepared.needsSwap,
-            });
-            return executeSendWithRescue(mgr, prepared, {
-              logPrefix: "executeNfcSend",
-            });
-          })();
+      const prepared = await mgr.ops.send.prepare({ mintUrl, amount, unit });
+      logger.info("operations.executeNfcSend.prepared", {
+        operationId: prepared.id,
+        needsSwap: !!prepared.needsSwap,
+      });
+      const { operation, token } = await executeSendWithRescue(mgr, prepared, {
+        logPrefix: "executeNfcSend",
+      });
       logger.info("operations.executeNfcSend.tokenCreated", {
         operationId: operation.id,
         state: operation.state,
         proofCount: token.proofs.length,
       });
-      const historyEntry = await findSendHistoryEntryByOperationId(
+      // The token exists: from here nothing may throw, or the caller would
+      // lose the operation id it needs to take the token back or report it.
+      const { historyEntry } = await sendEntryWithToken(
         mgr,
-        operation.id,
+        operation,
+        token,
+        "executeNfcSend",
       );
-      if (!historyEntry) {
-        logger.warn("operations.executeNfcSend.historyMissing", {
-          operationId: operation.id,
-          ...mintUrlFields(mintUrl),
-          amount,
-        });
-        throw new Error("Send history entry not found after creation");
-      }
-      logger.info("operations.executeNfcSend.historyFound", {
-        operationId: operation.id,
-      });
       return {
         token: getEncodedToken(token),
         historyEntry,
@@ -2243,17 +2191,7 @@ export function createDefaultOperations(
           operation,
           token,
           "executePaymentRequest",
-        ).catch((err: unknown) => {
-          logger.warn("operations.executePaymentRequest.historyLookupFailed", {
-            operationId,
-            error: errField(err),
-          });
-          return {
-            historyEntry: JSON.stringify(
-              buildSyntheticSendEntry(operation, token),
-            ),
-          };
-        });
+        );
         return { ...entry, handOver: true };
       }
 

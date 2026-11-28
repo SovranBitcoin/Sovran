@@ -11,7 +11,7 @@ import {
   isMintOfflineError,
   PaymentRequestUndeliveredError,
   MeltOutcomeUnknownError,
-  LOCKED_REQUEST_UNSUPPORTED,
+  NFC_LOCKED_REQUEST_UNSUPPORTED,
 } from "../errors";
 import { isLockedSend } from "../p2pk";
 import { t } from "../formatting/locales";
@@ -1516,13 +1516,13 @@ export function createPaymentMachine(
         if (info) {
           const requestedUnit = (info.unit ?? "sat").trim().toLowerCase();
           const amount = info.amount;
-          if (info.hasSpendingCondition && !info.lockP2pkPubkey) {
-            // Not a P2PK lock (an HTLC, an unknown kind, a malformed key):
-            // no send can build it. A P2PK lock is left to the send, which
-            // applies the request's own NUT-10 option or refuses.
+          if (info.hasSpendingCondition || info.lockP2pkPubkey) {
+            // Refused before anything is reserved, with or without an amount:
+            // a locked token that then fails to reach the tag could not be
+            // taken back.
             nfcError = {
               code: "UNSUPPORTED_PAYMENT_METHOD",
-              message: LOCKED_REQUEST_UNSUPPORTED,
+              message: NFC_LOCKED_REQUEST_UNSUPPORTED,
             };
           } else if (!isValidSatAmount(amount)) {
             // No amount on the tag: the flow below asks the payer for one.
@@ -2124,9 +2124,10 @@ export function createPaymentMachine(
                   data,
                   executeNfcSend: operations.executeNfcSend,
                   rollbackSend: operations.rollbackSend,
-                  constrainedRequest:
-                    !!flowCtx.paymentRequestLockPubkey ||
-                    !!methodConstraint(data.paymentRequest, data.amount),
+                  constrainedRequest: !!methodConstraint(
+                    data.paymentRequest,
+                    data.amount,
+                  ),
                   nfcAdapter: {
                     writeToken: (token) => writeNfcToken(nfcTap, token),
                     releaseSession: () => releaseNfcSession(nfcTap),

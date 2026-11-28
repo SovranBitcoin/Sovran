@@ -1223,37 +1223,51 @@ describe("an NFC request without an amount", () => {
 });
 
 // macadamia can lock its NFC request to a key (Wallet/RequestView.swift:
-// 370-377). The token written to the tag must carry the request's NUT-10
-// option, so the operation is told which request it answers.
+// 370-377). The swap for a locked token makes ecash only the payee can spend
+// and Coco does not take an executed locked send back, so a write that then
+// failed would strand it. A locked tap is refused before anything is
+// reserved, as on main.
 describe("an NFC request locked to a P2PK key", () => {
   const key = `02${"a".repeat(64)}`;
+  const refused = "This request requires locked ecash, which NFC payments do not support yet.";
 
-  it("writes back a token made for the request's lock", async () => {
-    const { tm, adapter } = setup({ hasSpendingCondition: true, lockP2pkPubkey: key });
+  it.each([
+    ["with an amount", { hasSpendingCondition: true, lockP2pkPubkey: key }],
+    ["without an amount", { hasSpendingCondition: true, lockP2pkPubkey: key, amount: null }],
+    ["that also offers a NIP-17 transport", {
+      hasSpendingCondition: true,
+      lockP2pkPubkey: key,
+      transports: [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }],
+    }],
+    ["under a condition that is not P2PK", { hasSpendingCondition: true }],
+  ])("is refused %s, with nothing reserved, written or sent", async (_name, request) => {
+    const { tm, adapter } = setup(request);
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
 
-    tm.assertStep("sendComplete");
-    expect(sentMint(tm)?.args).toEqual([
-      { mintUrl: accepted, amount: 50, unit: "sat", paymentRequest: expect.stringMatching(/^creqA/) },
-    ]);
-    expect(adapter.writeToken).toHaveBeenCalledTimes(1);
+    tm.assertError({ code: "UNSUPPORTED_PAYMENT_METHOD", message: refused });
+    expect(sentMint(tm)).toBeUndefined();
+    expect(tm.operationCalls.filter((c) => c.name === "executePaymentRequest")).toHaveLength(0);
+    expect(adapter.writeToken).not.toHaveBeenCalled();
+    expect(adapter.releaseSession).toHaveBeenCalledTimes(1);
+  });
+
+  // A write that fails after a locked token exists is the case the refusal
+  // rules out: even a tag that will refuse the write is never reached.
+  it("never reaches a tag write that could fail with a locked token outstanding", async () => {
+    const { tm, adapter } = setup({ hasSpendingCondition: true, lockP2pkPubkey: key });
+    adapter.writeToken.mockRejectedValue(new Error("tag is read-only"));
+    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
+
+    tm.assertError({ code: "UNSUPPORTED_PAYMENT_METHOD", message: refused });
+    expect(sentMint(tm)).toBeUndefined();
+    expect(tm.operationCalls.filter((c) => c.name === "rollbackSend")).toHaveLength(0);
+    expect(adapter.writeToken).not.toHaveBeenCalled();
   });
 
   it("does not name the request for an unlocked one", async () => {
     const { tm } = setup();
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     expect(sentMint(tm)?.args).toEqual([{ mintUrl: accepted, amount: 50, unit: "sat" }]);
-  });
-
-  it("says a condition that is not a P2PK lock cannot be paid yet", async () => {
-    const { tm, adapter } = setup({ hasSpendingCondition: true });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    tm.assertError({
-      code: "UNSUPPORTED_PAYMENT_METHOD",
-      message: "This request requires locked ecash this wallet cannot create yet.",
-    });
-    expect(sentMint(tm)).toBeUndefined();
-    expect(adapter.writeToken).not.toHaveBeenCalled();
   });
 });
 

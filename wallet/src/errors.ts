@@ -78,12 +78,13 @@ export class AuthoredError extends Error {
 }
 
 /**
- * A payment request asks for ecash under a NUT-10 condition no send here can
- * build: not a P2PK lock, a malformed one, or one on a path that cannot carry
- * it. Said before any ecash is reserved.
+ * A tapped payment request asks for locked ecash (NUT-10). The mint swap
+ * would make ecash only the payee can spend before the tag has taken it, and
+ * Coco does not take back an executed locked send, so a failed write would
+ * strand it. Said before any ecash is reserved, as on `main`.
  */
-export const LOCKED_REQUEST_UNSUPPORTED =
-  "This request requires locked ecash this wallet cannot create yet.";
+export const NFC_LOCKED_REQUEST_UNSUPPORTED =
+  "This request requires locked ecash, which NFC payments do not support yet.";
 
 /**
  * A payment request's only Nostr transport names NIPs other than NIP-17 (its

@@ -2128,7 +2128,7 @@ describe("executePaymentRequest — request without a transport", () => {
 });
 
 // ---------------------------------------------------------------------------
-// NFC write-back for a request that locks the ecash
+// NFC write-back for a request that locks the ecash: refused, as on main
 // ---------------------------------------------------------------------------
 
 describe("executeNfcSend — request with a NUT-10 lock", () => {
@@ -2139,93 +2139,29 @@ describe("executeNfcSend — request with a NUT-10 lock", () => {
     proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "s" }],
   };
   const operation = { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 };
-  const locked = (transports: unknown[] = []) =>
-    mockGetPRInfo.mockReturnValue({
-      mints: [MINT1],
-      amount: 100,
-      unit: "sat",
+
+  // The swap for a locked token makes ecash only the payee can spend, and
+  // Coco does not take back an executed P2PK send
+  // (coco packages/core/operations/send/SendOperationService.ts:633). A tag
+  // write that then fails would strand it, so nothing is reserved.
+  it.each([
+    ["a P2PK lock", { hasSpendingCondition: true, lockP2pkPubkey: key }],
+    ["a condition that is not P2PK", { hasSpendingCondition: true }],
+    ["a P2PK lock on a request with a Nostr transport", {
       hasSpendingCondition: true,
       lockP2pkPubkey: key,
-      transports,
-    });
-
-  it("creates the token through Coco's payment-request send, which applies the lock", async () => {
-    const parsed = { id: "parsed", spendingCondition: { kind: "P2PK" } };
-    const transaction = { sendOperation: { id: "op-1" } };
-    const manager = createMockManager({
-      paymentRequests: {
-        parse: vi.fn().mockResolvedValue(parsed),
-        prepare: vi.fn().mockResolvedValue(transaction),
-        execute: vi.fn().mockResolvedValue({ type: "inband", token, operation }),
-      },
-    });
-    locked();
-    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
-
-    const result = await ops.executeNfcSend!({
-      mintUrl: MINT1,
-      amount: 100,
-      unit: "sat",
-      paymentRequest: "creqLocked",
-    });
-
-    expect(manager.paymentRequests.parse).toHaveBeenCalledWith("creqLocked");
-    expect(manager.paymentRequests.prepare).toHaveBeenCalledWith(parsed, { mintUrl: MINT1, amount: 100 });
-    expect(manager.paymentRequests.execute).toHaveBeenCalledWith(transaction);
-    // The plain send, which knows no lock, is never used.
-    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
-    expect(result.operationId).toBe("op-1");
-    expect(result.token).toBe(getEncodedToken(token as never));
-  });
-
-  it.each(["unsupported", "malformed"])(
-    "refuses a %s condition before reserving any ecash",
-    async (kind) => {
-      const manager = createMockManager({
-        paymentRequests: {
-          parse: vi.fn().mockResolvedValue({ spendingCondition: { kind } }),
-          prepare: vi.fn(),
-          execute: vi.fn(),
-        },
-      });
-      locked();
-      const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
-      await expect(
-        ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqLocked" }),
-      ).rejects.toThrow("This request requires locked ecash this wallet cannot create yet.");
-      expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
-      expect(manager.ops.send.prepare).not.toHaveBeenCalled();
-    },
-  );
-
-  // Coco would POST the token instead of returning it for the tag.
-  it("refuses a locked request that names a transport before reserving any ecash", async () => {
+      transports: [{ type: "nostr", target: "nprofile1abc", tags: [["n", "17"]] }],
+    }],
+  ])("refuses %s before reserving any ecash", async (_name, lock) => {
     const manager = createMockManager();
-    locked([{ type: "post", target: "https://payee.example/pay" }]);
+    mockGetPRInfo.mockReturnValue({ mints: [MINT1], amount: 100, unit: "sat", ...lock });
     const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
     await expect(
       ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqLocked" }),
-    ).rejects.toThrow("This request requires locked ecash this wallet cannot create yet.");
-    expect(manager.paymentRequests.parse).not.toHaveBeenCalled();
+    ).rejects.toThrow("This request requires locked ecash, which NFC payments do not support yet.");
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
     expect(manager.ops.send.prepare).not.toHaveBeenCalled();
-  });
-
-  it("takes the prepared send back when the token cannot be created", async () => {
-    const cancel = vi.fn();
-    const manager = createMockManager({
-      ops: { send: { get: vi.fn().mockResolvedValue({ id: "op-1", state: "prepared" }), cancel } },
-      paymentRequests: {
-        parse: vi.fn().mockResolvedValue({ spendingCondition: { kind: "P2PK" } }),
-        prepare: vi.fn().mockResolvedValue({ sendOperation: { id: "op-1" } }),
-        execute: vi.fn().mockRejectedValue(new Error("mint down")),
-      },
-    });
-    locked();
-    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
-    await expect(
-      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqLocked" }),
-    ).rejects.toThrow("mint down");
-    expect(cancel).toHaveBeenCalledWith("op-1");
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
   });
 
   it("keeps the plain send for a request without a lock", async () => {
@@ -2242,6 +2178,61 @@ describe("executeNfcSend — request with a NUT-10 lock", () => {
     await ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
     expect(manager.ops.send.prepare).toHaveBeenCalledWith({ mintUrl: MINT1, amount: 100, unit: "sat" });
     expect(manager.paymentRequests.parse).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// After the token exists, a history read must never lose the send
+// ---------------------------------------------------------------------------
+
+describe("executeNfcSend — the send is never lost once its token exists", () => {
+  const token = {
+    mint: MINT1,
+    unit: "sat",
+    proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "s" }],
+  };
+  const operation = { id: "op-nfc", createdAt: 1, mintUrl: MINT1, amount: 100, unit: "sat" };
+  const send = () => ({
+    prepare: vi.fn().mockResolvedValue({ id: "op-nfc" }),
+    execute: vi.fn().mockResolvedValue({ operation, token }),
+  });
+
+  it.each([
+    ["finds no row", () => vi.fn().mockResolvedValue(null)],
+    ["throws", () => vi.fn().mockRejectedValue(new Error("database is locked"))],
+  ])("still returns the token and its operation id when the history read %s", async (_name, read) => {
+    const getHistoryEntryById = read();
+    const manager = createMockManager({ ops: { send: send() }, history: { getHistoryEntryById } });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    const result = await ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
+
+    // The caller can still take the token back, or say which send it was.
+    expect(result.operationId).toBe("op-nfc");
+    expect(result.token).toBe(getEncodedToken(token as never));
+    const entry = JSON.parse(result.historyEntry);
+    expect(entry).toMatchObject({ type: "send", operationId: "op-nfc", state: "pending" });
+    // The id the real row will have, read by the canonical operation history id.
+    expect(getHistoryEntryById).toHaveBeenCalledWith(entry.id);
+    // Bounded: tried again, not forever.
+    expect(getHistoryEntryById.mock.calls.length).toBeGreaterThan(1);
+    expect(getHistoryEntryById.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("uses the row once a retried read finds it", async () => {
+    const row = { id: "send:op-nfc", type: "send", operationId: "op-nfc", state: "pending" };
+    const getHistoryEntryById = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("database is locked"))
+      .mockResolvedValue(row);
+    const manager = createMockManager({ ops: { send: send() }, history: { getHistoryEntryById } });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    const result = await ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
+
+    expect(getHistoryEntryById).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(result.historyEntry)).toMatchObject({ id: "send:op-nfc", operationId: "op-nfc" });
+    expect(JSON.parse(result.historyEntry).token.proofs).toHaveLength(1);
   });
 });
 
