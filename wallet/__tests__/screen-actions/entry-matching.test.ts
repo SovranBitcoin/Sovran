@@ -94,12 +94,29 @@ describe('shouldApplyEntryUpdate — melt preview fallback', () => {
     ...overrides,
   });
 
-  it('matches preview to real entry by mintUrl + amount', () => {
-    expect(shouldApplyEntryUpdate(makePreview(), makeReal())).toBe(true);
+  // 2026-11-28: rule changed with the owner's approval, here, in the amount test
+  // below and in the last BTC-08 test. Two sends of one amount at one mint could
+  // cross on an unquoted preview, so mintUrl + amount alone no longer matches.
+  it('matches preview to the operation that names it, not by mintUrl + amount', () => {
+    const own = makeReal({ localPreviewId: makePreview().id });
+    expect(shouldApplyEntryUpdate(makePreview(), own)).toBe(true);
+    expect(shouldApplyEntryUpdate(makePreview(), makeReal())).toBe(false);
+    const another = makeReal({ localPreviewId: 'melt-preview-1711500000001' });
+    expect(shouldApplyEntryUpdate(makePreview(), another)).toBe(false);
   });
 
-  it('matches preview to pending entry', () => {
-    expect(shouldApplyEntryUpdate(makePreview(), makeReal({ state: 'PENDING' }))).toBe(true);
+  it('matches pending entry by operationId or mintUrl + quoteId once the operation is merged', () => {
+    const pending = makeReal({ state: 'PENDING' });
+    expect(shouldApplyEntryUpdate(makePreview(), pending)).toBe(false);
+    const merged = mergeEntryUpdate(
+      makePreview(),
+      makeReal({ state: 'UNPAID', localPreviewId: makePreview().id })
+    );
+    const byOperation = { ...pending, id: 'history-row', quoteId: undefined };
+    expect(shouldApplyEntryUpdate(merged, byOperation)).toBe(true);
+    const byQuote = { ...pending, id: 'history-row', metadata: undefined };
+    expect(shouldApplyEntryUpdate(merged, byQuote)).toBe(true);
+    expect(shouldApplyEntryUpdate(merged, { ...byQuote, mintUrl: MINT2 })).toBe(false);
   });
 
   it('does NOT match preview with different mintUrl', () => {
@@ -114,15 +131,14 @@ describe('shouldApplyEntryUpdate — melt preview fallback', () => {
   // amount fallback compares by strict equality, so a raw object amount fails
   // the match and the live timeline never advances. normalizeHistoryEntry (run
   // at the bridge boundary) coerces it to a number, restoring the match.
-  it('does NOT match a raw coco-v2 object amount, but DOES after normalize', () => {
-    const objectAmount = makeReal({ amount: { toNumber: () => 200 } });
-    expect(shouldApplyEntryUpdate(makePreview(), objectAmount)).toBe(false);
-    expect(
-      shouldApplyEntryUpdate(
-        makePreview(),
-        normalizeHistoryEntry(objectAmount as unknown as HistoryEntry) as never
-      )
-    ).toBe(true);
+  it('does NOT match by amount, raw coco-v2 object or normalized, but DOES by its own id', () => {
+    const raw = makeReal({ amount: { toNumber: () => 200 } });
+    const normalized = normalizeHistoryEntry(raw as unknown as HistoryEntry) as never;
+    for (const update of [raw, normalized] as Record<string, unknown>[]) {
+      expect(shouldApplyEntryUpdate(makePreview(), update)).toBe(false);
+      const own = { ...update, localPreviewId: makePreview().id };
+      expect(shouldApplyEntryUpdate(makePreview(), own)).toBe(true);
+    }
   });
 
   it('does NOT match non-preview entries by mintUrl + amount alone', () => {
@@ -180,7 +196,7 @@ describe('shouldApplyEntryUpdate — preview correlation ids (BTC-08)', () => {
     expect(shouldApplyEntryUpdate(preview, otherUpdate)).toBe(false);
   });
 
-  it('melt preview without a quote keeps the mintUrl + amount fallback', () => {
+  it('melt preview without a quote has no mintUrl + amount fallback', () => {
     const preview = {
       id: 'melt-preview-1711500000000',
       type: 'melt',
@@ -198,7 +214,7 @@ describe('shouldApplyEntryUpdate — preview correlation ids (BTC-08)', () => {
       mintUrl: MINT1,
       amount: 200,
     };
-    expect(shouldApplyEntryUpdate(preview, update)).toBe(true);
+    expect(shouldApplyEntryUpdate(preview, update)).toBe(false);
   });
 });
 

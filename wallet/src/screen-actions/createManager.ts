@@ -718,14 +718,8 @@ export function shouldApplyEntryUpdate(
       getStringField(updatedEntry, "id");
     if (co && uo && co === uo) return true;
 
-    if (!quoteId && madeFrom) return true;
-
-    // Without a quote a preview still matches by mintUrl + amount. With one,
-    // never: that cross-matches same-mint same-amount operations (BTC-08).
-    if (quoteId || !currentId || !isMeltPreviewId(currentId)) return false;
-    const ca = getNumberField(currentEntry, "amount");
-    const ua = getNumberField(updatedEntry, "amount");
-    return sameMint && typeof ca === "number" && ca === ua;
+    // Without a quote, only what the preview's own Pay tap made is its payment.
+    return !quoteId && !!madeFrom;
   }
 
   if (currentType === "receive") {

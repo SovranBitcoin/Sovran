@@ -402,8 +402,8 @@ describe('LightningSendScreen quote expiry', () => {
       metadata: { operationId: 'op-B' },
       ...fields,
     });
-    const deliver = (fields: Record<string, unknown>) =>
-      act(async () => mockWallet.deliver(operation(fields) as never));
+    const deliver = (fields: Record<string, unknown>, type?: 'melt.updated' | 'history.updated') =>
+      act(async () => mockWallet.deliver(operation(fields) as never, type));
     const shows = (renderer: TestRenderer.ReactTestRenderer) => {
       const { entry } = renderer.root.findByProps({ screenName: 'LightningSendScreen' }).props;
       return { ...entry, mintUrl: String(entry.mintUrl) };
@@ -423,6 +423,20 @@ describe('LightningSendScreen quote expiry', () => {
       expect(shows(renderer)).toMatchObject({ id: 'op-A', state: 'UNPAID' });
       await deliver({ id: 'op-A', metadata: { operationId: 'op-A' }, quoteId, state: 'PAID' });
       expect(shows(renderer)).toMatchObject({ id: 'op-A', state: 'PAID' });
+      act(() => renderer.unmount());
+    });
+
+    it('keeps showing an unquoted preview when another payment of its terms moves', async () => {
+      const entry = await unquoted();
+      const renderer = await open(entry);
+      await deliver({});
+      expect(shows(renderer)).toMatchObject({ id: entry.id, quoteId: '' });
+      // B's expiry is not read for A, and Pay is for A, which is what it shows.
+      expect(mockWallet.coco.quotes.melt.get).not.toHaveBeenCalled();
+      expect(paid()).toBe(0);
+      await pressPay(renderer);
+      expect(paid()).toBe(1);
+      expect(shows(renderer)).toMatchObject({ id: 'op-1', localPreviewId: entry.id });
       act(() => renderer.unmount());
     });
 
@@ -455,6 +469,49 @@ describe('LightningSendScreen quote expiry', () => {
       expect(shows(renderer)).toMatchObject({ id: 'op-1', state: 'PENDING' });
       await act(async () => finish());
       act(() => renderer.unmount());
+    });
+
+    it('follows the history row of its own payment, by operation or by quote', async () => {
+      const entry = await unquoted();
+      const renderer = await open(entry);
+      await pressPay(renderer);
+      expect(shows(renderer)).toMatchObject({ id: 'op-1', quoteId: 'quote-1' });
+      const row = { id: 'melt:op-1', metadata: undefined, amount: 5_000 };
+      await deliver({ ...row, operationId: 'op-9', state: 'PAID' }, 'history.updated');
+      expect(shows(renderer).state).toBe('UNPAID');
+      await deliver(
+        { ...row, operationId: 'op-1', quoteId: 'quote-1', state: 'PENDING' },
+        'history.updated'
+      );
+      expect(shows(renderer)).toMatchObject({ state: 'PENDING', localPreviewId: entry.id });
+      await deliver({ ...row, id: 'row', quoteId: 'quote-1', state: 'PAID' }, 'history.updated');
+      expect(shows(renderer).state).toBe('PAID');
+      act(() => renderer.unmount());
+    });
+
+    it('a re-quote is paid on its own preview, and the old screen stays as it was', async () => {
+      const first = await quoted();
+      jest.setSystemTime(EXPIRY_SEC * 1000);
+      const old = await open(first);
+      mockWallet.coco.quotes.melt.create.mockImplementationOnce(async () =>
+        mockWallet.quote({ method: 'bolt12', expiry: EXPIRY_SEC + 600 })
+      );
+      await pressPay(old);
+      const second = mockWallet.shown();
+      const renderer = await open(second);
+      mockWallet.coco.ops.melt.prepare.mockResolvedValueOnce(
+        mockWallet.operation({ quoteId: 'quote-2' })
+      );
+      await pressPay(renderer);
+      expect(paid()).toBe(1);
+      expect(shows(renderer)).toMatchObject({
+        id: 'op-1',
+        quoteId: 'quote-2',
+        localPreviewId: second.id,
+      });
+      expect(shows(old)).toMatchObject({ id: first.id, quoteId: '' });
+      act(() => renderer.unmount());
+      act(() => old.unmount());
     });
 
     it('does not follow a payment made from another preview of the same terms', async () => {

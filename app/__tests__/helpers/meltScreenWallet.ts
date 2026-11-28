@@ -154,7 +154,8 @@ export function createMeltScreenWallet() {
     operation,
     shown,
     /** A melt update from coco, of this payment or any other. */
-    deliver: (entry: JsonRecord) => bus.publish({ type: 'melt.updated', entry }),
+    deliver: (entry: JsonRecord, type: 'melt.updated' | 'history.updated' = 'melt.updated') =>
+      bus.publish({ type, entry }),
     /** Puts the machine on a new preview, and returns the entry its screen shows. */
     async preview(rail: 'lightning' | 'onchain' = 'lightning'): Promise<MeltEntry> {
       await machine.execute(rail === 'onchain' ? INPUTS.onchainAddress : INPUTS.bolt12Offer, {
@@ -175,7 +176,10 @@ export function createMeltScreenWallet() {
           _screen: string,
           callback: (entry: Record<string, unknown>) => void,
           on: ColadaSubscriptionBus
-        ) => on.subscribe({ type: ['melt.updated'] }, (event) => callback(event.entry)),
+        ) =>
+          on.subscribe({ type: ['history.updated', 'melt.updated'] }, (event) =>
+            callback(event.entry)
+          ),
       },
       getLocaleRef: { current: () => 'en' },
       getOfflineRef: { current: () => false },
