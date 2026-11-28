@@ -354,15 +354,21 @@ export const UNTOLD_FAILURES = {
     'A reclaim or sweep the app ran on its own (an unredeemed AI payment, an old claim restarted, a swap leg given up): the person did not start it, and its ecash is back in the wallet.',
   'swap-leg': 'A leg of the running swap: the swap\u2019s one toast tells the swap.',
   recovery:
-    'A failure Coco\u2019s recovery sweep found for a payment this session never showed (an operation left over from an earlier run): history shows it, and it is not toasted one by one.',
+    'A failure of an operation Coco created before this app session began, for a payment this session never showed. Only Coco\u2019s recovery ends such an operation: history shows it, and it is not toasted one by one. An operation created in this session is always told, whatever recovery is doing.',
 } as const;
 
 type Untold = keyof typeof UNTOLD_FAILURES;
-type OperationKind = 'send' | 'melt' | 'receive' | 'mint';
 
-/** Whether Coco's recovery sweep of this kind of operation is running (coco packages/core/api/SendOpsApi.ts:60 and its siblings). */
-const recovering = (manager: CocoManager, kind: OperationKind): boolean =>
-  manager.ops[kind].recovery.inProgress();
+/** When this app session began: every payment it starts is created after this. */
+const SESSION_STARTED_AT = Date.now();
+
+/**
+ * Whether Coco created this operation before this session began (`createdAt`,
+ * in ms, on every operation: coco packages/core/operations/send/SendOperation.ts:65
+ * and its siblings). One that does not say is taken to be this session's.
+ */
+const fromEarlierSession = (operation: { createdAt?: number }): boolean =>
+  typeof operation.createdAt === 'number' && operation.createdAt < SESSION_STARTED_AT;
 
 /**
  * A payment ended in failure: its toast says so. The toast of that same
@@ -766,7 +772,7 @@ export function usePaymentStatusListener(): void {
       paymentLog.warn('hook.payment_status.mint_failed', { operationId, quoteId });
       const key = mintToastKey(mintUrl, method, quoteId, operationId);
       if (isActiveSwapLeg(key)) return leaveUntold(key, 'swap-leg');
-      if (!paymentToasts.get(key) && recovering(manager, 'mint')) {
+      if (!paymentToasts.get(key) && fromEarlierSession(operation)) {
         return leaveUntold(key, 'recovery');
       }
       tellFailure(
@@ -963,7 +969,7 @@ export function usePaymentStatusListener(): void {
       if (rollbackIntentOf(operation.id) === 'internal') {
         return leaveUntold(key, 'internal-reclaim');
       }
-      if (!paymentToasts.get(key) && recovering(manager, 'receive')) {
+      if (!paymentToasts.get(key) && fromEarlierSession(operation)) {
         return leaveUntold(key, 'recovery');
       }
       tellFailure(
@@ -999,7 +1005,7 @@ export function usePaymentStatusListener(): void {
           intent: intent ?? null,
         });
         if (intent) return leaveUntold(key, intent === 'user' ? 'user-cancel' : 'internal-reclaim');
-        if (!paymentToasts.get(key) && recovering(manager, 'send')) {
+        if (!paymentToasts.get(key) && fromEarlierSession(operation)) {
           return leaveUntold(key, 'recovery');
         }
         tellFailure(
@@ -1064,7 +1070,7 @@ export function usePaymentStatusListener(): void {
       const intent = rollbackIntentOf(operation.id);
       if (intent) return leaveUntold(key, intent === 'user' ? 'user-cancel' : 'internal-reclaim');
       if (isActiveSwapLeg(key)) return leaveUntold(key, 'swap-leg');
-      if (!paymentToasts.get(key) && recovering(manager, 'melt')) {
+      if (!paymentToasts.get(key) && fromEarlierSession(operation)) {
         return leaveUntold(key, 'recovery');
       }
       tellFailure(

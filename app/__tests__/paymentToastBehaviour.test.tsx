@@ -222,13 +222,6 @@ const fakeManager = {
   },
   quotes: { mint: { get: jest.fn() }, melt: { get: mockMeltQuoteGet } },
   mint: { getAllTrustedMints: jest.fn().mockResolvedValue([]) },
-  // No recovery sweep is running in these cases.
-  ops: {
-    send: { recovery: { inProgress: () => false } },
-    melt: { recovery: { inProgress: () => false } },
-    receive: { recovery: { inProgress: () => false } },
-    mint: { recovery: { inProgress: () => false } },
-  },
 };
 
 function emit(event: string, payload: unknown): void {
@@ -1006,6 +999,32 @@ describe('a failure after the wait was told (R4)', () => {
     });
     advance(1000);
     expect(stages()).toEqual(['receive-failed']);
+  });
+
+  // Nothing was up for it (a claim arrives with no gesture), and it is this session's.
+  it('shows a payment-request claim the mint refuses, whatever Coco’s recovery is doing', () => {
+    emit('receive-op:rolled-back', {
+      mintUrl: MINT,
+      operation: {
+        id: 'rop-claim',
+        amount: 200,
+        unit: 'sat',
+        error: 'Token already spent',
+        createdAt: Date.now(),
+        source: { type: 'payment-request' },
+      },
+    });
+    advance(100);
+    expect(stages()).toEqual(['receive-failed']);
+  });
+
+  it('shows nothing for the failure of a receive an earlier session left behind', () => {
+    emit('receive-op:rolled-back', {
+      mintUrl: MINT,
+      operation: { id: 'rop-old', amount: 200, unit: 'sat', error: 'Recovered', createdAt: 1 },
+    });
+    advance(100);
+    expect(stages()).toEqual([]);
   });
 
   it('does not pop up a second failure when the redeem’s own flow reports the same rollback', () => {

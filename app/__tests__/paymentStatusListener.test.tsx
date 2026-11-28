@@ -57,8 +57,6 @@ const MINT = 'https://mint.example';
 
 type Handler = (payload: never) => void;
 
-const recoveringKinds = new Set<string>();
-
 function createFakeManager() {
   const handlers = new Map<string, Set<Handler>>();
   const mintQuoteGet = jest.fn();
@@ -72,12 +70,13 @@ function createFakeManager() {
     }),
     quotes: { mint: { get: mintQuoteGet }, melt: { get: meltQuoteGet } },
     mint: { getAllTrustedMints: jest.fn().mockResolvedValue([{ mintUrl: MINT }]) },
-    // Coco's recovery sweeps, per kind of operation; none is running unless a test says so.
+    // Coco's recovery sweeps of every kind are running throughout: that a
+    // sweep is running says nothing about the payment an event is of.
     ops: {
-      send: { recovery: { inProgress: () => recoveringKinds.has('send') } },
-      melt: { recovery: { inProgress: () => recoveringKinds.has('melt') } },
-      receive: { recovery: { inProgress: () => recoveringKinds.has('receive') } },
-      mint: { recovery: { inProgress: () => recoveringKinds.has('mint') } },
+      send: { recovery: { inProgress: () => true } },
+      melt: { recovery: { inProgress: () => true } },
+      receive: { recovery: { inProgress: () => true } },
+      mint: { recovery: { inProgress: () => true } },
     },
   };
   const emit = (event: string, payload: unknown) => {
@@ -158,7 +157,6 @@ beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   paymentToasts.dismissAll();
-  recoveringKinds.clear();
   useSwapStatusStore.setState({ active: null });
   useSwapTransactionsStore.setState({ groups: {}, quoteIdToGroup: {} });
   useMintStore.setState({ standingQuotes: {} });
@@ -1389,34 +1387,64 @@ describe('usePaymentStatusListener', () => {
         unmount();
       });
 
-      // recovery: found by Coco's sweep, for a payment this session never showed.
-      it('shows nothing for a failure Coco’s recovery finds for a payment this session never showed', () => {
+      // recovery: an operation left over from an earlier session, never shown in this one.
+      /** A failure of each kind, of operations Coco created at `createdAt`. */
+      const failOneOfEach = (createdAt: number) =>
+        act(() => {
+          fake.emit('mint-op:failed', {
+            mintUrl: MINT,
+            operationId: 'op-1',
+            operation: {
+              id: 'op-1',
+              quoteId: 'q-address',
+              method: 'onchain',
+              unit: 'sat',
+              amount: 21,
+              createdAt,
+            },
+          });
+          fake.emit('receive-op:rolled-back', {
+            mintUrl: MINT,
+            operation: { id: 'r1', amount: 1, unit: 'sat', error: 'Mint refused', createdAt },
+          });
+          fake.emit('send:rolled-back', {
+            mintUrl: MINT,
+            operationId: 's1',
+            operation: { id: 's1', amount: 5, unit: 'sat', error: 'Swap failed', createdAt },
+          });
+          fake.emit('melt-op:rolled-back', {
+            mintUrl: MINT,
+            operation: { id: 'mo-1', quoteId: 'mq-1', amount: 300, unit: 'sat', createdAt },
+          });
+        });
+
+      it('shows nothing for a failure of an operation an earlier session created, which this one never showed', () => {
         const { unmount } = mount();
-        for (const kind of ['send', 'melt', 'receive', 'mint']) recoveringKinds.add(kind);
-        mintFailed();
-        receiveRolledBack();
-        sendRolledBack('s-old', 'Swap failed');
-        meltRolledBack('mq-old');
+        failOneOfEach(1);
         expect(toasts()).toEqual([]);
         unmount();
       });
 
-      it('still tells a failure recovery finds for a payment this session did show', () => {
+      it('still tells such a failure for a payment this session did show', () => {
         const { unmount } = mount();
         startRedeem('token-1', 'r1');
         paymentToasts.start(toastKey.melt(MINT, 'mq-1'), payment('melt', 300));
-        for (const kind of ['send', 'melt', 'receive', 'mint']) recoveringKinds.add(kind);
-        receiveRolledBack();
-        meltRolledBack('mq-1');
+        failOneOfEach(1);
         expect(toasts()).toEqual(['receive:r1:failed', 'melt:mq-1:failed']);
         unmount();
       });
 
-      it('only goes quiet for the kind of operation whose sweep is running', () => {
+      // A payment-request claim the mint refuses while a sweep is running is
+      // this session's, and is told like any other.
+      it('tells every failure of an operation this session created, though it had no toast and a sweep is running', () => {
         const { unmount } = mount();
-        recoveringKinds.add('melt');
-        sendRolledBack('s-live', 'Swap failed');
-        expect(toasts()).toEqual(['send:s-live:failed']);
+        failOneOfEach(Date.now());
+        expect(toasts()).toEqual([
+          'mint:q-address:op-1:failed',
+          'receive:r1:failed',
+          'send:s1:failed',
+          'melt:mq-1:failed',
+        ]);
         unmount();
       });
     });
