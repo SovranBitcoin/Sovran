@@ -78,8 +78,7 @@ function isSignedShape(event: RawWireEvent): event is RawWireEvent & SignedEvent
     typeof sig === 'string' &&
     HEX_128.test(sig) &&
     typeof event.kind === 'number' &&
-    typeof event.created_at === 'number' &&
-    Number.isFinite(event.created_at) &&
+    Number.isSafeInteger(event.created_at) && // NIP-01 seconds; a fraction would not survive being saved
     typeof event.content === 'string' &&
     Array.isArray(event.tags) &&
     event.tags.every((tag) => Array.isArray(tag) && tag.every((part) => typeof part === 'string'))

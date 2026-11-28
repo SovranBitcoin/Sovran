@@ -12,7 +12,10 @@ import { accountHolders } from '@/shared/lib/account/accountRegistry';
 import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
 import { registerNostrDataLayer } from '@/shared/lib/nostr/dataLayerRegistry';
 import { peekCachedLightningTarget } from '@/shared/lib/nostr/profileLightningTarget';
+import { ingestProfileEvents } from '@/shared/lib/nostr/useEntityCache';
 import { useNostrMetadataCache } from '@/shared/stores/global/nostrMetadataCache';
+
+import { kind0 as signedKind0, person as signedPerson } from '../../nostr/__tests__/signedEvents';
 
 const SAVED = Array.from({ length: 50 }, (_, index) => index.toString(16).padStart(64, '0'));
 const NEW_CONTACT = 'f'.repeat(64);
@@ -257,6 +260,35 @@ describe('the same-second tie-break survives a restart', () => {
     const restored = layer().cache.profiles.peek(PERSON);
     expect(restored).toMatchObject({ name: 'low', verified: true });
     expect(restored?.eventId).toBeUndefined();
+  });
+});
+
+// NIP-01 dates are whole seconds, and the saved mirror keeps only those. An
+// event dated at a fraction would stand in memory and lose its date on disk.
+describe('an event dated at a fraction of a second', () => {
+  const who = signedPerson(21);
+  const T = 1_750_000_000;
+  const older = signedKind0(who, { name: 'erin', lud16: 'erin@pay.example' }, T);
+  const fractionalEmpty = signedKind0(who, {}, T + 0.5);
+
+  it('is refused, so the older address stands before and after a restart', async () => {
+    const first = layer();
+    registerNostrDataLayer(first);
+    await ingestProfileEvents([older], [who.pubkey]);
+    await ingestProfileEvents([fractionalEmpty], [who.pubkey]);
+    expect(peekCachedLightningTarget(who.pubkey)).toBe('erin@pay.example');
+    jest.advanceTimersByTime(5_000);
+    await settle();
+    expect(diskEntries()[who.pubkey]).toMatchObject({ createdAt: T, verified: true });
+
+    await dataLayerHolder().dispose();
+    await useNostrMetadataCache.persist.rehydrate();
+    const second = layer();
+    registerNostrDataLayer(second);
+    expect(second).not.toBe(first);
+    expect(second.cache.profiles.peek(who.pubkey)).toMatchObject({ verified: true, seenAt: T });
+    await ingestProfileEvents([fractionalEmpty, older], [who.pubkey]);
+    expect(peekCachedLightningTarget(who.pubkey)).toBe('erin@pay.example');
   });
 });
 

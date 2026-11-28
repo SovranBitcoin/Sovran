@@ -122,6 +122,19 @@ describe('a forged kind-0 from a relay', () => {
     expect(layer.cache.getProfile(alice.pubkey)).toBeUndefined();
   });
 
+  test('a validly signed event dated at a fraction of a second is refused: its date could not be saved', async () => {
+    // NIP-01: created_at is an integer of seconds. This one is newer than the
+    // authentic profile and empty, so accepted it would clear the address.
+    const fractional = kind0(alice, {}, NOW_SEC - 999.5);
+    expect(verifyEvent(fractional as never)).toBe(true);
+    const verifier = createEventVerifier({ pause: () => Promise.resolve() });
+    expect(await verifier.authentic([fractional, authentic])).toEqual([authentic]);
+    const layer = layerOver({ relay: () => [fractional, authentic], primal: () => [authentic, fractional] });
+    await load(layer);
+    expect(address(layer)).toBe(REAL);
+    expect(layer.cache.getProfile(alice.pubkey)?.seenAt).toBe(NOW_SEC - 1000);
+  });
+
   test('a forgery with nothing authentic beside it leaves no address at all', async () => {
     const forged = rehashed(authentic, { name: 'alice', lud16: THIEF }, NOW_SEC - 10);
     const layer = layerOver({ relay: () => [forged] });
