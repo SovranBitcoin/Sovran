@@ -8,6 +8,8 @@ const phone = (format: string) => [600, 900].map(width => `/hero/wallet-${width}
 const sizes = '(min-width: 1100px) 388px, (min-width: 424px) 312px, 74vw';
 ---
 <Page>
+  <!-- The FAQ moved to its own page; keep old /#faq links working. -->
+  <script is:inline>if (location.hash === '#faq') location.replace('/faq');</script>
   <section id="hero" class="hero" data-scene="hero" aria-labelledby="hero-title">
     <div class="hero-inner wrap">
       <div class="hero-copy">

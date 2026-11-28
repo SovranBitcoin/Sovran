@@ -4,7 +4,7 @@ export const siteCopy = {
   description: 'A focused Bitcoin and Cashu ecash wallet with contacts, NFC payments, and independent mint discovery. Understand the risks, choose your mint, and start small.',
   hero: {
     title: 'Pay a friend.\nPick your mint.',
-    text: 'A Bitcoin and Cashu ecash wallet. Your phone holds the digital cash; the mint you pick holds the bitcoin behind it.',
+    text: 'A Bitcoin and Cashu ecash wallet. Your phone holds the digital cash; the mint you pick holds the bitcoin behind it and is responsible for redeeming it.',
     alt: 'The Sovran wallet screen: a balance from the selected mint, Receive, scan and Send buttons, and recent payments.',
   },
   proof: {
