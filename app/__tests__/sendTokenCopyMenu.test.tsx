@@ -218,10 +218,10 @@ describe('SendTokenScreen Copy menu', () => {
       );
     });
     expect(renderer.root.findAllByProps({ testID: 'send-token-cancelling' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ testID: 'mock-payment-info' }).props.copyDisabled).toBe(
-      true
-    );
-    expect(renderer.root.findByProps({ testID: 'mock-payment-info' }).props.active).toBeUndefined();
+    // Coco still says `pending`; the timeline says "Cancelling", and the token
+    // is no longer shown to scan or to copy.
+    expect(renderer.root.findAllByType('MockPaymentInfo' as never)).toHaveLength(0);
+    expect(mockDetailTitles).not.toContain('Token');
     expect(renderer.root.findByProps({ testID: 'timeline-feedback' }).props.cancelling).toBe(true);
     expect(renderer.root.findByProps({ testID: 'timeline-feedback' }).props.focusKey).toBeDefined();
     for (const id of ['cancel-transaction', 'copy', 'share', 'nfc', 'check-status']) {
@@ -232,9 +232,9 @@ describe('SendTokenScreen Copy menu', () => {
       renderer.update(<SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />)
     );
     expect(renderer.root.findAllByProps({ testID: 'send-token-cancelling' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ testID: 'mock-payment-info' }).props.copyDisabled).toBe(
-      false
-    );
+    // The cancel ended without taking it back: the token is there again.
+    expect(renderer.root.findAllByType('MockPaymentInfo' as never)).toHaveLength(1);
+    expect(mockDetailTitles).toContain('Token');
     expect(
       renderer.root.findByProps({ testID: 'send-token-cancel-transaction' }).props.disabled
     ).toBe(false);

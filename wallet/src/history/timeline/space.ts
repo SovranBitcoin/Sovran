@@ -191,7 +191,7 @@ function cardDisagreement(cardLabel: string, model: TimelineModel): string | nul
  * their own and are not read here.
  */
 function offeredActions(node: TimelineSpaceNode, model: TimelineModel): string[] {
-  const { historyEntry, currentTime, tokenCreated, nostrSent } = node.input;
+  const { historyEntry, currentTime, tokenCreated, nostrSent, cancelling } = node.input;
   const entry = historyEntry as unknown as Record<string, unknown>;
   if (historyEntry.type === 'melt') {
     const actions = getAvailableActions('meltQuote', entry, currentTime);
@@ -205,17 +205,18 @@ function offeredActions(node: TimelineSpaceNode, model: TimelineModel): string[]
   if (historyEntry.type === 'send' && tokenCreated === undefined && nostrSent === undefined) {
     const actions = getAvailableActions('sendToken', entry, currentTime);
     return [
-      ...(['copy', 'share', 'nfc', 'cancel'] as const).filter((name) => actions[name].available),
+      // From the Cancel tap on, the footer's buttons are all disabled.
+      ...(['copy', 'share', 'nfc', 'cancel'] as const).filter(
+        (name) => actions[name].available && !cancelling
+      ),
       // The QR card above the timeline: scanned, or tapped to copy.
-      ...(canHandOverSendToken(historyEntry) ? ['the token QR'] : []),
+      ...(canHandOverSendToken(historyEntry, { cancelling }) ? ['the token QR'] : []),
     ];
   }
   return [];
 }
 
 function actionDisagreement(node: TimelineSpaceNode, model: TimelineModel): string | null {
-  // A cancel tap in flight shows as the button's own loading state.
-  if (node.input.cancelling) return null;
   const { outcome, steps } = model;
   const reversing = steps.some((step) => step.id === 'cancelling');
   const ended = outcome.kind !== 'pending' && outcome.kind !== 'empty';

@@ -194,8 +194,10 @@ export function SendTokenScreen({
     reachabilityStatus: reachability?.status,
   });
   const isComplete = isSendTokenComplete(entry);
+  // The tap, before coco says so: what the timeline reads as "Cancelling".
+  const cancelling = actions.cancel.loading;
   // One answer for every way this screen presents the token.
-  const canHandOver = canHandOverSendToken(entry);
+  const canHandOver = canHandOverSendToken(entry, { cancelling });
   const tokenMemo =
     typeof entry.token?.memo === 'string' && entry.token.memo.trim().length > 0
       ? entry.token.memo.trim()
@@ -299,7 +301,7 @@ export function SendTokenScreen({
 
   return (
     <TransactionDetailShell
-      cancelling={actions.cancel.loading}
+      cancelling={cancelling}
       timelineFocusKey={
         cancellationStarted || actions.cancel.loading
           ? `${entry.id}:${entry.state}:${actions.cancel.loading}`
@@ -333,7 +335,6 @@ export function SendTokenScreen({
           {canHandOver && (
             <PaymentInfo
               copyTarget="token"
-              copyDisabled={actions.cancel.loading}
               unit={entry.unit}
               data={entry.tokenString?.toString() ?? ''}
               animated={(entry.tokenString?.length ?? 0) >= 500}
