@@ -71,6 +71,7 @@ export async function fetchProfilesViaFacade(
         srcRank: _r,
         fetchedAt: _f,
         verified: _v,
+        eventId: _e,
         ...metadata
       } = record;
       held[pubkey] = metadata;

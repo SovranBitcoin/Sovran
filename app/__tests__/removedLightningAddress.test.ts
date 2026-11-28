@@ -18,7 +18,7 @@ import {
   peekCachedLightningTarget,
   resolveProfileLightningTarget,
 } from '@/shared/lib/nostr/profileLightningTarget';
-import { ingestProfileHints, ingestVerifiedProfileEvents } from '@/shared/lib/nostr/useEntityCache';
+import { ingestProfileEvents, ingestProfileHints } from '@/shared/lib/nostr/useEntityCache';
 
 import { kind0 as signedKind0, person } from '../../nostr/__tests__/signedEvents';
 
@@ -45,16 +45,17 @@ function layerWhereRelaysHold(event: ReturnType<typeof kind0>) {
   return mockLayer;
 }
 
+/** What the recipient lookup on Send does with the kind-0 events its relays returned. */
+const resolvedOnSend = (...events: ReturnType<typeof kind0>[]) =>
+  ingestProfileEvents(events, [RECIPIENT]);
+
 afterEach(() => registerNostrDataLayer(null));
 
 describe('a removed Lightning address is not paid from the cache', () => {
   it('a profile resolved on Send is replaced by a later fetch of the newer kind-0 that removed lud16', async () => {
     const layer = layerWhereRelaysHold(kind0({ name: 'carol' }, T_NEW));
     // What recipient resolution wrote earlier in the session.
-    ingestVerifiedProfileEvents(
-      { [RECIPIENT]: { name: 'carol', lud16: 'carol@old.example' } },
-      { [RECIPIENT]: T_OLD }
-    );
+    await resolvedOnSend(kind0({ name: 'carol', lud16: 'carol@old.example' }, T_OLD));
     expect(peekCachedLightningTarget(RECIPIENT)).toBe('carol@old.example');
 
     await layer.loadProfiles([RECIPIENT]);
@@ -69,14 +70,14 @@ describe('a removed Lightning address is not paid from the cache', () => {
     await layer.loadProfiles([RECIPIENT]);
     expect(peekCachedLightningTarget(RECIPIENT)).toBe('carol@old.example');
 
-    ingestVerifiedProfileEvents({ [RECIPIENT]: { name: 'carol' } }, { [RECIPIENT]: T_NEW });
+    await resolvedOnSend(kind0({ name: 'carol' }, T_NEW));
 
     expect(peekCachedLightningTarget(RECIPIENT)).toBeNull();
   });
 
   it('an older copy fetched afterwards does not bring the removed address back', async () => {
     const layer = layerWhereRelaysHold(kind0({ name: 'carol', lud16: 'carol@old.example' }, T_OLD));
-    ingestVerifiedProfileEvents({ [RECIPIENT]: { name: 'carol' } }, { [RECIPIENT]: T_NEW });
+    await resolvedOnSend(kind0({ name: 'carol' }, T_NEW));
 
     await layer.loadProfiles([RECIPIENT]);
 
@@ -85,10 +86,7 @@ describe('a removed Lightning address is not paid from the cache', () => {
 
   it('an address the person CHANGED is the one read', async () => {
     const layer = layerWhereRelaysHold(kind0({ lud16: 'carol@new.example' }, T_NEW));
-    ingestVerifiedProfileEvents(
-      { [RECIPIENT]: { lud16: 'carol@old.example' } },
-      { [RECIPIENT]: T_OLD }
-    );
+    await resolvedOnSend(kind0({ lud16: 'carol@old.example' }, T_OLD));
     await layer.loadProfiles([RECIPIENT]);
     expect(peekCachedLightningTarget(RECIPIENT)).toBe('carol@new.example');
   });

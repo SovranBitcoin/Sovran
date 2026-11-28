@@ -22,9 +22,8 @@ import { URDecoder } from '@gandlaf21/bc-ur';
 import { useManager } from '@cashu/coco-react';
 import type { NostrClient } from 'nostr/client';
 import { useNostrClient } from '@/runtime/nostrClient';
-import { Metadata } from 'nostr-tools/kinds';
 
-import type { MachineOperations, NavigationCallbacks, RecipientProfile } from 'wallet';
+import type { MachineOperations, NavigationCallbacks } from 'wallet';
 import { createExecuteMintQuote, createExecuteReceive } from 'wallet/operations';
 import { prepareMintQuote } from '@/shared/lib/cashu/cocoOperations';
 import { requirePreparedOfflineReceiveDleq } from '@/shared/lib/cashu/offlineReceiveDleq';
@@ -49,8 +48,6 @@ import {
 } from 'wallet/react';
 
 import { useLatestGetter, useLatestRef } from '@/shared/hooks/useLatestRef';
-import { parseRawMetadata } from '@/shared/hooks/useNostrProfileMetadata';
-import { resolveIdentityName } from '@/shared/lib/identity';
 import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
 import { requireAmount } from 'wallet/amount';
@@ -59,7 +56,7 @@ import { getOwnWriteRelays } from '@/shared/lib/nostr/outbox/relayListStore';
 import { buildSignedZapRequestJson, lnurlBech32 } from '@/shared/lib/nostr/zap/buildZapRequest';
 import { markPendingZapReceipt, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { publishGiftWrappedDM } from '@/shared/lib/nostr/publishGiftWrappedDM';
-import { ingestVerifiedProfileEvents } from '@/shared/lib/nostr/useEntityCache';
+import { resolveRecipientProfileFromRelays } from '@/features/send/lib/resolveRecipientProfile';
 import {
   createSovranHandlers,
   createSovranNotifications,
@@ -94,97 +91,6 @@ const FIRST_OPEN_DEADLINE_MS = 3000;
 /** Authoritative active unit for flow resets, read straight off the store.
  *  The machine speaks the mint's REAL unit — never the testnut account unit. */
 const getActiveUnit = () => toRealUnit(useMintStore.getState().activeUnit);
-
-/**
- * Stage 2 of recipient resolution: hex pubkey → Nostr kind-0 profile.
- *
- * Stage 1 (NIP-05 → pubkey) is shipped by colada's default operation set; this
- * one has no default because relay wiring is app-specific. Returning null
- * on any failure is the contract: the machine's resolver treats it as
- * best-effort cosmetic data and does not block the flow.
- *
- * At module scope: its try/catch is full of `??` and `!!` value blocks, which
- * React Compiler cannot lower, and inline it kept the whole payment provider
- * from compiling.
- */
-const RECIPIENT_PROFILE_TIMEOUT_MS = 5_000;
-
-async function resolveRecipientProfileFromRelays(
-  client: NostrClient | undefined,
-  pubkey: string,
-  signal?: AbortSignal
-): Promise<RecipientProfile | null> {
-  paymentLog.debug('colada.adapter.resolve_recipient_profile.start', {
-    pubkeyLength: pubkey.length,
-  });
-  if (!client) {
-    paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {
-      reason: 'no_client',
-    });
-    return null;
-  }
-  if (signal?.aborted) {
-    paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {
-      reason: 'aborted_before_fetch',
-    });
-    return null;
-  }
-  try {
-    const filter = { kinds: [Metadata as number], authors: [pubkey], limit: 1 };
-    const reads = await Promise.all(
-      client
-        .relayUrls()
-        .map((url) => client.queryRelay(url, [filter], RECIPIENT_PROFILE_TIMEOUT_MS, signal))
-    );
-    const event = reads
-      .flatMap((read) => read.events)
-      .filter((e) => e.pubkey === pubkey && e.kind === Metadata)
-      .reduce<(typeof reads)[number]['events'][number] | undefined>(
-        (newest, e) => (!newest || e.created_at > newest.created_at ? e : newest),
-        undefined
-      );
-    if (!event) {
-      paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {
-        reason: 'not_found',
-      });
-      return null;
-    }
-    const parsed = parseRawMetadata(event.content);
-    if (!parsed) {
-      paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {
-        reason: 'invalid_metadata',
-      });
-      return null;
-    }
-    // Warm the single owner (entity cache) so other surfaces (ContactRow,
-    // DmChatHeader, profile screens, HistoryEntryHeader) hit warm cache
-    // for this pubkey on next render without re-fetching.
-    // With the event's own time, so a newer kind-0 fetched later replaces it.
-    // `queryRelay` verified the event, and the filter above kept this pubkey's.
-    ingestVerifiedProfileEvents({ [pubkey]: parsed }, { [pubkey]: event.created_at });
-    const displayName = resolveIdentityName({ pubkey, nostrProfile: parsed });
-    if (!displayName) {
-      paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {
-        reason: 'no_display_name',
-      });
-      return null;
-    }
-    paymentLog.debug('colada.adapter.resolve_recipient_profile.done', {
-      hasAvatar: !!parsed.picture,
-      hasNip05: !!parsed.nip05,
-    });
-    return {
-      displayName,
-      avatarUrl: parsed.picture ?? null,
-      nip05: parsed.nip05 ?? null,
-    };
-  } catch (err) {
-    paymentLog.warn('recipient.resolveProfile.threw', {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return null;
-  }
-}
 
 type ColadaIdentity = {
   getClient: () => NostrClient | undefined;

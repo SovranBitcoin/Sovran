@@ -246,23 +246,33 @@ export function isProfileMissed(pubkey: string): boolean {
 }
 
 /**
- * Write kind-0 events the app read ITSELF through a client that verifies them
- * (`NostrClient` checks each event's id and signature) into the single owner.
- * The caller must also have checked that each event's pubkey is the one it is
- * filed under.
+ * Kind-0 events the app read ITSELF, outside the tiers, written to the single
+ * owner the way a tier's answer is: every event goes through the shared
+ * verifier first (id recomputed, signature, author one of `authors`, kind 0,
+ * not dated ahead), and only then is the one that stands per author chosen
+ * (NIP-01: newest, then lowest id). An event that fails a check is left out
+ * before the choice, so it can neither be cached nor hide a usable one.
  *
- * `createdAt` is each event's `created_at` in unix SECONDS, and is the merge
- * order: the entry replaces an older cached profile, removals included, and is
- * replaced by any newer one fetched later. That ordering is what stops Send
- * paying a Lightning address the person has since removed. An entry without a
- * time is not an event and is dropped.
+ * Returns what stands for each author among these events. Each is cached at
+ * its event's time, which is the merge order: it replaces an older cached
+ * profile, removals included, and is replaced by any newer one fetched later.
  */
-export function ingestVerifiedProfileEvents(
-  metadata: Record<string, facade.ProfileMetadata>,
-  createdAt: Readonly<Record<string, number | undefined>>
-): void {
-  if (Object.keys(metadata).length === 0) return;
-  buildNostrDataLayer()?.cache.ingestVerifiedProfiles(metadata, createdAt, 'relay');
+export async function ingestProfileEvents(
+  events: readonly facade.RawWireEvent[],
+  authors: readonly string[]
+): Promise<Required<facade.ProfilesBundle>> {
+  const verified = await facade.sharedEventVerifier.authentic(events, { authors, kinds: [0] });
+  const standing = facade.latestKind0(verified);
+  if (Object.keys(standing.profiles).length > 0) {
+    buildNostrDataLayer()?.cache.ingestVerifiedProfiles(
+      standing.profiles,
+      standing.createdAt,
+      'relay',
+      undefined,
+      standing.eventId
+    );
+  }
+  return standing;
 }
 
 /**
