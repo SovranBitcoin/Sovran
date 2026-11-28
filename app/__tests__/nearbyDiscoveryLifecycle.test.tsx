@@ -134,6 +134,22 @@ function setAppState(state: 'active' | 'background') {
   Object.defineProperty(AppState, 'currentState', { value: state, configurable: true });
 }
 
+/** Tells the app it moved to `state`, as iOS and Android do. */
+function moveApp(state: 'active' | 'inactive' | 'background') {
+  Object.defineProperty(AppState, 'currentState', { value: state, configurable: true });
+  mod.act(() => mockAppStateListeners.forEach((listener) => listener(state)));
+}
+
+const unresolved: (() => void)[] = [];
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<undefined>((res) => {
+    resolve = () => res(undefined);
+  });
+  unresolved.push(resolve); // a failed test must not block the next one's commands
+  return { promise, resolve };
+}
+
 function emit(name: string, event: unknown) {
   mod.act(() => mockNativeListeners.get(name)?.forEach((listener) => listener(event)));
 }
@@ -202,6 +218,7 @@ beforeEach(() => {
 afterEach(() => {
   releaseRadio?.();
   releaseRadio = null;
+  for (const resolve of unresolved.splice(0)) resolve();
   jest.restoreAllMocks();
   jest.useRealTimers();
 });
@@ -293,6 +310,55 @@ describe('starting and stopping Bluetooth', () => {
     mod.act(() => mockAppStateListeners.forEach((listener) => listener('active')));
     await flush();
     expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('shows and sends nothing when a start resolves after the app went to the background', async () => {
+    const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
+    mockNative.getBLEPeers.mockReturnValue([
+      peer('abcdefabcdefabcd', { authenticatedNoiseFingerprint: fingerprint }),
+      peer('f'.repeat(16)),
+    ]);
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const view = await mount();
+
+    moveApp('background');
+    starting.resolve();
+    await flush();
+    emit('onBLEPeerUpdate', { type: 'list', peers: [] });
+    emit(
+      'onBLEPrivateMessage',
+      privateMessage(
+        'abcdefabcdefabcd',
+        mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, NOW)
+      )
+    );
+    await flush(30_000);
+
+    expect(mod.useBLEPeerDirectory.getState().peers).toEqual([]);
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+    expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    // Only the DM pump listens while stopped; peer and state events reach nobody.
+    const listening = [...mockNativeListeners].filter(([, set]) => set.size > 0).map(([n]) => n);
+    expect(listening).toEqual(['onBLEPrivateMessage']);
+    expect(mockNativeListeners.get('onBLEPrivateMessage')!.size).toBe(1);
+    view.unmount();
+  });
+
+  it('shows and polls nothing before the native mesh has started', async () => {
+    mockNative.getBLEPeers.mockReturnValue([peer('f'.repeat(16))]);
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const view = await mount();
+
+    await flush(10_000);
+    expect(mod.useBLEPeerDirectory.getState().peers).toEqual([]);
+
+    starting.resolve();
+    await flush();
+    expect(mod.useBLEPeerDirectory.getState().peers).toHaveLength(1);
     view.unmount();
   });
 

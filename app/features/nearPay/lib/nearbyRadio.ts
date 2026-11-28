@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 
 // Bluetooth is the largest constant radio cost the app owns, so nearby
 // discovery runs only while a view that shows nearby people is open
@@ -25,18 +25,15 @@ export function holdNearbyRadio(): () => void {
   };
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+/** Whether any open view wants nearby discovery. */
+export function isNearbyRadioHeld(): boolean {
+  return holders > 0;
 }
 
-/** Whether any open view wants nearby discovery. Read by the discovery owner. */
-export function useNearbyRadioWanted(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => holders > 0,
-    () => false
-  );
+/** Tells the discovery owner when the first hold is taken and the last released. */
+export function subscribeNearbyRadio(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /** Keeps nearby discovery running while the calling view is mounted. */
