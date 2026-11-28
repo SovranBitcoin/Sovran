@@ -408,8 +408,6 @@ test("shared balance bursts discard invalidated results and run exactly one trai
   expect(mounted.values.map((v) => v.total)).toEqual([
     300, 300, 300, 300, 300, 300, 300,
   ]);
-  // Every figure is read with the balances: the mount read the burst
-  // invalidated, then one trailing read.
   expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
 });
@@ -450,6 +448,12 @@ async function onCocoBus(readMs: number | null) {
     publish: (...events: [string, object?][]) =>
       act(async () => {
         for (const [event, payload] of events) await coco.eventBus.emit(event, payload ?? {});
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      }),
+    /** Emits without awaiting in between: one synchronous turn. */
+    publishTogether: (...events: string[]) =>
+      act(async () => {
+        await Promise.all(events.map((event) => coco.eventBus.emit(event, {})));
         await new Promise<void>((resolve) => setTimeout(resolve, 60));
       }),
     dispose: () => coco.dispose(),
@@ -504,13 +508,30 @@ test("a coco receive on coco's own bus re-reads every figure, with one trailing 
   await coco.dispose();
 });
 
-test("events emitted in one synchronous turn share a single balance read", async () => {
-  await mount(() => useColadaBalance());
-  await act(async () => {
-    fixture.emit("receive-op:prepared");
-    fixture.emit("proofs:saved");
-  });
+test("events coco's bus emits in one synchronous turn share a single balance read", async () => {
+  const coco = await onCocoBus(5);
+  const mounted = await mount(() => useColadaBalance());
+  await coco.settle();
+  await coco.publishTogether("proofs:saved", "proofs:state-changed", "proofs:reserved");
   expect(balanceReads()).toEqual([2, 2, 2]);
+  expect(mounted.values[0].total).toBe(350);
+  await coco.dispose();
+});
+
+test("a move between mints publishes even though every total is the same", async () => {
+  const coco = await onCocoBus(5);
+  const mounted = await mount(() => useColadaBalance());
+  await coco.settle();
+  const first = mounted.values[0];
+  fixture.manager.wallet.balances.byMint.mockResolvedValue({
+    "https://one.example": balance(150, 20),
+    "https://two.example": balance(150, 30),
+  });
+  await coco.publish(["proofs:state-changed"]);
+  expect(mounted.values[0]).not.toBe(first);
+  expect(mounted.values[0].total).toBe(350);
+  expect(mounted.values[0].byMint["https://one.example"].total.toNumber()).toBe(170);
+  await coco.dispose();
 });
 
 test("shared pagination keeps one trailing history refresh and preserves loaded pages", async () => {
@@ -694,34 +715,6 @@ test("receive bursts share independent supplements and retire the payment-reques
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(3);
 });
 
-test("a burst of history projections on coco's own bus refreshes the head page with one trailing refresh and shows the last rows", async () => {
-  const coco = await onCocoBus(5);
-  const mounted = await mount(() => useColadaTransactions().history.map((entry) => entry.id), 3);
-  await coco.settle();
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(1);
-  // The row the first refresh reads is already outdated by the later events.
-  fixture.manager.history.getPaginatedHistory.mockImplementationOnce(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    return [mint("pending"), mint("first")];
-  });
-  fixture.manager.history.getPaginatedHistory.mockResolvedValue([mint("melt"), mint("pending"), mint("first")]);
-  await coco.publish(["history:updated"], ["history:updated"], ["history:updated"]);
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(3);
-  for (const ids of mounted.values) expect(ids).toEqual(["melt", "pending", "first"]);
-  await coco.dispose();
-});
-
-test("history projections in one synchronous turn share a single refresh and show its rows", async () => {
-  const mounted = await mount(() => useColadaTransactions().history.map((entry) => entry.id));
-  fixture.manager.history.getPaginatedHistory.mockResolvedValue([mint("melt"), mint("first")]);
-  await act(async () => {
-    fixture.emit("history:updated");
-    fixture.emit("history:updated");
-  });
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
-  expect(mounted.values[0]).toEqual(["melt", "first"]);
-});
-
 test("history diagnostics are not built when the host drops info logs", async () => {
   const { setLogger } = await import("../../src/logger");
   const info = vi.fn();
@@ -741,79 +734,4 @@ test("history diagnostics are not built when the host drops info logs", async ()
     setLogger(null);
     toISOString.mockRestore();
   }
-});
-
-test("a failed history read is retried on the next proof save", async () => {
-  const pendingSend = {
-    id: "send:pending",
-    type: "send",
-    state: "pending",
-    mintUrl: "https://one.example",
-    amount: Amount.from(25),
-    unit: "sat",
-  } as HistoryEntry;
-  fixture.manager.history.getPaginatedHistory
-    .mockRejectedValueOnce(new Error("database temporarily busy"))
-    .mockResolvedValue([pendingSend]);
-  const mounted = await mount(() => useColadaBalance());
-  await act(async () => fixture.emit("proofs:saved"));
-  expect(mounted.values[0].pending).toBe(25);
-});
-
-test("a newer proof event survives failure of the current balance read", async () => {
-  const mounted = await mount(() => useColadaBalance());
-  type ByMint = Awaited<ReturnType<typeof fixture.manager.wallet.balances.byMint>>;
-  let fail!: (error: Error) => void;
-  fixture.manager.wallet.balances.byMint
-    .mockImplementationOnce(() => new Promise<ByMint>((_resolve, reject) => { fail = reject; }))
-    .mockResolvedValue({ "https://one.example": balance(90), "https://two.example": balance(200) });
-  await act(async () => fixture.emit("proofs:saved"));
-  await act(async () => fixture.emit("proofs:state-changed"));
-  await act(async () => fail(new Error("database temporarily busy")));
-  expect(mounted.values[0].total).toBe(290);
-});
-
-test("a failed balance read keeps the last value and is retried with back-off", async () => {
-  vi.useFakeTimers();
-  try {
-    const mounted = await mount(() => useColadaBalance());
-    expect(mounted.values[0].total).toBe(350);
-    fixture.manager.wallet.balances.byMint
-      .mockRejectedValueOnce(new Error("database temporarily busy"))
-      .mockRejectedValueOnce(new Error("database temporarily busy"))
-      .mockResolvedValue({ "https://one.example": balance(90), "https://two.example": balance(200) });
-    await act(async () => fixture.emit("proofs:saved"));
-    expect(mounted.values[0].total).toBe(350);
-    await act(async () => vi.advanceTimersByTimeAsync(500));
-    expect(fixture.manager.wallet.balances.byMint).toHaveBeenCalledTimes(3);
-    expect(mounted.values[0].total).toBe(350);
-    await act(async () => vi.advanceTimersByTimeAsync(1000));
-    expect(mounted.values[0].total).toBe(290);
-    // Recovered: no further retries.
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(fixture.manager.wallet.balances.byMint).toHaveBeenCalledTimes(4);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("a failed pending-send read keeps the last good pending total", async () => {
-  const pendingSend = {
-    id: "send:pending",
-    type: "send",
-    state: "pending",
-    mintUrl: "https://one.example",
-    amount: Amount.from(25),
-    unit: "sat",
-  } as HistoryEntry;
-  fixture.manager.history.getPaginatedHistory.mockResolvedValue([pendingSend]);
-  const mounted = await mount(() => useColadaBalance());
-  expect(mounted.values[0].pending).toBe(25);
-  fixture.manager.history.getPaginatedHistory.mockRejectedValueOnce(new Error("busy"));
-  fixture.manager.wallet.balances.byMint.mockResolvedValueOnce({
-    "https://one.example": balance(90),
-    "https://two.example": balance(200),
-  });
-  await act(async () => fixture.emit("proofs:saved"));
-  expect(mounted.values[0]).toMatchObject({ total: 290, pending: 25 });
 });

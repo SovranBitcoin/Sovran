@@ -351,17 +351,7 @@ function createTransactionStore(
       };
       await run().finally(() => { if (!cancelled) setFetching(false); });
     };
-    // One coco change can project several history entries in the same turn:
-    // refresh the head page once for all of them.
-    let refreshScheduled = false;
-    const onHistory = () => {
-      if (refreshScheduled) return;
-      refreshScheduled = true;
-      queueMicrotask(() => {
-        refreshScheduled = false;
-        void refresh();
-      });
-    };
+    const onHistory = () => void refresh();
     const onReceive = () => void fetchSupplements();
     manager.on("history:updated", onHistory);
     const receiveEvents = [
