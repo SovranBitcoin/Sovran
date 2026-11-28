@@ -17,6 +17,7 @@ import {
 } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { rollbackIntentOf } from "../../src/operations/rollbackIntent";
 import { createSubscriptionBus } from "../../src/subscriptions";
 import type { ScreenType } from "../../src/screen-actions/types";
 import {
@@ -421,6 +422,45 @@ describe("what pressing each action calls", () => {
     expect(wallet.notifications.onSendCancelled).toHaveBeenCalledWith({
       operationId: "op-1",
     });
+  });
+
+  it("send Cancel records the person's cancel before Coco is asked, and withdraws it when the send was not taken back", async () => {
+    const wallet = walletFixture();
+    let recordedWhenAsked: string | undefined;
+    wallet.operations.rollbackSend.mockImplementationOnce(async () => {
+      recordedWhenAsked = rollbackIntentOf("op-cancel-1");
+      return { kind: "reclaimed" as const };
+    });
+    const cancelled = await mount(
+      wallet,
+      "sendToken",
+      sendEntry({ operationId: "op-cancel-1" }),
+    );
+    await press(cancelled, "cancel");
+    // Coco's rollback event fires inside the call: the record is there by then.
+    expect(recordedWhenAsked).toBe("user");
+    expect(rollbackIntentOf("op-cancel-1")).toBe("user");
+
+    wallet.operations.rollbackSend.mockRejectedValueOnce(new Error("mint down"));
+    const refused = await mount(
+      wallet,
+      "sendToken",
+      sendEntry({ operationId: "op-cancel-2" }),
+    );
+    await press(refused, "cancel");
+    expect(rollbackIntentOf("op-cancel-2")).toBeUndefined();
+
+    wallet.operations.rollbackSend.mockResolvedValueOnce({
+      kind: "unknown",
+      reason: "notFound",
+    } as never);
+    const unknown = await mount(
+      wallet,
+      "sendToken",
+      sendEntry({ operationId: "op-cancel-3" }),
+    );
+    await press(unknown, "cancel");
+    expect(rollbackIntentOf("op-cancel-3")).toBeUndefined();
   });
 
   it("send Cancel while offline refuses a pending send but releases a prepared one", async () => {

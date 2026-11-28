@@ -26,6 +26,7 @@ import type {
   PaymentMachine,
 } from "../machine/types";
 import { parseHistoryEntryOnce } from "../operations/historyEntry";
+import { recordRollbackIntent } from "../operations/rollbackIntent";
 import { getAvailableActions } from "./availability";
 import { withPaymentRequestSendOutcome } from "./paymentRequestPhase";
 import type { ScreenActionContext, ScreenActionHandlerMap } from "./types";
@@ -254,11 +255,14 @@ export function createDefaultScreenActionHandlers(
         }
 
         logger.info("screenAction.sendToken.cancel.start", { operationId });
+        // The person asked for this rollback: Coco's event for it is not a failure.
+        const withdrawIntent = recordRollbackIntent(operationId, "user");
         try {
           const result = await ops.rollbackSend(operationId);
           if (result.kind === "unknown") {
             // Not found, unreadable, redeemed or already being taken back:
             // the token may still be out, so it was not cancelled.
+            withdrawIntent();
             logger.warn("screenAction.sendToken.cancel.unknown", {
               operationId,
               reason: result.reason,
@@ -275,6 +279,7 @@ export function createDefaultScreenActionHandlers(
           });
           notify("onSendCancelled", { operationId });
         } catch (err) {
+          withdrawIntent();
           const mintUnreachable = isMintOfflineError(err);
           logger.warn("screenAction.sendToken.cancel.failed", {
             operationId,
@@ -570,6 +575,7 @@ export function createDefaultScreenActionHandlers(
           operationId: rollbackId,
         });
 
+        const withdrawIntent = recordRollbackIntent(rollbackId, "user");
         try {
           await ops.rollbackMelt(rollbackId);
           logger.info("screenAction.meltQuote.cancel.done", {
@@ -577,6 +583,7 @@ export function createDefaultScreenActionHandlers(
           });
           notify("onMeltCancelled", { operationId: rollbackId });
         } catch (err) {
+          withdrawIntent();
           const msg = err instanceof Error ? err.message : String(err);
           // Silently ignore "not found" errors — the operation may have
           // already been finalized or rolled back.
