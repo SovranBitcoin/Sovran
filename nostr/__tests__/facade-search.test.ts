@@ -7,10 +7,11 @@ import {
   profileSearchHitsFromKind0,
 } from '../src/facade';
 import { emptyTier } from './emptyTier';
-import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
-import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
+import { type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
+import { type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
 import { createEventVerifier } from '../src/facade/verify';
+import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 import { kind0, person, trustingVerifier } from './signedEvents';
 
 const A = 'a'.repeat(64);

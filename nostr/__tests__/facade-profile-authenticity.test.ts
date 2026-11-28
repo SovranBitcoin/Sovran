@@ -2,14 +2,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { err, ok, type Result } from 'neverthrow';
 import { getEventHash, verifyEvent } from 'nostr-tools/pure';
 import { createNostrDataLayer, createNostrEntityCache, createEventVerifier } from '../src/facade';
-import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
-import {
-  createPrimalTier,
-  type PrimalCacheRequest,
-  type PrimalConnection,
-  type RawPrimalEvent,
-} from '../src/facade/primal';
+import { type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
+import { type PrimalCacheRequest, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import * as packageEntry from '../src';
+import * as packageRelay from '../src/facade/relay';
+import * as packagePrimal from '../src/facade/primal';
+import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 import { isSignatureBy, signedByAnotherKey } from './forgedEvents';
 import { kind0, person, signed, type SignedEvent } from './signedEvents';
 
@@ -106,6 +105,21 @@ describe('a forged kind-0 from a relay', () => {
     const layer = layerOver({ relay: () => [forged, authentic] });
     await load(layer);
     expect(address(layer)).toBe(REAL);
+  });
+
+  test('a validly signed event whose only change is its id is refused, by the verifier and by the tier', async () => {
+    // Content and signature untouched; the id is another real event id.
+    const otherId = kind0(alice, { name: 'other' }, NOW_SEC - 2000).id;
+    const renamed = { ...authentic, id: otherId };
+    expect(renamed.sig).toBe(authentic.sig);
+    expect(renamed.content).toBe(authentic.content);
+    const verifier = createEventVerifier({ pause: () => Promise.resolve() });
+    expect(await verifier.authentic([renamed], { authors: [alice.pubkey], kinds: [0] })).toEqual([]);
+    // Nor after the real event has been verified and its verdict remembered.
+    expect(await verifier.authentic([authentic, renamed])).toEqual([authentic]);
+    const layer = layerOver({ relay: () => [renamed], primal: () => [renamed] });
+    await load(layer);
+    expect(layer.cache.getProfile(alice.pubkey)).toBeUndefined();
   });
 
   test('a forgery with nothing authentic beside it leaves no address at all', async () => {
@@ -346,5 +360,34 @@ describe('the cost of checking', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(Object.keys(await loading)).toHaveLength(6);
     expect(verify).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('the signature check cannot be switched off from outside the package', () => {
+  const forged = rehashed(authentic, { name: 'alice', lud16: THIEF }, NOW_SEC - 10);
+  const permissive = { authentic: async <T,>(events: readonly T[]) => [...events] };
+
+  test('the tiers the package exports take no verifier: one handed in is ignored', async () => {
+    const relay = packageRelay.createRelayTier({
+      connection: { request: () => Promise.resolve(ok([forged])) },
+      verifier: permissive,
+    } as never);
+    const primal = packagePrimal.createPrimalTier({
+      connection: { request: () => Promise.resolve(ok([forged])) },
+      verifier: permissive,
+    } as never);
+    const layer = createNostrDataLayer({ tiers: [primal, relay] });
+    await load(layer);
+    expect(layer.cache.getProfile(alice.pubkey)).toBeUndefined();
+  });
+
+  test('no entry point of the package exports a permissive verifier or a tier builder that takes one', () => {
+    const names = [packageEntry, packageEntry.facade, packageRelay, packagePrimal].flatMap((entry) =>
+      Object.keys(entry),
+    );
+    expect(names).not.toContain('trustingVerifier');
+    expect(names).not.toContain('relayTierVerifiedBy');
+    expect(names).not.toContain('primalTierVerifiedBy');
+    expect(names).toContain('createRelayTier');
   });
 });

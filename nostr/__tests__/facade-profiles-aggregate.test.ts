@@ -1,9 +1,10 @@
 import { describe, test, expect, vi, afterEach } from 'vitest';
 import { ok, type Result } from 'neverthrow';
 import { createNostrDataLayer } from '../src/facade';
-import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
-import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
+import { type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
+import { type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 import { trustingVerifier } from './signedEvents';
 
 const A = 'a'.repeat(64);

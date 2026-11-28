@@ -7,17 +7,16 @@ import {
 } from "../src/facade";
 import { emptyTier } from "./emptyTier";
 import {
-  createRelayTier,
   type RelayConnection,
   type RawRelayEvent,
 } from "../src/facade/relay";
 import {
-  createPrimalTier,
   type PrimalConnection,
   type RawPrimalEvent,
 } from "../src/facade/primal";
 import type { NaggError } from "../src/errors";
 import { trustingVerifier } from './signedEvents';
+import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);

@@ -8,11 +8,12 @@ import {
   profileSearchHitsFromKind0,
   socialGraphFromEvents,
 } from '../src/facade';
-import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
-import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
+import { type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
+import { type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import { demuxPrimalProfileStats } from '../src/facade/primal/demux';
 import { stampSupersedes } from '../src/replaceable';
 import type { NaggError } from '../src/errors';
+import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 import { trustingVerifier } from './signedEvents';
 
 // ---------------------------------------------------------------------------

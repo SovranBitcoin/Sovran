@@ -1,2 +1,2 @@
 export * from './protocol';
-export * from './tier';
+export { createRelayTier, type RelayTierConfig } from './tier';

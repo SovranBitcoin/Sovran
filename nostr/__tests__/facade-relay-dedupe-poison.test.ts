@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import { createEventVerifier, createNostrDataLayer, type DmEnvelope } from '../src/facade';
-import { createRelayPoolConnection, createRelayTier, type RawRelayEvent } from '../src/facade/relay';
+import { createRelayPoolConnection, type RawRelayEvent } from '../src/facade/relay';
+import { createRelayTier } from './tiersWithVerifier';
 import { FilteringRelays, settle, type StoredEvent } from './filteringRelay';
 
 // ---------------------------------------------------------------------------

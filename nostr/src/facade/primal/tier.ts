@@ -26,8 +26,6 @@ import { sharedEventVerifier, type EventVerifier } from '../verify';
 
 export type PrimalTierConfig = {
   connection: PrimalConnection;
-  /** Checks the events behind profiles and lists. Defaults to the shared verifier. */
-  verifier?: EventVerifier;
 };
 
 // Primal's cache is one company's server. It returns the signed kind-0 and
@@ -35,8 +33,18 @@ export type PrimalTierConfig = {
 // ranks), so every profile and contact list is verified here exactly as one
 // from a relay is; only the counts are taken on Primal's word.
 
+/** The tier the app builds: every profile and list is checked by the shared verifier. */
 export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
-  const verifier = config.verifier ?? sharedEventVerifier;
+  return primalTierVerifiedBy(config, sharedEventVerifier);
+}
+
+/**
+ * The tier over a verifier the caller supplies. For tests only (counting
+ * checks, scripting a tier's answer by hand): `primal/index.ts` does not
+ * export it, so nothing outside this package can build a tier that skips the
+ * signature check.
+ */
+export function primalTierVerifiedBy(config: PrimalTierConfig, verifier: EventVerifier): NostrTierStrategy {
   return {
     tier: 'primal',
     async getProfileStats(request: ProfileStatsRequest): Promise<TierOutcome<ProfileStatsBundle>> {

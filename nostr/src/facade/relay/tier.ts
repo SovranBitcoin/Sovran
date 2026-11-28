@@ -42,12 +42,20 @@ import { sharedEventVerifier, type EventVerifier } from '../verify';
 
 export type RelayTierConfig = {
   connection: RelayConnection;
-  /** Checks the events behind profiles and lists. Defaults to the shared verifier. */
-  verifier?: EventVerifier;
 };
 
+/** The tier the app builds: every profile and list is checked by the shared verifier. */
 export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
-  const verifier = config.verifier ?? sharedEventVerifier;
+  return relayTierVerifiedBy(config, sharedEventVerifier);
+}
+
+/**
+ * The tier over a verifier the caller supplies. For tests only (counting
+ * checks, scripting a tier's answer by hand): `relay/index.ts` does not
+ * export it, so nothing outside this package can build a tier that skips the
+ * signature check.
+ */
+export function relayTierVerifiedBy(config: RelayTierConfig, verifier: EventVerifier): NostrTierStrategy {
   return {
     tier: 'relay',
     async getMintReviews(request: MintReviewsRequest): Promise<TierOutcome<MintReviewsSummary>> {

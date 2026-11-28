@@ -1,9 +1,10 @@
 import { describe, expect, test, vi, afterEach } from 'vitest';
 import { ok, type Result } from 'neverthrow';
 import { createNostrDataLayer, createNostrEntityCache, ingestSearchHits } from '../src/facade';
-import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
-import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
+import { type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
+import { type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 import { trustingVerifier } from './signedEvents';
 
 // ---------------------------------------------------------------------------
