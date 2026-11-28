@@ -127,10 +127,14 @@ export function ingestSearchHits(
     cache.ingestProfileStats(stats);
   }
   if (Object.keys(events).length > 0) {
-    // The tier returned the kind-0 itself and verified it (Primal, relays).
-    // That IS the profile fetch: ingested as one, with its event time, so the
-    // result rows do not ask every tier for the same event again.
-    cache.ingestVerifiedProfiles(events, createdAt, source);
+    // The tier returned the kind-0 itself and verified it (Primal, relays):
+    // cached whole, at its event time. But it is NOT stamped as fetched. A
+    // search index answers with the copy it happens to hold, which can be
+    // older than the person's current profile, and a record counted as fresh
+    // is not asked for again for a day. Left unstamped, the result rows ask
+    // every source for these people once, in one batched request.
+    const neverFetched = Object.fromEntries(Object.keys(events).map((pubkey) => [pubkey, 0]));
+    cache.ingestVerifiedProfiles(events, createdAt, source, neverFetched);
   }
   if (Object.keys(seeds).length > 0) {
     // An index entry with no verified event behind it: a display hint. It

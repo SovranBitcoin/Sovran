@@ -226,6 +226,8 @@ export type {
   NotificationHandlerMap,
   ScanSources,
   NfcIOAdapter,
+  RecipientLightningTargetCheck,
+  RecipientTargetNotice,
   RecipientProfile,
 } from "./machine/types";
 

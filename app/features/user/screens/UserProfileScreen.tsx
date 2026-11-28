@@ -56,6 +56,7 @@ import { StateSwitch } from '@/shared/ui/composed/StateSwitch';
 import { toViewState } from '@/shared/lib/viewState';
 import { getNpcAddress } from '@/shared/lib/cashu/npc';
 import { prefetchNutzapProfile } from '@/shared/lib/nostr/nutzapProfileDiscovery';
+import { noteProfileLightningTarget } from '@/features/send/lib/contactLightningTarget';
 import { armContactDelivery } from '@/features/send/lib/startContactSend';
 import {
   peekCachedLightningTarget,
@@ -968,6 +969,8 @@ export async function startSendMoneyToProfile(ctx: {
   if (!isCurrent()) return;
   const meltTarget = publishedTarget ?? npcFallback;
   if (!meltTarget) return;
+  // Taken from their profile (or chosen for them): re-read before it is paid.
+  noteProfileLightningTarget(pubkey, meltTarget, !publishedTarget);
   // The same encrypted-DM ecash delivery a contact picked in Send gets.
   armContactDelivery({ pubkey, displayName, picture: avatarUrl, nip05, lud16: publishedTarget });
   try {

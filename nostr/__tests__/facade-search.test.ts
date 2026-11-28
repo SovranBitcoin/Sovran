@@ -136,15 +136,18 @@ describe('mergeSearchHit — an upgrade keeps what the new tier could not measur
   });
 });
 
-describe('search results are not fetched again (audit D11)', () => {
-  test('ten hits that came with their kind-0 leave nothing for the result rows to fetch', async () => {
+describe('a search hit paints from its own kind-0 and is then confirmed, once, for all rows together', () => {
+  test('ten hits that came with their kind-0 are cached at once and refetched in ONE batched request, not ten', async () => {
     vi.useFakeTimers();
     try {
       const people = Array.from({ length: 10 }, (_, index) => person(index));
       const pubkeys = people.map((each) => each.pubkey);
-      const events = people.map((each, index) =>
+      // What the search index holds: for the first person, a copy older than
+      // their current profile, which has since dropped the Lightning address.
+      const indexed = people.map((each, index) =>
         kind0(each, { name: `hit-${index}`, lud16: `hit${index}@example.com` }, 1_700_000_000 + index),
       );
+      const current = kind0(people[0]!, { name: 'hit-0' }, 1_700_500_000);
       const profileRequests: unknown[] = [];
       const layer = createNostrDataLayer({
         tiers: [
@@ -153,8 +156,11 @@ describe('search results are not fetched again (audit D11)', () => {
             verifier: createEventVerifier({ pause: () => Promise.resolve() }),
             connection: {
               request: (request) => {
-                if (request.verb === 'user_infos') profileRequests.push(request.params);
-                return Promise.resolve(ok(request.verb === 'user_search' ? events : []));
+                if (request.verb === 'user_infos') {
+                  profileRequests.push(request.params);
+                  return Promise.resolve(ok([current, ...indexed.slice(1)]));
+                }
+                return Promise.resolve(ok(request.verb === 'user_search' ? indexed : []));
               },
             },
           }),
@@ -162,18 +168,24 @@ describe('search results are not fetched again (audit D11)', () => {
       });
       const found = (await layer.searchProfiles({ query: 'hit', limit: 10 }))._unsafeUnwrap();
       expect(found.hits).toHaveLength(10);
-      // Every hit is a fetched profile at its event's own time.
+      // Every hit paints at once, from its own verified event.
       for (const [index, pubkey] of pubkeys.entries()) {
         expect(layer.cache.getProfile(pubkey)).toMatchObject({
           name: `hit-${index}`,
-          lud16: `hit${index}@example.com`,
           seenAt: 1_700_000_000 + index,
+          verified: true,
         });
       }
-      // What each result row does on mount.
-      expect(layer.ensureProfiles(pubkeys)).toEqual([]);
+      // What each result row does on mount: all ten are still owed a fetch...
+      for (const pubkey of pubkeys) layer.ensureProfiles([pubkey]);
       await vi.advanceTimersByTimeAsync(100);
-      expect(profileRequests).toHaveLength(0);
+      // ...and they go out as one request.
+      expect(profileRequests).toEqual([{ pubkeys }]);
+      // The index's stale address for the first person does not survive it.
+      expect(layer.cache.getProfile(pubkeys[0]!)).toMatchObject({ name: 'hit-0', seenAt: 1_700_500_000 });
+      expect(layer.cache.getProfile(pubkeys[0]!)?.lud16).toBeUndefined();
+      // Fetched now: a remount asks for nothing.
+      expect(layer.ensureProfiles(pubkeys)).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

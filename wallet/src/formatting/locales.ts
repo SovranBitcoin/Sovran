@@ -56,6 +56,10 @@ const en: TranslationMap = {
   MELT_FAILED: 'Lightning payment failed',
   PAYMENT_REQUEST_FAILED: 'Payment request failed',
   LOAD_MINTS_FAILED: 'Failed to load mints',
+  RECIPIENT_ADDRESS_REMOVED:
+    'This person has removed the Lightning address from their profile. Nothing was sent.',
+  RECIPIENT_ADDRESS_UNVERIFIED:
+    'Their Lightning address could not be checked. Nothing was sent. Check your connection and try again.',
 
   // Mint selection errors
   NO_ALLOWED_MINT_TRUSTED: 'No allowed mint is trusted',

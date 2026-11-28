@@ -251,8 +251,8 @@ describe('negative cache: an absent profile is not refetched on every mount', ()
   });
 });
 
-describe('search hits that carry their kind-0 are real profile answers (D11)', () => {
-  test('a hit with an event time is ingested as fetched; one without stays a seed', () => {
+describe('search hits that carry their verified kind-0', () => {
+  test('a hit with an event time is cached whole at that time, but not as a fresh fetch; one without is a hint', () => {
     const cache = createNostrEntityCache();
     const other = 'b'.repeat(64);
     ingestSearchHits(
@@ -263,8 +263,14 @@ describe('search hits that carry their kind-0 are real profile answers (D11)', (
       ],
       'primal',
     );
-    expect(cache.getProfile(PK)).toMatchObject({ seenAt: 1_700_000_500, lud16: 'alice@new.example' });
-    expect(cache.getProfile(PK)?.fetchedAt).toBeGreaterThan(0);
+    expect(cache.getProfile(PK)).toMatchObject({
+      seenAt: 1_700_000_500,
+      lud16: 'alice@new.example',
+      verified: true,
+    });
+    // An index returns the copy it holds, which can be an old one: the
+    // person's current profile is still to be asked for.
+    expect(cache.getProfile(PK)?.fetchedAt).toBeUndefined();
     expect(cache.getProfile(other)?.seenAt).toBe(0);
     expect(cache.getProfile(other)?.fetchedAt).toBeUndefined();
   });

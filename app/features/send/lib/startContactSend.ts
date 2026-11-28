@@ -14,6 +14,7 @@ import type { usePaymentFlowMachine } from 'wallet/react';
 import { hasFeature } from '@/shared/config/features';
 import { extractLightningTarget } from 'wallet';
 
+import { noteProfileLightningTarget } from '@/features/send/lib/contactLightningTarget';
 import { npcAddressForPubkey } from '@/shared/lib/cashu/npc';
 import { peekCachedLightningTarget } from '@/shared/lib/nostr/profileLightningTarget';
 import { prefetchNutzapProfile } from '@/shared/lib/nostr/nutzapProfileDiscovery';
@@ -87,6 +88,8 @@ export function startContactSend(
   const lud16 = extractLightningTarget(target) ?? peekCachedLightningTarget(pubkey);
   const npcFallback = lud16 ? undefined : npcAddressForPubkey(pubkey);
   const lightningTarget = lud16 ?? npcFallback;
+  // Taken from their profile (or chosen for them): re-read before it is paid.
+  if (lightningTarget) noteProfileLightningTarget(pubkey, lightningTarget, !lud16);
   armContactDelivery({ pubkey, displayName, picture, nip05, lud16: lud16 ?? null });
   return machine.startSendEcash({
     ...(options.root ? { reset: true } : {}),

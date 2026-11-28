@@ -118,6 +118,21 @@ export interface NostrDataLayer {
    * read the result from `cache.profiles` (per-key subscription).
    */
   ensureProfiles(pubkeys: readonly string[], options?: { maxAgeMs?: number }): string[];
+  /**
+   * Ask every source for ONE person's kind-0 now, and wait until all of them
+   * have settled or `timeoutMs` (default 4 s) has passed. For a decision that
+   * must not rest on a cached copy: which Lightning address to pay.
+   *
+   * `profile` is the newest VERIFIED kind-0 known after the read (a hint is
+   * never returned). `outcome` says what the read itself established:
+   * `fresh`, a source returned a verified kind-0 for this person just now;
+   * `absent`, a source answered and none had one; `unreachable`, no source
+   * answered in time. Never rejects.
+   */
+  refreshProfile(
+    pubkey: string,
+    options?: { timeoutMs?: number },
+  ): Promise<{ outcome: 'fresh' | 'absent' | 'unreachable'; profile: CachedProfile | undefined }>;
   getProfileStats(
     request: ProfileStatsRequest,
   ): Promise<Result<ResolvedProfileStats, TierResolutionError>>;
@@ -138,11 +153,14 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
    * once, each answer is merged into the cache newest-event-wins, and the
    * promise resolves at the first-paint gate. `onSettled` fires once every
    * source has settled (or the read failed), after the cache has recorded
-   * which pubkeys nobody returned.
+   * which pubkeys nobody returned. It is told whether any source answered and
+   * which pubkeys a source returned a verified kind-0 for.
    */
   async function fetchProfiles(
     request: ProfilesRequest,
-    onSettled?: () => void,
+    onSettled?: (outcome: 'answered' | 'failed', returned: ReadonlySet<string>) => void,
+    /** Told as each source returns a verified kind-0, before all have settled. */
+    onReturned?: (pubkey: string) => void,
   ): Promise<Result<ResolvedProfiles, TierResolutionError>> {
     return runRead(
       'profiles',
@@ -154,7 +172,7 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
         const cachedMeta = metadataMapOf(cached);
         // Everything already cached → serve instantly, no network round-trip.
         if (missing.length === 0 && !request.refresh) {
-          onSettled?.();
+          onSettled?.('answered', new Set());
           return ok<ResolvedProfiles, TierResolutionError>({ tier: 'cache', profiles: cachedMeta });
         }
         // Otherwise fan out for the missing (or all, on refresh) and merge.
@@ -176,7 +194,7 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
             outcome,
           );
           cache.pendingProfiles.end(toFetch);
-          onSettled?.();
+          onSettled?.(outcome, returned);
         };
         const candidates = candidatesFor<ProfilesBundle>(config.tiers, 'getProfiles', (t) => () => t.getProfiles!(fetchReq));
         const first = await resolveAllTiers<ProfilesBundle>(candidates, {
@@ -186,7 +204,13 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
           merge: (acc, next, tier) => {
             // Each answer is cached with its own event times: the cache keeps the newest kind-0.
             ingestProfiles(cache, { tier, profiles: next.profiles, createdAt: next.createdAt });
-            for (const pubkey of Object.keys(next.profiles)) returned.add(pubkey);
+            for (const pubkey of Object.keys(next.profiles)) {
+              // Counted as returned only with a verified event behind it.
+              if ((next.createdAt?.[pubkey] ?? 0) > 0) {
+                returned.add(pubkey);
+                onReturned?.(pubkey);
+              }
+            }
             return mergeProfileBundles(acc, next, tier);
           },
           onUpdate: (agg) => {
@@ -221,7 +245,7 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
       const settled = new Promise<void>((resolve) => {
         markSettled = resolve;
       });
-      const painted = fetchProfiles({ pubkeys: keys, refresh: true }, markSettled);
+      const painted = fetchProfiles({ pubkeys: keys, refresh: true }, () => markSettled());
       const held = (key: string) => {
         const record = cache.profiles.peek(key);
         return record && record.seenAt > 0 ? metadataOf(record) : undefined;
@@ -364,6 +388,39 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
         void profileBatcher.load(pubkey);
       }
       return scheduled;
+    },
+
+    refreshProfile(pubkey, options) {
+      const timeoutMs = options?.timeoutMs ?? 4_000;
+      const verifiedRecord = () => {
+        const record = cache.profiles.peek(pubkey);
+        return record?.verified ? record : undefined;
+      };
+      return new Promise((resolve) => {
+        const controller = new AbortController();
+        let done = false;
+        const finish = (outcome: 'fresh' | 'absent' | 'unreachable') => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve({ outcome, profile: verifiedRecord() });
+        };
+        /** A source returned their kind-0 before the deadline, though not all sources had settled. */
+        let sawEvent = false;
+        const timer = setTimeout(() => {
+          finish(sawEvent ? 'fresh' : 'unreachable');
+          // Nobody is waiting for the stragglers.
+          controller.abort();
+        }, timeoutMs);
+        void fetchProfiles(
+          { pubkeys: [pubkey], refresh: true, timeoutMs, signal: controller.signal },
+          (outcome, returned) =>
+            finish(returned.has(pubkey) ? 'fresh' : outcome === 'answered' ? 'absent' : 'unreachable'),
+          () => {
+            sawEvent = true;
+          },
+        );
+      });
     },
 
     async getProfileStats(request) {
