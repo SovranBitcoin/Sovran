@@ -112,11 +112,16 @@ describe('an on-chain send from a cents balance', () => {
     expect(recorded).toMatchObject({ type: 'melt', amount: 4, unit: 'usd' });
   });
 
-  it('still needs a rate for the unit before it asks the mint for anything', async () => {
-    const { tm, create } = await sendOnchain('usd', 4, null);
+  it('needs no rate for the unit: nothing is converted', async () => {
+    const { create, recorded } = await sendOnchain('usd', 4, null);
 
-    expect(create).not.toHaveBeenCalled();
-    expect(tm.notificationCalls.find((call) => call.key === 'onPaymentFailed')).toBeTruthy();
+    expect(create).toHaveBeenCalledWith({
+      mintUrl: MINT1,
+      method: 'onchain',
+      methodData: { address: INPUTS.onchainAddress, amountSats: 4 },
+      unit: 'usd',
+    });
+    expect(recorded).toMatchObject({ type: 'melt', amount: 4, unit: 'usd' });
   });
 });
 

@@ -1120,7 +1120,9 @@ describe("executeMelt — onchain (coco v2)", () => {
     expect(cancel).toHaveBeenCalledWith("melt-op-1", "Execute failed");
   });
 
-  it("converts fiat-unit cents to sats for onchain amountSats", async () => {
+  // Renamed on 2026-11-28 with the owner's approval, from "converts fiat-unit
+  // cents to sats for onchain amountSats": it now pins the opposite.
+  it("sends fiat-unit cents onchain as cents, not converted to sats", async () => {
     const { create, prepare, execute } = onchainMocks();
     const mockManager = createMockManager({
       quotes: { melt: { create } },
@@ -1148,7 +1150,11 @@ describe("executeMelt — onchain (coco v2)", () => {
     });
   });
 
-  it("throws UnitRateUnavailableError instead of booking cents as sats", async () => {
+  // Changed on 2026-11-28 with the owner's approval, from "throws
+  // UnitRateUnavailableError instead of booking cents as sats", which expected
+  // a rejection and no quote. The amount now goes to the mint in cents, so no
+  // rate is needed and a missing one must not block the send.
+  it("needs no rate to send cents onchain: the quote asks for the entered amount and unit", async () => {
     const { create, prepare, execute } = onchainMocks();
     const mockManager = createMockManager({
       quotes: { melt: { create } },
@@ -1161,12 +1167,14 @@ describe("executeMelt — onchain (coco v2)", () => {
       getSatsPerUnitMinor: () => null,
     });
 
-    await expect(
-      ops.executeMelt!({ mintUrl: MINT1, meltTarget: ADDRESS, amount: 500, unit: "usd" }),
-    ).rejects.toMatchObject({
-      name: "UnitRateUnavailableError",
+    await ops.executeMelt!({ mintUrl: MINT1, meltTarget: ADDRESS, amount: 500, unit: "usd" });
+
+    expect(create).toHaveBeenCalledWith({
+      mintUrl: MINT1,
+      method: "onchain",
+      methodData: { address: ADDRESS, amountSats: 500 },
+      unit: "usd",
     });
-    expect(create).not.toHaveBeenCalled();
   });
 });
 

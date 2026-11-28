@@ -1543,9 +1543,6 @@ export function createDefaultOperations(
       // onchain melt path; everything else is Lightning (bolt11 or lnurl).
       const onchainAddress = extractOnchainAddress(meltTarget);
       if (onchainAddress) {
-        // Sent in `unit`. Kept: a non-sat send must still throw
-        // UnitRateUnavailableError with no rate (default-operations.test.ts).
-        toSatDenominated(unit, amount);
         return executeOnchainMelt(mgr, {
           mintUrl,
           address: onchainAddress,

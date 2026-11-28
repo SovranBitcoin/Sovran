@@ -195,7 +195,9 @@ describe('createWalletContextTracker', () => {
     tracker.dispose();
   });
 
-  it('refresh() populates proof amounts from proofService', async () => {
+  // Renamed on 2026-11-28 with the owner's approval, from "refresh() populates
+  // proof amounts from proofService": the pinned Coco has no such service.
+  it('refresh() populates proof amounts from the proof repository', async () => {
     const tracker = createWalletContextTracker(mockManager.manager);
 
     // Wait for constructor's auto-refresh to complete, then refresh again
