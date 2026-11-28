@@ -69,6 +69,18 @@ function managerFixture() {
     emit: (event: string) => {
       for (const listener of listeners.get(event) ?? []) listener();
     },
+    /**
+     * Coco's publications, faithfully: `EventBus.emit` (coco
+     * packages/core/events/EventBus.ts) awaits each snapshotted listener in
+     * turn, and an operation awaits each emit before the next one.
+     */
+    publish: async (...events: string[]) => {
+      for (const event of events) {
+        for (const listener of Array.from(listeners.get(event) ?? [])) {
+          await listener();
+        }
+      }
+    },
     listenerCount: () =>
       [...listeners.values()].reduce((n, set) => n + set.size, 0),
   };
@@ -408,13 +420,13 @@ test("shared balance bursts discard invalidated results and run exactly one trai
   expect(mounted.values.map((v) => v.total)).toEqual([
     300, 300, 300, 300, 300, 300, 300,
   ]);
-  // New proofs cannot change the pending-send total: the 100-row history page
-  // is not read again for them.
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(1);
+  // Every figure is read with the balances: the mount read the burst
+  // invalidated, then one trailing read.
+  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
 });
 
-test("one coco change read once, only what it can change, and published only when it differs", async () => {
+test("a coco receive re-reads every figure, at most once plus one trailing read, and publishes only a change", async () => {
   const mounted = await mount(() => useColadaBalance(), 3);
   const first = mounted.values[0];
   const reads = () => [
@@ -423,18 +435,21 @@ test("one coco change read once, only what it can change, and published only whe
     fixture.manager.ops.receive.listInFlight.mock.calls.length,
   ];
   expect(reads()).toEqual([1, 1, 1]);
-  // A receive emits all of these in one turn: before, 2 full reads (3 + 3 queries).
-  await act(async () => {
-    fixture.emit("receive-op:finalized");
-    fixture.emit("proofs:saved");
-    fixture.emit("history:updated");
-  });
-  expect(reads()).toEqual([2, 2, 2]);
+  // What coco publishes when a receive finalizes, through its awaiting bus.
+  await act(async () =>
+    fixture.publish("proofs:saved", "proofs:state-changed", "receive-op:finalized", "history:updated"),
+  );
+  // The first event starts a read; the rest land during it and share one
+  // trailing read. Before this change (no coalescing) the count was the same.
+  expect(reads()).toEqual([3, 3, 3]);
   // Nothing changed: every consumer keeps the same object.
   expect(mounted.values.every((value) => value === first)).toBe(true);
-  // A prepared receive can only change the redeeming figure.
-  await act(async () => fixture.emit("receive-op:prepared"));
-  expect(reads()).toEqual([2, 2, 3]);
+  // Events in one synchronous turn share a single read.
+  await act(async () => {
+    fixture.emit("receive-op:prepared");
+    fixture.emit("proofs:saved");
+  });
+  expect(reads()).toEqual([4, 4, 4]);
   fixture.manager.wallet.balances.byMint.mockResolvedValueOnce({
     "https://one.example": balance(150, 20),
     "https://two.example": balance(200, 30),
@@ -626,17 +641,27 @@ test("receive bursts share independent supplements and retire the payment-reques
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(3);
 });
 
-test("a burst of history projections refreshes the head page once", async () => {
-  await mount(() => useColadaTransactions().history.length, 3);
+test("a burst of history projections refreshes the head page at most twice and shows the last rows", async () => {
+  const mounted = await mount(() => useColadaTransactions().history.map((entry) => entry.id), 3);
   expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(1);
-  // A melt projects pending, then finalized, in one turn.
+  // A melt projects pending, then finalized, through coco's awaiting bus.
+  fixture.manager.history.getPaginatedHistory.mockResolvedValue([mint("melt"), mint("first")]);
+  await act(async () =>
+    fixture.publish("history:updated", "history:updated", "history:updated"),
+  );
+  // One refresh plus one trailing refresh for the events that landed during it.
+  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(3);
+  expect(mounted.values).toEqual([
+    ["melt", "first"],
+    ["melt", "first"],
+    ["melt", "first"],
+  ]);
+  // Projections in one synchronous turn share a single refresh.
   await act(async () => {
     fixture.emit("history:updated");
     fixture.emit("history:updated");
-    fixture.emit("history:updated");
   });
-  // Before: one refresh plus a trailing one.
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
+  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(4);
 });
 
 test("history diagnostics are not built when the host drops info logs", async () => {
@@ -688,4 +713,49 @@ test("a newer proof event survives failure of the current balance read", async (
   await act(async () => fixture.emit("proofs:state-changed"));
   await act(async () => fail(new Error("database temporarily busy")));
   expect(mounted.values[0].total).toBe(290);
+});
+
+test("a failed balance read keeps the last value and is retried with back-off", async () => {
+  vi.useFakeTimers();
+  try {
+    const mounted = await mount(() => useColadaBalance());
+    expect(mounted.values[0].total).toBe(350);
+    fixture.manager.wallet.balances.byMint
+      .mockRejectedValueOnce(new Error("database temporarily busy"))
+      .mockRejectedValueOnce(new Error("database temporarily busy"))
+      .mockResolvedValue({ "https://one.example": balance(90), "https://two.example": balance(200) });
+    await act(async () => fixture.emit("proofs:saved"));
+    expect(mounted.values[0].total).toBe(350);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(fixture.manager.wallet.balances.byMint).toHaveBeenCalledTimes(3);
+    expect(mounted.values[0].total).toBe(350);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(mounted.values[0].total).toBe(290);
+    // Recovered: no further retries.
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(fixture.manager.wallet.balances.byMint).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a failed pending-send read keeps the last good pending total", async () => {
+  const pendingSend = {
+    id: "send:pending",
+    type: "send",
+    state: "pending",
+    mintUrl: "https://one.example",
+    amount: Amount.from(25),
+    unit: "sat",
+  } as HistoryEntry;
+  fixture.manager.history.getPaginatedHistory.mockResolvedValue([pendingSend]);
+  const mounted = await mount(() => useColadaBalance());
+  expect(mounted.values[0].pending).toBe(25);
+  fixture.manager.history.getPaginatedHistory.mockRejectedValueOnce(new Error("busy"));
+  fixture.manager.wallet.balances.byMint.mockResolvedValueOnce({
+    "https://one.example": balance(90),
+    "https://two.example": balance(200),
+  });
+  await act(async () => fixture.emit("proofs:saved"));
+  expect(mounted.values[0]).toMatchObject({ total: 290, pending: 25 });
 });
