@@ -738,6 +738,36 @@ describe('a Bluetooth chat', () => {
     view.unmount();
   });
 
+  it('opening over a wallet view keeps verified wallets but not the old mesh’s cooldowns', async () => {
+    const payer = 'abcdefabcdefabcd';
+    const view = await mount({ viewOpen: false });
+    const wallet = openScreen();
+    await flush();
+    mockNative.getBLEPeers.mockReturnValue([
+      peer(payer, {
+        authenticatedNoiseFingerprint: mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint,
+      }),
+    ]);
+    emit(
+      'onBLEPrivateMessage',
+      privateMessage(payer, mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, NOW))
+    );
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+
+    const chat = openChat('ble');
+    wallet.blur();
+    await flush();
+
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([true, false]);
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(2);
+    expect(mod.useBLEPeerDirectory.getState().peers[0]!.nostrPubkeyHex).toBe(
+      mod.getPublicKey(PEER_KEY)
+    );
+    chat.unmount();
+    wallet.unmount();
+    view.unmount();
+  });
+
   it('leaving it for nothing stops once and never restarts the wallet mesh', async () => {
     const view = await mount({ viewOpen: false });
     const chat = openChat();
