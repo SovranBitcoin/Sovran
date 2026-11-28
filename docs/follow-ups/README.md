@@ -212,8 +212,8 @@ reports) keep their evidence, and link here for anything still open.
 | [F256](F256.md) | medium | device | Design System UI kit and frame scrubber pages have no native scenario and were not seen on a phone |
 | [F257](F257.md) | low | fix | Edit Profile's npub.cash and previously-used capsule buttons are 32pt, under the 44pt target |
 | [F258](F258.md) | high | device | Verify the house sheets, toasts, menu popover, slider and tier ring on iPhone and Android |
-| [F259](F259.md) | high | device | Tapped requests: run the tag-first path and the NIP-17 fallback on devices; show progress while it publishes |
-| [F260](F260.md) | medium | decision | An outstanding payment-request send has no deliver-again action; id-less requests are matched by spelling only |
+| [F259](F259.md) | high | device | Peer interop on tags and requests was proven in tests only; tap Numo, an amountless tag and a token tag on a phone |
+| [F260](F260.md) | medium | upstream | Paying a read-only tag over NIP-17, and refusing a second send for one request, need Coco to know the request |
 | [F261](F261.md) | medium | upstream | A locked (P2PK) tapped request is refused; paying it needs the token saved before the swap result is used |
 
 <!-- list:end -->
