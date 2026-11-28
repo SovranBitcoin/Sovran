@@ -40,15 +40,14 @@ function setNetwork(next: NetworkVerdict): void {
   listeners.forEach((listener) => listener());
 }
 
-// While online, the OS network listener and the return to the foreground do
-// the work; the poll only catches a connection that dies without either (a
-// captive portal, a dead uplink), so it runs every 5 min instead of every
-// minute. Each check fires up to five HTTPS probes, and a burst a minute kept
-// the cellular radio from idling. The send flow asks for a check of its own
-// (`recheckConnectivity`), so offline send never waits for the poll.
-const CONNECTIVITY_POLL_MS = 5 * 60_000;
-/** The offline retry back-off still tops out at a minute. */
-const OFFLINE_RETRY_MAX_MS = 60_000;
+// While online, the poll catches a connection that dies without an OS event
+// (a captive portal, a dead uplink) within about a minute. It runs only in the
+// foreground, and every check (an OS network event, a foreground, a payment's
+// recheck) pushes the next poll a full interval back, so a tick never repeats
+// a fresh verdict.
+const CONNECTIVITY_POLL_MS = 60_000;
+/** A recheck within this long of the last verdict reuses it. */
+const RECHECK_FRESH_MS = 5_000;
 const OFFLINE_RETRY_MS = 3000;
 // Offline hysteresis: going offline must be CONFIRMED (consecutive failed
 // evaluations spanning a minimum window) while coming back online is instant.
@@ -88,9 +87,10 @@ function summarizeReachability(result: OfflineReachabilityResult) {
 let recheck: (() => void) | null = null;
 
 /**
- * Check reachability now instead of at the next poll, for a screen about to
- * decide between an online and an offline payment. A no-op in the background
- * or while the engine is stopped.
+ * Check reachability now instead of at the next poll: the payment machine
+ * calls it as each payment action starts. Does not wait for the answer. A
+ * no-op in the background, while the engine is stopped, or within a few
+ * seconds of the last verdict.
  */
 export function recheckConnectivity(): void {
   recheck?.();
@@ -113,6 +113,7 @@ function startConnectivityEngine(): () => void {
   let offlineEvals = 0;
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let lastEvalAt = 0;
+  let lastVerdictAt = 0;
 
   const commit = (
     nowOffline: boolean,
@@ -134,6 +135,7 @@ function startConnectivityEngine(): () => void {
     try {
       const reachability = await resolveOfflineReachability(state);
       if (!mounted || !active || checkId !== lastCheckId) return;
+      lastVerdictAt = Date.now();
       const nowOffline = reachability.isOffline;
       const reachabilityLog = summarizeReachability(reachability);
       // Only log when state actually changes to reduce noise.
@@ -214,7 +216,7 @@ function startConnectivityEngine(): () => void {
         if (interval) clearTimeout(interval);
         const delay =
           lastOffline === true
-            ? Math.min(OFFLINE_RETRY_MAX_MS, OFFLINE_RETRY_MS * 2 ** Math.min(offlineRounds - 1, 5))
+            ? Math.min(CONNECTIVITY_POLL_MS, OFFLINE_RETRY_MS * 2 ** Math.min(offlineRounds - 1, 5))
             : CONNECTIVITY_POLL_MS;
         interval = setTimeout(runConnectivityCheck, Math.max(OFFLINE_RETRY_MS, delay));
       }
@@ -254,6 +256,7 @@ function startConnectivityEngine(): () => void {
 
   recheck = () => {
     if (!mounted || !active) return;
+    if (Date.now() - lastVerdictAt < RECHECK_FRESH_MS) return;
     if (checking) {
       refreshOnResume = true;
       return;
