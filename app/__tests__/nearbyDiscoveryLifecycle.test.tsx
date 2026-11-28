@@ -13,6 +13,7 @@
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 
+import { createElement, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import { act, renderHook } from '@testing-library/react-native';
 
@@ -39,6 +40,9 @@ let mockCocoReady = true;
 let mockIdentity: Record<string, string> | null = null;
 let mockKeys: { privateKey: Uint8Array } | null = null;
 
+jest.mock('expo-router/react-navigation', () => ({
+  NavigationContext: jest.requireActual('react').createContext(undefined),
+}));
 jest.mock('expo-modules-core', () => ({ requireNativeModule: () => mockNative }));
 jest.mock('@/features/bitchat/hooks/useBitchatNickname', () => ({
   useBitchatNickname: () => 'alice',
@@ -83,6 +87,7 @@ jest.mock('@/features/receive/lib/standingQuoteIdentityStore', () => ({
   standingQuoteIdentityStore: { get: jest.fn(), set: jest.fn(), subscribe: jest.fn() },
 }));
 
+const GRACE = 400;
 const NOW = 1_800_000_000_000;
 const NOSTR_PUB = 'a1'.repeat(32);
 const OUR_NOISE = '01'.repeat(32);
@@ -98,7 +103,13 @@ const mod = {
     useNearbyDiscovery: () => void;
   }),
   ...(require('bitchat-module') as { acquirePublicBLEMesh: () => () => void }),
-  ...(require('@/features/nearPay/lib/nearbyRadio') as { holdNearbyRadio: () => () => void }),
+  ...(require('@/features/nearPay/lib/nearbyRadio') as {
+    holdNearbyRadio: () => () => void;
+    useNearbyRadio: () => void;
+  }),
+  ...(require('expo-router/react-navigation') as {
+    NavigationContext: React.Context<unknown>;
+  }),
   ...(require('@/features/bitchat/hooks/useBLEPeers') as {
     useBLEPeerDirectory: {
       getState: () => { peers: { peerID: string; nostrPubkeyHex?: string }[] };
@@ -138,6 +149,27 @@ function setAppState(state: 'active' | 'background') {
 function moveApp(state: 'active' | 'inactive' | 'background') {
   Object.defineProperty(AppState, 'currentState', { value: state, configurable: true });
   mod.act(() => mockAppStateListeners.forEach((listener) => listener(state)));
+}
+
+/** A screen that shows nearby people, inside a navigator this test drives. */
+function openScreen(useScreen: () => void = mod.useNearbyRadio) {
+  let focused = true;
+  const listeners: Record<string, Set<() => void>> = { focus: new Set(), blur: new Set() };
+  const navigation = {
+    isFocused: () => focused,
+    addListener: (event: string, fn: () => void) => {
+      listeners[event]!.add(fn);
+      return () => listeners[event]!.delete(fn);
+    },
+  };
+  const move = (next: boolean) => {
+    focused = next;
+    mod.act(() => listeners[next ? 'focus' : 'blur']!.forEach((fn) => fn()));
+  };
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(mod.NavigationContext.Provider, { value: navigation }, children);
+  const view = mod.renderHook(() => useScreen(), { wrapper });
+  return { ...view, blur: () => move(false), focus: () => move(true) };
 }
 
 const unresolved: (() => void)[] = [];
@@ -284,7 +316,7 @@ describe('starting and stopping Bluetooth', () => {
     expect(mockNative.stopBLE).not.toHaveBeenCalled();
 
     mod.act(() => second());
-    await flush();
+    await flush(GRACE);
     expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
     const polls = mockNative.getBLEPeers.mock.calls.length;
     await flush(30_000);
@@ -310,6 +342,87 @@ describe('starting and stopping Bluetooth', () => {
     mod.act(() => mockAppStateListeners.forEach((listener) => listener('active')));
     await flush();
     expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('a covered nearby screen releases the radio, after the grace period', async () => {
+    const view = await mount({ viewOpen: false });
+    const screen = openScreen();
+    await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+
+    screen.blur();
+    await flush(GRACE - 1);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    await flush(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mod.useBLEPeerDirectory.getState().peers).toEqual([]);
+
+    screen.focus();
+    await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    screen.unmount();
+    view.unmount();
+  });
+
+  it('keeps running when one nearby screen blurs and another focuses within the grace period', async () => {
+    mockNative.getBLEPeers.mockReturnValue([peer('f'.repeat(16))]);
+    const view = await mount({ viewOpen: false });
+    const first = openScreen();
+    await flush();
+
+    first.blur();
+    await flush(GRACE - 1);
+    expect(mod.useBLEPeerDirectory.getState().peers).toHaveLength(1);
+    const second = openScreen();
+    await flush(GRACE * 5);
+
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mod.useBLEPeerDirectory.getState().peers).toHaveLength(1);
+
+    // The next release gets a full grace period of its own.
+    second.blur();
+    await flush(GRACE - 1);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    await flush(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    first.unmount();
+    second.unmount();
+    view.unmount();
+  });
+
+  it('rides out a brief inactive, and stops after a longer one', async () => {
+    const view = await mount({ viewOpen: false });
+    const screen = openScreen();
+    await flush();
+
+    moveApp('inactive');
+    await flush(GRACE - 1);
+    moveApp('active');
+    await flush(GRACE * 5);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+
+    moveApp('inactive');
+    await flush(GRACE);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    screen.unmount();
+    view.unmount();
+  });
+
+  it('stops at once in the background, even inside the grace period', async () => {
+    const view = await mount({ viewOpen: false });
+    const screen = openScreen();
+    await flush();
+
+    moveApp('inactive');
+    moveApp('background');
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    await flush(GRACE * 5);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    screen.unmount();
     view.unmount();
   });
 

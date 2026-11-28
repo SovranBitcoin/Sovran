@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
+import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 
 // Bluetooth is the largest constant radio cost the app owns, so nearby
-// discovery runs only while a view that shows nearby people is open
+// discovery runs only while a view that shows nearby people is in front
 // (ADR 0023, amended 2026-11-28). Views hold the radio; the account's
 // discovery owner starts it for the first holder and stops it after the last.
 
@@ -25,7 +25,7 @@ export function holdNearbyRadio(): () => void {
   };
 }
 
-/** Whether any open view wants nearby discovery. */
+/** Whether any view in front wants nearby discovery. */
 export function isNearbyRadioHeld(): boolean {
   return holders > 0;
 }
@@ -36,7 +36,7 @@ export function subscribeNearbyRadio(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Keeps nearby discovery running while the calling view is mounted. */
+/** Keeps nearby discovery running while the calling screen is in front and the app is active. */
 export function useNearbyRadio(): void {
-  useEffect(() => holdNearbyRadio(), []);
+  useVisualActivityEffect(holdNearbyRadio);
 }

@@ -48,6 +48,13 @@ import {
 } from '../lib/nearbyCapability';
 
 /**
+ * How long Bluetooth outlives the last hold, so moving between two nearby
+ * views or a brief `inactive` (control centre, a system dialog) does not
+ * restart the mesh. Going to the background ends it at once.
+ */
+const RELEASE_GRACE_MS = 400;
+
+/**
  * The account's nearby directory. Bluetooth runs only while a view holds the
  * radio (`useNearbyRadio`) and the app is in the foreground; the payment
  * journal is pumped regardless, because it also delivers over Nostr.
@@ -196,6 +203,11 @@ export function useNearbyDiscovery(): void {
     let appState: AppStateStatus = AppState.currentState;
     let generation = 0;
     let stopRun: (() => void) | null = null;
+    let grace: ReturnType<typeof setTimeout> | null = null;
+    const cancelGrace = () => {
+      if (grace) clearTimeout(grace);
+      grace = null;
+    };
     const wanted = () =>
       isNearbyRadioHeld() && appState === 'active' && getBitchatProfileScope() === profileScope;
     const report = (error: unknown) =>
@@ -317,6 +329,7 @@ export function useNearbyDiscovery(): void {
       start();
       stopRun = () => {
         stopRun = null;
+        cancelGrace();
         generation += 1;
         messages.remove();
         updates.remove();
@@ -328,9 +341,12 @@ export function useNearbyDiscovery(): void {
     };
     const settle = () => {
       if (wanted()) {
+        cancelGrace();
         if (!stopRun) startRun();
-      } else if (!isNearbyRadioHeld() || appState === 'background') {
+      } else if (appState === 'background') {
         stopRun?.();
+      } else if (stopRun && !grace) {
+        grace = setTimeout(stopRun, RELEASE_GRACE_MS);
       }
     };
     const holds = subscribeNearbyRadio(settle);

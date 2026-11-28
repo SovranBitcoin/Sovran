@@ -2103,7 +2103,7 @@ export function NearPayScreen() {
 
   const bluetooth = useBluetoothState();
   // 'unknown' stays on the scanning path — iOS reports a real state only after
-  // startBLE has spun up CoreBluetooth, and useNearbyRadio starts it on mount.
+  // startBLE has spun up CoreBluetooth, and useNearbyRadio holds it while in front.
   const bluetoothBlocked = bluetooth.status !== 'ready' && bluetooth.status !== 'unknown';
   const amountActive = hasInlineAmountEntry;
   const sharedAvatarVisible = !!sharedAvatarPeer || inlinePhase === 'transitioning';
