@@ -90,6 +90,35 @@ describe('useOnchainMeltQuote', () => {
     unmount();
   });
 
+  it('skips the poll while the page is not active and resumes at the next tick', async () => {
+    const refresh = jest.fn().mockResolvedValue({ state: 'PENDING' });
+    installRefresh(refresh);
+
+    const { rerender, unmount } = renderHook(
+      ({ active }: { active: boolean }) => useOnchainMeltQuote(MINT_URL, QUOTE_ID, { active }),
+      { initialProps: { active: true } }
+    );
+    await flushEffects();
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    rerender({ active: false });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS * 3);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    rerender({ active: true });
+    // Becoming active again neither restarts the watch nor fires an extra read.
+    await flushEffects();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    unmount();
+  });
+
   it('stops every future poll once a PAID quote includes its outpoint', async () => {
     const refresh = jest.fn().mockResolvedValue({
       outpoint: `${'a'.repeat(64)}:0`,
