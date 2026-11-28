@@ -259,7 +259,8 @@ test('a payment that is not an ecash send offers no picker', () => {
 // "Sent over Nostr" and a refusal at Pay.
 
 const requestOver = (transport: { t: string; a: string; g?: string[][] }[]) => {
-  const { PaymentRequest } = jest.requireActual<typeof import('@cashu/cashu-ts')>('@cashu/cashu-ts');
+  const { PaymentRequest } =
+    jest.requireActual<typeof import('@cashu/cashu-ts')>('@cashu/cashu-ts');
   return new PaymentRequest(
     transport.map(({ t, a, g }) => ({ type: t as never, target: a, ...(g ? { tags: g } : {}) })),
     'sale-1',

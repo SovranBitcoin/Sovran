@@ -96,9 +96,9 @@ describe('requestCarrierOf', () => {
   it('follows where the wallet says the request is delivered', () => {
     expect(requestCarrierOf({ via: 'handOver' })).toBe('scan');
     expect(requestCarrierOf({ via: 'post', host: 'pay.example.com' })).toBe('server');
-    expect(
-      requestCarrierOf({ via: 'nostr', transport: { type: 'nostr', target: 'npub1x' } })
-    ).toBe('nostr');
+    expect(requestCarrierOf({ via: 'nostr', transport: { type: 'nostr', target: 'npub1x' } })).toBe(
+      'nostr'
+    );
   });
 
   it('names the host a request is posted to', () => {
