@@ -5,14 +5,21 @@
  * fires a light impact on press-in by default, Button picks one from its
  * variant, and the status toast fires one outcome notification per terminal
  * state.
+ *
+ * Touches go through the rendered host with RNTL's `fireEvent`, which hands
+ * the event to the nearest handler from the touched element up, as RN's
+ * responder system grants one responder. (jest-expo/node renders through
+ * react-native-web without a DOM, so the responder system itself cannot run.)
  */
 
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 
+import { fireEvent, render as renderScreen, screen } from '@testing-library/react-native';
+
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { ROW_HAPTICS, SELECTION_HAPTICS, outcomeHaptic } from '@/shared/ui/primitives/Haptics';
-import { buttonHaptics } from '@/shared/ui/primitives/Button';
+import { Button, buttonHaptics } from '@/shared/ui/primitives/Button';
 import { StatusToast, type StatusToastStatus } from '@/shared/lib/popup/StatusToast';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,8 +49,16 @@ jest.mock('@/shared/lib/popup/ToastSlab', () => ({
   ToastSlab: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@/shared/lib/color', () => ({
+  ...jest.requireActual('@/shared/lib/color'),
   withAlpha: (color: string) => color,
   blend: (color: string) => color,
+}));
+jest.mock('@/shared/hooks/useThemeColor', () => ({
+  useThemeColor: (tokens: string | string[]) =>
+    Array.isArray(tokens) ? tokens.map(() => '#000000') : '#000000',
+}));
+jest.mock('@/shared/ui/primitives/PressScale', () => ({
+  PressScale: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@/shared/blocks/status', () => ({ LoadingIndicator: () => null }));
 jest.mock('@/shared/ui/primitives/PillButton', () => ({ PillButton: () => null }));
@@ -56,27 +71,37 @@ function render(element: React.ReactElement) {
   return renderer;
 }
 
-/** The RN Pressable the shared one renders: below it, carrying the wrapped handlers. */
-function surface(renderer: TestRenderer.ReactTestRenderer, testID: string) {
-  return renderer.root.find(
-    (node) =>
-      node.type !== Pressable &&
-      typeof node.type !== 'string' &&
-      node.props.testID === testID &&
-      typeof node.props.onPressIn === 'function'
-  );
-}
-
-function pressIn(renderer: TestRenderer.ReactTestRenderer, testID: string) {
+/** A finger landing on the control with this label. */
+function touchDown(label: string) {
   act(() => {
-    surface(renderer, testID).props.onPressIn();
+    fireEvent(screen.getByLabelText(label), 'pressIn');
   });
 }
 
-async function press(renderer: TestRenderer.ReactTestRenderer, testID: string) {
+/** The finger lifting as a tap: the press lands (its async handler settles). */
+async function tap(label: string) {
   await act(async () => {
-    await surface(renderer, testID).props.onPress();
+    fireEvent.press(screen.getByLabelText(label));
   });
+}
+
+/** Every haptic the bridge received, in order, as `kind:style`. */
+function haptics(): string[] {
+  const calls = [
+    ...mockImpact.mock.calls.map((call, i) => ({
+      at: mockImpact.mock.invocationCallOrder[i]!,
+      name: `impact:${call[0]}`,
+    })),
+    ...mockSelection.mock.calls.map((_call, i) => ({
+      at: mockSelection.mock.invocationCallOrder[i]!,
+      name: 'selection',
+    })),
+    ...mockNotification.mock.calls.map((call, i) => ({
+      at: mockNotification.mock.invocationCallOrder[i]!,
+      name: `notification:${call[0]}`,
+    })),
+  ];
+  return calls.sort((a, b) => a.at - b.at).map((call) => call.name);
 }
 
 beforeEach(() => {
@@ -88,99 +113,118 @@ beforeEach(() => {
 describe('Pressable haptics', () => {
   it('fires one light impact on press-in by default, and none on release', async () => {
     const onPress = jest.fn();
-    const r = render(<Pressable testID="p" onPress={onPress} />);
-    pressIn(r, 'p');
-    expect(mockImpact).toHaveBeenCalledTimes(1);
-    expect(mockImpact).toHaveBeenCalledWith('light');
-    await press(r, 'p');
+    renderScreen(<Pressable accessibilityLabel="p" onPress={onPress} />);
+    touchDown('p');
+    expect(haptics()).toEqual(['impact:light']);
+    await tap('p');
     expect(onPress).toHaveBeenCalledTimes(1);
-    expect(mockImpact).toHaveBeenCalledTimes(1);
+    expect(haptics()).toEqual(['impact:light']);
   });
 
-  it('fires nothing with haptics={false}', () => {
-    const r = render(<Pressable testID="p" haptics={false} onPress={jest.fn()} />);
-    pressIn(r, 'p');
-    expect(mockImpact).not.toHaveBeenCalled();
-    expect(mockSelection).not.toHaveBeenCalled();
+  it('fires nothing with haptics={false}', async () => {
+    renderScreen(<Pressable accessibilityLabel="p" haptics={false} onPress={jest.fn()} />);
+    touchDown('p');
+    await tap('p');
+    expect(haptics()).toEqual([]);
   });
 
   it('fires nothing while disabled', () => {
-    const r = render(<Pressable testID="p" disabled onPress={jest.fn()} />);
-    pressIn(r, 'p');
-    expect(mockImpact).not.toHaveBeenCalled();
+    renderScreen(<Pressable accessibilityLabel="p" disabled onPress={jest.fn()} />);
+    touchDown('p');
+    expect(haptics()).toEqual([]);
   });
 
   it('fires nothing for a container with nothing to press', () => {
-    const r = render(<Pressable testID="p" onPressIn={jest.fn()} />);
-    pressIn(r, 'p');
-    expect(mockImpact).not.toHaveBeenCalled();
+    renderScreen(<Pressable accessibilityLabel="p" onPressIn={jest.fn()} />);
+    touchDown('p');
+    expect(haptics()).toEqual([]);
   });
 
   it('maps the selection type to selectionAsync, not an impact', () => {
-    const r = render(<Pressable testID="p" haptics={SELECTION_HAPTICS} onPress={jest.fn()} />);
-    pressIn(r, 'p');
-    expect(mockSelection).toHaveBeenCalledTimes(1);
-    expect(mockImpact).not.toHaveBeenCalled();
+    renderScreen(
+      <Pressable accessibilityLabel="p" haptics={SELECTION_HAPTICS} onPress={jest.fn()} />
+    );
+    touchDown('p');
+    expect(haptics()).toEqual(['selection']);
   });
 
   it('row haptics wait for the release, so a scroll starting on a row is silent', async () => {
-    const r = render(<Pressable testID="p" haptics={ROW_HAPTICS} onPress={jest.fn()} />);
-    pressIn(r, 'p');
-    expect(mockImpact).not.toHaveBeenCalled();
-    await press(r, 'p');
-    expect(mockImpact).toHaveBeenCalledTimes(1);
-    expect(mockImpact).toHaveBeenCalledWith('light');
+    renderScreen(<Pressable accessibilityLabel="p" haptics={ROW_HAPTICS} onPress={jest.fn()} />);
+    touchDown('p');
+    expect(haptics()).toEqual([]);
+    await tap('p');
+    expect(haptics()).toEqual(['impact:light']);
   });
 
   it('does not wait for the haptic before running the action', async () => {
     mockImpact.mockImplementationOnce(() => new Promise<void>(() => {}));
     const onPress = jest.fn();
-    const r = render(<Pressable testID="p" haptics={ROW_HAPTICS} onPress={onPress} />);
-    await press(r, 'p');
+    renderScreen(<Pressable accessibilityLabel="p" haptics={ROW_HAPTICS} onPress={onPress} />);
+    await tap('p');
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
-  it('fires once for a row nested in a pressable card', () => {
-    const outer = jest.fn();
-    const inner = jest.fn();
-    const r = render(
-      <Pressable testID="card" onPress={outer}>
-        <Pressable testID="row" onPress={inner} />
+  it('a row tapped inside a pressable card fires the row haptic once, not the card one', async () => {
+    const card = jest.fn();
+    const row = jest.fn();
+    renderScreen(
+      <Pressable accessibilityLabel="card" onPress={card}>
+        <Pressable accessibilityLabel="row" haptics={ROW_HAPTICS} onPress={row} />
       </Pressable>
     );
-    pressIn(r, 'row');
-    expect(mockImpact).toHaveBeenCalledTimes(1);
+    touchDown('row');
+    expect(haptics()).toEqual([]);
+    await tap('row');
+    expect(haptics()).toEqual(['impact:light']);
+    expect(row).toHaveBeenCalledTimes(1);
+    expect(card).not.toHaveBeenCalled();
+  });
+
+  it('the card itself still taps on press-in', () => {
+    renderScreen(
+      <Pressable accessibilityLabel="card" onPress={jest.fn()}>
+        <Pressable accessibilityLabel="row" haptics={ROW_HAPTICS} onPress={jest.fn()} />
+      </Pressable>
+    );
+    touchDown('card');
+    expect(haptics()).toEqual(['impact:light']);
   });
 });
 
 describe('Button variant haptics', () => {
-  it('maps primary to medium, dangerous to warning and the rest to light', () => {
-    expect(buttonHaptics('primary')).toEqual({ type: 'impact', impactStyle: 'medium' });
-    expect(buttonHaptics('dangerous')).toEqual({
-      type: 'notification',
-      notificationType: 'warning',
-    });
-    expect(buttonHaptics('secondary')).toEqual({ type: 'impact', impactStyle: 'light' });
-    expect(buttonHaptics('underline')).toEqual({ type: 'impact', impactStyle: 'light' });
+  it.each([
+    ['primary', ['impact:medium']],
+    ['dangerous', ['notification:warning']],
+    ['secondary', ['impact:light']],
+    ['underline', ['impact:light']],
+  ] as const)('a %s Button fires %j on press-in and nothing on release', async (variant, expected) => {
+    const onPress = jest.fn();
+    renderScreen(<Button text="Go" variant={variant} onPress={onPress} />);
+    touchDown('Go');
+    expect(haptics()).toEqual(expected);
+    await tap('Go');
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(haptics()).toEqual(expected);
+  });
+
+  it('a Button with haptics={false} fires nothing', async () => {
+    renderScreen(<Button text="Go" variant="primary" haptics={false} onPress={jest.fn()} />);
+    touchDown('Go');
+    await tap('Go');
+    expect(haptics()).toEqual([]);
+  });
+
+  it('an override layers on the variant default', () => {
+    renderScreen(
+      <Button text="Go" variant="primary" haptics={{ impactStyle: 'heavy' }} onPress={jest.fn()} />
+    );
+    touchDown('Go');
+    expect(haptics()).toEqual(['impact:heavy']);
   });
 
   it('keeps the opt-out and layers overrides on the variant default', () => {
     expect(buttonHaptics('primary', false)).toBe(false);
     expect(buttonHaptics('primary', true)).toEqual({ type: 'impact', impactStyle: 'medium' });
-    expect(buttonHaptics('primary', { impactStyle: 'heavy' })).toEqual({
-      type: 'impact',
-      impactStyle: 'heavy',
-    });
-  });
-
-  it('a dangerous button fires a warning notification on press-in', () => {
-    const r = render(
-      <Pressable testID="p" haptics={buttonHaptics('dangerous')} onPress={jest.fn()} />
-    );
-    pressIn(r, 'p');
-    expect(mockNotification).toHaveBeenCalledTimes(1);
-    expect(mockNotification).toHaveBeenCalledWith('warning');
-    expect(mockImpact).not.toHaveBeenCalled();
   });
 });
 
