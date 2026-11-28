@@ -24,7 +24,7 @@ import type {
   CreateAmountActionManagerConfig,
   QuickSendSuggestion,
 } from '../amount-actions/types';
-import { logger } from '../logger';
+import { errField, logger } from '../logger';
 import {
   createAmountEntryMethodContext,
   getUnitAmountEnvelope,
@@ -152,9 +152,21 @@ function notifyThrough(
     const notifications = notificationsRef.current;
     if (!notifications) return;
     const handler = (
-      notifications as Record<string, ((...a: unknown[]) => void) | undefined>
+      notifications as Record<string, ((...a: unknown[]) => unknown) | undefined>
     )[event];
-    if (typeof handler === 'function') handler(...args);
+    if (typeof handler !== 'function') return;
+    // A handler may be async. A screen action only notifies: what it reports
+    // is already done, so a handler that rejects must not surface as an
+    // unhandled rejection in the middle of a payment.
+    const result = handler(...args);
+    if (result instanceof Promise) {
+      result.catch((error: unknown) => {
+        logger.warn('screenActions.notification.rejected', {
+          event,
+          error: errField(error),
+        });
+      });
+    }
   };
 }
 

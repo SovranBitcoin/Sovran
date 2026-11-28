@@ -463,6 +463,26 @@ describe("what pressing each action calls", () => {
     expect(rollbackIntentOf("op-cancel-3")).toBeUndefined();
   });
 
+  it("a notification handler that rejects is caught: it cannot disturb the action that reported", async () => {
+    const wallet = walletFixture();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    // A plain function: a `vi.fn` would observe the promise itself.
+    let notified = 0;
+    (wallet.notifications as Record<string, unknown>).onSendCancelled =
+      async () => {
+        notified += 1;
+        throw new Error("handler broke");
+      };
+    const mounted = await mount(wallet, "sendToken", sendEntry());
+    await press(mounted, "cancel");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off("unhandledRejection", unhandled);
+    expect(wallet.operations.rollbackSend).toHaveBeenCalledTimes(1);
+    expect(notified).toBe(1);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it("send Cancel while offline refuses a pending send but releases a prepared one", async () => {
     const wallet = walletFixture({ offline: true });
     const pending = await mount(wallet, "sendToken", sendEntry());
