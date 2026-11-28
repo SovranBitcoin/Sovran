@@ -410,6 +410,7 @@ export function PaymentStatusToast({
         // On the radar the Nut Drop ceremony owns the receive haptic (synced
         // to its impact frame); a second one from the toast would double it.
         outcomeHaptics={!onNutDropRadar}
+        outcomeKey={paymentId}
         toastProps={{ ...toastProps, hide, testID: 'payment-status-toast' }}
       />
     </>

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { StyleSheet, Text as RNText, View } from 'react-native';
 import { PillButton } from '@/shared/ui/primitives/PillButton';
 import Animated, {
@@ -12,8 +12,8 @@ import { blend, withAlpha } from '@/shared/lib/color';
 
 import { LoadingIndicator, type Phase, type Result } from '@/shared/blocks/status';
 import { popupLog } from '@/shared/lib/logger';
-import { outcomeHaptic } from '@/shared/ui/primitives/Haptics';
 
+import { useOutcomeHaptic } from './outcomeAnnouncements';
 import { useToastSurface } from './useToastSurface';
 import {
   DANGER_DARK_BG,
@@ -70,6 +70,12 @@ type StatusToastProps = {
   /** Fire the outcome notification haptic when the toast turns terminal.
    *  Default `true`; off where another surface owns that moment's haptic. */
   outcomeHaptics?: boolean;
+  /** What the outcome belongs to (a payment id), so it is announced once per
+   *  transition however often a toast for it mounts. Default: this toast. */
+  outcomeKey?: string;
+  /** Another surface (the Nut Drop ceremony) is announcing a success or
+   *  warning for this outcome; the toast still announces an error. */
+  outcomeDeferred?: boolean;
   /**
    * From `ToastHost` — `hide` (this toast) and its id; `testID` lands on the frame.
    */
@@ -100,6 +106,8 @@ export function StatusToast({
   indicatorSize,
   debugFields,
   outcomeHaptics = true,
+  outcomeKey,
+  outcomeDeferred = false,
   toastProps,
 }: StatusToastProps) {
   const { bg: surfaceBg, fg: surfaceFg } = useToastSurface();
@@ -130,12 +138,16 @@ export function StatusToast({
     );
   }, [isTerminal, confirmedProgress]);
 
-  // One notification haptic per terminal state the toast reaches: a payment
-  // sent/received/failed toast is the single place that moment buzzes.
-  useEffect(() => {
-    if (!isTerminal || !outcomeHaptics) return;
-    outcomeHaptic(status === 'confirmed' ? 'success' : status === 'failed' ? 'error' : 'warning');
-  }, [isTerminal, outcomeHaptics, status]);
+  // One notification haptic per transition into a terminal state: a payment
+  // sent/received/failed toast is the single place that moment buzzes, and a
+  // toast that mounts already terminal or mounts again stays silent.
+  const instanceKey = useId();
+  useOutcomeHaptic({
+    key: outcomeKey ?? instanceKey,
+    status,
+    enabled: outcomeHaptics,
+    deferred: outcomeDeferred,
+  });
 
   const hide = toastProps.hide;
   useEffect(() => {

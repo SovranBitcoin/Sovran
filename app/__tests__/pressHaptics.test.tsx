@@ -13,6 +13,7 @@
  */
 
 import React from 'react';
+import { AppState } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import { fireEvent, render as renderScreen, screen } from '@testing-library/react-native';
@@ -21,6 +22,10 @@ import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { ROW_HAPTICS, SELECTION_HAPTICS, outcomeHaptic } from '@/shared/ui/primitives/Haptics';
 import { Button, buttonHaptics } from '@/shared/ui/primitives/Button';
 import { StatusToast, type StatusToastStatus } from '@/shared/lib/popup/StatusToast';
+import {
+  markOutcomesAnnounced,
+  resetOutcomeAnnouncementsForTests,
+} from '@/shared/lib/popup/outcomeAnnouncements';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,6 +40,10 @@ jest.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
 }));
+jest.mock('@/shared/lib/logger', () => {
+  const quiet = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  return { log: quiet, popupLog: quiet, storeLog: quiet, redactError: (error: unknown) => error };
+});
 jest.mock('react-native-reanimated', () => jest.requireActual('react-native-reanimated/mock'));
 jest.mock('@/shared/lib/popup/useToastSurface', () => ({
   useToastSurface: () => ({ fg: 'white', bg: 'black' }),
@@ -236,36 +245,87 @@ describe('outcome haptics', () => {
     outcomeHaptic('info');
     expect(mockNotification.mock.calls).toEqual([['success'], ['warning'], ['error']]);
   });
+});
 
-  function toast(status: StatusToastStatus, title = 'Sending', outcomeHaptics?: boolean) {
-    return (
-      <StatusToast
-        status={status}
-        title={title}
-        {...(outcomeHaptics === undefined ? {} : { outcomeHaptics })}
-        toastProps={{ hide: jest.fn() }}
-      />
-    );
+describe('status toast outcome haptics', () => {
+  beforeEach(() => {
+    resetOutcomeAnnouncementsForTests();
+    appState = 'active';
+  });
+
+  let appState = 'active';
+  beforeAll(() => {
+    Object.defineProperty(AppState, 'currentState', { configurable: true, get: () => appState });
+  });
+
+  function toast(
+    status: StatusToastStatus,
+    options: { title?: string; outcomeHaptics?: boolean; outcomeKey?: string } = {}
+  ) {
+    const { title = 'Sending', ...rest } = options;
+    return <StatusToast status={status} title={title} {...rest} toastProps={{ hide: jest.fn() }} />;
   }
 
   it('fires exactly one success when the toast turns confirmed', () => {
     const r = render(toast('pending'));
-    expect(mockNotification).not.toHaveBeenCalled();
-    act(() => r.update(toast('confirmed', 'Sent')));
-    act(() => r.update(toast('confirmed', 'Sent 21 sats')));
-    expect(mockNotification).toHaveBeenCalledTimes(1);
-    expect(mockNotification).toHaveBeenCalledWith('success');
+    expect(haptics()).toEqual([]);
+    act(() => r.update(toast('confirmed', { title: 'Sent' })));
+    act(() => r.update(toast('confirmed', { title: 'Sent 21 sats' })));
+    expect(haptics()).toEqual(['notification:success']);
   });
 
   it('fires one error for a failed payment', () => {
     const r = render(toast('pending'));
-    act(() => r.update(toast('failed', 'Failed')));
-    expect(mockNotification.mock.calls).toEqual([['error']]);
+    act(() => r.update(toast('failed', { title: 'Failed' })));
+    expect(haptics()).toEqual(['notification:error']);
   });
 
   it('stays silent when another surface owns the outcome', () => {
-    const r = render(toast('pending', 'Receiving', false));
-    act(() => r.update(toast('confirmed', 'Received payment', false)));
-    expect(mockNotification).not.toHaveBeenCalled();
+    const r = render(toast('pending', { outcomeHaptics: false }));
+    act(() => r.update(toast('confirmed', { outcomeHaptics: false })));
+    expect(haptics()).toEqual([]);
+  });
+
+  it('a toast that mounts already terminal is silent (recovery, profile switch)', () => {
+    render(toast('confirmed', { outcomeKey: 'recovered' }));
+    render(toast('failed', { outcomeKey: 'recovered-failure' }));
+    render(toast('confirmed'));
+    expect(haptics()).toEqual([]);
+  });
+
+  it('a terminal toast that mounts again does not replay its outcome', () => {
+    const first = render(toast('pending', { outcomeKey: 'pay-1' }));
+    act(() => first.update(toast('confirmed', { outcomeKey: 'pay-1' })));
+    act(() => first.unmount());
+    render(toast('confirmed', { outcomeKey: 'pay-1' }));
+    expect(haptics()).toEqual(['notification:success']);
+  });
+
+  it('a payment that waited and then settles announces both, once each', () => {
+    const waiting = render(toast('pending', { outcomeKey: 'pay-2' }));
+    act(() => waiting.update(toast('warning', { outcomeKey: 'pay-2' })));
+    act(() => waiting.unmount());
+    // The listener mounts a fresh confirmed toast for the settled receive.
+    render(toast('confirmed', { outcomeKey: 'pay-2' }));
+    expect(haptics()).toEqual(['notification:warning', 'notification:success']);
+  });
+
+  it('an outcome reached while the app is not active never buzzes, then or later', () => {
+    appState = 'background';
+    const r = render(toast('pending', { outcomeKey: 'pay-3' }));
+    act(() => r.update(toast('confirmed', { outcomeKey: 'pay-3' })));
+    appState = 'active';
+    act(() => r.update(toast('confirmed', { outcomeKey: 'pay-3', outcomeHaptics: false })));
+    act(() => r.update(toast('confirmed', { outcomeKey: 'pay-3' })));
+    expect(haptics()).toEqual([]);
+  });
+
+  it('leaving the radar after the ceremony announced the receive does not replay it', () => {
+    const onRadar = { outcomeKey: 'token-hash', outcomeHaptics: false };
+    const r = render(toast('pending', onRadar));
+    act(() => r.update(toast('confirmed', onRadar)));
+    act(() => markOutcomesAnnounced(['token-hash'], 'success'));
+    act(() => r.update(toast('confirmed', { outcomeKey: 'token-hash' })));
+    expect(haptics()).toEqual([]);
   });
 });

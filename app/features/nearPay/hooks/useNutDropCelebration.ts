@@ -15,6 +15,7 @@ import {
 } from '@/features/nearPay/lib/nutDropCelebration';
 import type { StrikeState } from '@/features/nearPay/lib/nutDropStrikeState';
 import { paymentLog } from '@/shared/lib/logger';
+import { markOutcomesAnnounced } from '@/shared/lib/popup/outcomeAnnouncements';
 import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 
 /**
@@ -98,6 +99,8 @@ export function useNutDropCelebration({
         } else {
           void EnhancedHaptics.successHaptic();
         }
+        // This success is announced here: its payment toast must not replay it.
+        markOutcomesAnnounced(state.tokenHashes ?? [], 'success');
         paymentLog.info('near_pay.celebration.success_observed', {
           peerID,
           amount,
@@ -112,6 +115,7 @@ export function useNutDropCelebration({
 
       if (state.status === 'waiting' && prevStatus === 'active') {
         void EnhancedHaptics.warningHaptic();
+        markOutcomesAnnounced(state.tokenHashes ?? [], 'warning');
         paymentLog.info('near_pay.celebration.waiting_observed', {
           peerID,
           reducedMotion,
