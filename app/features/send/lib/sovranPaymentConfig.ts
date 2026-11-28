@@ -191,12 +191,15 @@ export function createSovranNotifications(
   /**
    * The redeem toast started for the token `id` is the receive operation's
    * from here, at the mint its toast names: the same key that operation's
-   * wallet events are told under.
+   * wallet events are told under, and the transaction a tap on it opens.
    */
   const bindRedeem = (id: string, operationId: string): void => {
-    const toast = paymentToasts.get(toastKey.redeem(id));
+    const from = toastKey.redeem(id);
+    const toast = paymentToasts.get(from);
     if (toast?.content.kind !== 'payment') return;
-    paymentToasts.bind(toastKey.redeem(id), toastKey.receive(toast.content.mintUrl, operationId));
+    const target = { type: 'receive' as const, operationId };
+    paymentToasts.report(from, toast.phase, { target, ...toast.content });
+    paymentToasts.bind(from, toastKey.receive(toast.content.mintUrl, operationId));
   };
   return {
     NO_AMOUNT: ({ code: _code, message: _message, data: _data }) => {
@@ -485,7 +488,8 @@ export function createSovranNotifications(
       const current = paymentToasts.get(key);
       const content: PaymentToastContent =
         current?.content.kind === 'payment'
-          ? current.content
+          ? // Bound to its payment just now, the toast can open it.
+            { ...(target ? { target } : {}), ...current.content }
           : {
               kind: 'payment',
               variant: toastVariant(data.variant),

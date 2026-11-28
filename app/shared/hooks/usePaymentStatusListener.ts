@@ -369,8 +369,9 @@ const recovering = (manager: CocoManager, kind: OperationKind): boolean =>
  * payment when it has one, on screen or closed while waiting (it comes back);
  * otherwise a failed toast of its own, which opens its transaction. A toast
  * that already ended keeps how it ended: its own flow told it first, and the
- * flow's reason stays. `holdForGroup` hands the failure to a toast of the same
- * flow that does not know its payment's id yet.
+ * flow's reason stays; this event only gives it the transaction to open, if
+ * it had none. `holdForGroup` hands the failure to a toast of the same flow
+ * that does not know its payment's id yet.
  */
 function tellFailure(
   key: string,
@@ -382,6 +383,9 @@ function tellFailure(
   const own = paymentToasts.get(key);
   if (own && (own.phase === 'failed' || own.phase === 'done')) {
     paymentLog.info('hook.payment_status.failure_deduped', { phase: own.phase });
+    if (own.content.kind === 'payment' && !own.content.target && fresh.target) {
+      paymentToasts.report(key, own.phase, { ...own.content, target: fresh.target });
+    }
     return;
   }
   paymentLog.error('hook.payment_status.payment_failed', {

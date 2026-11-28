@@ -461,6 +461,25 @@ describe('usePaymentStatusListener', () => {
     unmount();
   });
 
+  it('gives a toast its own flow already failed the transaction to open, and leaves its reason', () => {
+    const { unmount } = mount();
+    paymentToasts.report(
+      toastKey.melt(MINT, 'mq-1'),
+      'failed',
+      payment('melt', 300, { subtitle: 'The flow’s reason' })
+    );
+
+    meltRolledBack('mq-1');
+
+    expect(toast('melt:mq-1')?.content).toEqual(
+      payment('melt', 300, {
+        subtitle: 'The flow’s reason',
+        target: { type: 'melt', quoteId: 'mq-1' },
+      })
+    );
+    unmount();
+  });
+
   it('finishes the toast of the send that finished, and no other payment’s', () => {
     const { unmount } = mount();
     paymentToasts.start(toastKey.send(MINT, 'send-1'), payment('send', 5));

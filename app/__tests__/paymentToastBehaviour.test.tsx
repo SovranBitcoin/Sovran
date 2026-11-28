@@ -1376,6 +1376,61 @@ describe('a payment that fails (round two)', () => {
     expect(subtitleOf(toastKey.melt(MINT, 'mq-chain'))).toBe('The mint refused the transaction');
   });
 
+  // A toast bound to its payment can open it, whoever reported first.
+  it('opens a failure the flow reported first, though its toast began without the payment’s id', async () => {
+    mockHistory.push(meltEntry('mq-late', 'rolled_back'));
+    startMelt();
+    advance(1000);
+    act(
+      () =>
+        void notifications.onPaymentFailed!({
+          variant: 'melt',
+          ...BASE,
+          message: 'The mint refused the transaction',
+          authored: true,
+          quoteId: 'mq-late',
+          operationId: 'op-mq-late',
+        })
+    );
+    rolledBack('mq-late');
+    advance(700);
+    expect(stages()).toEqual(['melt-failed']);
+    expect(paymentToasts.get(toastKey.melt(MINT, 'mq-late'))?.content).toMatchObject({
+      target: { type: 'melt', quoteId: 'mq-late' },
+    });
+    const body = renderer.root.find(
+      (n) =>
+        typeof n.type !== 'string' &&
+        n.props?.accessibilityRole === 'button' &&
+        typeof n.props.onPress === 'function' &&
+        n.props.testID === undefined
+    );
+    await act(async () => {
+      await body.props.onPress();
+    });
+    await settle();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a redeem be opened from the moment it is bound to its operation, also when its own flow fails it first', () => {
+    startRedeem('token-a', 'rop-a');
+    advance(1000);
+    const target = { target: { type: 'receive', operationId: 'rop-a' } };
+    expect(paymentToasts.get(toastKey.receive(MINT, 'rop-a'))?.content).toMatchObject(target);
+    act(
+      () =>
+        void notifications.onReceiveFailed!({
+          id: 'token-a',
+          ...BASE,
+          message: 'Token already spent',
+        })
+    );
+    expect(paymentToasts.get(toastKey.receive(MINT, 'rop-a'))).toMatchObject({
+      phase: 'failed',
+      content: target,
+    });
+  });
+
   it('opens the failed send from its one toast', async () => {
     mockHistory.push(meltEntry('mq-chain', 'rolled_back'));
     rolledBack('mq-chain');
