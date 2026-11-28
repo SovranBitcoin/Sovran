@@ -436,7 +436,28 @@ describe('deleteAllProfiles — a wipe that does not finish', () => {
     });
 
     expect(await deleteAllProfiles()).toBe(true);
-    expect(atClear).toBe(before + 1);
+    // Once before SecureStore is cleared, once more before AsyncStorage is.
+    expect(atClear).toBe(before + 2);
+  });
+
+  it('fences, and waits for a write already under way, before it clears SecureStore', async () => {
+    const order: string[] = [];
+    mockSecureReset(async () => async () => {
+      order.push('secure cleared');
+      return true;
+    });
+    const { deleteAllProfiles, mockRestart } = setup();
+    mockRestart.mockReturnValue(true);
+    const { onDataReset } =
+      require('@/shared/lib/account/dataResetFence') as typeof import('@/shared/lib/account/dataResetFence');
+    const off = onDataReset(async () => {
+      order.push('fenced');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      order.push('landed');
+    });
+    expect(await deleteAllProfiles()).toBe(true);
+    off();
+    expect(order.slice(0, 3)).toEqual(['fenced', 'landed', 'secure cleared']);
   });
 
   it('holds the app when the wipe finishes but the restart does not happen', async () => {
