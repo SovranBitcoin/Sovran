@@ -12,7 +12,7 @@ import { NavigationContext } from 'expo-router/react-navigation';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const mockLoops = { started: 0, cancelled: 0 };
+const mockLoops = { started: 0, cancelled: 0, sequences: 0 };
 const mockFrame = { setActive: jest.fn() };
 jest.mock('react-native-reanimated', () => {
   const actual = jest.requireActual('react-native-reanimated');
@@ -24,6 +24,10 @@ jest.mock('react-native-reanimated', () => {
     withRepeat: (...args: unknown[]) => {
       mockLoops.started += 1;
       return actual.withRepeat(...args);
+    },
+    withSequence: (...args: unknown[]) => {
+      mockLoops.sequences += 1;
+      return actual.withSequence(...args);
     },
     cancelAnimation: (...args: unknown[]) => {
       mockLoops.cancelled += 1;
@@ -84,6 +88,7 @@ beforeEach(() => {
   appListeners.clear();
   mockLoops.started = 0;
   mockLoops.cancelled = 0;
+  mockLoops.sequences = 0;
   mockFrame.setActive.mockClear();
   AppState.currentState = 'active';
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((
@@ -95,7 +100,13 @@ beforeEach(() => {
     return { remove: () => appListeners.delete(fn) };
   }) as never);
 });
-afterEach(() => jest.restoreAllMocks());
+let mounted: TestRenderer.ReactTestRenderer | null = null;
+afterEach(() => {
+  // A failed test must not leave its endless loop running.
+  act(() => mounted?.unmount());
+  mounted = null;
+  jest.restoreAllMocks();
+});
 
 function mount(element: React.ReactElement) {
   let renderer!: TestRenderer.ReactTestRenderer;
@@ -105,6 +116,7 @@ function mount(element: React.ReactElement) {
       <NavigationContext.Provider value={navigation}>{element}</NavigationContext.Provider>
     );
   });
+  mounted = renderer;
   return renderer;
 }
 const blur = () =>
@@ -138,6 +150,18 @@ it.each([
   background();
   foreground();
   expect(mockLoops.started).toBe(3 * loops);
+  act(() => view.unmount());
+});
+
+it('resumes a strike without replaying its entrance', () => {
+  const view = mount(<LightningStrike status="active" entrance="strike" seed="peer-a" />);
+  const entrance = mockLoops.sequences;
+  blur();
+  mockLoops.sequences = 0;
+  focus();
+  expect(mockLoops.started).toBe(10);
+  // Only the ambient loops' sequences, none of the entrance's.
+  expect(mockLoops.sequences).toBeLessThan(entrance);
   act(() => view.unmount());
 });
 
