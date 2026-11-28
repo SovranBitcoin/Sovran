@@ -147,6 +147,25 @@ describe('openToastTransaction', () => {
     }
   );
 
+  it('opens the deposit of that operation when several were paid to one reusable quote', async () => {
+    const first = { ...ENTRIES.onchainMint, id: 'mint:op-1', operationId: 'op-1', amount: 500 };
+    const second = { ...ENTRIES.onchainMint, id: 'mint:op-2', operationId: 'op-2', amount: 700 };
+    mockHistory.length = 0;
+    mockHistory.push(first, second);
+
+    const { opened, call } = await open({ type: 'mint', quoteId: 'q-chain', operationId: 'op-2' });
+    expect(opened).toBe(true);
+    expect(JSON.parse(call!.params.mintHistoryEntry!)).toEqual(second);
+  });
+
+  it('opens nothing for a deposit whose own entry is not saved yet, though the quote has others', async () => {
+    mockHistory.length = 0;
+    mockHistory.push({ ...ENTRIES.onchainMint, id: 'mint:op-1', operationId: 'op-1' });
+    const { opened } = await open({ type: 'mint', quoteId: 'q-chain', operationId: 'op-2' });
+    expect(opened).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('opens nothing when the transaction is not saved yet', async () => {
     const { opened } = await open({ type: 'melt', quoteId: 'mq-not-yet' });
     expect(opened).toBe(false);

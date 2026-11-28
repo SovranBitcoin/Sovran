@@ -235,9 +235,11 @@ describe('usePaymentStatusListener', () => {
       })
     );
     expect(mockedRotateQuote).not.toHaveBeenCalled();
-    expect(toasts()).toEqual(['mint:q-other:done']);
-    expect(toast('mint:q-other')?.content).toEqual(
-      payment('receive', 1000, { target: { type: 'mint', quoteId: 'q-other' } })
+    expect(toasts()).toEqual(['mint:q-other:op-a:done']);
+    expect(toast('mint:q-other:op-a')?.content).toEqual(
+      payment('receive', 1000, {
+        target: { type: 'mint', quoteId: 'q-other', operationId: 'op-a' },
+      })
     );
 
     act(() =>
@@ -254,7 +256,39 @@ describe('usePaymentStatusListener', () => {
       expect.any(Object),
       'deposit_received'
     );
-    expect(toasts()).toEqual(['mint:q-other:done', 'mint:q-standing:done']);
+    expect(toasts()).toEqual(['mint:q-other:op-a:done', 'mint:q-standing:op-b:done']);
+    unmount();
+  });
+
+  it('tells each deposit to one reusable quote as its own payment, with its own amount', () => {
+    const { unmount } = mount();
+    const deposit = (operationId: string, amount: number, method = 'bolt12') =>
+      act(() =>
+        fake.emit('mint-op:finalized', {
+          mintUrl: MINT,
+          operationId,
+          operation: { quoteId: 'q-offer', method, unit: 'sat', amount },
+        })
+      );
+
+    deposit('op-1', 500);
+    // The second lands while the first result is still up.
+    deposit('op-2', 700);
+    expect(toasts()).toEqual(['mint:q-offer:op-1:done', 'mint:q-offer:op-2:done']);
+    expect(toast('mint:q-offer:op-1')?.content).toEqual(
+      payment('receive', 500, {
+        target: { type: 'mint', quoteId: 'q-offer', operationId: 'op-1' },
+      })
+    );
+    expect(toast('mint:q-offer:op-2')?.content).toEqual(
+      payment('receive', 700, {
+        target: { type: 'mint', quoteId: 'q-offer', operationId: 'op-2' },
+      })
+    );
+
+    // The same event delivered again is not a third deposit.
+    deposit('op-2', 700);
+    expect(toasts()).toHaveLength(2);
     unmount();
   });
 

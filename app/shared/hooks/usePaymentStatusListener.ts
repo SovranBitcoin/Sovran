@@ -420,7 +420,16 @@ export function usePaymentStatusListener(): void {
       // always carries quoteId — no init-state defense needed anymore.
       const quoteId = operation.quoteId;
       paymentLog.info('hook.payment_status.mint_quote_redeemed', { operationId, quoteId });
-      const key = toastKey.mint(quoteId);
+      // A bolt11 invoice is paid once: its quote is the payment. A reusable
+      // quote (bolt12 offer, onchain address) is paid many times, each payment
+      // a mint operation of its own (coco
+      // packages/core/operations/mint/MintOperationService.ts publishes
+      // `mint-op:finalized` with that operation's id and amount), so each
+      // deposit is keyed, told and opened by its operation.
+      const key =
+        operation.method === 'bolt11'
+          ? toastKey.mint(quoteId)
+          : toastKey.deposit(quoteId, operationId);
       const hadToast = !!paymentToasts.get(key);
       const received = (): PaymentContent =>
         resultContent(key, {
@@ -429,7 +438,7 @@ export function usePaymentStatusListener(): void {
           mintUrl,
           amount: amountToNumber(operation.amount),
           unit: operation.unit,
-          target: { type: 'mint', quoteId },
+          target: { type: 'mint', quoteId, operationId },
         });
       if (hadToast) paymentToasts.report(key, 'done', received(), { ids: [quoteId, operationId] });
 

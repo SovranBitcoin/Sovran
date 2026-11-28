@@ -773,3 +773,40 @@ describe('a receipt confirms only its own redeem (R1)', () => {
     expect(paymentToasts.get('receive:rop-c')?.phase).toBe('done');
   });
 });
+
+describe('deposits to a reusable quote (R3)', () => {
+  const deposit = (operationId: string, amount: number) =>
+    emit('mint-op:finalized', {
+      mintUrl: MINT,
+      operationId,
+      operation: { quoteId: 'q-address', method: 'onchain', unit: 'sat', amount },
+    });
+  /** The amounts the receive results on screen say were received. */
+  const receivedAmounts = () =>
+    renderer.root
+      .findAll((node) => typeof node.type === 'string')
+      .flatMap((node) => [node.props.children].flat())
+      .filter((child): child is string => typeof child === 'string' && /^\d[\d,]* sats$/.test(child));
+
+  it('shows a second deposit after the first result has closed', () => {
+    deposit('op-1', 500);
+    advance(1000);
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(5000);
+    expect(stages()).toEqual([]);
+
+    deposit('op-2', 700);
+    advance(1000);
+    expect(stages()).toEqual(['receive-confirmed']);
+    expect(paymentToasts.get('mint:q-address:op-2')?.content).toMatchObject({ amount: 700 });
+  });
+
+  it('shows a second deposit beside the first, each with its own amount', () => {
+    deposit('op-1', 500);
+    advance(1000);
+    deposit('op-2', 700);
+    advance(1000);
+    expect(stages()).toEqual(['receive-confirmed', 'receive-confirmed']);
+    expect(receivedAmounts().sort()).toEqual(['500 sats', '700 sats']);
+  });
+});

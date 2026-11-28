@@ -20,7 +20,9 @@ export type PaymentToastVariant = 'receive' | 'send' | 'melt' | 'receive-ecash' 
  * issued, never the starter's local key. Absent until one is known.
  */
 export type PaymentToastTarget =
-  | { type: 'mint' | 'melt'; quoteId: string }
+  | { type: 'melt'; quoteId: string }
+  /** `operationId` names one deposit among several paid to the same reusable quote. */
+  | { type: 'mint'; quoteId: string; operationId?: string }
   | { type: 'send'; operationId: string }
   | { type: 'receive'; entryId?: string; operationId?: string };
 
@@ -53,6 +55,11 @@ export type PaymentToastView = ToastView<PaymentToastContent>;
 export const toastKey = {
   melt: (quoteId: string) => `melt:${quoteId}`,
   mint: (quoteId: string) => `mint:${quoteId}`,
+  /**
+   * One deposit to a reusable quote (a BOLT12 offer, an on-chain address):
+   * the quote is paid many times, and each payment is its own mint operation.
+   */
+  deposit: (quoteId: string, operationId: string) => `mint:${quoteId}:${operationId}`,
   send: (operationId: string) => `send:${operationId}`,
   /** An ecash receive, by its receive operation: the id its wallet events carry. */
   receive: (operationId: string) => `receive:${operationId}`,

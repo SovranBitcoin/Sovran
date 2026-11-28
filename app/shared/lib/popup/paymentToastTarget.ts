@@ -27,6 +27,11 @@ export function isToastTarget(
   if (entry.type !== target.type || entry.mintUrl !== mintUrl) return false;
   switch (target.type) {
     case 'mint':
+      // A reusable quote has an entry per deposit: the operation tells them apart.
+      return (
+        field(entry, 'quoteId') === target.quoteId &&
+        (target.operationId === undefined || field(entry, 'operationId') === target.operationId)
+      );
     case 'melt':
       return field(entry, 'quoteId') === target.quoteId;
     case 'send':
