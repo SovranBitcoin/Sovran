@@ -79,6 +79,12 @@ export interface PrimalConnection {
 // over to the next host. A host that failed is not dialled again until a
 // jittered backoff has passed (1 s doubling to 60 s); an answer clears it.
 //
+// The host keeps a request open until it is told otherwise, and the socket
+// lives as long as there is work for it. So every request that reached the
+// wire is ended with CLOSE, however it ended (answered, timed out, cancelled),
+// and at most `maxConcurrentRequests` are on the wire at once; the rest wait
+// their turn in the order they were made.
+//
 // Uses the global `WebSocket` (React Native, Bun, modern Node), so no
 // transport dependency is added.
 // ---------------------------------------------------------------------------
@@ -103,6 +109,8 @@ export type PrimalWebSocketConfig = {
   idleCloseMs?: number;
   /** Source of the 0..1 backoff jitter (tests pin it). Defaults to `Math.random`. */
   random?: () => number;
+  /** Requests on the wire at once, per socket. Default 10. */
+  maxConcurrentRequests?: number;
 };
 
 const HOST_BACKOFF_INITIAL_MS = 1_000;
@@ -119,12 +127,14 @@ interface SharedSocket {
   requests: Map<
     string,
     {
-      /** Put the REQ on the wire; called once the socket is open. */
-      send(): void;
       onFrame(frame: [string, string, unknown?]): void;
       fail(error: NaggError): void;
     }
   >;
+  /** Requests on the wire: sent, and not yet ended. */
+  onWire: number;
+  /** Requests waiting for a place on the wire, oldest first: each puts its REQ on the wire. */
+  waiting: Array<() => void>;
   idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -135,6 +145,7 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
   );
   const idleCloseMs = config.idleCloseMs ?? 15_000;
   const random = config.random ?? Math.random;
+  const maxConcurrentRequests = Math.max(1, config.maxConcurrentRequests ?? 10);
   const sockets = new Map<string, SharedSocket>();
   /** Per host: when it may be dialled again, and the step that set it. */
   const backoff = new Map<string, { until: number; stepMs: number }>();
@@ -155,7 +166,17 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
     closeWebSocket(shared.socket);
     const requests = [...shared.requests.values()];
     shared.requests.clear();
+    shared.waiting.length = 0;
     for (const request of requests) request.fail(error);
+  }
+
+  /** Put waiting requests on the wire while there is a place for them. */
+  function pump(shared: SharedSocket): void {
+    while (!shared.dead && shared.open && shared.onWire < maxConcurrentRequests) {
+      const next = shared.waiting.shift();
+      if (!next) return;
+      next();
+    }
   }
 
   /** Close without blame: nobody is using it. */
@@ -192,14 +213,16 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
       dead: false,
       frames: 0,
       requests: new Map(),
+      onWire: 0,
+      waiting: [],
       idleTimer: null,
     };
     nostrLog.debug('nostr.primal.connect', { url });
     socket.onopen = () => {
       if (shared.dead) return;
       shared.open = true;
-      // Requests that arrived while connecting send themselves now.
-      for (const request of [...shared.requests.values()]) request.send();
+      // Requests that arrived while connecting go out now, as many as may.
+      pump(shared);
     };
     socket.onmessage = (event) => {
       if (shared.dead) return;
@@ -323,10 +346,10 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
           drop(url, shared, timedOut);
           return;
         }
-        finish(err(timedOut), true);
+        finish(err(timedOut));
       }, timeoutMs);
 
-      function finish(result: PrimalResult, tellHost: boolean) {
+      function finish(result: PrimalResult) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -338,23 +361,31 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
           durationMs: Date.now() - startedAt,
         });
         if (!shared.dead && shared.requests.delete(subId)) {
-          // The host is still working on a request nobody is waiting for.
-          if (tellHost && sent && shared.open) sendWebSocket(shared.socket, ['CLOSE', subId]);
+          if (sent) {
+            // The host keeps a request open until told: answered, timed out
+            // or cancelled, it is closed there too. Then the place is free.
+            shared.onWire -= 1;
+            if (shared.open) sendWebSocket(shared.socket, ['CLOSE', subId]);
+            pump(shared);
+          } else {
+            // Never reached the wire: nothing to close, and no place to give up.
+            const at = shared.waiting.indexOf(send);
+            if (at !== -1) shared.waiting.splice(at, 1);
+          }
           closeWhenIdle(url, shared);
         }
         resolve(result);
       }
 
       const onAbort = () =>
-        finish(
-          err({ type: 'network', message: 'Primal request aborted', cause: controls?.signal?.reason }),
-          true,
-        );
+        finish(err({ type: 'network', message: 'Primal request aborted', cause: controls?.signal?.reason }));
       controls?.signal?.addEventListener('abort', onAbort, { once: true });
 
+      /** Put the REQ on the wire. Called by `pump` when there is a place for it. */
       const send = () => {
         if (settled || sent) return;
         sent = true;
+        shared.onWire += 1;
         nostrLog.debug('nostr.primal.req', { subId, verb: request.verb });
         const frame = sendWebSocket(shared.socket, ['REQ', subId, { cache: [request.verb, request.params] }]);
         if (frame.isErr()) {
@@ -365,7 +396,6 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
       };
 
       shared.requests.set(subId, {
-        send,
         onFrame(message) {
           if (settled) return;
           if (message[0] === 'EVENT') {
@@ -376,14 +406,15 @@ export function createPrimalWebSocketConnection(config: PrimalWebSocketConfig): 
           } else if (message[0] === 'EOSE') {
             nostrLog.debug('nostr.primal.eose', { subId, events: events.length });
             backoff.delete(url);
-            finish(ok(events), false);
+            finish(ok(events));
           }
         },
         fail(error) {
-          finish(err(error), false);
+          finish(err(error));
         },
       });
-      if (shared.open) send();
+      shared.waiting.push(send);
+      pump(shared);
     });
   }
 }
