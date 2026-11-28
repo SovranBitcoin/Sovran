@@ -19,7 +19,7 @@ function hold(publicMesh: boolean): () => void {
 }
 
 /** Ask for nearby discovery until the returned release is called. */
-export const holdNearbyRadio = () => hold(false);
+const holdNearbyRadio = () => hold(false);
 /** The same, joined to the public Bitchat mesh, which wallet discovery never is. */
 export const holdPublicMesh = () => hold(true);
 

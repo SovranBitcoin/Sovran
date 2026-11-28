@@ -113,11 +113,7 @@ const mod = {
       isConnected: boolean;
     };
   }),
-  ...(require('@/features/nearPay/lib/nearbyRadio') as {
-    holdNearbyRadio: () => () => void;
-    holdPublicMesh: () => () => void;
-    useNearbyRadio: () => void;
-  }),
+  ...(require('@/features/nearPay/lib/nearbyRadio') as typeof import('@/features/nearPay/lib/nearbyRadio')),
   ...(require('expo-router/react-navigation') as {
     NavigationContext: React.Context<unknown>;
   }),
@@ -183,6 +179,11 @@ function openScreen(useScreen: () => void = mod.useNearbyRadio) {
   return { ...view, blur: () => move(false), focus: () => move(true) };
 }
 
+/** A nearby view with no navigator around it; returns what closes it. */
+function openView(): () => void {
+  return mod.renderHook(() => mod.useNearbyRadio()).unmount;
+}
+
 const unresolved: (() => void)[] = [];
 function deferred() {
   let resolve!: () => void;
@@ -230,7 +231,7 @@ let releaseRadio: (() => void) | null = null;
 
 /** Mounts the discovery owner with a nearby view open, unless told otherwise. */
 async function mount({ viewOpen = true } = {}) {
-  if (viewOpen) releaseRadio = mod.holdNearbyRadio();
+  if (viewOpen) releaseRadio = openView();
   const view = mod.renderHook(() => mod.useNearbyDiscovery());
   await flush();
   return view;
@@ -314,20 +315,16 @@ describe('starting and stopping Bluetooth', () => {
     expect(mockNative.startBLE).not.toHaveBeenCalled();
     expect(mockNative.getBLEPeers).not.toHaveBeenCalled();
 
-    let first!: () => void;
-    let second!: () => void;
-    mod.act(() => {
-      first = mod.holdNearbyRadio();
-      second = mod.holdNearbyRadio();
-    });
+    const first = openView();
+    const second = openView();
     await flush();
     expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
 
-    mod.act(() => first());
+    first();
     await flush();
     expect(mockNative.stopBLE).not.toHaveBeenCalled();
 
-    mod.act(() => second());
+    second();
     await flush(GRACE);
     expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
     const polls = mockNative.getBLEPeers.mock.calls.length;
