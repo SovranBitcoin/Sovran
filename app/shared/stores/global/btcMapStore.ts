@@ -1,4 +1,5 @@
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
+import { readablePlaces } from '@/shared/lib/map/readablePlaces';
 import { persist } from 'zustand/middleware';
 import { z } from 'zod';
 import { redactError, storeLog } from '@/shared/lib/logger';
@@ -258,7 +259,7 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
       getCachedPlaces: () => {
         const cache = get().placesCache;
         if (!cache || isCacheExpired(cache.timestamp, PLACES_CACHE_TTL_MS, Date.now())) return null;
-        return cache.data;
+        return readablePlaces(cache.data);
       },
 
       fetchPlaces: async (forceRefresh = false, controls) => {

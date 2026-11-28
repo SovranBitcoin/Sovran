@@ -169,6 +169,26 @@ describe('btcMapStore idle cost', () => {
     });
   });
 
+  it('hands readers only the saved rows they can use', async () => {
+    const good = place(1);
+    mockFile = JSON.stringify({
+      state: {
+        placesCache: { data: [null, good, { id: 2 }, 'x'], timestamp: Date.now() - 2 * 3_600_000 },
+        placeDetailsCache: {},
+      },
+      version: 1,
+    });
+    jest.resetModules();
+    ({ useBTCMapStore } =
+      require('@/shared/stores/global/btcMapStore') as typeof import('@/shared/stores/global/btcMapStore'));
+    while (!useBTCMapStore.persist.hasHydrated()) await new Promise((r) => setImmediate(r));
+    // The saved cache is still fresh, so it is served as loaded: only the row
+    // the map can read, and no request.
+    expect(useBTCMapStore.getState().getCachedPlaces()).toEqual([good]);
+    expect(await useBTCMapStore.getState().fetchPlaces()).toEqual([good]);
+    expect(mockFetchJson).not.toHaveBeenCalled();
+  });
+
   it('stops loading, and can fetch again, when a fetch throws', async () => {
     mockFetchJson.mockRejectedValueOnce(new Error('unexpected'));
     await expect(useBTCMapStore.getState().fetchPlaces(true)).rejects.toThrow('unexpected');

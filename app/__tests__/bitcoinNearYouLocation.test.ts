@@ -63,3 +63,56 @@ it('checks permission on every focus but asks for a fix at most once per 10 minu
     now.mockRestore();
   }
 });
+
+describe('a reused fix follows the permission it was taken under', () => {
+  const granted = (extra: Record<string, unknown> = {}) =>
+    jest
+      .mocked(Location.getForegroundPermissionsAsync)
+      .mockResolvedValue(loose({ status: 'granted', canAskAgain: true, ...extra }));
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    // Retire whatever an earlier test cached.
+    jest
+      .mocked(Location.getForegroundPermissionsAsync)
+      .mockResolvedValue(loose({ status: 'denied', canAskAgain: false }));
+    await focus();
+    jest.clearAllMocks();
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValue(null);
+    jest
+      .mocked(Location.getCurrentPositionAsync)
+      .mockResolvedValue(loose({ coords: { latitude: 51, longitude: 0 } }));
+  });
+
+  it('asks again when precision changes from fine to coarse', async () => {
+    granted({ android: { accuracy: 'fine' } });
+    await focus();
+    await focus();
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(1);
+    granted({ android: { accuracy: 'coarse' } });
+    await focus();
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again after permission was withdrawn and granted back', async () => {
+    granted();
+    await focus();
+    jest
+      .mocked(Location.getForegroundPermissionsAsync)
+      .mockResolvedValue(loose({ status: 'denied', canAskAgain: false }));
+    await focus();
+    granted();
+    await focus();
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not keep a fix whose request was abandoned', async () => {
+    granted();
+    const setCoords = jest.fn();
+    await resolveNearbyCoords({ isCancelled: () => true, setCoords, setPermStatus: jest.fn() });
+    expect(setCoords).not.toHaveBeenCalled();
+    await focus();
+    // The abandoned request cached nothing, so this focus asks for its own fix.
+    expect(Location.getLastKnownPositionAsync).toHaveBeenCalledTimes(2);
+  });
+});

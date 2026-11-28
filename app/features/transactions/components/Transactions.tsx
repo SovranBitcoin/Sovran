@@ -590,8 +590,9 @@ export const Transactions = React.memo(
     // per change. Types + dates only — no amounts, mints, or tokens.
     const lastRenderSignatureRef = useRef('');
     useEffect(() => {
-      // Release builds drop the log: do not stringify every row for it.
-      if (!SHOW_LOGS) return;
+      // Do not stringify every row for a log that will be dropped: release
+      // builds, and dev builds with verbose logging off.
+      if (!SHOW_LOGS || log.isLevelEnabled?.('info') === false) return;
       const rows: string[] = [];
       for (const section of sectionsToDisplay) {
         for (const item of section.data) {

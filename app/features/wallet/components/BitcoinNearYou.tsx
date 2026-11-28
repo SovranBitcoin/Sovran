@@ -10,6 +10,7 @@ import { Surface } from '@/shared/ui/composed/Surface';
 import Icon from 'assets/icons';
 import { withAlpha } from '@/shared/lib/color';
 import { MapVignette } from '@/shared/ui/composed/MapVignette';
+import { readablePlaces } from '@/shared/lib/map/readablePlaces';
 import { useBTCMapStore } from '@/shared/stores/global/btcMapStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { applySafetyOffset } from '@/shared/lib/map/locationPrivacy';
@@ -161,7 +162,12 @@ function MapPreview({
 // former effect IIFE body; `cancelled` reads go through the getter.
 /** A fix this recent is reused on a return to the wallet instead of asking the OS again. */
 const NEARBY_FIX_REUSE_MS = 10 * 60 * 1000;
-let recentNearbyFix: { coords: { latitude: number; longitude: number }; at: number } | null = null;
+let recentNearbyFix: {
+  coords: { latitude: number; longitude: number };
+  at: number;
+  /** The permission the fix was taken under; a change of precision retires it. */
+  grant: string;
+} | null = null;
 
 export async function resolveNearbyCoords(ctx: {
   isCancelled: () => boolean;
@@ -175,10 +181,15 @@ export async function resolveNearbyCoords(ctx: {
     // before they had touched anything, and again on later launches. The map
     // screen asks when the user opens it, where the reason is on screen; once
     // granted there, this card picks the fix up on its next mount.
-    const { status, canAskAgain } = await Location.getForegroundPermissionsAsync();
+    const permission = await Location.getForegroundPermissionsAsync();
+    const { status, canAskAgain } = permission;
+    // A fix taken under a permission since withdrawn or narrowed is not reused.
+    if (status !== 'granted') recentNearbyFix = null;
     if (status !== 'granted' && canAskAgain) return;
     if (!isCancelled()) setPermStatus(status === 'granted' ? 'granted' : 'denied');
     if (status !== 'granted') return;
+    const grant = JSON.stringify([permission.ios ?? null, permission.android ?? null]);
+    if (recentNearbyFix && recentNearbyFix.grant !== grant) recentNearbyFix = null;
 
     // Every focus re-checks permission (above), but a fix from the last few
     // minutes is reused: the card shows a neighbourhood, not a live position.
@@ -196,10 +207,11 @@ export async function resolveNearbyCoords(ctx: {
         accuracy: Location.Accuracy.Balanced,
       });
     }
-    if (loc) {
+    // A request abandoned while it ran (the user left the wallet) is not kept.
+    if (loc && !isCancelled()) {
       const safe = applySafetyOffset(loc.coords);
-      recentNearbyFix = { coords: safe, at: Date.now() };
-      if (!isCancelled()) setCoords(safe);
+      recentNearbyFix = { coords: safe, at: Date.now(), grant };
+      setCoords(safe);
     }
   } catch {
     // keep default
@@ -284,7 +296,7 @@ export const BitcoinNearYou = React.memo(function BitcoinNearYou() {
   // does real per-place compute. Kept manual; see cameraPosition above.
   // ast-grep-ignore: no-manual-memo-tsx
   const nearbyMarkers = useMemo((): NearbyMapMarker[] => {
-    const places = placesCache?.data;
+    const places = readablePlaces(placesCache?.data);
     if (!places?.length) return [];
 
     const { latitude, longitude } = coords;
@@ -308,7 +320,7 @@ export const BitcoinNearYou = React.memo(function BitcoinNearYou() {
   }, [placesCache?.data, coords]);
 
   const nearbyCount = nearbyMarkers.length;
-  const totalCount = placesCache?.data.length ?? 0;
+  const totalCount = readablePlaces(placesCache?.data).length;
   const countLabel =
     nearbyCount > 0
       ? `${nearbyCount} nearby`
