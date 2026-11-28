@@ -12,6 +12,7 @@ import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import {
   fireHapticConfig,
   resolvePressHaptics,
+  useDefaultPressHaptics,
   type HapticConfig,
   type PressHaptics,
 } from './Haptics';
@@ -21,7 +22,9 @@ export type { HapticConfig, PressHaptics };
 interface SharedPressableProps extends Omit<RNPressableProps, 'style'> {
   /** Haptic feedback. Default: a light impact on press-in. `false` opts
    *  out; an object overrides fields of the default. Never fires while
-   *  `disabled` or when there is nothing to press (no `onPress`/`onLongPress`). */
+   *  `disabled` or when there is nothing to press (no `onPress`/`onLongPress`).
+   *  Inside a scroll container (`ScrollHapticsBoundary`) the default moves to
+   *  the release, so a scroll that starts on the control stays silent. */
   haptics?: PressHaptics;
   /** Opacity applied to children while the press is held. Mirrors RN's
    *  legacy `TouchableOpacity.activeOpacity`. Set to `1` to disable the
@@ -56,9 +59,10 @@ export const Pressable = forwardRef<View, SharedPressableProps>(function Pressab
   { onPress, onPressIn, haptics, activeOpacity = 0.7, style, ...rest },
   ref
 ) {
+  const defaultHaptics = useDefaultPressHaptics();
   // A container Pressable (only onPressIn/out, or nothing) is not a control.
   const pressable = !rest.disabled && !!(onPress || rest.onLongPress);
-  const hapticConfig = pressable ? resolvePressHaptics(haptics) : null;
+  const hapticConfig = pressable ? resolvePressHaptics(haptics, defaultHaptics) : null;
 
   // Fire-and-forget: the press handler never waits on the haptic bridge.
   const triggerHaptic = (trigger: 'start' | 'end') => {

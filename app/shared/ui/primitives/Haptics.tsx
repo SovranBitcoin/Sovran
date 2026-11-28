@@ -1,4 +1,5 @@
 import * as Haptics from 'expo-haptics';
+import { createContext, use, type ReactNode } from 'react';
 import { log } from '@/shared/lib/logger';
 
 /** Fire one haptic; an unsupported platform (web, some Android) only logs. */
@@ -72,6 +73,24 @@ export const ROW_HAPTICS: HapticConfig = { onPressStart: false, onPressEnd: true
 
 /** A selection tick on release, for check/toggle rows in scrolling lists. */
 export const TOGGLE_ROW_HAPTICS: HapticConfig = { ...ROW_HAPTICS, type: 'selection' };
+
+const InScrollContext = createContext(false);
+
+/**
+ * Marks everything inside as part of a scrolling surface. A press-in fires the
+ * moment a finger lands, before the scroll takes the touch, so a `Pressable`
+ * inside defaults to `ROW_HAPTICS` (on release) instead of press-in. Scroll
+ * containers render this around their scroller; an explicit `haptics` field
+ * still wins.
+ */
+export function ScrollHapticsBoundary({ children }: { children: ReactNode }) {
+  return <InScrollContext value={true}>{children}</InScrollContext>;
+}
+
+/** The default `haptics` for a press surface at this point in the tree. */
+export function useDefaultPressHaptics(): PressHaptics {
+  return use(InScrollContext) ? ROW_HAPTICS : true;
+}
 
 /** Resolve a `haptics` prop against a control's default; `null` = no haptic. */
 export function resolvePressHaptics(

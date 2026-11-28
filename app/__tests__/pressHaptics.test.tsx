@@ -19,7 +19,12 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { fireEvent, render as renderScreen, screen } from '@testing-library/react-native';
 
 import { Pressable } from '@/shared/ui/primitives/Pressable';
-import { ROW_HAPTICS, SELECTION_HAPTICS, outcomeHaptic } from '@/shared/ui/primitives/Haptics';
+import {
+  ROW_HAPTICS,
+  SELECTION_HAPTICS,
+  ScrollHapticsBoundary,
+  outcomeHaptic,
+} from '@/shared/ui/primitives/Haptics';
 import { Button, buttonHaptics } from '@/shared/ui/primitives/Button';
 import { StatusToast, type StatusToastStatus } from '@/shared/lib/popup/StatusToast';
 import {
@@ -119,6 +124,63 @@ beforeEach(() => {
   mockImpact.mockClear();
   mockSelection.mockClear();
   mockNotification.mockClear();
+});
+
+describe('Pressable haptics inside a scroll container', () => {
+  it('taps on release, so a scroll that starts on the control is silent', async () => {
+    const onPress = jest.fn();
+    renderScreen(
+      <ScrollHapticsBoundary>
+        <Pressable accessibilityLabel="p" onPress={onPress} />
+      </ScrollHapticsBoundary>
+    );
+    touchDown('p');
+    expect(haptics()).toEqual([]);
+    await tap('p');
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(haptics()).toEqual(['impact:light']);
+  });
+
+  it('keeps a Button variant impact, moved to the release', async () => {
+    renderScreen(
+      <ScrollHapticsBoundary>
+        <Button text="Go" variant="primary" onPress={jest.fn()} />
+      </ScrollHapticsBoundary>
+    );
+    touchDown('Go');
+    expect(haptics()).toEqual([]);
+    await tap('Go');
+    expect(haptics()).toEqual(['impact:medium']);
+  });
+
+  it('moves a selection tick to the release too, and honours haptics={false}', async () => {
+    renderScreen(
+      <ScrollHapticsBoundary>
+        <Pressable accessibilityLabel="s" haptics={SELECTION_HAPTICS} onPress={jest.fn()} />
+        <Pressable accessibilityLabel="n" haptics={false} onPress={jest.fn()} />
+      </ScrollHapticsBoundary>
+    );
+    touchDown('s');
+    expect(haptics()).toEqual([]);
+    await tap('s');
+    expect(haptics()).toEqual(['selection']);
+    await tap('n');
+    expect(haptics()).toEqual(['selection']);
+  });
+
+  it('lets a control ask for press-in explicitly', () => {
+    renderScreen(
+      <ScrollHapticsBoundary>
+        <Pressable
+          accessibilityLabel="p"
+          haptics={{ onPressStart: true, onPressEnd: false }}
+          onPress={jest.fn()}
+        />
+      </ScrollHapticsBoundary>
+    );
+    touchDown('p');
+    expect(haptics()).toEqual(['impact:light']);
+  });
 });
 
 describe('Pressable haptics', () => {
