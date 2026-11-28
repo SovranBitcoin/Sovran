@@ -173,10 +173,14 @@ describe("NUT-18 transport tags reach the caller", () => {
   it("tells NIP-17, an untagged transport, and another NIP apart", () => {
     const usable = (tags?: string[][]) =>
       nip17Transport(decodePaymentRequestInfo(request(tags))!);
-    expect(usable([["n", "17"]])).toMatchObject({ declared: true });
-    expect(usable([["n", "4", "17"]])).toMatchObject({ declared: true });
-    expect(usable(undefined)).toMatchObject({ declared: false });
-    expect(usable([["relay", "wss://relay.example"]])).toMatchObject({ declared: false });
+    const nostr = { type: "nostr", target: NOSTR_TARGET };
+    expect(usable([["n", "17"]])).toEqual({ ...nostr, tags: [["n", "17"]] });
+    expect(usable([["n", "4", "17"]])).toEqual({ ...nostr, tags: [["n", "4", "17"]] });
+    expect(usable(undefined)).toEqual(nostr);
+    expect(usable([["relay", "wss://relay.example"]])).toEqual({
+      ...nostr,
+      tags: [["relay", "wss://relay.example"]],
+    });
     expect(usable([["n", "4"]])).toBeNull();
     expect(nip17Transport({ transports: [{ type: "post", target: "https://x" }] })).toBeNull();
     expect(nip17Transport({})).toBeNull();

@@ -129,31 +129,8 @@ export class PaymentRequestUndeliveredError extends Error {
 }
 
 /**
- * An earlier send already answers this payment request and is neither
- * claimed by the payee nor taken back: its delivery may have been uncertain
- * (a relay took it and the acknowledgement was lost, a tag write that may
- * have landed, a take-back that failed). A second token would be a second
- * payment, so none is created. `historyEntry` is that send with its token,
- * when it has one, to hand over, deliver again or take back.
- */
-export class PaymentRequestAlreadySentError extends AuthoredError {
-  readonly operationId: string;
-  readonly historyEntry: string | null;
-  constructor(operationId: string, historyEntry: string | null) {
-    super(
-      historyEntry
-        ? "You already made ecash for this request and it has not been claimed. Nothing new was sent: hand over this token, or take it back."
-        : "An earlier payment for this request is still being worked out. Nothing new was sent: check your history before paying again.",
-    );
-    this.name = "PaymentRequestAlreadySentError";
-    this.operationId = operationId;
-    this.historyEntry = historyEntry;
-  }
-}
-
-/**
- * The tap or Pay that asked for a send no longer owns the flow (a reset or a
- * newer scan took it): nothing was reserved, or nothing was published.
+ * The tap that asked for a send no longer owns the flow (a reset or a newer
+ * scan took it): no token was made and nothing is left reserved.
  */
 export class PaymentSupersededError extends Error {
   constructor() {

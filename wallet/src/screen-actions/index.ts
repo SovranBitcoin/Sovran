@@ -5,10 +5,7 @@ export {
   meltOperationToScreenActionEntry,
   type MeltOperationLike,
 } from './createManager';
-export {
-  decodePaymentRequestEntryPhase,
-  withPaymentRequestStepPhase,
-} from './paymentRequestPhase';
+export { decodePaymentRequestEntryPhase } from './paymentRequestPhase';
 export {
   startNewEcashSendIfFinished,
   type NavigationCallbacks,

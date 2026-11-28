@@ -1,0 +1,330 @@
+/**
+ * A tapped payment request, end to end: the real machine over the real
+ * default operations and a stateful stand-in for Coco, counted at the
+ * operation boundary. How many tokens Coco was asked to create
+ * (`ops.send.execute`, `paymentRequests.execute`), how many were written to
+ * the tag, and how many NIP-17 messages were published.
+ *
+ * A tap is paid as on `main`: one token, written to the tag. Nothing is sent
+ * over the request's transport for a tap, and no record of earlier sends is
+ * kept or consulted.
+ */
+import { Amount, PaymentRequest, PaymentRequestTransportType } from "@cashu/cashu-ts";
+import { operationHistoryId, type Manager } from "@cashu/coco-core";
+import { describe, expect, it, vi } from "vitest";
+
+import { createTestMachine } from "../_harness/createTestMachine";
+import { createDefaultOperations } from "../../src/operations/defaultOperations";
+import type { WalletContext } from "../../src/types";
+
+const MINT = "https://mint1.example.com";
+const PAYEE = "nprofile1payee";
+
+const nostr = (...nips: string[]) => [
+  {
+    type: PaymentRequestTransportType.NOSTR,
+    target: PAYEE,
+    ...(nips.length ? { tags: [["n", ...nips]] } : {}),
+  },
+];
+
+/** A request as a terminal shows it. */
+const request = ({
+  amount = 50,
+  transports = nostr("17"),
+}: {
+  amount?: number;
+  transports?: ReturnType<typeof nostr>;
+} = {}) =>
+  new PaymentRequest(transports, "sale-1", amount, "sat", [MINT]).toEncodedRequest();
+
+type SendState = "prepared" | "pending" | "finalized" | "rolled_back";
+interface FakeSend {
+  id: string;
+  state: SendState;
+  mintUrl: string;
+  amount: Amount;
+  unit: string;
+  createdAt: number;
+  token?: { mint: string; unit: string; proofs: { id: string; amount: Amount; C: string; secret: string }[] };
+}
+
+/**
+ * Coco's send operations, as far as these flows use them: state that outlives
+ * the operations object and the machine, like the database does a restart.
+ */
+function fakeCoco() {
+  const sends = new Map<string, FakeSend>();
+  let reclaimWorks = true;
+  let feeReads = 0;
+  let heldFeeRead: { nth: number; until: Promise<void> } | null = null;
+  const copy = (send: FakeSend | undefined) => (send ? { ...send } : null);
+  const reserve = (mintUrl: string, amount: number, unit = "sat") => {
+    const id = `op-${sends.size + 1}`;
+    sends.set(id, { id, state: "prepared", mintUrl, amount: Amount.from(amount), unit, createdAt: 1 });
+    return copy(sends.get(id))!;
+  };
+  /** A token is created here, and nowhere else. */
+  const createToken = (id: string) => {
+    const operation = sends.get(id)!;
+    operation.state = "pending";
+    operation.token = {
+      mint: operation.mintUrl,
+      unit: operation.unit,
+      proofs: [{ id: "00aa", amount: operation.amount, C: `02${"b".repeat(64)}`, secret: `secret-of-${id}` }],
+    };
+    return { operation: copy(operation)!, token: operation.token };
+  };
+  const send = {
+    prepare: vi.fn(async ({ mintUrl, amount, unit }: { mintUrl: string; amount: number; unit?: string }) =>
+      reserve(mintUrl, amount, unit),
+    ),
+    execute: vi.fn(async (id: string) => createToken(id)),
+    get: vi.fn(async (id: string) => copy(sends.get(id))),
+    cancel: vi.fn(async (id: string) => {
+      sends.get(id)!.state = "rolled_back";
+    }),
+    reclaim: vi.fn(async (id: string) => {
+      if (!reclaimWorks) throw new Error("mint unreachable");
+      sends.get(id)!.state = "rolled_back";
+    }),
+  };
+  // Coco's payment-request API for a request without a Nostr transport: it
+  // creates the token and, with no transport at all, hands it back in-band.
+  const paymentRequests = {
+    parse: vi.fn(async (encoded: string) => ({ encoded })),
+    prepare: vi.fn(async (_parsed: unknown, { mintUrl, amount }: { mintUrl: string; amount: number }) => ({
+      sendOperation: reserve(mintUrl, amount),
+    })),
+    execute: vi.fn(async ({ sendOperation }: { sendOperation: { id: string } }) => ({
+      type: "inband" as const,
+      ...createToken(sendOperation.id),
+    })),
+  };
+  const manager = {
+    mintService: {
+      keysetRepo: {
+        getKeysetsByMintUrl: vi.fn(async () => {
+          feeReads += 1;
+          if (heldFeeRead && feeReads === heldFeeRead.nth) await heldFeeRead.until;
+          return [{ id: "00aa", unit: "sat", feePpk: 0 }];
+        }),
+      },
+    },
+    mint: { getMintInfo: vi.fn(async () => ({ name: "Mint" })) },
+    history: {
+      getHistoryEntryById: vi.fn(async (historyId: string) => {
+        const operation = [...sends.values()].find(
+          (candidate) => operationHistoryId("send", candidate.id) === historyId,
+        );
+        return operation
+          ? {
+              id: historyId,
+              type: "send",
+              operationId: operation.id,
+              mintUrl: operation.mintUrl,
+              amount: 50,
+              unit: operation.unit,
+              state: operation.state,
+            }
+          : null;
+      }),
+    },
+    ops: { send },
+    paymentRequests,
+  };
+  return {
+    manager: manager as unknown as Manager,
+    sends,
+    tokensCreated: () => send.execute.mock.calls.length + paymentRequests.execute.mock.calls.length,
+    reservations: () => send.prepare.mock.calls.length + paymentRequests.prepare.mock.calls.length,
+    reclaimFails: () => {
+      reclaimWorks = false;
+    },
+    /**
+     * Holds the send inside the operation, on the last read it makes before
+     * it reserves anything. A tap reads the keysets twice: once for the
+     * machine's own gate, then in the send.
+     */
+    holdSendBeforeReserve: () => {
+      let open!: () => void;
+      const until = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      heldFeeRead = { nth: feeReads + 2, until };
+      return { open, reached: () => feeReads >= heldFeeRead!.nth };
+    },
+  };
+}
+
+function wallet({
+  coco = fakeCoco(),
+  tagTakesTheWrite = true,
+}: {
+  coco?: ReturnType<typeof fakeCoco>;
+  tagTakesTheWrite?: boolean;
+} = {}) {
+  const publish = vi.fn(async (_dm: { nprofile: string; message: string }) => {});
+  const context: WalletContext = {
+    trustedMintUrls: [MINT],
+    mintBalances: { [MINT]: 500 },
+    unitBalances: { sat: { [MINT]: 500 } },
+    proofAmounts: {},
+  };
+  const adapter = {
+    readPaymentRequest: vi.fn(async () => request()),
+    writeToken: vi.fn(async (_token: string) => {
+      if (!tagTakesTheWrite) throw new Error("Tag is read-only");
+    }),
+    releaseSession: vi.fn(async () => {}),
+    isAvailable: vi.fn(async () => true),
+  };
+  const tm = createTestMachine({
+    getContext: () => context,
+    nfcAdapter: adapter,
+    operations: createDefaultOperations({
+      getManager: () => coco.manager,
+      sendNostrDM: publish,
+    }),
+  });
+  const published = () =>
+    publish.mock.calls.map(([dm]) => ({
+      to: dm.nprofile,
+      ...(JSON.parse(dm.message) as { id?: string; proofs: { secret: string }[] }),
+    }));
+  return { tm, adapter, coco, publish, published };
+}
+
+const tap = (w: ReturnType<typeof wallet>, encoded = request()) =>
+  w.tm.machine.scan!(encoded, { source: "nfc" });
+
+describe("a tapped payment request is paid by writing one token to its tag", () => {
+  // Whatever the request says about transports, the tag it was read from is
+  // the way back (Numo's unified tab and macadamia both put a nostr request
+  // on a tag that takes the write). `["n","4"]` is a transport a scanned
+  // request would be refused for; a tap never uses the transport.
+  it.each([
+    ["a NIP-17 transport", nostr("17")],
+    ["a Nostr transport with no `n` tag", nostr()],
+    ["a Nostr transport for a NIP this wallet does not send", nostr("4")],
+    ["no transport", []],
+  ])("with %s", async (_name, transports) => {
+    const w = wallet();
+    await tap(w, request({ transports }));
+
+    w.tm.assertStep("sendComplete");
+    expect(w.coco.tokensCreated()).toBe(1);
+    expect(w.coco.reservations()).toBe(1);
+    expect(w.adapter.writeToken).toHaveBeenCalledTimes(1);
+    expect(w.publish).not.toHaveBeenCalled();
+    expect(w.coco.sends.get("op-1")!.state).toBe("pending");
+  });
+
+  // minibits' tag is read-only. Paying it by tap is not supported: the
+  // refused write is a failed write, and the token is taken back.
+  it("takes the token back when the tag refuses the write, and publishes nothing", async () => {
+    const w = wallet({ tagTakesTheWrite: false });
+    await tap(w);
+
+    w.tm.assertError({ code: "NFC_WRITE_FAILED" });
+    expect(w.coco.tokensCreated()).toBe(1);
+    expect(w.adapter.writeToken).toHaveBeenCalledTimes(1);
+    expect(w.publish).not.toHaveBeenCalled();
+    expect(w.coco.sends.get("op-1")!.state).toBe("rolled_back");
+  });
+
+  it("publishes nothing when the refused token cannot be taken back either", async () => {
+    const coco = fakeCoco();
+    coco.reclaimFails();
+    const w = wallet({ coco, tagTakesTheWrite: false });
+    await tap(w);
+
+    w.tm.assertError({ code: "NFC_WRITE_FAILED" });
+    expect(w.publish).not.toHaveBeenCalled();
+    expect(coco.sends.get("op-1")!.state).toBe("pending");
+  });
+
+  // As on main: nothing records which request a send answered, so a second
+  // tap is a second payment. See the PR for what Coco needs before this can
+  // be guarded.
+  it("pays a second tap of the same request as its own payment", async () => {
+    const w = wallet();
+    await tap(w);
+    await tap(w);
+    expect(w.coco.tokensCreated()).toBe(2);
+    expect(w.adapter.writeToken).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a tap that is overtaken", () => {
+  it("reserves nothing when it is overtaken before its send reserves", async () => {
+    const w = wallet();
+    const held = w.coco.holdSendBeforeReserve();
+
+    const first = tap(w);
+    await vi.waitFor(() => expect(held.reached()).toBe(true));
+    w.tm.machine.reset();
+    held.open();
+    await first;
+
+    expect(w.coco.reservations()).toBe(0);
+    expect(w.coco.tokensCreated()).toBe(0);
+    expect(w.adapter.writeToken).not.toHaveBeenCalled();
+    expect(w.publish).not.toHaveBeenCalled();
+  });
+});
+
+// macadamia can put a request without an amount on its tag. The tag is let
+// go, the payer enters the amount, and Pay then pays like a scanned request.
+describe("a tapped payment request without an amount", () => {
+  const amountless = (transports: ReturnType<typeof nostr>) =>
+    new PaymentRequest(transports, "sale-1", undefined, "sat", [MINT]).toEncodedRequest();
+
+  it("reserves nothing and lets the tag go until the payer has entered an amount and pressed Pay", async () => {
+    const w = wallet();
+    await tap(w, amountless([]));
+
+    w.tm.assertStep("enterAmount");
+    expect(w.adapter.releaseSession).toHaveBeenCalledTimes(1);
+    expect(w.coco.reservations()).toBe(0);
+
+    await w.tm.machine.enterAmount({ value: 21, unit: "sat" }, MINT);
+    w.tm.assertStep("navigateToPaymentRequest");
+    expect(w.coco.reservations()).toBe(0);
+    expect(w.adapter.writeToken).not.toHaveBeenCalled();
+  });
+
+  it("hands the payer the token when the request names no transport", async () => {
+    const w = wallet();
+    await tap(w, amountless([]));
+    await w.tm.machine.enterAmount({ value: 21, unit: "sat" }, MINT);
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "handOver" });
+
+    w.tm.assertStep("sendComplete");
+    expect(w.coco.tokensCreated()).toBe(1);
+    const shown = JSON.parse((w.tm.handlerCalls.at(-1)!.data as { historyEntry: string }).historyEntry);
+    expect(shown.token.proofs[0].secret).toBe("secret-of-op-1");
+    // The tag session ended with the amount step: nothing is written to it.
+    expect(w.adapter.writeToken).not.toHaveBeenCalled();
+    expect(w.publish).not.toHaveBeenCalled();
+  });
+
+  it("pays over NIP-17, once, when the request offers it", async () => {
+    const w = wallet();
+    await tap(w, amountless(nostr("17")));
+    await w.tm.machine.enterAmount({ value: 21, unit: "sat" }, MINT);
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "delivered" });
+
+    expect(w.coco.tokensCreated()).toBe(1);
+    expect(w.published()).toEqual([
+      {
+        to: PAYEE,
+        id: "sale-1",
+        mint: MINT,
+        unit: "sat",
+        proofs: [expect.objectContaining({ secret: "secret-of-op-1", amount: 21 })],
+      },
+    ]);
+    expect(w.adapter.writeToken).not.toHaveBeenCalled();
+  });
+});

@@ -12,9 +12,7 @@ import {
   PaymentRequestUndeliveredError,
   MeltOutcomeUnknownError,
   NFC_LOCKED_REQUEST_UNSUPPORTED,
-  PaymentRequestAlreadySentError,
 } from "../errors";
-import { nip17Transport } from "../payment-request";
 import { isLockedSend } from "../p2pk";
 import { t } from "../formatting/locales";
 import { compareMintDisplayOrder } from "../mint-capabilities";
@@ -991,29 +989,6 @@ export function createPaymentMachine(
   }
 
   /**
-   * An earlier send already answers this request and is neither claimed nor
-   * taken back, so the send made nothing new. The machine moves to that
-   * send's token, where it can be handed over or taken back; when it has no
-   * token yet (still being made, or being taken back) it says so. Never a
-   * fallback rail: another option could pay the same request a second time.
-   */
-  function showEarlierSend(cause: PaymentRequestAlreadySentError): void {
-    logger.warn("machine.paymentRequest.alreadySent", {
-      operationId: cause.operationId,
-      hasToken: cause.historyEntry !== null,
-    });
-    if (cause.historyEntry !== null) {
-      setStep("sendComplete", { historyEntry: cause.historyEntry });
-    } else {
-      setStep("error", {
-        code: "PAYMENT_REQUEST_FAILED",
-        message: cause.message,
-        data: { authored: true },
-      });
-    }
-  }
-
-  /**
    * An NFC tap's payment went out, or may have: its flow is over, and the
    * context keeps nothing (request, intent, amount, mint) that choosing a
    * mint or an amount could rebuild a preview from for Pay to send again.
@@ -1432,13 +1407,10 @@ export function createPaymentMachine(
         });
         const cause = effect.error.cause;
         const undelivered = cause instanceof PaymentRequestUndeliveredError;
-        const alreadySent = cause instanceof PaymentRequestAlreadySentError;
         settleConfirm(
           undelivered
             ? { kind: "undelivered", operationId: cause.operationId }
-            : alreadySent
-              ? { kind: "alreadySent" }
-              : { kind: "failed" },
+            : { kind: "failed" },
         );
         if (undelivered) {
           setStep("navigateToPaymentRequest", {
@@ -1446,18 +1418,15 @@ export function createPaymentMachine(
             phase: { kind: "undelivered", operationId: cause.operationId },
           });
         }
-        // Like an undelivered send, an earlier one still outstanding offers
-        // no other rail: the payee may hold that ecash already.
         routeOperationFailure(
           cause,
           "paymentRequest",
           data.paymentRequest,
           data,
           {
-            undelivered: undelivered || alreadySent,
+            undelivered,
           },
         );
-        if (alreadySent) showEarlierSend(cause);
       }
 
       settledPayment = {
@@ -2023,7 +1992,6 @@ export function createPaymentMachine(
               }
               // Auto-execute: create token → write back to NFC tag
               setExecuting(true);
-              const deliverSendOverNostr = operations.deliverSendOverNostr;
 
               beginCommit(sendGeneration);
               let effect: Awaited<ReturnType<typeof runNfcWriteBackEffect>>;
@@ -2032,24 +2000,6 @@ export function createPaymentMachine(
                   data,
                   executeNfcSend: operations.executeNfcSend,
                   rollbackSend: operations.rollbackSend,
-                  // One token per tap: the tag is tried first, as ever. Only
-                  // when it will not take the write, and the request says in
-                  // so many words that its payee reads NIP-17, does that same
-                  // token go to the payee over Nostr (minibits' tag is
-                  // read-only).
-                  ...(deliverSendOverNostr &&
-                  nip17Transport(
-                    detectors.getPaymentRequestInfo(data.paymentRequest) ?? {},
-                  )?.declared
-                    ? {
-                        deliverOverNostr: ({ operationId, isCurrent }) =>
-                          deliverSendOverNostr({
-                            operationId,
-                            paymentRequest: data.paymentRequest,
-                            isCurrent,
-                          }),
-                      }
-                    : {}),
                   nfcAdapter: {
                     writeToken: (token) => writeNfcToken(nfcTap, token),
                     releaseSession: () => releaseNfcSession(nfcTap),
@@ -2085,17 +2035,10 @@ export function createPaymentMachine(
               } else {
                 announcePayment(effect.error);
 
-                if (effect.error.cause instanceof PaymentRequestAlreadySentError) {
-                  // Nothing was made: the tap shows the send that already
-                  // answers this request, and is not offered again.
-                  showEarlierSend(effect.error.cause);
-                  forgetNfcPayment();
-                } else {
-                  setStep("error", effect.error.data);
-                  // Its token may have reached the terminal: like an
-                  // undelivered send, it is not offered again.
-                  if (effect.error.tokenOutstanding) forgetNfcPayment();
-                }
+                setStep("error", effect.error.data);
+                // Its token may have reached the terminal: like an
+                // undelivered send, it is not offered again.
+                if (effect.error.tokenOutstanding) forgetNfcPayment();
                 end = { kind: "stopped" };
               }
 

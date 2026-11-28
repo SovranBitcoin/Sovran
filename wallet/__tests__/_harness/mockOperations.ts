@@ -23,7 +23,6 @@
  *   executePaymentRequest → returns a fake pending history entry
  *   linkTransaction   → no-op
  *   executeNfcSend    → returns a mock token + history entry
- *   deliverSendOverNostr → no-op (the token reaches the payee)
  *   rollbackSend      → no-op
  *   checkSendStatus   → returns { state: 'pending' }
  *   executeReceive    → returns a fake history entry (type: 'receive')
@@ -227,10 +226,6 @@ export function createMockOperations(
       historyEntry: stubHistoryEntry({ type: 'send' }),
       operationId: nextTxId(),
     })),
-
-    // deliverSendOverNostr: hands an existing send's token to the payee over
-    // the request's NIP-17 transport (no-op in tests)
-    deliverSendOverNostr: wrap('deliverSendOverNostr', async () => {}),
 
     // rollbackSend: cancels a prepared send (no-op in tests)
     rollbackSend: wrap('rollbackSend', async () => ({ kind: 'reclaimed' as const })),

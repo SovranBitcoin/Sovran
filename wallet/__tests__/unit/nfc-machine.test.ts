@@ -3,7 +3,6 @@ import { createTestMachine } from "../_harness/createTestMachine";
 import { INPUTS, MINT1, MINT2, WALLETS } from "../_harness/fixtures";
 import type { MachineOperations } from "../../src/machine/types";
 import type { WalletContext, PaymentRequestInfo } from "../../src/types";
-import { PaymentRequestAlreadySentError } from "../../src/errors";
 import { NUT00_V4_TOKEN } from "../_harness/tokenVectors";
 
 const accepted = "https://mint1.example.com";
@@ -1023,18 +1022,19 @@ describe("an NFC read the machine is too busy to take", () => {
   });
 });
 
-// minibits emulates a read-only tag (minibits_wallet src/screens/Wallet/
-// QRCode.tsx:250-254 `writable: false`) whose request carries a nostr
-// transport, the one its own NFC payer uses (src/screens/NfcPayScreen.tsx:769).
-// A request that names a transport is paid over it; the tag is only written
-// when the request names none.
-// The tag write is the first choice for every tapped request, as on main:
-// it is the path that has been tapped on real terminals. A request's NIP-17
-// transport is only a fallback for a tag that will not take the write
-// (minibits' tag is read-only: minibits_wallet src/screens/Wallet/QRCode.tsx:
-// 250-254), and it carries the token the tap already made, never a new one.
-describe("an NFC request that offers a nostr transport", () => {
-  const nip17 = [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }];
+// A tag that shows a request is itself the way back for its token: every
+// tapped request is paid by writing one token to that tag, whatever
+// transports the request names, as on main. Both peers that emulate a
+// writable tag put transport-bearing requests on it and take the write:
+// Numo's unified tab (PaymentRequestActivity.kt:1225-1236 puts the nostr
+// creqB in the URI, :1427 `onCashuTokenReceived` takes the token) and
+// macadamia (Wallet/RequestView.swift:236-242 presents the same request it
+// shows as a QR, nostr transport included; NFCRequestEmulation.swift:391).
+// So a transport this wallet could not use for a scanned request (`["n","4"]`)
+// does not stop a tap. A tag that refuses the write (minibits' is read-only:
+// minibits_wallet src/screens/Wallet/QRCode.tsx:250-254) is a failed write:
+// the token is taken back, and nothing goes out over the request's transport.
+describe("an NFC request that names a transport", () => {
   const calls = (tm: ReturnType<typeof createTestMachine>, name: string) =>
     tm.operationCalls.filter((call) => call.name === name).length;
   /** Every way a token could be made or leave the wallet for this tap. */
@@ -1045,126 +1045,54 @@ describe("an NFC request that offers a nostr transport", () => {
     made: calls(tm, "executeNfcSend"),
     madeForTransport: calls(tm, "executePaymentRequest"),
     written: adapter.writeToken.mock.calls.length,
-    overNostr: calls(tm, "deliverSendOverNostr"),
     takenBack: calls(tm, "rollbackSend"),
   });
-  const readOnly = (adapter: ReturnType<typeof setup>["adapter"]) =>
-    adapter.writeToken.mockRejectedValue(new Error("Tag is read-only"));
+  const transportCases: [string, NonNullable<PaymentRequestInfo["transports"]>][] = [
+    ["declares NIP-17", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }]],
+    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }]],
+    ["names no NIP at all", [{ type: "nostr", target: "nprofile1payee" }]],
+    ["is HTTP POST", [{ type: "post", target: "https://payee.example/pay" }]],
+    ["is absent", []],
+  ];
 
-  // Numo's unified tab: a nostr creqB on a tag that takes the write.
-  it("writes the token to the tag first, and sends nothing over Nostr", async () => {
-    const { tm, adapter } = setup({ transports: nip17 });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-
-    tm.assertStep("sendComplete");
-    expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 1, overNostr: 0, takenBack: 0,
-    });
-    expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(1);
-  });
-
-  // minibits: the tag refuses the write, so the same token goes over NIP-17.
-  it("delivers the token it already made over NIP-17 when the tag refuses the write", async () => {
-    const { tm, adapter } = setup({ transports: nip17 });
-    readOnly(adapter);
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-
-    expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 1, overNostr: 1, takenBack: 0,
-    });
-    // The send delivered is the one the tap made.
-    const made = tm.operationCalls.find((c) => c.name === "executeNfcSend")!;
-    const delivered = tm.operationCalls.find((c) => c.name === "deliverSendOverNostr")!;
-    expect(delivered.args).toEqual([
-      expect.objectContaining({
-        operationId: (made.result as { operationId: string }).operationId,
-        paymentRequest: expect.stringMatching(/^creqA/),
-      }),
-    ]);
-    tm.assertStep("navigateToPaymentRequest");
-    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({ phase: { kind: "settled" } });
-    expect(adapter.releaseSession).toHaveBeenCalledTimes(1);
-    expect(tm.machine.inspect().isExecuting).toBe(false);
-    expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(1);
-    expect(tm.notificationCalls.filter((c) => c.key === "onNfcWriteFailed")).toHaveLength(0);
-  });
-
-  it("lets go of the tag before the network send", async () => {
-    const order: string[] = [];
-    const { tm, adapter } = setup({
-      transports: nip17,
-      operations: {
-        deliverSendOverNostr: async () => {
-          order.push("deliver");
-        },
-      },
-    });
-    readOnly(adapter);
-    adapter.releaseSession.mockImplementation(async () => {
-      order.push("release");
-    });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    expect(order).toEqual(["release", "deliver"]);
-  });
-
-  it("keeps the terminal's unit once it paid over NIP-17", async () => {
-    const { tm, adapter, switchUnit } = setup({ unit: "usd", transports: nip17 });
-    readOnly(adapter);
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    tm.assertStep("navigateToPaymentRequest");
-    expect(switchUnit.mock.calls.map(([unit]) => unit)).toEqual(["usd"]);
-  });
-
-  it("is not sent again by Pay, the mint list, a mint or an amount", async () => {
-    for (const again of [
-      (tm: ReturnType<typeof createTestMachine>) => tm.machine.confirmPaymentRequest(),
-      (tm: ReturnType<typeof createTestMachine>) => tm.machine.requestMintSelector(),
-      (tm: ReturnType<typeof createTestMachine>) => tm.machine.changeMint(accepted),
-      (tm: ReturnType<typeof createTestMachine>) =>
-        tm.machine.enterAmount({ value: 50, unit: "sat" }, accepted),
-    ]) {
-      const { tm, adapter } = setup({ transports: nip17 });
-      readOnly(adapter);
+  it.each(transportCases)(
+    "writes one token to the tag when the transport %s",
+    async (_name, transports) => {
+      const { tm, adapter } = setup({ transports });
       await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-      await again(tm);
-      await tm.machine.confirmPaymentRequest();
+
+      tm.assertStep("sendComplete");
       expect(tokensOut(tm, adapter)).toEqual({
-        made: 1, madeForTransport: 0, written: 1, overNostr: 1, takenBack: 0,
+        made: 1, madeForTransport: 0, written: 1, takenBack: 0,
       });
-    }
-  });
+      expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(1);
+    },
+  );
 
-  // Neither the tag nor the transport took the token: it is taken back, as a
-  // failed write is on main, and the payer is told.
-  it("takes the token back when the tag refuses it and NIP-17 delivery fails", async () => {
-    const { tm, adapter, switchUnit } = setup({
-      unit: "usd",
-      transports: nip17,
-      operations: {
-        deliverSendOverNostr: async () => {
-          throw new Error("no relay accepted");
-        },
-      },
-    });
-    readOnly(adapter);
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
+  it.each(transportCases)(
+    "takes the token back when the tag refuses the write and the transport %s",
+    async (_name, transports) => {
+      const { tm, adapter } = setup({ transports });
+      adapter.writeToken.mockRejectedValue(new Error("Tag is read-only"));
+      await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
 
-    expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 1, overNostr: 1, takenBack: 1,
-    });
-    tm.assertError({ code: "NFC_WRITE_FAILED" });
-    expect(tm.notificationCalls).toContainEqual({
-      key: "onNfcWriteFailed",
-      data: expect.objectContaining({ rolledBack: true, stage: "write" }),
-    });
-    expect(adapter.releaseSession).toHaveBeenCalledTimes(1);
-    expect(switchUnit.mock.calls.map(([unit]) => unit)).toEqual(["usd", "sat"]);
-    expect(tm.machine.inspect().isExecuting).toBe(false);
-  });
+      expect(tokensOut(tm, adapter)).toEqual({
+        made: 1, madeForTransport: 0, written: 1, takenBack: 1,
+      });
+      tm.assertError({ code: "NFC_WRITE_FAILED" });
+      expect(tm.notificationCalls).toContainEqual({
+        key: "onNfcWriteFailed",
+        data: expect.objectContaining({ rolledBack: true, stage: "write" }),
+      });
+      expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(0);
+      expect(adapter.releaseSession).toHaveBeenCalledTimes(1);
+      expect(tm.machine.inspect().isExecuting).toBe(false);
+    },
+  );
 
-  it("makes nothing to deliver when the send fails before any ecash exists", async () => {
+  it("makes nothing to write when the send fails before any ecash exists", async () => {
     const { tm, adapter } = setup({
-      transports: nip17,
+      transports: transportCases[0][1],
       operations: {
         executeNfcSend: async () => {
           throw new Error("mint unreachable");
@@ -1173,77 +1101,9 @@ describe("an NFC request that offers a nostr transport", () => {
     });
     await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
     expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 0, overNostr: 0, takenBack: 0,
+      made: 1, madeForTransport: 0, written: 0, takenBack: 0,
     });
     tm.assertError({ code: "NFC_WRITE_FAILED" });
-  });
-
-  // Review finding 4. Only a transport that says NIP-17 in so many words is a
-  // fallback for a tap; without one a refused write ends as it does on main.
-  it.each([
-    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }]],
-    ["names no NIP at all", [{ type: "nostr", target: "nprofile1payee" }]],
-    ["is HTTP POST", [{ type: "post", target: "https://payee.example/pay" }]],
-    ["is absent", []],
-  ])("takes the token back, with no Nostr delivery, when the transport %s", async (_name, transports) => {
-    const { tm, adapter } = setup({ transports });
-    readOnly(adapter);
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-
-    expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 1, overNostr: 0, takenBack: 1,
-    });
-    tm.assertError({ code: "NFC_WRITE_FAILED" });
-  });
-
-  it.each([
-    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }]],
-    ["names no NIP at all", [{ type: "nostr", target: "nprofile1payee" }]],
-    ["is HTTP POST", [{ type: "post", target: "https://payee.example/pay" }]],
-    ["is absent", []],
-  ])("still writes the token to the tag when the transport %s", async (_name, transports) => {
-    const { tm, adapter } = setup({ transports });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-    tm.assertStep("sendComplete");
-    expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 1, overNostr: 0, takenBack: 0,
-    });
-  });
-
-  // Review finding 3. The send found that an earlier one already answers this
-  // request and made nothing: the tap shows that send, and writes nothing.
-  it("shows the earlier send, and makes nothing, when one already answers the request", async () => {
-    const earlier = JSON.stringify({ id: "send:op-earlier", type: "send", operationId: "op-earlier", state: "pending" });
-    const { tm, adapter } = setup({
-      transports: nip17,
-      operations: {
-        executeNfcSend: async () => {
-          throw new PaymentRequestAlreadySentError("op-earlier", earlier);
-        },
-      },
-    });
-    await tm.machine.scan!(INPUTS.paymentRequestBasic, { source: "nfc" });
-
-    tm.assertStep("sendComplete");
-    expect(tm.handlerCalls.at(-1)).toMatchObject({ step: "sendComplete", data: { historyEntry: earlier } });
-    expect(tokensOut(tm, adapter)).toEqual({
-      made: 1, madeForTransport: 0, written: 0, overNostr: 0, takenBack: 0,
-    });
-    // It says why, and it is not a payment made now.
-    expect(tm.notificationCalls).toContainEqual({
-      key: "onNfcWriteFailed",
-      data: expect.objectContaining({
-        stage: "prepare",
-        authored: true,
-        message: expect.stringMatching(/already made ecash for this request/),
-      }),
-    });
-    expect(tm.notificationCalls.filter((c) => c.key === "onPaymentConfirmed")).toHaveLength(0);
-    // Nothing brings the tap back as a preview Pay could send.
-    await tm.machine.confirmPaymentRequest();
-    await tm.machine.changeMint(accepted);
-    expect(calls(tm, "executeNfcSend")).toBe(1);
-    expect(calls(tm, "executePaymentRequest")).toBe(0);
   });
 });
 

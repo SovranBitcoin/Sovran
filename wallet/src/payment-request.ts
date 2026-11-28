@@ -8,8 +8,6 @@
 // ---------------------------------------------------------------------------
 
 import { decodePaymentRequest } from "@cashu/cashu-ts";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { amountToNumberOrUndefined } from "./amount";
 import { P2PK_PUBKEY_RE, p2pkXOnly } from "./p2pk";
@@ -142,57 +140,33 @@ export function decodePaymentRequestInfo(
 }
 
 /**
- * What makes two scans the same payment request, for "is there already a
- * send for this one?": the request's own `id` when it has one, however the
- * request is spelled or encoded, else a hash of the request in its canonical
- * spelling. Null for anything that is not a readable request.
- *
- * Requests without an `id` that differ only in encoding (the same fields as
- * `creqA` and as `creqB`) are not recognised as one.
- */
-export function paymentRequestIdentity(
-  value: string,
-  info: Pick<PaymentRequestInfo, "requestId"> | null = decodePaymentRequestInfo(
-    value,
-  ),
-): string | null {
-  if (!info) return null;
-  if (info.requestId) return `id:${info.requestId}`;
-  const canonical = canonicalizePaymentRequest(value);
-  // bech32m is one case; base64 is not.
-  const spelled = CREQB_PREFIX.test(canonical)
-    ? canonical.toLowerCase()
-    : canonical;
-  return `sha256:${bytesToHex(sha256(utf8ToBytes(spelled)))}`;
-}
-
-/**
  * The Nostr transport this wallet can answer, which is a NIP-17 gift-wrapped
  * DM and nothing else. NUT-18 (`nuts/18.md:132`): the transport's `n` tag
  * names the NIPs the receiver supports.
  *
- * - `declared`: an `n` tag lists `17` (minibits, cashu.me, cashu-wallet, Numo
- *   and Sovran write `["n","17"]`).
- * - not declared: the transport has no `n` tag at all. macadamia writes its
- *   transport without tags (`Wallet/RequestView.swift:362`) and reads NIP-17
- *   gift wraps (`Settings/nostr/NostrService.swift:383`), so these stay
- *   payable, as on `main`.
+ * - An `n` tag that lists `17` (minibits, cashu.me, cashu-wallet, Numo and
+ *   Sovran write `["n","17"]`).
+ * - No `n` tag at all: macadamia writes its transport without tags
+ *   (`Wallet/RequestView.swift:362`) and reads NIP-17 gift wraps
+ *   (`Settings/nostr/NostrService.swift:383`), so these stay payable, as on
+ *   `main`.
  *
  * A transport whose `n` tags name other NIPs only (`["n","4"]`) is not one
  * this wallet can use: a NIP-17 message there is ecash the payee never reads.
  */
 export function nip17Transport(
   info: Pick<PaymentRequestInfo, "transports">,
-): { transport: PaymentRequestTransport; declared: boolean } | null {
+): PaymentRequestTransport | null {
   const nostr = (info.transports ?? []).filter(({ type }) => type === "nostr");
   const nips = (transport: PaymentRequestTransport) =>
     (transport.tags ?? []).filter((tag) => tag[0] === "n");
-  const declared = nostr.find((transport) =>
-    nips(transport).some((tag) => tag.slice(1).includes("17")),
+  return (
+    nostr.find((transport) =>
+      nips(transport).some((tag) => tag.slice(1).includes("17")),
+    ) ??
+    nostr.find((transport) => nips(transport).length === 0) ??
+    null
   );
-  if (declared) return { transport: declared, declared: true };
-  const untagged = nostr.find((transport) => nips(transport).length === 0);
-  return untagged ? { transport: untagged, declared: false } : null;
 }
 
 /**

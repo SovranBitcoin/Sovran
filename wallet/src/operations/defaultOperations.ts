@@ -59,7 +59,6 @@ import {
   MeltOutcomeUnknownError,
   NFC_LOCKED_REQUEST_UNSUPPORTED,
   NOSTR_TRANSPORT_UNSUPPORTED,
-  PaymentRequestAlreadySentError,
   PaymentRequestUndeliveredError,
   PaymentSupersededError,
   UnitRateUnavailableError,
@@ -69,7 +68,6 @@ import { amountToNumber, requireAmount, type AmountLike } from "../amount";
 import { toAccountUnit } from "../units/accounts";
 import {
   nip17Transport,
-  paymentRequestIdentity,
   sdkPaymentRequest,
   supportedMethodsRefusal,
 } from "../payment-request";
@@ -632,63 +630,6 @@ function requestForCoco(paymentRequest: string, info: RequestInfo): string {
   return sdkRequest.toEncodedRequest();
 }
 
-/**
- * The NUT-18 `PaymentRequestPayload` that carries `token` to the payee of
- * the request `info` describes. One token has one payload, whichever
- * transport takes it and however often it is sent.
- */
-function requestPayloadFor(
-  info: RequestInfo,
-  mintUrl: string,
-  unit: string,
-  token: CoreToken,
-) {
-  // Echo the request's own spelling of our mint: Macadamia matches the
-  // payload mint by exact string, so `https://m.x/` ≠ `https://m.x`.
-  const payloadMint =
-    (info.requestedMints ?? info.mints).find(
-      (m) => normalizeMintUrl(m) === normalizeMintUrl(mintUrl),
-    ) ?? mintUrl;
-  return {
-    id: info.requestId,
-    mint: payloadMint,
-    unit,
-    // cashu-ts `Amount` serializes as a string; NUT-18 wants an integer,
-    // and CDK-based wallets reject the whole payload otherwise.
-    proofs: token.proofs.map((proof) => ({
-      ...proof,
-      amount: proof.amount.toNumber(),
-    })),
-  };
-}
-
-/**
- * Which send answers which payment request, kept where it outlives the app:
- * what stops a request being paid a second time after a restart while its
- * first send is still out. The host stores the request beside the operation
- * id; this package decides what "the same request" means.
- */
-export interface PaymentRequestSendLedger {
-  /** Every send recorded for a request and not yet known to be over. */
-  list: () => Promise<{ operationId: string; paymentRequest: string }[]>;
-  /** Record, before the send executes, the request it answers. */
-  bind: (operationId: string, paymentRequest: string) => Promise<void>;
-  /**
-   * Publish a send's payload to the payee over NIP-17, keeping the payload
-   * and its signed envelope first so a retry sends the very same message.
-   * `isCurrent` is asked after the last wait before publishing. Absent: the
-   * payload goes out through `sendNostrDM`.
-   */
-  deliver?: (
-    operationId: string,
-    dm: { nprofile: string; message: string },
-    isCurrent?: () => boolean,
-  ) => Promise<void>;
-}
-
-/** Send states in which ecash for the request exists, or may, and is not back. */
-const UNRESOLVED_SEND_STATES = new Set(["executing", "pending", "rolling_back"]);
-
 function buildRolledBackResult(
   operationId: string,
   mintUrl: string,
@@ -739,12 +680,6 @@ export interface DefaultOperationsConfig {
   }) => ((operationId: string) => Promise<void>) | undefined;
 
   getManager: () => Manager | null;
-  /**
-   * Durable record of the send made for each payment request. With it, a
-   * request whose earlier send is neither claimed nor taken back is not paid
-   * again after a restart. Without it that holds for this session only.
-   */
-  paymentRequestSends?: PaymentRequestSendLedger;
   /**
    * Onchain melt fee picker (NUT-30 fee_options). Called BEFORE prepare (no
    * proofs reserved yet); resolve null to cancel. Omitted -> cheapest option.
@@ -903,145 +838,6 @@ export function createDefaultOperations(
       bolt11?: string;
     }
   >();
-
-  // One unresolved send per payment request. `requestsBeingPaid` holds the
-  // requests a send is being made for right now; `requestSendsThisSession`
-  // the sends this session made for each, which the ledger also keeps across
-  // restarts.
-  const requestsBeingPaid = new Set<string>();
-  const requestSendsThisSession = new Map<string, Set<string>>();
-
-  /**
-   * Takes the right to make a send for `paymentRequest`, or throws
-   * `PaymentRequestAlreadySentError` when one already answers it and is
-   * neither claimed nor taken back: a second token would be a second
-   * payment. Nothing is reserved here. The caller records its operation with
-   * `bind` before executing it, and calls `release` when its send is done.
-   */
-  async function claimRequestSend(
-    mgr: Manager,
-    paymentRequest: string,
-  ): Promise<{
-    bind: (operationId: string) => Promise<void>;
-    release: () => void;
-  }> {
-    // Read through the detectors, like every other reading of the request.
-    const identityOf = (request: string) =>
-      paymentRequestIdentity(
-        request,
-        defaultDetectors.getPaymentRequestInfo(request),
-      );
-    const identity = identityOf(paymentRequest);
-    if (!identity) throw new AuthoredError("Invalid payment request");
-    if (requestsBeingPaid.has(identity)) {
-      logger.warn("operations.paymentRequest.guard.inFlight");
-      throw new PaymentRequestAlreadySentError("", null);
-    }
-    requestsBeingPaid.add(identity);
-    const release = () => {
-      requestsBeingPaid.delete(identity);
-    };
-    try {
-      const ledger = config.paymentRequestSends;
-      const earlier = new Set(requestSendsThisSession.get(identity));
-      if (ledger) {
-        for (const recorded of await ledger.list()) {
-          if (identityOf(recorded.paymentRequest) === identity) {
-            earlier.add(recorded.operationId);
-          }
-        }
-      }
-      for (const operationId of earlier) {
-        const operation = await mgr.ops.send.get(operationId);
-        if (!operation) continue;
-        if (operation.state === "prepared") {
-          // Left reserved by a send that never ran: nothing left the wallet.
-          await attemptRollback(mgr, operationId);
-          continue;
-        }
-        if (!UNRESOLVED_SEND_STATES.has(operation.state)) continue;
-        logger.warn("operations.paymentRequest.guard.alreadySent", {
-          operationId,
-          state: operation.state,
-        });
-        const token = operation.state === "pending" ? operation.token : null;
-        throw new PaymentRequestAlreadySentError(
-          operationId,
-          token
-            ? (
-                await sendEntryWithToken(
-                  mgr,
-                  operation,
-                  token,
-                  "executePaymentRequest",
-                )
-              ).historyEntry
-            : null,
-        );
-      }
-      return {
-        release,
-        bind: async (operationId) => {
-          const sends = requestSendsThisSession.get(identity) ?? new Set();
-          sends.add(operationId);
-          requestSendsThisSession.set(identity, sends);
-          await ledger?.bind(operationId, paymentRequest);
-        },
-      };
-    } catch (error) {
-      release();
-      if (error instanceof PaymentRequestAlreadySentError) throw error;
-      // The check itself failed (storage, or the operation could not be
-      // read): without it a second payment cannot be ruled out.
-      logger.warn("operations.paymentRequest.guard.failed", {
-        error: errField(error),
-      });
-      throw new AuthoredError(
-        "Couldn't check for an earlier payment of this request, so nothing was sent. Try again.",
-        { cause: error },
-      );
-    }
-  }
-
-  /**
-   * Records a prepared send against its request before it executes. A send
-   * that cannot be recorded is cancelled: nothing has left the wallet, and an
-   * unrecorded send is one a restart could pay a second time.
-   */
-  async function bindOrCancel(
-    mgr: Manager,
-    claim: { bind: (operationId: string) => Promise<void> },
-    operationId: string,
-  ): Promise<void> {
-    try {
-      await claim.bind(operationId);
-    } catch (error) {
-      logger.warn("operations.paymentRequest.guard.bindFailed", {
-        operationId,
-        error: errField(error),
-      });
-      await attemptRollback(mgr, operationId);
-      throw new AuthoredError(
-        "This payment could not be recorded safely, so nothing was sent. Try again.",
-        { cause: error },
-      );
-    }
-  }
-
-  /**
-   * The tap or Pay that asked no longer owns the flow: the prepared send is
-   * cancelled, so a superseded turn leaves nothing reserved.
-   */
-  async function cancelIfSuperseded(
-    mgr: Manager,
-    isCurrent: (() => boolean) | undefined,
-    operationId: string,
-  ): Promise<void> {
-    if (!isCurrent || isCurrent()) return;
-    logger.info("operations.paymentRequest.superseded", { operationId });
-    await attemptRollback(mgr, operationId);
-    throw new PaymentSupersededError();
-  }
 
   return {
     executeSend: async ({ mintUrl, amount, memo, p2pkLock, p2pkLockPubkey }) => {
@@ -1502,7 +1298,6 @@ export function createDefaultOperations(
       logger.info("operations.executeNfcSend.prepare", {
         ...mintUrlFields(mintUrl),
         amount,
-        forConstrainedRequest: !!paymentRequest,
       });
       const requestInfo = paymentRequest
         ? defaultDetectors.getPaymentRequestInfo(paymentRequest)
@@ -1525,96 +1320,46 @@ export function createDefaultOperations(
           amount,
         );
       }
-      // One token per request: an earlier send that is still out answers it.
-      const claim = paymentRequest
-        ? await claimRequestSend(mgr, paymentRequest)
-        : null;
-      try {
-        // Asked after the last wait before ecash is reserved.
-        if (isCurrent && !isCurrent()) {
-          logger.info("operations.executeNfcSend.superseded");
-          throw new PaymentSupersededError();
-        }
-        const prepared = await mgr.ops.send.prepare({ mintUrl, amount, unit });
-        logger.info("operations.executeNfcSend.prepared", {
-          operationId: prepared.id,
-          needsSwap: !!prepared.needsSwap,
-        });
-        if (claim) await bindOrCancel(mgr, claim, prepared.id);
-        await cancelIfSuperseded(mgr, isCurrent, prepared.id);
-        const { operation, token } = await executeSendWithRescue(
-          mgr,
-          prepared,
-          { logPrefix: "executeNfcSend" },
-        );
-        logger.info("operations.executeNfcSend.tokenCreated", {
-          operationId: operation.id,
-          state: operation.state,
-          proofCount: token.proofs.length,
-        });
-        // The token exists: from here nothing may throw, or the caller would
-        // lose the operation id it needs to take the token back or report it.
-        const { historyEntry } = await sendEntryWithToken(
-          mgr,
-          operation,
-          token,
-          "executeNfcSend",
-        );
-        return {
-          token: getEncodedToken(token),
-          historyEntry,
-          operationId: operation.id,
-        };
-      } finally {
-        claim?.release();
-      }
-    },
-
-    deliverSendOverNostr: async ({ operationId, paymentRequest, isCurrent }) => {
-      const mgr = requireManager();
-      const info = defaultDetectors.getPaymentRequestInfo(paymentRequest);
-      const transport = info ? nip17Transport(info)?.transport : undefined;
-      if (!info || !transport) {
-        throw new AuthoredError(NOSTR_TRANSPORT_UNSUPPORTED);
-      }
-      const sendNostrDM = config.sendNostrDM;
-      if (!sendNostrDM) {
-        throw new Error(
-          "sendNostrDM operation is required for Nostr payment requests",
-        );
-      }
-      const operation = await mgr.ops.send.get(operationId);
-      if (!operation || operation.state !== "pending" || !operation.token) {
-        logger.warn("operations.deliverSendOverNostr.noToken", {
-          operationId,
-          state: operation?.state ?? null,
-        });
-        throw new Error("This send has no token to deliver");
-      }
-      // The payload of the token that already exists: no ecash is made here.
-      const dm = {
-        nprofile: transport.target,
-        message: JSON.stringify(
-          requestPayloadFor(
-            info,
-            operation.mintUrl,
-            operation.unit,
-            operation.token,
-          ),
-        ),
-      };
-      // Asked after the last wait before anything is published.
+      // Asked after the last wait before ecash is reserved.
       if (isCurrent && !isCurrent()) {
-        logger.info("operations.deliverSendOverNostr.superseded", {
-          operationId,
-        });
+        logger.info("operations.executeNfcSend.superseded");
         throw new PaymentSupersededError();
       }
-      logger.info("operations.deliverSendOverNostr.start", { operationId });
-      const deliver = config.paymentRequestSends?.deliver;
-      if (deliver) await deliver(operationId, dm, isCurrent);
-      else await sendNostrDM(dm);
-      logger.info("operations.deliverSendOverNostr.sent", { operationId });
+      const prepared = await mgr.ops.send.prepare({ mintUrl, amount, unit });
+      logger.info("operations.executeNfcSend.prepared", {
+        operationId: prepared.id,
+        needsSwap: !!prepared.needsSwap,
+      });
+      // Overtaken while reserving: the reservation is cancelled and no token
+      // is made.
+      if (isCurrent && !isCurrent()) {
+        logger.info("operations.executeNfcSend.superseded", {
+          operationId: prepared.id,
+        });
+        await attemptRollback(mgr, prepared.id);
+        throw new PaymentSupersededError();
+      }
+      const { operation, token } = await executeSendWithRescue(mgr, prepared, {
+        logPrefix: "executeNfcSend",
+      });
+      logger.info("operations.executeNfcSend.tokenCreated", {
+        operationId: operation.id,
+        state: operation.state,
+        proofCount: token.proofs.length,
+      });
+      // The token exists: from here nothing may throw, or the caller would
+      // lose the operation id it needs to take the token back or report it.
+      const { historyEntry } = await sendEntryWithToken(
+        mgr,
+        operation,
+        token,
+        "executeNfcSend",
+      );
+      return {
+        token: getEncodedToken(token),
+        historyEntry,
+        operationId: operation.id,
+      };
     },
 
     rollbackSend: async (operationId): Promise<SendRollbackResult> => {
@@ -2183,13 +1928,7 @@ export function createDefaultOperations(
       return result;
     },
 
-    executePaymentRequest: async ({
-      mintUrl,
-      paymentRequest,
-      amount,
-      unit,
-      isCurrent,
-    }) => {
+    executePaymentRequest: async ({ mintUrl, paymentRequest, amount, unit }) => {
       const mgr = requireManager();
       logger.info("operations.executePaymentRequest.start", {
         ...mintUrlFields(mintUrl),
@@ -2212,7 +1951,7 @@ export function createDefaultOperations(
       });
 
       // Only a Nostr transport that means NIP-17 is one this wallet can use.
-      const nostrTransport = nip17Transport(info)?.transport;
+      const nostrTransport = nip17Transport(info);
       const httpTransport = info.transports?.find((t) => t.type === "post");
       if (
         !nostrTransport &&
@@ -2242,287 +1981,283 @@ export function createDefaultOperations(
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
       await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
 
-      // One token per request: an earlier send that is still out answers it,
-      // and nothing new is made (`PaymentRequestAlreadySentError`).
-      const claim = await claimRequestSend(mgr, paymentRequest);
-      // Asked after the last wait before ecash is reserved.
-      const assertStillCurrent = (): void => {
-        if (isCurrent && !isCurrent()) {
-          logger.info("operations.executePaymentRequest.superseded");
-          throw new PaymentSupersededError();
-        }
-      };
-      try {
-        let operationId: string;
-        let handOver: Extract<
-          Awaited<ReturnType<Manager["paymentRequests"]["execute"]>>,
-          { type: "inband" }
-        > | null = null;
+      let operationId: string;
+      let handOver: Extract<
+        Awaited<ReturnType<Manager["paymentRequests"]["execute"]>>,
+        { type: "inband" }
+      > | null = null;
 
-        if (nostrTransport && !httpTransport) {
-          // Sovran creates plain permanent P2PK requests. Reject conditions we
-          // cannot preserve rather than silently stripping their tags.
-          const nut10 = info.lockP2pkPubkey
-            ? decodePaymentRequest(sdkPaymentRequest(paymentRequest)).nut10
-            : undefined;
-          const lock =
-            nut10?.kind === "P2PK" && !nut10.tags?.length
-              ? normalizeP2pkLock(nut10.data)
-              : null;
-          if ((info.hasSpendingCondition || info.lockP2pkPubkey) && !lock) {
-            throw new AuthoredError(
-              "This request requires locked ecash with unsupported spending conditions.",
-            );
-          }
-          logger.info("operations.executePaymentRequest.transport", {
-            transport: "nostr",
-          });
-          // Nostr transport: use ops.send directly since PaymentRequestsApi doesn't support Nostr
-          const sendNostrDM = config.sendNostrDM;
-          if (!sendNostrDM) {
-            logger.warn("operations.executePaymentRequest.nostrDM.unconfigured");
-            throw new Error(
-              "sendNostrDM operation is required for Nostr payment requests",
-            );
-          }
-
-          // Use ONLY the machine-validated amount (seeded from the request
-          // when valid, otherwise typed by the user). Re-reading the raw
-          // request amount here would let an invalid/crafted `info.amount`
-          // silently override the amount the user approved (BTC-04).
-          if (!amount || amount <= 0) {
-            logger.warn("operations.executePaymentRequest.nostr.missingAmount");
-            throw new AuthoredError("Amount is required for Nostr payment requests");
-          }
-
-          // The two refusals Coco's payment-request API makes for the HTTP
-          // transport, made here because this branch does not go through it. The
-          // machine checks both earlier; a caller that bypasses it must not pay
-          // from a mint the request does not list, or an amount it did not ask
-          // for. Checked, never substituted: the amount paid is still the one
-          // the user approved.
-          if (
-            !info.mintsPreferred &&
-            info.mints.length > 0 &&
-            !info.mints.some(
-              (accepted) => normalizeMintUrl(accepted) === normalizeMintUrl(mintUrl),
-            )
-          ) {
-            logger.warn("operations.executePaymentRequest.nostr.mintNotAccepted", {
-              ...mintUrlFields(mintUrl),
-              acceptedCount: info.mints.length,
-            });
-            throw new AuthoredError("This payment request does not accept that mint");
-          }
-          // Only a request amount that is itself valid is binding. One that is
-          // not a whole positive number was turned down by the machine, which
-          // had the person type the amount instead (BTC-04).
-          if (
-            info.amount !== undefined &&
-            Number.isSafeInteger(info.amount) &&
-            info.amount > 0 &&
-            info.amount !== amount
-          ) {
-            logger.warn("operations.executePaymentRequest.nostr.amountMismatch", {
-              requestedAmount: info.amount,
-              amount,
-            });
-            throw new AuthoredError(
-              `The payment request asks for ${info.amount}, not ${amount}`,
-            );
-          }
-
-          assertStillCurrent();
-          const prepared = await mgr.ops.send.prepare({
-            mintUrl,
-            amount,
-            unit,
-            ...(lock
-              ? { target: { type: "p2pk" as const, pubkey: lock.pubkey } }
-              : {}),
-          });
-          logger.info("operations.executePaymentRequest.nostr.prepared", {
-            operationId: prepared.id,
-            ...mintUrlFields(mintUrl),
-            amount,
-            needsSwap: !!prepared.needsSwap,
-          });
-          await bindOrCancel(mgr, claim, prepared.id);
-          await cancelIfSuperseded(mgr, isCurrent, prepared.id);
-          // Nothing has been delivered yet, so a send that cannot be executed
-          // is cancelled like every other send; delivery has its own rollback
-          // below.
-          const { operation, token } = await executeSendWithRescue(mgr, prepared, {
-            logPrefix: "executePaymentRequest.nostr",
-          });
-          operationId = operation.id;
-          logger.info("operations.executePaymentRequest.nostr.tokenCreated", {
-            operationId,
-            state: operation.state,
-            proofCount: token.proofs.length,
-          });
-
-          const payload = requestPayloadFor(info, mintUrl, unit, token);
-          try {
-            if (mockFailEnabled("paymentRequest")) {
-              throw new Error("Mock delivery failure (dev)");
-            }
-            await sendNostrDM({
-              nprofile: nostrTransport.target,
-              message: JSON.stringify(payload),
-            });
-            logger.info("operations.executePaymentRequest.nostr.sent", {
-              operationId,
-            });
-          } catch (deliveryErr) {
-            logger.warn("operations.executePaymentRequest.nostr.deliveryFailed", {
-              operationId,
-              error: errField(deliveryErr),
-            });
-            const rollbackResult = await attemptRollback(mgr, operationId);
-            if (rollbackResult) {
-              const errorMessage =
-                deliveryErr instanceof Error
-                  ? deliveryErr.message
-                  : "Nostr delivery failed";
-              return buildRolledBackResult(
-                operationId,
-                mintUrl,
-                amount,
-                unit,
-                paymentRequest,
-                "nostr",
-                errorMessage,
-              );
-            }
-            throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
-          }
-        } else {
-          logger.info("operations.executePaymentRequest.transport", {
-            transport: "http",
-          });
-          // HTTP / transport-less payment request: use the paymentRequests API
-          const parsed = await mgr.paymentRequests.parse(
-            requestForCoco(paymentRequest, info),
+      if (nostrTransport && !httpTransport) {
+        // Sovran creates plain permanent P2PK requests. Reject conditions we
+        // cannot preserve rather than silently stripping their tags.
+        const nut10 = info.lockP2pkPubkey
+          ? decodePaymentRequest(sdkPaymentRequest(paymentRequest)).nut10
+          : undefined;
+        const lock =
+          nut10?.kind === "P2PK" && !nut10.tags?.length
+            ? normalizeP2pkLock(nut10.data)
+            : null;
+        if ((info.hasSpendingCondition || info.lockP2pkPubkey) && !lock) {
+          throw new AuthoredError(
+            "This request requires locked ecash with unsupported spending conditions.",
           );
-          logger.info("operations.executePaymentRequest.http.parsed", {
-            ...mintUrlFields(mintUrl),
-            amount,
-            paymentRequestLength: paymentRequest.length,
-          });
-          assertStillCurrent();
-          const transaction = await mgr.paymentRequests.prepare(parsed, {
-            mintUrl,
-            amount,
-          });
-          operationId = transaction.sendOperation.id;
-          logger.info("operations.executePaymentRequest.http.prepared", {
-            operationId,
-            ...mintUrlFields(mintUrl),
-            amount,
-          });
-          await bindOrCancel(mgr, claim, operationId);
-          await cancelIfSuperseded(mgr, isCurrent, operationId);
-          try {
-            if (mockFailEnabled("paymentRequest")) {
-              throw new Error("Mock delivery failure (dev)");
-            }
-            const executed = await mgr.paymentRequests.execute(transaction);
-            logger.info("operations.executePaymentRequest.http.executed", {
-              operationId,
-            });
-            if (!httpTransport && executed.type === "inband") {
-              handOver = executed;
-            }
-          } catch (deliveryErr) {
-            logger.warn("operations.executePaymentRequest.http.deliveryFailed", {
-              operationId,
-              error: errField(deliveryErr),
-            });
-            const rollbackResult = await attemptRollback(mgr, operationId);
-            if (rollbackResult) {
-              const errorMessage =
-                deliveryErr instanceof Error
-                  ? deliveryErr.message
-                  : "HTTP delivery failed";
-              return buildRolledBackResult(
-                operationId,
-                mintUrl,
-                amount,
-                unit,
-                paymentRequest,
-                "http",
-                errorMessage,
-              );
-            }
-            throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
-          }
         }
-
-        // No transport at all: Coco created the token and sent it nowhere. It
-        // is the payer's to hand over, so it goes back with the send instead of
-        // being dropped behind a "delivered" payment. The ecash is out of the
-        // balance by now, so a history read that fails must not hide the token.
-        if (handOver) {
-          const { operation, token } = handOver;
-          logger.info("operations.executePaymentRequest.handOver", {
-            operationId,
-          });
-          const entry = await sendEntryWithToken(
-            mgr,
-            operation,
-            token,
-            "executePaymentRequest",
+        logger.info("operations.executePaymentRequest.transport", {
+          transport: "nostr",
+        });
+        // Nostr transport: use ops.send directly since PaymentRequestsApi doesn't support Nostr
+        const sendNostrDM = config.sendNostrDM;
+        if (!sendNostrDM) {
+          logger.warn("operations.executePaymentRequest.nostrDM.unconfigured");
+          throw new Error(
+            "sendNostrDM operation is required for Nostr payment requests",
           );
-          return { ...entry, handOver: true };
         }
 
-        // The payment is delivered by now. A history read that fails must not
-        // turn it into a failure the person can retry; the fallback entry below
-        // stands in for the row.
-        const historyEntry = await findSendHistoryEntryByOperationId(
-          mgr,
-          operationId,
-        ).catch((err: unknown) => {
-          logger.warn("operations.executePaymentRequest.historyLookupFailed", {
-            operationId,
-            error: errField(err),
+        // Use ONLY the machine-validated amount (seeded from the request
+        // when valid, otherwise typed by the user). Re-reading the raw
+        // request amount here would let an invalid/crafted `info.amount`
+        // silently override the amount the user approved (BTC-04).
+        if (!amount || amount <= 0) {
+          logger.warn("operations.executePaymentRequest.nostr.missingAmount");
+          throw new AuthoredError("Amount is required for Nostr payment requests");
+        }
+
+        // The two refusals Coco's payment-request API makes for the HTTP
+        // transport, made here because this branch does not go through it. The
+        // machine checks both earlier; a caller that bypasses it must not pay
+        // from a mint the request does not list, or an amount it did not ask
+        // for. Checked, never substituted: the amount paid is still the one
+        // the user approved.
+        if (
+          !info.mintsPreferred &&
+          info.mints.length > 0 &&
+          !info.mints.some(
+            (accepted) => normalizeMintUrl(accepted) === normalizeMintUrl(mintUrl),
+          )
+        ) {
+          logger.warn("operations.executePaymentRequest.nostr.mintNotAccepted", {
+            ...mintUrlFields(mintUrl),
+            acceptedCount: info.mints.length,
           });
-          return null;
+          throw new AuthoredError("This payment request does not accept that mint");
+        }
+        // Only a request amount that is itself valid is binding. One that is
+        // not a whole positive number was turned down by the machine, which
+        // had the person type the amount instead (BTC-04).
+        if (
+          info.amount !== undefined &&
+          Number.isSafeInteger(info.amount) &&
+          info.amount > 0 &&
+          info.amount !== amount
+        ) {
+          logger.warn("operations.executePaymentRequest.nostr.amountMismatch", {
+            requestedAmount: info.amount,
+            amount,
+          });
+          throw new AuthoredError(
+            `The payment request asks for ${info.amount}, not ${amount}`,
+          );
+        }
+
+        const prepared = await mgr.ops.send.prepare({
+          mintUrl,
+          amount,
+          unit,
+          ...(lock
+            ? { target: { type: "p2pk" as const, pubkey: lock.pubkey } }
+            : {}),
         });
-        logger.info("operations.executePaymentRequest.historyLookup", {
+        logger.info("operations.executePaymentRequest.nostr.prepared", {
+          operationId: prepared.id,
+          ...mintUrlFields(mintUrl),
+          amount,
+          needsSwap: !!prepared.needsSwap,
+        });
+        // Nothing has been delivered yet, so a send that cannot be executed
+        // is cancelled like every other send; delivery has its own rollback
+        // below.
+        const { operation, token } = await executeSendWithRescue(mgr, prepared, {
+          logPrefix: "executePaymentRequest.nostr",
+        });
+        operationId = operation.id;
+        logger.info("operations.executePaymentRequest.nostr.tokenCreated", {
           operationId,
-          found: !!historyEntry,
+          state: operation.state,
+          proofCount: token.proofs.length,
         });
-        const baseEntry: ParsedSendEntry = historyEntry
-          ? // findSendHistoryEntryByOperationId only returns 'send' rows, so the
-            // narrow is safe; the cast is a pragmatic alternative to re-running
-            // the type guard inside parseHistoryEntryOnce's loose return.
-            ((parseHistoryEntryOnce(historyEntry) as ParsedSendEntry | null) ??
-            buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit))
-          : buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit);
-        // Enrich with transport metadata so the screen can show progress
-        const enriched: ParsedSendEntry = {
-          ...baseEntry,
-          operationId: baseEntry.operationId ?? operationId,
-          metadata: {
-            ...(baseEntry.metadata ?? {}),
-            paymentRequest,
-            phase: "delivered",
-            tokenCreated: "true",
-            ...(nostrTransport
-              ? { nostrSent: "true", transportType: "nostr" }
-              : { transportType: "http" }),
-          },
+
+        // Echo the request's own spelling of our mint: Macadamia matches the
+        // payload mint by exact string, so `https://m.x/` ≠ `https://m.x`.
+        const payloadMint =
+          (info.requestedMints ?? info.mints).find(
+            (m) => normalizeMintUrl(m) === normalizeMintUrl(mintUrl),
+          ) ?? mintUrl;
+        const payload = {
+          id: info.requestId,
+          mint: payloadMint,
+          unit,
+          // cashu-ts `Amount` serializes as a string; NUT-18 wants an integer,
+          // and CDK-based wallets reject the whole payload otherwise.
+          proofs: token.proofs.map((proof) => ({
+            ...proof,
+            amount: proof.amount.toNumber(),
+          })),
         };
-        logger.info("operations.executePaymentRequest.done", {
-          operationId,
-          transport: nostrTransport ? "nostr" : "http",
+        try {
+          if (mockFailEnabled("paymentRequest")) {
+            throw new Error("Mock delivery failure (dev)");
+          }
+          await sendNostrDM({
+            nprofile: nostrTransport.target,
+            message: JSON.stringify(payload),
+          });
+          logger.info("operations.executePaymentRequest.nostr.sent", {
+            operationId,
+          });
+        } catch (deliveryErr) {
+          logger.warn("operations.executePaymentRequest.nostr.deliveryFailed", {
+            operationId,
+            error: errField(deliveryErr),
+          });
+          const rollbackResult = await attemptRollback(mgr, operationId);
+          if (rollbackResult) {
+            const errorMessage =
+              deliveryErr instanceof Error
+                ? deliveryErr.message
+                : "Nostr delivery failed";
+            return buildRolledBackResult(
+              operationId,
+              mintUrl,
+              amount,
+              unit,
+              paymentRequest,
+              "nostr",
+              errorMessage,
+            );
+          }
+          throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
+        }
+      } else {
+        logger.info("operations.executePaymentRequest.transport", {
+          transport: "http",
         });
-        return { historyEntry: JSON.stringify(enriched) };
-      } finally {
-        claim.release();
+        // HTTP / transport-less payment request: use the paymentRequests API
+        const parsed = await mgr.paymentRequests.parse(
+          requestForCoco(paymentRequest, info),
+        );
+        logger.info("operations.executePaymentRequest.http.parsed", {
+          ...mintUrlFields(mintUrl),
+          amount,
+          paymentRequestLength: paymentRequest.length,
+        });
+        const transaction = await mgr.paymentRequests.prepare(parsed, {
+          mintUrl,
+          amount,
+        });
+        operationId = transaction.sendOperation.id;
+        logger.info("operations.executePaymentRequest.http.prepared", {
+          operationId,
+          ...mintUrlFields(mintUrl),
+          amount,
+        });
+        try {
+          if (mockFailEnabled("paymentRequest")) {
+            throw new Error("Mock delivery failure (dev)");
+          }
+          const executed = await mgr.paymentRequests.execute(transaction);
+          logger.info("operations.executePaymentRequest.http.executed", {
+            operationId,
+          });
+          if (!httpTransport && executed.type === "inband") {
+            handOver = executed;
+          }
+        } catch (deliveryErr) {
+          logger.warn("operations.executePaymentRequest.http.deliveryFailed", {
+            operationId,
+            error: errField(deliveryErr),
+          });
+          const rollbackResult = await attemptRollback(mgr, operationId);
+          if (rollbackResult) {
+            const errorMessage =
+              deliveryErr instanceof Error
+                ? deliveryErr.message
+                : "HTTP delivery failed";
+            return buildRolledBackResult(
+              operationId,
+              mintUrl,
+              amount,
+              unit,
+              paymentRequest,
+              "http",
+              errorMessage,
+            );
+          }
+          throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
+        }
       }
+
+      // No transport at all: Coco created the token and sent it nowhere. It
+      // is the payer's to hand over, so it goes back with the send instead of
+      // being dropped behind a "delivered" payment. The ecash is out of the
+      // balance by now, so a history read that fails must not hide the token.
+      if (handOver) {
+        const { operation, token } = handOver;
+        logger.info("operations.executePaymentRequest.handOver", {
+          operationId,
+        });
+        const entry = await sendEntryWithToken(
+          mgr,
+          operation,
+          token,
+          "executePaymentRequest",
+        );
+        return { ...entry, handOver: true };
+      }
+
+      // The payment is delivered by now. A history read that fails must not
+      // turn it into a failure the person can retry; the fallback entry below
+      // stands in for the row.
+      const historyEntry = await findSendHistoryEntryByOperationId(
+        mgr,
+        operationId,
+      ).catch((err: unknown) => {
+        logger.warn("operations.executePaymentRequest.historyLookupFailed", {
+          operationId,
+          error: errField(err),
+        });
+        return null;
+      });
+      logger.info("operations.executePaymentRequest.historyLookup", {
+        operationId,
+        found: !!historyEntry,
+      });
+      const baseEntry: ParsedSendEntry = historyEntry
+        ? // findSendHistoryEntryByOperationId only returns 'send' rows, so the
+          // narrow is safe; the cast is a pragmatic alternative to re-running
+          // the type guard inside parseHistoryEntryOnce's loose return.
+          ((parseHistoryEntryOnce(historyEntry) as ParsedSendEntry | null) ??
+          buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit))
+        : buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit);
+      // Enrich with transport metadata so the screen can show progress
+      const enriched: ParsedSendEntry = {
+        ...baseEntry,
+        operationId: baseEntry.operationId ?? operationId,
+        metadata: {
+          ...(baseEntry.metadata ?? {}),
+          paymentRequest,
+          phase: "delivered",
+          tokenCreated: "true",
+          ...(nostrTransport
+            ? { nostrSent: "true", transportType: "nostr" }
+            : { transportType: "http" }),
+        },
+      };
+      logger.info("operations.executePaymentRequest.done", {
+        operationId,
+        transport: nostrTransport ? "nostr" : "http",
+      });
+      return { historyEntry: JSON.stringify(enriched) };
     },
 
     // Legacy mesh tokens use an operation-bound history projection. A concurrent

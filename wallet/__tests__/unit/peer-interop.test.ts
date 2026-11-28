@@ -103,6 +103,29 @@ const NUMO_BOLT11 =
 /** What Numo's HCE tag says on the unified tab (PaymentRequestActivity.kt:1197-1204, 1225-1235). */
 const NUMO_UNIFIED_TAP = `BITCOIN:?LIGHTNING=${NUMO_BOLT11.toUpperCase()}&CREQ=${NUMO_UNIFIED_CREQB}`;
 
+/**
+ * macadamia's NIP-17 request: the fields Wallet/RequestView.swift:381-388
+ * sets, with the transport it builds at :362, a type and an nprofile target
+ * and no tags at all. Its QR shows the NUT-26 form (:236-240 keeps creqA for
+ * the tag). cashu-swift is not in a checkout, so the bytes are cashu-ts's.
+ */
+const MACADAMIA_NOSTR_CREQB = decodePaymentRequest(
+  `creqA${base64Url(
+    cbor(
+      map(
+        ["i", "9b2f6c1d"],
+        ["a", 500],
+        ["u", "sat"],
+        ["s", false],
+        ["m", ["https://mint.macadamia.cash"]],
+        ["t", [map(["t", "nostr"], ["a", CDK_NPROFILE])]],
+      ),
+    ),
+  )}`,
+)
+  .toEncodedCreqB()
+  .toUpperCase();
+
 interface RequestFixture {
   peer: string;
   /** `repo/path:line`, and how the string was obtained. */
@@ -163,6 +186,17 @@ const REQUESTS: RequestFixture[] = [
     unit: "sat",
     mints: ["https://mint.example.com"],
     transports: [],
+  },
+  {
+    peer: "macadamia, NIP-17 request (a nostr transport with no `n` tag)",
+    source:
+      "rebuilt: macadamia macadamia/Wallet/RequestView.swift:362 (`Transport(type: nostr, target: nprofile)`, no tags) and :381-388. The TLV bytes here come from cashu-ts's NUT-26 encoder, not cashu-swift's.",
+    encoded: MACADAMIA_NOSTR_CREQB,
+    amount: 500,
+    unit: "sat",
+    mints: ["https://mint.macadamia.cash"],
+    transports: ["nostr"],
+    sameProfileAs: CDK_NPROFILE,
   },
   // ── minibits ────────────────────────────────────────────────────────────
   {
@@ -430,8 +464,8 @@ describe("payment requests the peers emit", () => {
       locked: fixture.locked ?? false,
       supportedMethods: fixture.supportedMethods,
     });
-    // No peer's Nostr request is one Sovran refuses for its `n` tag: each
-    // either declares NIP-17 or carries no `n` tag at all.
+    // No peer's Nostr request is one Sovran refuses for its `n` tag when it
+    // is scanned: each either declares NIP-17 or carries no `n` tag at all.
     if (fixture.transports.includes("nostr")) {
       expect(nip17Transport(info!), fixture.source).not.toBeNull();
     }
@@ -492,8 +526,7 @@ describe("payment requests the peers emit", () => {
 
 // What a payer usually taps on a Numo terminal: the unified URI, with a
 // Lightning invoice beside a nostr creqB. Sovran writes the token back to
-// the tag first, as on main; the request's NIP-17 transport is only its
-// fallback when a tag will not take the write.
+// the tag, as on main; a tap sends nothing over the request's transport.
 describe("Numo's unified tap", () => {
   const parsed = parsePaymentInput(NUMO_UNIFIED_TAP, defaultDetectors);
 
@@ -510,7 +543,22 @@ describe("Numo's unified tap", () => {
     const info = decodePaymentRequestInfo(request.value)!;
     expect(info).toMatchObject({ requestId: "3f9c1a7e", amount: 2100, unit: "sat" });
     expect(info.lockP2pkPubkey).toBeNull();
-    expect(nip17Transport(info)).toMatchObject({ declared: true });
+    expect(
+      nip17Transport(info)?.tags?.filter((tag) => tag[0] === "n"),
+    ).toEqual([["n", "17"]]);
+  });
+});
+
+// macadamia writes its Nostr transport without an `n` tag
+// (Wallet/RequestView.swift:362) and reads NIP-17 gift wraps
+// (Settings/nostr/NostrService.swift:383). A scanned request of its kind
+// stays payable over NIP-17, as on main.
+describe("macadamia's NIP-17 request", () => {
+  it("names no NIP and is still the transport Sovran pays a scan over", () => {
+    const info = decodePaymentRequestInfo(MACADAMIA_NOSTR_CREQB)!;
+    const transport = nip17Transport(info);
+    expect(transport?.type).toBe("nostr");
+    expect((transport?.tags ?? []).filter((tag) => tag[0] === "n")).toEqual([]);
   });
 });
 
