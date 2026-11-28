@@ -78,4 +78,24 @@ describe("BIP-321 values with a literal plus", () => {
     );
     expect(parsed.bip321).toMatchObject({ label: "Coffee shop", message: "Two flat whites" });
   });
+
+  // The form reading applies to a raw `+` only, before percent-decoding: an
+  // escaped plus is data, in a label as anywhere else.
+  it("keeps an escaped plus in a label or message as a plus", () => {
+    const parsed = parsePaymentInput(
+      `bitcoin:?label=A%2BB&message=1%2B1+is+2&lightning=${BOLT11}`,
+      defaultDetectors,
+    );
+    expect(parsed.bip321).toMatchObject({ label: "A+B", message: "1+1 is 2" });
+  });
+
+  it("keeps a percent-encoded plus in a payload as a plus", () => {
+    const offer = `${BOLT12.slice(0, 20)}+${BOLT12.slice(20)}`;
+    const parsed = parsePaymentInput(
+      `bitcoin:?label=A+B&lno=${encodeURIComponent(offer)}`,
+      defaultDetectors,
+    );
+    expect(parsed.options.map((option) => option.value)).toEqual([offer]);
+    expect(parsed.bip321).toMatchObject({ label: "A B" });
+  });
 });

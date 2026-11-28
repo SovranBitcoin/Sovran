@@ -347,20 +347,28 @@ function parseBip321Container(input: string): Bip321Container | null {
     // A BIP-321 query is RFC 3986, not a web form: `+` is a plus. Reading it
     // as a space (what `searchParams` does) breaks a standard-base64 creqA or
     // a BOLT12 offer written into the URI unescaped. Only the free-text
-    // fields keep the form reading, for wallets that write spaces that way.
-    const [head, ...query] = trimmed.split("?");
-    const literalPlus = [head, query.join("?").replace(/\+/g, "%2B")]
-      .filter((part, index) => index === 0 || part.length > 0)
-      .join("?");
+    // fields keep the form reading, for wallets that write spaces that way,
+    // and only for a raw `+`: it is rewritten before percent-decoding, so an
+    // escaped `%2B` stays a plus everywhere.
+    const [head, ...rest] = trimmed.split("?");
+    const query = rest
+      .join("?")
+      .split("&")
+      .map((pair) => {
+        const rawKey = pair.split("=", 1)[0].toLowerCase();
+        return pair.replace(
+          /\+/g,
+          FORM_ENCODED_BIP321_KEYS.has(rawKey) ? "%20" : "%2B",
+        );
+      })
+      .join("&");
+    const literalPlus = query.length > 0 ? `${head}?${query}` : head;
     const url = new URL(literalPlus.replace(/^bitcoin:/i, "bitcoin://x/"));
     const path = url.pathname.replace(/^\/+/, "");
     address = path && path !== "x" ? path : null;
 
-    for (const [rawKey, rawValue] of url.searchParams.entries()) {
+    for (const [rawKey, value] of url.searchParams.entries()) {
       const key = rawKey.toLowerCase();
-      const value = FORM_ENCODED_BIP321_KEYS.has(key)
-        ? rawValue.replace(/\+/g, " ")
-        : rawValue;
       if (!params[key]) params[key] = [];
       params[key].push(value);
     }
