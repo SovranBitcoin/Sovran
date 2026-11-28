@@ -53,7 +53,6 @@ import { parseRawMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
-import { requireAmount } from 'wallet/amount';
 import { sendDirectMessageToRelays } from '@/shared/lib/nostr/sendDirectMessage';
 import { getOwnWriteRelays } from '@/shared/lib/nostr/outbox/relayListStore';
 import { buildSignedZapRequestJson, lnurlBech32 } from '@/shared/lib/nostr/zap/buildZapRequest';
@@ -84,6 +83,7 @@ import { usePricelistStore } from '@/shared/stores/global/pricelistStore';
 import { useSettingsStore, type DisplayCurrency } from '@/shared/stores/global/settingsStore';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 import { buildDetectors } from '@/shared/config/featureDetectors';
+import { onchainFeeChoices } from '@/features/send/lib/onchainFeeChoices';
 import { isPaymentRequestFailureMockEnabled } from '@/features/send/lib/paymentRequestFailureMock';
 
 // Per-mint NUT-06 deadline used by `fetchMintInfo` below. Only matters on a
@@ -408,7 +408,7 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
         // Routed through the FullWindowOverlay-backed action-menu SHEET (not the
         // menu-lane `actionMenuPopup`, which mounts BELOW the send-flow route
         // modal + "Sending…" popup, leaving the fee buttons unclickable).
-        selectOnchainFeeIndex: (options) =>
+        selectOnchainFeeIndex: (options, unit) =>
           new Promise((resolve) => {
             let settled = false;
             const settle = (value: number | null) => {
@@ -425,15 +425,16 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
                 paymentLog.info('send.onchain.fee_cancelled');
                 settle(null);
               },
-              buttons: options.map((option) => ({
-                text: `~${option.estimated_blocks} block${option.estimated_blocks === 1 ? '' : 's'}`,
-                description: `${requireAmount(option.fee_reserve)} sat fee reserve`,
-                testID: `onchain-fee-${option.fee_index}`,
+              // Reserves are in the quote's unit, which is the send's.
+              buttons: onchainFeeChoices(options, unit).map((choice) => ({
+                text: choice.text,
+                description: choice.description,
+                testID: `onchain-fee-${choice.feeIndex}`,
                 onPress: () => {
                   paymentLog.info('send.onchain.fee_selected', {
-                    feeIndex: option.fee_index,
+                    feeIndex: choice.feeIndex,
                   });
-                  settle(option.fee_index);
+                  settle(choice.feeIndex);
                 },
               })),
             });

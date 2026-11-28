@@ -48,6 +48,7 @@ import {
   resolveOnchainMeltFeeDisplay,
   resolveOnchainMeltTimelineState,
 } from '@/shared/lib/cashu/onchainMelt';
+import { onchainFeeDetailItem } from '@/features/send/lib/onchainFeeChoices';
 import {
   buildOnchainRequiredConfirmationProgress,
   buildSatisfiedOnchainConfirmationProgress,
@@ -62,7 +63,6 @@ import { amountToNumber } from 'wallet/amount';
 import { asHistoryEntry } from '@/shared/lib/cashu/syntheticHistory';
 import { staticPopup } from '@/shared/lib/popup';
 import { useWalletContext } from '@/runtime/WalletProjection';
-import { formatAmount } from '@/shared/lib/currency';
 import { openExternalUrl } from '@/shared/lib/url';
 import { log, paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
 import { MiddleEllipsisValue } from '@/shared/ui/composed/MiddleEllipsisValue';
@@ -331,10 +331,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
             createdAt: entry.createdAt.datetime,
           }),
           amountDetailItem({ amount: entry.amount, unit: entry.unit }),
-          feeDisplay && {
-            title: feeDisplay.title,
-            value: formatAmount({ amount: feeDisplay.sats, unit: 'sat' }),
-          },
+          // In the send's unit: the mint states the fee in the quote's unit.
+          feeDisplay && onchainFeeDetailItem(feeDisplay, entry.unit),
           stateDetailItem(meltState ?? entry.state),
           annotation.onchainMelt?.accelerated === true && {
             title: 'Accelerated',

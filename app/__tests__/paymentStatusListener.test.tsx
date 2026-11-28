@@ -577,6 +577,38 @@ describe('usePaymentStatusListener', () => {
     unmount();
   });
 
+  it('does not record a cents amount as sats for an onchain send from a cents balance', async () => {
+    const { unmount } = mount();
+    fake.meltQuoteGet.mockResolvedValue({ fee_options: [{ fee_index: 1, fee_reserve: 3 }] });
+
+    fake.emit('melt-op:finalized', {
+      mintUrl: MINT,
+      operationId: 'melt-op-usd',
+      operation: {
+        quoteId: 'mq-usd',
+        amount: 500,
+        unit: 'usd',
+        method: 'onchain',
+        finalizedData: { outpoint: 'cd:1' },
+        // Coco's name for the amount in the send's unit: 500 cents here.
+        methodData: { feeIndex: 1, address: 'bc1qexample', amountSats: 500 },
+        effectiveFee: 2,
+      },
+    });
+    await flush();
+
+    // The transaction is matched by its amount in sats, which this is not.
+    expect(annotation('quote:mq-usd')?.onchainMelt).toEqual({
+      outpoint: 'cd:1',
+      outpointSource: 'mint',
+      feeIndex: 1,
+      feeReserveSats: 3,
+      effectiveFeeSats: 2,
+      address: 'bc1qexample',
+    });
+    unmount();
+  });
+
   it('gives another melt its own toast instead of the one shown, and a background melt toast says its unit', () => {
     const { unmount } = mount();
     usePaymentStatusStore.getState().setActive({

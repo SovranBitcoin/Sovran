@@ -274,7 +274,7 @@ async function executeSendWithRescue(
 }
 
 /** Bare onchain address from a melt target (address or bitcoin:/BIP-321 URI). */
-export function extractOnchainAddress(meltTarget: string): string | null {
+function extractOnchainAddress(meltTarget: string): string | null {
   const parsed = parsePaymentInput(meltTarget, defaultDetectors);
   const option = parsed?.options.find((o) => o.kind === "onchainAddress");
   return option?.value ?? null;
@@ -290,14 +290,10 @@ function extractBolt12Offer(meltTarget: string): string | null {
 interface ExecuteOnchainMeltInput {
   mintUrl: string;
   address: string;
-  /** Amount in minor units of `unit` (what the user entered / the quote cost basis). */
+  /** Amount in minor units of `unit`: what the person entered, and what the mint is asked for. */
   amount: number;
-  /** BTC amount to send onchain, in sats (converted when `unit` is fiat). */
-  amountSats: number;
   unit: string;
-  selectFeeIndex?: (
-    options: readonly OnchainMeltFeeOption[],
-  ) => Promise<number | null>;
+  selectFeeIndex?: DefaultOperationsConfig["selectOnchainFeeIndex"];
   mockFail: boolean;
 }
 
@@ -312,11 +308,10 @@ async function executeOnchainMelt(
   mgr: Manager,
   input: ExecuteOnchainMeltInput,
 ): Promise<{ historyEntry: string }> {
-  const { mintUrl, address, amount, amountSats, unit } = input;
+  const { mintUrl, address, amount, unit } = input;
   logger.info("operations.executeMeltOnchain.start", {
     ...mintUrlFields(mintUrl),
     amount,
-    amountSats,
     unit,
     addressLength: address.length,
   });
@@ -324,7 +319,9 @@ async function executeOnchainMelt(
   const quote = await mgr.quotes.melt.create({
     mintUrl,
     method: "onchain",
-    methodData: { address, amountSats },
+    // Coco sends this field as NUT-30's `amount`, which the mint reads in
+    // `unit`: despite its name it is the amount in the wallet's unit.
+    methodData: { address, amountSats: amount },
     unit,
   });
   const feeOptions = quote.fee_options ?? [];
@@ -352,7 +349,10 @@ async function executeOnchainMelt(
     logger.info("operations.executeMeltOnchain.fee_options_shown", {
       optionCount: feeOptions.length,
     });
-    feeIndex = await input.selectFeeIndex(feeOptions);
+    // The reserves are in the quote's unit. Sats is the picker's default.
+    feeIndex = await (unit === "sat"
+      ? input.selectFeeIndex(feeOptions)
+      : input.selectFeeIndex(feeOptions, unit));
   } else {
     feeIndex = feeOptions.reduce((cheapest, option) =>
       requireAmount(option.fee_reserve) < requireAmount(cheapest.fee_reserve)
@@ -600,9 +600,11 @@ export interface DefaultOperationsConfig {
   /**
    * Onchain melt fee picker (NUT-30 fee_options). Called BEFORE prepare (no
    * proofs reserved yet); resolve null to cancel. Omitted -> cheapest option.
+   * `unit` is the unit each `fee_reserve` is in, the quote's; absent for sats.
    */
   selectOnchainFeeIndex?: (
     options: readonly OnchainMeltFeeOption[],
+    unit?: string,
   ) => Promise<number | null>;
   getPreferredMintUrl?: () => string | undefined;
   /** Required for Nostr payment request transport. Wallet supplies a NIP-17 publisher bound to the user's private key. */
@@ -673,8 +675,8 @@ export interface DefaultOperationsConfig {
   lightningTimeoutMs?: number;
   /**
    * Sats per one minor unit of `unit` (e.g. sats per usd-cent), used when a
-   * fiat-unit melt must express its payment amount in sats: LNURL invoice
-   * requests and onchain amountSats. Return null when no rate is available —
+   * fiat-unit melt must express its payment amount in sats (LNURL invoice
+   * requests, BOLT-12 offers). Return null when no rate is available —
    * the melt throws UnitRateUnavailableError instead of misbooking cents as
    * sats. Never called for unit 'sat'.
    */
@@ -1541,11 +1543,13 @@ export function createDefaultOperations(
       // onchain melt path; everything else is Lightning (bolt11 or lnurl).
       const onchainAddress = extractOnchainAddress(meltTarget);
       if (onchainAddress) {
+        // Sent in `unit`. Kept: a non-sat send must still throw
+        // UnitRateUnavailableError with no rate (default-operations.test.ts).
+        toSatDenominated(unit, amount);
         return executeOnchainMelt(mgr, {
           mintUrl,
           address: onchainAddress,
           amount,
-          amountSats: toSatDenominated(unit, amount),
           unit,
           selectFeeIndex: config.selectOnchainFeeIndex,
           mockFail: mockFailEnabled("melt"),

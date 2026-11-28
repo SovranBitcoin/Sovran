@@ -72,8 +72,10 @@ async function persistOnchainMeltAnnotation(
       typeof methodData?.address === 'string' && methodData.address
         ? methodData.address
         : undefined;
+    // Coco's `amountSats` is in the send's unit: sats only for a sat send.
+    const inSats = typeof operation.unit !== 'string' || operation.unit.toLowerCase() === 'sat';
     const amountSats =
-      methodData?.amountSats != null
+      inSats && methodData?.amountSats != null
         ? amountToNumber(methodData.amountSats as Parameters<typeof amountToNumber>[0])
         : undefined;
     const effectiveFeeSats =

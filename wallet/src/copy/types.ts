@@ -167,7 +167,6 @@ export type PaymentCopyKey =
   | "send.offlineRefused.noExactMatch.description"
   | "send.offlineRefused.unsupportedOption.title"
   | "send.offlineRefused.unsupportedOption.description"
-  | "melt.onchainUnitUnsupported"
   | "history.refresh.sentWith"
   | "history.refresh.sendingWith"
   | "history.refresh.receivedWith"

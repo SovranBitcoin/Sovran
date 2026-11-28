@@ -1139,7 +1139,11 @@ describe("executeMelt — onchain (coco v2)", () => {
     expect(create).toHaveBeenCalledWith({
       mintUrl: MINT1,
       method: "onchain",
-      methodData: { address: ADDRESS, amountSats: 5000 },
+      // Changed on 2026-11-28 with the owner's approval, from `amountSats:
+      // 5000`. NUT-30 reads a melt quote's amount in the request's unit, and
+      // Coco sends this field as that amount: 500 cents must go as 500 in usd,
+      // not as the 5000 sats they are worth.
+      methodData: { address: ADDRESS, amountSats: 500 },
       unit: "usd",
     });
   });

@@ -1,105 +1,142 @@
 /**
- * An on-chain send from a wallet unit other than sats is refused before any
- * quote is asked for.
+ * An on-chain send names its amount in the unit it was entered in.
  *
  * NUT-30 reads a melt quote's `amount` in the request's `unit`, and Coco
- * 58abfae sends its `amountSats` field as that `amount` under the wallet's
- * unit. `executeMelt` converts the entered amount to sats first, so 4 cents at
- * 20 sats a cent went to the mint as `amount: 80, unit: "usd"`: a quote for 80
- * cents against a preview of 4. Until the operation sends the amount in the
- * unit it names, the machine does not let such a send reach the mint.
+ * 58abfae sends the `amountSats` of its on-chain method data as that `amount`
+ * under the wallet's unit (`MeltOnchainHandler`). The wallet used to convert
+ * a non-sat amount to sats first, so 4 cents at 20 sats a cent asked the mint
+ * for 80 cents. This runs the real machine and the real operations over a
+ * stand-in manager and reads the request Coco is handed.
  */
+import type { Manager } from '@cashu/coco-core';
 import { describe, expect, it, vi } from 'vitest';
 
-import { runConfirmMeltEffect } from '../../src/machine/effects';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../src/mint-capabilities';
+import { createDefaultOperations } from '../../src/operations/defaultOperations';
 import { createTestMachine } from '../_harness';
 import { INPUTS, MINT1 } from '../_harness/fixtures';
 
-const confirm = (unit: string, meltTarget: string, executeMelt = vi.fn()) => ({
-  executeMelt,
-  effect: runConfirmMeltEffect({
-    data: { mintUrl: MINT1, meltTarget, amount: 4, unit, phase: { kind: 'preview' } },
-    operation: executeMelt.mockResolvedValue({
-      historyEntry: JSON.stringify({ id: 'melt-1', type: 'melt' }),
-    }),
-    context: { unit },
-    isStale: () => false,
-  }),
-});
+// Reserves are stated by the mint in the quote's unit, like the amount.
+const FEE_OPTIONS = [
+  { fee_index: 0, fee_reserve: 9, estimated_blocks: 1 },
+  { fee_index: 1, fee_reserve: 3, estimated_blocks: 6 },
+];
 
-describe('on-chain send from a non-sat unit', () => {
-  it.each([
-    ['a bare address', INPUTS.onchainAddress],
-    ['a BIP-321 URI', `bitcoin:${INPUTS.onchainAddress}`],
-  ])('is refused for %s before the operation runs', async (_name, target) => {
-    const { executeMelt, effect } = confirm('usd', target);
-    const result = await effect;
-
-    expect(executeMelt).not.toHaveBeenCalled();
-    expect(result.isErr()).toBe(true);
-    const cause = result.isErr() ? result.error.cause : null;
-    expect(cause).toMatchObject({
-      authored: true,
-      message:
-        'On-chain sends are only available from a bitcoin (sats) balance. Switch to sats to send to this address.',
-    });
+/** The on-chain send of `amount` in `unit`, from the scanned address to the settled step. */
+async function sendOnchain(unit: string, amount: number, satsPerMinor: number | null = 20) {
+  const quote = {
+    mintUrl: MINT1,
+    method: 'onchain',
+    quoteId: 'omq-1',
+    fee_options: FEE_OPTIONS,
+  };
+  const create = vi.fn().mockResolvedValue(quote);
+  const prepare = vi.fn().mockResolvedValue({ id: 'melt-op-1', quoteId: 'omq-1' });
+  const execute = vi.fn().mockResolvedValue({
+    id: 'melt-op-1',
+    quoteId: 'omq-1',
+    mintUrl: MINT1,
+    createdAt: 1111,
+    state: 'pending',
+    amount,
   });
-
-  it('still goes ahead in sats', async () => {
-    const { executeMelt, effect } = confirm('sat', INPUTS.onchainAddress);
-    const result = await effect;
-
-    expect(result.isOk()).toBe(true);
-    expect(executeMelt).toHaveBeenCalledWith({
-      mintUrl: MINT1,
-      meltTarget: INPUTS.onchainAddress,
-      amount: 4,
-      unit: 'sat',
-    });
+  const selectOnchainFeeIndex = vi.fn().mockResolvedValue(1);
+  const standIn = {
+    quotes: { melt: { create } },
+    ops: { melt: { prepare, execute, cancel: vi.fn() } },
+  } as unknown as Manager;
+  const operations = createDefaultOperations({
+    getManager: () => standIn,
+    selectOnchainFeeIndex,
+    getSatsPerUnitMinor: (asked) => (asked === unit ? satsPerMinor : null),
   });
-
-  it('leaves a Lightning send in cents alone', async () => {
-    const { executeMelt, effect } = confirm('usd', INPUTS.lightningAddress);
-    await effect;
-
-    expect(executeMelt).toHaveBeenCalledTimes(1);
-  });
-
-  it('is refused through the machine, with the reason shown and nothing quoted', async () => {
-    const tm = createTestMachine({
-      unit: 'usd',
-      wallet: {
-        mintBalances: { [MINT1]: 1000 },
-        unitBalances: { usd: { [MINT1]: 1000 } },
-        mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints(
-          [
-            {
-              mintUrl: MINT1,
-              mintInfo: {
-                nuts: {
-                  '4': { methods: [{ method: 'bolt11', unit: 'usd' }] },
-                  '5': { methods: [{ method: 'onchain', unit: 'usd' }] },
-                },
+  const tm = createTestMachine({
+    unit,
+    wallet: {
+      mintBalances: { [MINT1]: 1000 },
+      unitBalances: { [unit]: { [MINT1]: 1000 } },
+      mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints(
+        [
+          {
+            mintUrl: MINT1,
+            mintInfo: {
+              nuts: {
+                '4': { methods: [{ method: 'bolt11', unit }] },
+                '5': { methods: [{ method: 'onchain', unit }] },
               },
             },
-          ],
-          'usd',
-        ),
-      },
-    });
-    await tm.machine.execute(INPUTS.onchainAddress, { reset: true });
-    await tm.machine.enterAmount({ value: 4, unit: 'usd' }, MINT1);
-    tm.assertStep('navigateToMeltPreview');
+          },
+        ],
+        unit,
+      ),
+    },
+    operations: {
+      executeMelt: operations.executeMelt,
+      quoteMelt: operations.quoteMelt,
+    },
+  });
+  await tm.machine.execute(INPUTS.onchainAddress, { reset: true });
+  await tm.machine.enterAmount({ value: amount, unit }, MINT1);
+  const preview = tm.handlerCalls
+    .filter((call) => call.step === 'navigateToMeltPreview')
+    .at(-1)?.data as { amount: number; unit: string };
+  await tm.machine.confirmMelt();
+  // What the payment was recorded as, as the app is told once it is sent.
+  const confirmed = tm.notificationCalls.find((call) => call.key === 'onPaymentConfirmed')
+    ?.data as { historyEntry: string; amount: number; unit: string } | undefined;
+  const recorded = confirmed ? JSON.parse(confirmed.historyEntry) : null;
+  return { tm, create, prepare, selectOnchainFeeIndex, quote, preview, confirmed, recorded };
+}
 
-    await tm.machine.confirmMelt();
+describe('an on-chain send from a cents balance', () => {
+  it('asks for the entered amount in the entered unit, and every figure shown is in that unit', async () => {
+    const { create, prepare, selectOnchainFeeIndex, quote, preview, confirmed, recorded } =
+      await sendOnchain('usd', 4);
 
-    expect(tm.operationCalls.find((call) => call.name === 'executeMelt')).toBeUndefined();
-    expect(
-      tm.notificationCalls.find((call) => call.key === 'onPaymentFailed')?.data,
-    ).toMatchObject({
-      authored: true,
-      message: expect.stringContaining('On-chain sends are only available from a bitcoin (sats) balance'),
+    // What the person confirmed.
+    expect(preview).toMatchObject({ amount: 4, unit: 'usd' });
+    // What Coco is handed, and so what goes to the mint: amount 4, unit usd.
+    // Not the 80 that 4 cents is in sats.
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({
+      mintUrl: MINT1,
+      method: 'onchain',
+      methodData: { address: INPUTS.onchainAddress, amountSats: 4 },
+      unit: 'usd',
     });
+    // The picker is told the unit the mint's reserves are in.
+    expect(selectOnchainFeeIndex).toHaveBeenCalledWith(FEE_OPTIONS, 'usd');
+    expect(prepare).toHaveBeenCalledWith({ quote, feeIndex: 1 });
+    // What is announced and recorded.
+    expect(confirmed).toMatchObject({ amount: 4, unit: 'usd' });
+    expect(recorded).toMatchObject({ type: 'melt', amount: 4, unit: 'usd' });
+  });
+
+  it('still needs a rate for the unit before it asks the mint for anything', async () => {
+    const { tm, create } = await sendOnchain('usd', 4, null);
+
+    expect(create).not.toHaveBeenCalled();
+    expect(tm.notificationCalls.find((call) => call.key === 'onPaymentFailed')).toBeTruthy();
+  });
+});
+
+describe('an on-chain send in sats', () => {
+  it('is the request it always was, and the picker is called as before', async () => {
+    const { create, prepare, selectOnchainFeeIndex, quote, preview, recorded } = await sendOnchain(
+      'sat',
+      500,
+    );
+
+    expect(preview).toMatchObject({ amount: 500, unit: 'sat' });
+    expect(create).toHaveBeenCalledWith({
+      mintUrl: MINT1,
+      method: 'onchain',
+      methodData: { address: INPUTS.onchainAddress, amountSats: 500 },
+      unit: 'sat',
+    });
+    // One argument, as before: no unit means sats.
+    expect(selectOnchainFeeIndex).toHaveBeenCalledWith(FEE_OPTIONS);
+    expect(prepare).toHaveBeenCalledWith({ quote, feeIndex: 1 });
+    expect(recorded).toMatchObject({ type: 'melt', amount: 500, unit: 'sat' });
   });
 });
