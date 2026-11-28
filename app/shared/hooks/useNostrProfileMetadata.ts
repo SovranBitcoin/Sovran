@@ -5,7 +5,6 @@ import { getMockProfileMetadata } from '@/shared/stores/runtime/mockDataStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { facade } from 'nostr';
 import {
-  Kind0MetadataSchema,
   NOSTR_METADATA_STALE_TTL_MS,
   cachedProfileToMetadata,
   type NostrProfileMetadata,
@@ -161,37 +160,6 @@ export function useNostrProfileMetadata(pubkey: string | undefined): UseNostrPro
   });
 
   return { metadata, isLoading: !optimistic && isLoading, isResolving: !optimistic && isResolving };
-}
-
-/**
- * Parse a raw kind-0 `content` JSON string into the cache's profile shape.
- * Exported so other surfaces (e.g. colada's `resolveRecipientProfile`
- * operation in `features/send/providers/Colada.tsx`) reuse the exact
- * same Zod schema + field-mapping as the hook — keeps `display_name` /
- * `displayName` aliasing and the rest of the metadata interpretation in one
- * place.
- */
-export function parseRawMetadata(content: string): Omit<NostrProfileMetadata, 'fetchedAt'> | null {
-  let json: unknown;
-  try {
-    json = JSON.parse(content);
-  } catch {
-    return null;
-  }
-  const result = Kind0MetadataSchema.safeParse(json);
-  if (!result.success) return null;
-  const raw = result.data;
-  return {
-    displayName: raw.display_name ?? raw.displayName,
-    name: raw.name,
-    picture: raw.picture,
-    banner: raw.banner,
-    nip05: raw.nip05,
-    lud16: raw.lud16,
-    lud06: raw.lud06,
-    website: raw.website,
-    about: raw.about,
-  };
 }
 
 interface UseNostrProfileMetadataManyResult {

@@ -140,7 +140,6 @@ jest.mock('@/features/send/components/MeltSelectedMintProbe', () => ({
 jest.mock('@/shared/hooks/useMintInfo', () => ({ useMintInfo: () => null }));
 jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
   useNostrProfileMetadata: () => ({ metadata: null }),
-  parseRawMetadata: () => null,
 }));
 jest.mock('@/shared/ui/composed/MiddleEllipsisValue', () => ({ MiddleEllipsisValue: () => null }));
 jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));

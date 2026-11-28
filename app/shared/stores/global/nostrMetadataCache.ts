@@ -107,22 +107,6 @@ const NOSTR_PROFILE_FIELDS = {
   about: z.string().max(4096).optional().catch(undefined),
 };
 
-/**
- * Wire shape of a Nostr kind-0 metadata event's `content` after
- * `JSON.parse` — the shared fields plus the snake_case `display_name` alias
- * the spec permits, which is normalized away before anything is persisted.
- * `looseObject` ignores unknown keys (relays serve all sorts of vendor
- * extensions on kind-0).
- *
- * Exported so the runtime parse path in `useNostrProfileMetadata` shares
- * one definition with the persisted-cache validator instead of casting
- * `JSON.parse` output as a TS type.
- */
-export const Kind0MetadataSchema = z.looseObject({
-  display_name: z.string().max(512).optional(),
-  ...NOSTR_PROFILE_FIELDS,
-});
-
 const PersistedNostrMetadataEntry = z.looseObject({
   ...NOSTR_PROFILE_FIELDS,
   fetchedAt: z.number().int().nonnegative(),
