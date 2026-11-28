@@ -299,8 +299,8 @@ export const WALLET_EVENTS = {
   'mint-op:finalized': { kind: 'terminal', by: 'payment-toast' },
   'mint-op:failed': { kind: 'terminal', by: 'payment-toast' },
   'batch-mint-op:finalized': { kind: 'terminal', by: 'payment-toast' },
-  // Terminal for the batch, not for a member Coco then claims on its own:
-  // see `tellFailedBatch`.
+  // Terminal for the batch, not for a member Coco may then claim on its own:
+  // see its handler.
   'batch-mint-op:failed': { kind: 'terminal', by: 'payment-toast' },
   // A swap's own end: `useSwapLegReconciler` and the rebalance run settle the
   // swap status, which `useSwapStatusListener` turns into the swap's toast.
@@ -467,54 +467,6 @@ function tellMinted(mint: {
       target: { type: 'mint', quoteId, operationId },
     })
   );
-}
-
-/**
- * A batch of paid quotes failed for good. That is not yet the end of its
- * members. Coco's automatic claimer then claims each quote again on its own
- * (coco packages/core/operations/batchMint/BatchMintQuoteClaims.ts:152 after
- * :138-151), and that standalone operation's `mint-op:finalized` or
- * `mint-op:failed` is the member's result. It makes that claim only for a
- * quote it still finds claimable, paid with ecash left to issue
- * (packages/core/operations/mint/MintOperationService.ts:619-634), and emits
- * nothing for one that is not.
- *
- * So each member's own quote row decides: while it is still claimable its
- * toast stays in progress and the standalone result ends it; with nothing left
- * to claim no retry follows, and the toast says the payment failed. A member
- * with no toast gets none here: its standalone `mint-op:failed` is what tells
- * a failure, and a member that is not retried has nothing unissued to lose.
- */
-async function tellFailedBatch(ctx: {
-  manager: CocoManager;
-  mintUrl: string;
-  operationId: string;
-  method: string;
-  reason: string;
-  quoteIds: string[];
-  isDisposed: () => boolean;
-}): Promise<void> {
-  const { manager, mintUrl, operationId, method, reason, quoteIds, isDisposed } = ctx;
-  for (const quoteId of quoteIds) {
-    const key = mintToastKey(mintUrl, method, quoteId, operationId);
-    let retried: boolean;
-    try {
-      const quote = await manager.quotes.mint.get({ mintUrl, quoteId });
-      retried = !!quote && amountToNumber(quote.amountPaid) > amountToNumber(quote.amountIssued);
-    } catch (error) {
-      // Not known: never say failed for a payment that may yet be minted.
-      paymentLog.warn('hook.payment_status.batch_member_lookup_failed', {
-        quoteId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      continue;
-    }
-    if (isDisposed()) return;
-    paymentLog.info('hook.payment_status.batch_member_failed', { quoteId, retried });
-    if (retried) continue;
-    const own = paymentToasts.get(key);
-    if (own?.content.kind === 'payment') tellFailure(key, own.content, reason, reason);
-  }
 }
 
 /**
@@ -814,6 +766,15 @@ export function usePaymentStatusListener(): void {
         }
       }
     );
+    // A failed batch is not yet the end of its members: Coco may claim each
+    // quote again on its own (coco
+    // packages/core/operations/batchMint/BatchMintQuoteClaims.ts:152), and
+    // whether it will cannot be known from here (reservations, what was issued
+    // before, the invoice amount: packages/core/models/MintQuoteClaimability.ts:27).
+    // So a batch failure is never told as a payment's failure. A member's toast
+    // still spinning says "still in progress" and closes itself; the member's
+    // own `mint-op:finalized` or `mint-op:failed` is what is told, under its own
+    // key. A member Coco never claims again is found in history.
     const offBatchFailed = manager.on(
       'batch-mint-op:failed',
       ({ mintUrl, operationId, operation }) => {
@@ -821,15 +782,11 @@ export function usePaymentStatusListener(): void {
           operationId,
           members: operation.members.length,
         });
-        void tellFailedBatch({
-          manager,
-          mintUrl,
-          operationId,
-          method: operation.method,
-          reason: operation.terminalFailure.reason,
-          quoteIds: operation.members.map((member) => member.quoteId),
-          isDisposed: () => disposed,
-        });
+        for (const member of operation.members) {
+          const key = mintToastKey(mintUrl, operation.method, member.quoteId, operationId);
+          const own = paymentToasts.get(key);
+          if (own?.phase === 'working') paymentToasts.report(key, 'slow', own.content);
+        }
       }
     );
 

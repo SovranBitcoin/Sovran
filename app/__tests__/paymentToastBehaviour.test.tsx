@@ -12,7 +12,7 @@
 import type { AppStateStatus } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
-import { Amount, type HistoryEntry } from '@cashu/coco-core';
+import type { HistoryEntry } from '@cashu/coco-core';
 import { useManagerContext } from '@cashu/coco-react';
 
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
@@ -1682,35 +1682,55 @@ describe('a payment that fails (round two)', () => {
     });
   });
 
-  // Scenario 7, end to end: never "failed" and then "received" for one payment.
-  it('keeps a paid invoice in progress through a failed batch that Coco retries, and then shows it received', async () => {
-    const drawn: string[] = [];
-    paidInvoice('q1');
-    advance(1000);
-    fakeManager.quotes.mint.get.mockResolvedValue({
-      amountPaid: Amount.from(21),
-      amountIssued: Amount.from(0),
+  // A failed batch is not a failed payment: Coco may claim each quote again on its own.
+  describe('a paid invoice whose batch failed', () => {
+    const batchFails = () => {
+      paidInvoice('q1');
+      advance(1000);
+      expect(stages()).toEqual(['receive-processing']);
+      emit('batch-mint-op:failed', {
+        mintUrl: MINT,
+        operationId: 'batch-1',
+        operation: {
+          id: 'batch-1',
+          method: 'bolt11',
+          unit: 'sat',
+          state: 'failed',
+          members: [{ ordinal: 0, quoteId: 'q1', amount: 21 }],
+          terminalFailure: { reason: 'Mint refused the batch', observedAt: 1 },
+        },
+      });
+      advance(700);
+      // Not spinning, and not failed.
+      expect(stages()).toEqual(['receive-warning']);
+      expect(titleOf('receive-warning')).toBe('Still in progress');
+      advance(3100);
+      expect(stages()).toEqual([]);
+    };
+
+    it('stops spinning, closes itself, and shows it received when Coco’s own claim mints it', () => {
+      batchFails();
+      mintFinalized('q1');
+      advance(100);
+      expect(stages()).toEqual(['receive-confirmed']);
     });
-    emit('batch-mint-op:failed', {
-      mintUrl: MINT,
-      operationId: 'batch-1',
-      operation: {
-        id: 'batch-1',
-        method: 'bolt11',
-        unit: 'sat',
-        state: 'failed',
-        members: [{ ordinal: 0, quoteId: 'q1', amount: 21 }],
-        terminalFailure: { reason: 'Mint refused the batch', observedAt: 1 },
-      },
+
+    it('shows the failure of Coco’s own claim, and never one for the batch', () => {
+      batchFails();
+      emit('mint-op:failed', {
+        mintUrl: MINT,
+        operationId: 'retry-q1',
+        operation: { id: 'retry-q1', quoteId: 'q1', method: 'bolt11', unit: 'sat', amount: 21 },
+      });
+      advance(100);
+      expect(stages()).toEqual(['receive-failed']);
     });
-    await settle();
-    drawn.push(...stages());
-    advance(1000);
-    drawn.push(...stages());
-    mintFinalized('q1');
-    advance(1000);
-    drawn.push(...stages());
-    expect(drawn).toEqual(['receive-processing', 'receive-processing', 'receive-confirmed']);
+
+    it('shows nothing more when Coco never claims it again: history has it', () => {
+      batchFails();
+      advance(10 * 60_000);
+      expect(stages()).toEqual([]);
+    });
   });
 });
 

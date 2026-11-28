@@ -1126,7 +1126,8 @@ describe('usePaymentStatusListener', () => {
             terminalFailure: { reason: 'Mint refused the batch', observedAt: 1 },
           },
         },
-        ends: ['mint:q1:failed'],
+        // The spinner ends, the payment does not: see "a batch that fails".
+        ends: ['mint:q1:slow'],
       },
     ];
 
@@ -1134,23 +1135,13 @@ describe('usePaymentStatusListener', () => {
       expect(CASES.map((item) => item.event).sort()).toEqual([...toldHere].sort());
     });
 
-    it.each(CASES)(
-      '$event ends the toast of that operation',
-      async ({ event, begin, payload, ends }) => {
-        const { unmount } = mount();
-        begin();
-        // A failed batch member is over only when Coco has nothing left to
-        // claim for it (see "a batch that fails").
-        fake.mintQuoteGet.mockResolvedValue({
-          amountPaid: Amount.from(21),
-          amountIssued: Amount.from(21),
-        });
-        act(() => fake.emit(event, { mintUrl: MINT, ...payload }));
-        await flush();
-        expect(toasts()).toEqual(ends);
-        unmount();
-      }
-    );
+    it.each(CASES)('$event ends the toast of that operation', ({ event, begin, payload, ends }) => {
+      const { unmount } = mount();
+      begin();
+      act(() => fake.emit(event, { mintUrl: MINT, ...payload }));
+      expect(toasts()).toEqual(ends);
+      unmount();
+    });
 
     it.each(CASES)(
       '$event of another operation leaves the toast alone',
@@ -1467,13 +1458,6 @@ describe('usePaymentStatusListener', () => {
           })
         );
       /** The quote row Coco's own retry reads: claimable while paid ecash is unissued. */
-      const quoteRows = (rows: Record<string, { paid: number; issued: number } | null>) =>
-        fake.mintQuoteGet.mockImplementation(async ({ quoteId }: { quoteId: string }) => {
-          const row = rows[quoteId];
-          return row
-            ? { amountPaid: Amount.from(row.paid), amountIssued: Amount.from(row.issued) }
-            : null;
-        });
       const standalone = (event: 'mint-op:finalized' | 'mint-op:failed', quoteId: string) =>
         act(() =>
           fake.emit(event, {
@@ -1492,19 +1476,18 @@ describe('usePaymentStatusListener', () => {
           })
         );
 
-      it('keeps a member in progress while Coco will claim it on its own, and lets that claim decide', async () => {
+      it('is never told as a payment’s failure: a member in progress stops spinning, and its own claim decides', () => {
         const { unmount } = mount();
         paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
         paymentToasts.start(toastKey.mint(MINT, 'q2'), payment('receive', 21));
-        quoteRows({ q1: { paid: 21, issued: 0 }, q2: { paid: 21, issued: 0 } });
 
         batchFailed([
           { quoteId: 'q1', amount: 21 },
           { quoteId: 'q2', amount: 21 },
         ]);
-        await flush();
-        // Never "failed" for a payment that is about to be received.
-        expect(toasts()).toEqual(['mint:q1:working', 'mint:q2:working']);
+        // Never "failed" for a payment Coco may yet mint, and no guess at whether it will.
+        expect(toasts()).toEqual(['mint:q1:slow', 'mint:q2:slow']);
+        expect(fake.mintQuoteGet).not.toHaveBeenCalled();
 
         standalone('mint-op:finalized', 'q1');
         standalone('mint-op:failed', 'q2');
@@ -1512,45 +1495,32 @@ describe('usePaymentStatusListener', () => {
         unmount();
       });
 
-      it('fails a member at once when nothing is left for Coco to claim, so no retry follows', async () => {
+      it('creates no toast for a member that had none: its own claim’s result is what is told', () => {
         const { unmount } = mount();
-        paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
-        paymentToasts.start(toastKey.mint(MINT, 'q2'), payment('receive', 21));
-        // q1: issued elsewhere already. q2: its row is gone.
-        quoteRows({ q1: { paid: 21, issued: 21 }, q2: null });
-
         batchFailed([
           { quoteId: 'q1', amount: 21 },
           { quoteId: 'q2', amount: 21 },
         ]);
-        await flush();
-        expect(toasts()).toEqual(['mint:q1:failed', 'mint:q2:failed']);
-        unmount();
-      });
-
-      it('says nothing it cannot know: a member whose quote cannot be read stays in progress', async () => {
-        const { unmount } = mount();
-        paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
-        fake.mintQuoteGet.mockRejectedValue(new Error('database is locked'));
-
-        batchFailed([{ quoteId: 'q1', amount: 21 }]);
-        await flush();
-        expect(toasts()).toEqual(['mint:q1:working']);
-        unmount();
-      });
-
-      it('creates no toast for a member that had none: its own claim’s failure is what is told', async () => {
-        const { unmount } = mount();
-        quoteRows({ q1: { paid: 21, issued: 21 }, q2: { paid: 21, issued: 0 } });
-        batchFailed([
-          { quoteId: 'q1', amount: 21 },
-          { quoteId: 'q2', amount: 21 },
-        ]);
-        await flush();
         expect(toasts()).toEqual([]);
 
         standalone('mint-op:failed', 'q2');
         expect(toasts()).toEqual(['mint:q2:failed']);
+        unmount();
+      });
+
+      it('tells a reusable quote’s member under its own later claim, which has another operation id', () => {
+        const { unmount } = mount();
+        batchFailed([{ quoteId: 'q-address', amount: 21 }], 'onchain');
+        expect(toasts()).toEqual([]);
+
+        act(() =>
+          fake.emit('mint-op:finalized', {
+            mintUrl: MINT,
+            operationId: 'retry-1',
+            operation: { quoteId: 'q-address', method: 'onchain', unit: 'sat', amount: 21 },
+          })
+        );
+        expect(toasts()).toEqual(['mint:q-address:retry-1:done']);
         unmount();
       });
     });
