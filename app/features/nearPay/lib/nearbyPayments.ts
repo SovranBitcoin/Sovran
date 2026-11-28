@@ -25,6 +25,7 @@ import {
 import { requireOfflineTokenDleq } from '@/shared/lib/cashu/offlineReceiveDleq';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { readProfileRecord } from '@/shared/lib/nostr/useEntityCache';
+import { selectActivePubkey, useProfileStore } from '@/shared/stores/global/profileStore';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
 import { onDataReset } from '@/shared/lib/account/dataResetFence';
@@ -87,16 +88,30 @@ type JournalCopy = {
   listeners: Set<() => void>;
 };
 const journalCopies = new Map<string, JournalCopy>();
-// Bumped by Delete All: every service made before it is retired and writes nothing.
+// Bumped by Delete All and by a profile switch: every service made
+// before it is retired and writes nothing.
 let journalEpoch = 0;
-onDataReset(() => {
+/** Retires every service now; resolves once a vault write already begun has landed. */
+function retireJournals(): Promise<void> {
   journalEpoch += 1;
-  for (const copy of journalCopies.values()) {
+  const landing = [...journalCopies.values()].map((copy) => {
     copy.journal = null;
     copy.reading = null;
     copy.generation += 1;
     for (const listener of copy.listeners) listener();
-  }
+    return copy.writes;
+  });
+  return Promise.allSettled(landing).then(() => undefined);
+}
+onDataReset(retireJournals);
+useProfileStore.subscribe((state, previous) => {
+  // Only an inactive profile can be removed, so leaving it already dropped its
+  // journal; the active profile's service must keep delivering.
+  if (
+    state.activeAccountIndex !== previous.activeAccountIndex ||
+    selectActivePubkey(state) !== selectActivePubkey(previous)
+  )
+    void retireJournals();
 });
 const emptyJournal = (): Journal => ({ version: 1, outbound: {}, inbound: {} });
 const parseJournal = (raw: string) => journalSchema.parse(JSON.parse(raw));
@@ -177,7 +192,7 @@ class NearbyPayments {
           this.remember(null);
           throw error;
         });
-        this.remember(parseJournal(raw));
+        if (this.isCurrent()) this.remember(parseJournal(raw));
       });
     this.copy.writes = task;
     return task;

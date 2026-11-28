@@ -615,7 +615,11 @@ export async function deleteAllProfiles(): Promise<boolean> {
     });
     // 1. Close SQLite and destroy all Coco databases
     erasing = true;
+    // Payment writers are retired first, and one mid-write lands before the
+    // vaults are cleared, so nothing can put their bytes back.
+    const landed = fenceDataReset();
     await CocoManager.completeReset(accountIndexes);
+    await settleWithin(landed, WALLET_CLOSE_TIMEOUT_MS);
 
     // 2. Clear ALL secure storage (mnemonic, derived keys, cashu mnemonics, imported nsecs)
     if (!(await clearSecureData())) {
@@ -647,7 +651,7 @@ export async function deleteAllProfiles(): Promise<boolean> {
     // Query caches and the data reset fence first, so an in-flight read that
     // completes after this point (a query, a mint-history check, an auditor
     // reading) is rejected by its generation guard instead of re-writing a key.
-    fenceDataReset();
+    void fenceDataReset();
     clearAllQueryCaches();
     await AsyncStorage.clear();
 
