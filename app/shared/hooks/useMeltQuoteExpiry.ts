@@ -18,20 +18,23 @@ const validExpiry = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 
 /**
- * A melt quote's expiry. A live preview already carries it (`carried`, from
- * the payment flow's own quote); otherwise it is read once from the LOCAL
- * quote row: no mint request. Unknown while that read runs; known and
- * undefined for a quote this wallet has no row for, or no quote at all. The
- * value belongs to the quote it was read for, never to the next one, so a
- * stale expiry is not drawn on another payment.
+ * The expiry of the quote a melt entry stands on. A live preview carries it
+ * (`meltQuoteExpiresAt`, from the payment flow's own quote); otherwise it is
+ * read once from the LOCAL quote row: no mint request. Unknown until that read
+ * lands; known and undefined for a quote this wallet has no row for, or no
+ * quote at all. The value belongs to the quote it was read for, never to the
+ * next one, so a stale expiry is not drawn on another payment.
  */
 export function useMeltQuoteExpiry(
   mintUrl: string | null | undefined,
-  quoteId: string | null | undefined,
-  carried?: number
+  entry: { quoteId?: string; metadata?: Record<string, string> } | null | undefined
 ): MeltQuoteExpiry {
+  const previewQuoteId = entry?.metadata?.meltQuoteId;
+  const quoteId = entry?.quoteId || previewQuoteId;
+  // Only while the entry still stands on the quote the preview was made with.
+  const carried = quoteId === previewQuoteId ? entry?.metadata?.meltQuoteExpiresAt : undefined;
   const { manager } = useManagerContext();
-  const carriedExpiry = validExpiry(carried);
+  const carriedExpiry = validExpiry(Number(carried));
   const key = carriedExpiry === undefined && mintUrl && quoteId ? `${mintUrl}|${quoteId}` : null;
   const [read, setRead] = useState<{ key: string; expiry: number | undefined } | null>(null);
 
@@ -58,7 +61,7 @@ export function useMeltQuoteExpiry(
   }, [manager, mintUrl, quoteId, key]);
 
   if (carriedExpiry !== undefined) return { expiry: carriedExpiry, known: true };
-  if (!key || !manager) return { expiry: undefined, known: true };
+  if (!key) return { expiry: undefined, known: true };
   return read && read.key === key
     ? { expiry: read.expiry, known: true }
     : { expiry: undefined, known: false };

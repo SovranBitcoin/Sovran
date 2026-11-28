@@ -78,17 +78,8 @@ export function LightningSendScreen({
   );
   const mintInfo = useMintInfo(entry?.mintUrl);
   // The quote's expiry is what turns an unpaid quote into "Quote expired" and
-  // drives the countdown. The preview carries the pre-created quote's id and
-  // expiry in metadata (from the payment flow's own quote, so its first frame
-  // knows); a reopened entry reads the local quote row.
-  const previewQuoteId =
-    typeof entry?.metadata?.meltQuoteId === 'string' ? entry.metadata.meltQuoteId : undefined;
-  const carriedExpiry = Number(entry?.metadata?.meltQuoteExpiresAt);
-  const quoteExpiry = useMeltQuoteExpiry(
-    entry?.mintUrl,
-    entry?.quoteId || previewQuoteId,
-    Number.isFinite(carriedExpiry) ? carriedExpiry : undefined
-  );
+  // drives the countdown.
+  const quoteExpiry = useMeltQuoteExpiry(mintUrl, entry);
   // Only while the quote can still expire: a paid or reversed send never
   // shows a countdown, and needs no expiry to be named.
   const quoteCanExpire = !!entry && canOnchainMeltQuoteExpire(String(entry.state));
@@ -234,7 +225,7 @@ export function LightningSendScreen({
   const requote = pay.reasonCode === 'quote-expired-requote';
   // Until the expiry is read nobody knows whether this quote can be paid:
   // Pay holds its place, disabled, then becomes Pay or "Get new quote".
-  const payUnknown = !!timeline?.inputs.awaitingInputs;
+  const payUnknown = !!timeline?.awaitingInputs;
   // Quote-first (BTC-05): the preview carries the mint-quoted amount +
   // fee_reserve created BEFORE the Pay tap. Amount/fee/total render from the
   // quote so approved == charged; the metadata survives the preview→paid

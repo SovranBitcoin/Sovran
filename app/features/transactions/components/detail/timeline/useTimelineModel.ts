@@ -53,6 +53,8 @@ export interface ResolvedTimeline {
   inputs: TimelineInputs;
   /** The payment's identity; every piece of state held for it is keyed by this. */
   entryId: string;
+  /** See `TimelineInputs.awaitingInputs`: nothing here may be claimed yet. */
+  awaitingInputs: boolean;
   model: TimelineModel;
   /** The instant the model was built for. */
   currentTime: number;
@@ -284,8 +286,8 @@ export function useTimelineModel(
               nostrSent,
               onchainConfirmationProgress,
               onchainSettledInternally,
-              awaitingInputs,
             },
+            awaitingInputs,
             entryId,
             model,
             currentTime,

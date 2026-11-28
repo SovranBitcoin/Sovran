@@ -31,15 +31,12 @@ let mockCardEntryId: string | null = null;
 let mockOurPubkeys: readonly string[] | undefined;
 
 jest.mock('@/shared/ui/composed/IdentityHeader', () => {
-  const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {
-    useIdentityHeader: ({ title }: { title: string }) => {
-      // No deps: runs once per COMMIT, never for a render React threw away.
-      ReactActual.useLayoutEffect(() => {
-        mockCommits.push({ title, card: mockCardModel });
-      });
-      return { headerTitle: title, probe: null, contentStyle: undefined };
-    },
+    useIdentityHeader: ({ title }: { title: string }) => ({
+      headerTitle: title,
+      probe: null,
+      contentStyle: undefined,
+    }),
   };
 });
 jest.mock('@/features/transactions/components/detail/timeline', () => {
@@ -67,7 +64,20 @@ jest.mock('@/features/transactions/components/detail/timeline', () => {
 });
 jest.mock('@/shared/ui/composed/Screen', () => ({
   Screen: ({ children }: React.PropsWithChildren) => <>{children}</>,
-  useScreenOptions: () => undefined,
+  // The header as the user sees it: what the screen last set, over the title
+  // the route's layout gives it. Options merge, so setting none clears none.
+  useScreenOptions: (factory: () => { headerTitle?: string }, deps: React.DependencyList) => {
+    const ReactActual = jest.requireActual<typeof import('react')>('react');
+    const shown = ReactActual.useRef('(route default title)');
+    ReactActual.useLayoutEffect(() => {
+      shown.current = factory().headerTitle ?? shown.current;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, deps);
+    // No deps: runs once per COMMIT, never for a render React threw away.
+    ReactActual.useLayoutEffect(() => {
+      mockCommits.push({ title: shown.current, card: mockCardModel });
+    });
+  },
 }));
 jest.mock('@/shared/hooks/useOurP2pkPubkeys', () => ({
   useOurP2pkPubkeys: () => mockOurPubkeys,

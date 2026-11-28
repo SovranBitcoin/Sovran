@@ -22,8 +22,7 @@ const mockCommits: {
   awaiting: boolean;
   pay: { text: string; description?: string; disabled?: boolean } | null;
 }[] = [];
-let mockButtons: { testID: string; text: string; description?: string; disabled?: boolean }[] =
-  [];
+let mockButtons: { testID: string; text: string; description?: string; disabled?: boolean }[] = [];
 const MockShell = ({
   footer,
   timeline,
@@ -31,7 +30,7 @@ const MockShell = ({
   footer: React.ReactNode;
   timeline?: {
     model: { outcome: { kind: string } };
-    inputs: { awaitingInputs?: boolean };
+    awaitingInputs?: boolean;
   } | null;
 }) => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
@@ -40,7 +39,7 @@ const MockShell = ({
     const pay = mockButtons.find((button) => button.testID === 'melt-pay');
     mockCommits.push({
       outcome: timeline?.model.outcome.kind ?? null,
-      awaiting: !!timeline?.inputs.awaitingInputs,
+      awaiting: !!timeline?.awaitingInputs,
       pay: pay ? { text: pay.text, description: pay.description, disabled: pay.disabled } : null,
     });
   });
@@ -61,7 +60,7 @@ jest.mock('@/features/transactions', () => ({
     footer: React.ReactNode;
     timeline?: {
       model: { outcome: { kind: string } };
-      inputs: { awaitingInputs?: boolean };
+      awaitingInputs?: boolean;
     } | null;
   }) => MockShell(props),
   useTimelineModel: jest.requireActual(
@@ -308,5 +307,36 @@ describe('LightningSendScreen quote expiry', () => {
       pay: { text: 'Get new quote' },
     });
     expect(mockQuoteGet).not.toHaveBeenCalled();
+  });
+
+  it('does not judge a payment by a preview quote it no longer stands on', async () => {
+    // The approved quote could not be used: the payment runs on another one.
+    mockQuoteGet.mockResolvedValue({ quoteId: 'quote-2', expiry: EXPIRY_SEC + 3600 });
+    mockUseScreenActions.mockReturnValue(
+      screenActions('quote-2', { meltQuoteId: 'quote-1', meltQuoteExpiresAt: String(EXPIRY_SEC) })
+    );
+    jest.setSystemTime((EXPIRY_SEC + 60) * 1000);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+    });
+    act(() => renderer.unmount());
+    expect(mockQuoteGet).toHaveBeenCalledWith(expect.objectContaining({ quoteId: 'quote-2' }));
+    expect(mockCommits.map((commit) => commit.outcome)).not.toContain('expired');
+  });
+
+  it('claims nothing before the wallet can be asked', async () => {
+    const { manager } = mockManagerContext;
+    mockManagerContext.manager = null as never;
+    mockUseScreenActions.mockReturnValue(screenActions('quote-1'));
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+    });
+    act(() => renderer.unmount());
+    mockManagerContext.manager = manager;
+    for (const commit of mockCommits) {
+      expect(commit).toMatchObject({ awaiting: true, pay: { disabled: true } });
+    }
   });
 });

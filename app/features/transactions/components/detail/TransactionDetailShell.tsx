@@ -156,11 +156,12 @@ export function TransactionDetailShell({
     cancelling,
   });
   const timeline = screenTimeline === undefined ? ownTimeline : screenTimeline;
+  const awaitingTitle = headerTitle === undefined && !!timeline?.awaitingInputs;
   // While the screen is still reading what decides the title, it names
   // nothing: one title is committed, once it is known.
   const title =
     headerTitle ??
-    (timeline?.inputs.awaitingInputs
+    (awaitingTitle
       ? ''
       : transactionHeaderTitle(timeline?.historyEntry ?? entry, {
           counterpartyName: namedIdentity?.name,
@@ -169,8 +170,10 @@ export function TransactionDetailShell({
   const identity = namedIdentity ? { ...namedIdentity, name: title } : undefined;
   const morph = useIdentityHeader({ identity, title, collapseAt: 48 });
   useScreenOptions(
-    () => (title ? { headerTitle: morph.headerTitle } : {}),
-    [title, identity?.picture, identity?.seed]
+    // An awaited title is set, blank: setting none would leave the route's own
+    // title, or the previous entry's, standing in for it.
+    () => (title || awaitingTitle ? { headerTitle: morph.headerTitle } : {}),
+    [title, awaitingTitle, identity?.picture, identity?.seed]
   );
   const scrollViewRef = useRef<ScrollView>(null);
   const scrollContentRef = useRef<NativeView>(null);

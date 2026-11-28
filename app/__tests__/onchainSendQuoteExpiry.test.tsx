@@ -15,10 +15,16 @@ import { OnchainSendScreen } from '@/features/send/screens/OnchainSendScreen';
 const EXPIRY_SEC = 1_800_000_600;
 const mockUseScreenActions = jest.fn();
 let mockQuoteExpiry: number | null = EXPIRY_SEC;
+const mockLocalGet = jest.fn();
+const mockManagerContext = {
+  manager: { quotes: { melt: { get: (...args: unknown[]) => mockLocalGet(...args) } } },
+};
 /** One row per commit: what the timeline concluded, and the Pay it sat over. */
-const mockCommits: { outcome: string | null; pay: { text: string } | null }[] = [];
-let mockButtons: { testID: string; text: string }[] = [];
+const mockCommits: { outcome: string | null; pay: { text: string; disabled: boolean } | null }[] =
+  [];
+let mockButtons: { testID: string; text: string; disabled?: boolean }[] = [];
 
+jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => mockManagerContext }));
 jest.mock('wallet/react', () => ({
   useScreenActions: (...args: unknown[]) => mockUseScreenActions(...args),
   useColadaTransactionAnnotation: () => ({}),
@@ -39,7 +45,7 @@ jest.mock('@/features/transactions', () => {
         const pay = mockButtons.find((button) => button.testID === 'onchain-send-pay');
         mockCommits.push({
           outcome: timeline?.model.outcome.kind ?? null,
-          pay: pay ? { text: pay.text } : null,
+          pay: pay ? { text: pay.text, disabled: !!pay.disabled } : null,
         });
       });
       return ReactActual.createElement(ReactActual.Fragment, null, footer);
@@ -173,11 +179,13 @@ describe('OnchainSendScreen quote expiry', () => {
     mockCommits.length = 0;
     mockButtons = [];
     mockQuoteExpiry = EXPIRY_SEC;
+    mockLocalGet.mockReset();
+    mockLocalGet.mockResolvedValue({ quoteId: 'quote-1', expiry: EXPIRY_SEC });
   });
 
   it('offers Pay while the quote is good', async () => {
     const commits = await open(screenActions('quote-1'), (EXPIRY_SEC - 60) * 1000);
-    expect(commits.at(-1)).toEqual({ outcome: 'pending', pay: { text: 'Pay' } });
+    expect(commits.at(-1)).toEqual({ outcome: 'pending', pay: { text: 'Pay', disabled: false } });
   });
 
   it('offers no Pay once the timeline says the quote expired', async () => {
@@ -186,13 +194,24 @@ describe('OnchainSendScreen quote expiry', () => {
     for (const commit of commits) expect(commit).toEqual({ outcome: 'expired', pay: null });
   });
 
+  it('never offers a live Pay on a reopened quote while the mint is still being asked', async () => {
+    mockQuoteExpiry = null;
+    const commits = await open(screenActions('quote-1'), (EXPIRY_SEC + 60) * 1000);
+    expect(commits[0]).toMatchObject({ pay: { text: 'Pay', disabled: true } });
+    expect(commits.at(-1)).toEqual({ outcome: 'expired', pay: null });
+    for (const commit of commits) expect(commit.pay?.disabled ?? true).toBe(true);
+  });
+
   it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {
     const commits = await open(
       screenActions('', { meltQuoteId: 'quote-1', meltQuoteExpiresAt: String(EXPIRY_SEC) }),
       (EXPIRY_SEC + 60) * 1000
     );
     for (const commit of commits) {
-      expect(commit).toEqual({ outcome: 'expired', pay: { text: 'Get new quote' } });
+      expect(commit).toEqual({
+        outcome: 'expired',
+        pay: { text: 'Get new quote', disabled: false },
+      });
     }
   });
 });

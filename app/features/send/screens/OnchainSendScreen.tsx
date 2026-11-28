@@ -58,6 +58,7 @@ import {
 import { hasFeature } from '@/shared/config/features';
 import { useMempoolAcceleration } from '@/shared/hooks/useMempoolAcceleration';
 import { useMempoolTxConfirmations } from '@/shared/hooks/useMempoolTxConfirmations';
+import { useMeltQuoteExpiry } from '@/shared/hooks/useMeltQuoteExpiry';
 import { useMintInfo } from '@/shared/hooks/useMintInfo';
 import { useOnchainMeltOutpointDiscovery } from '@/shared/hooks/useOnchainMeltOutpointDiscovery';
 import { useOnchainMeltQuote } from '@/shared/hooks/useOnchainMeltQuote';
@@ -165,11 +166,11 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
         : buildOnchainRequiredConfirmationProgress(requiredConfirmations)),
     [observedProgress, isPaid, hasOnchainTx, requiredConfirmations]
   );
-  // A live preview has no quote row to poll yet (its quote id rides in
-  // metadata); it carries the payment flow's own quote expiry instead.
-  const carriedExpiry = Number(entry?.metadata?.meltQuoteExpiresAt);
-  const quoteExpiry =
-    quote.expiry ?? (Number.isFinite(carriedExpiry) && carriedExpiry > 0 ? carriedExpiry : null);
+  // The poll asks the mint; what this wallet already knows of the quote does
+  // not wait for it.
+  const localExpiry = useMeltQuoteExpiry(mintUrl, entry);
+  const quoteExpiry = quote.expiry ?? localExpiry.expiry;
+  const quoteCanExpire = canOnchainMeltQuoteExpire(meltState);
   const timelineEntry = useMemo(
     () => (entry ? { ...entry, state: meltState ?? entry.state } : null),
     [entry, meltState]
@@ -226,13 +227,14 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     // RESOLVED state so a settled/in-flight send never shows a countdown or
     // regresses to "Expired" off a stale expiry.
     meltQuote:
-      quoteExpiry != null && canOnchainMeltQuoteExpire(meltState)
+      quoteExpiry != null && quoteCanExpire
         ? // Typed for the bolt11 quote; only `expiry` is read for melts.
           // ast-grep-ignore: double-assertion-tsx
           ({ expiry: quoteExpiry } as unknown as TimelineInputs['meltQuote'])
         : undefined,
     onchainConfirmationProgress,
     onchainSettledInternally: settledInternally,
+    awaitingInputs: !!entry && quoteCanExpire && quote.expiry == null && !localExpiry.known,
   });
 
   if (error) {
@@ -253,6 +255,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     canRequote: isPreview && !isHistoryView,
   });
   const requote = pay.reasonCode === 'quote-expired-requote';
+  // Until the expiry is known Pay holds its place, disabled.
+  const payUnknown = !!timeline?.awaitingInputs;
   const onchainAddress = discoveryAddress;
   // Settled cost when coco reported one, else the selected option's reserve
   // labeled as a maximum — NUT-30 lets the mint keep the full reserve.
@@ -311,7 +315,7 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
               variant: 'primary',
               onPress: () => actions.pay.execute(),
               condition: railEnabled && pay.available,
-              disabled: anyLoading,
+              disabled: anyLoading || payUnknown,
             },
           ]}
         />
