@@ -19,6 +19,7 @@ import { withAlpha } from '@/shared/lib/color';
 import type { MeltHistoryEntry } from '@cashu/coco-core';
 import {
   buildOnchainConfirmationProgressFromTx,
+  meltQuotePayAvailability,
   parseOutpoint,
   transactionExplorerUrlForTxid,
   type ChainOnchainConfirmationProgress,
@@ -36,6 +37,7 @@ import {
   useTimelineModel,
   type TimelineInputs,
   useBip321Info,
+  useIsTransactionHistoryView,
   amountDetailItem,
   stateDetailItem,
   mintDetailItem,
@@ -91,6 +93,7 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     meltHistoryEntry
   );
   const bip321 = useBip321Info(entry?.id);
+  const isHistoryView = useIsTransactionHistoryView();
   // The mint the melt was processed with — resolves the "Processing with" row's
   // name + icon (without it the row skeletons forever).
   const mintInfo = useMintInfo(mintUrl);
@@ -162,6 +165,11 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
         : buildOnchainRequiredConfirmationProgress(requiredConfirmations)),
     [observedProgress, isPaid, hasOnchainTx, requiredConfirmations]
   );
+  // A live preview has no quote row to poll yet (its quote id rides in
+  // metadata); it carries the payment flow's own quote expiry instead.
+  const carriedExpiry = Number(entry?.metadata?.meltQuoteExpiresAt);
+  const quoteExpiry =
+    quote.expiry ?? (Number.isFinite(carriedExpiry) && carriedExpiry > 0 ? carriedExpiry : null);
   const timelineEntry = useMemo(
     () => (entry ? { ...entry, state: meltState ?? entry.state } : null),
     [entry, meltState]
@@ -218,10 +226,10 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     // RESOLVED state so a settled/in-flight send never shows a countdown or
     // regresses to "Expired" off a stale expiry.
     meltQuote:
-      quote.expiry != null && canOnchainMeltQuoteExpire(meltState)
+      quoteExpiry != null && canOnchainMeltQuoteExpire(meltState)
         ? // Typed for the bolt11 quote; only `expiry` is read for melts.
           // ast-grep-ignore: double-assertion-tsx
-          ({ expiry: quote.expiry } as unknown as TimelineInputs['meltQuote'])
+          ({ expiry: quoteExpiry } as unknown as TimelineInputs['meltQuote'])
         : undefined,
     onchainConfirmationProgress,
     onchainSettledInternally: settledInternally,
@@ -237,6 +245,14 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
 
   const railEnabled = hasFeature('onchain');
   const anyLoading = actions.pay.loading || actions.cancel.loading;
+  const isPreview = !entry.quoteId;
+  // Pay reads the timeline's verdict on the quote, on the timeline's clock, as
+  // the Lightning send does: an expired quote is never paid as it stands. A
+  // live preview re-quotes (the payment flow shows the new fee first).
+  const pay = meltQuotePayAvailability(actions.pay, timeline?.model, {
+    canRequote: isPreview && !isHistoryView,
+  });
+  const requote = pay.reasonCode === 'quote-expired-requote';
   const onchainAddress = discoveryAddress;
   // Settled cost when coco reported one, else the selected option's reserve
   // labeled as a maximum — NUT-30 lets the mint keep the full reserve.
@@ -285,11 +301,16 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
             },
             {
               testID: 'onchain-send-pay',
-              text: actions.pay.loading ? 'Sending...' : 'Pay',
-              icon: actions.pay.loading ? 'ri:loader-line' : 'ri:send-plane-2-fill',
+              text: actions.pay.loading ? 'Sending...' : requote ? 'Get new quote' : 'Pay',
+              icon: actions.pay.loading
+                ? 'ri:loader-line'
+                : requote
+                  ? 'mdi:refresh'
+                  : 'ri:send-plane-2-fill',
+              ...(requote && pay.reason ? { description: pay.reason } : {}),
               variant: 'primary',
               onPress: () => actions.pay.execute(),
-              condition: railEnabled && actions.pay.available,
+              condition: railEnabled && pay.available,
               disabled: anyLoading,
             },
           ]}
