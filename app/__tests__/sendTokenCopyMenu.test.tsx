@@ -290,6 +290,7 @@ describe('SendTokenScreen for a payment request’s token', () => {
         <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
       );
     });
-    expect(notices(renderer)).toEqual([]);
+    // Props, not instances: a failure then prints one line, not a React tree.
+    expect(notices(renderer).map((notice) => notice.props)).toEqual([]);
   });
 });
