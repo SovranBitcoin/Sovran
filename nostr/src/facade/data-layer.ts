@@ -35,6 +35,7 @@ import {
 import type { ProfileSearchBundle, ProfileSearchHit, SearchRequest, ResolvedProfileSearch } from './search';
 import type { NostrTierStrategy } from './strategy';
 import { createBatcher, type Batcher } from './batcher';
+import { stampSupersedes } from '../replaceable';
 import {
   createNostrEntityCache,
   type NostrEntityCache,
@@ -186,7 +187,7 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
           count: (bundle) => Object.keys(bundle.profiles).length,
           merge: (acc, next, tier) => {
             // Each answer is cached with its own event times: the cache keeps the newest kind-0.
-            ingestProfiles(cache, { tier, profiles: next.profiles, createdAt: next.createdAt });
+            ingestProfiles(cache, { tier, profiles: next.profiles, createdAt: next.createdAt, eventId: next.eventId });
             for (const pubkey of Object.keys(next.profiles)) {
               // Counted as returned only with a verified event behind it.
               if ((next.createdAt?.[pubkey] ?? 0) > 0) returned.add(pubkey);
@@ -548,9 +549,10 @@ function describeProvenance(provenance: ReadProvenance | undefined): NostrLogDat
 }
 
 /**
- * Union by pubkey, newest kind-0 wins: an answer replaces what is held for a
- * pubkey only when its event is newer, or as new and from a better-ranked
- * tier. An answer that does not know its event time ranks below any that does.
+ * Union by pubkey; the kind-0 that stands under NIP-01 wins: the newer event,
+ * and of two made in the same second the one with the lowest id, whichever
+ * tier answered first. An answer that does not know its event time (a hint)
+ * ranks below any that does; between two hints the better-ranked tier's stays.
  */
 function mergeProfileBundles(
   acc: ProfilesBundle | undefined,
@@ -559,27 +561,32 @@ function mergeProfileBundles(
 ): ProfilesBundle {
   if (!acc) {
     for (const metadata of Object.values(next.profiles)) rankOwners.set(metadata, tier);
-    return { profiles: { ...next.profiles }, createdAt: { ...next.createdAt } };
+    return { profiles: { ...next.profiles }, createdAt: { ...next.createdAt }, eventId: { ...next.eventId } };
   }
   const profiles = { ...acc.profiles };
   const createdAt = { ...acc.createdAt };
+  const eventId = { ...acc.eventId };
   for (const [pubkey, metadata] of Object.entries(next.profiles)) {
     const existing = profiles[pubkey];
     const nextAt = next.createdAt?.[pubkey] ?? 0;
     const heldAt = createdAt[pubkey] ?? 0;
+    const nextId = next.eventId?.[pubkey];
     const wins =
       !existing ||
-      nextAt > heldAt ||
-      (nextAt === heldAt && tierRank(tier) <= tierRank(rankOwner(existing)));
+      (nextAt === 0 && heldAt === 0
+        ? tierRank(tier) <= tierRank(rankOwner(existing))
+        : stampSupersedes({ createdAt: nextAt, id: nextId }, { createdAt: heldAt, id: eventId[pubkey] }));
     if (!wins) continue;
     profiles[pubkey] = metadata;
     if (nextAt > 0) createdAt[pubkey] = nextAt;
+    if (nextAt > 0 && nextId !== undefined) eventId[pubkey] = nextId;
+    else delete eventId[pubkey];
     rankOwners.set(metadata, tier);
   }
-  return { profiles, createdAt };
+  return { profiles, createdAt, eventId };
 }
-// Which tier supplied a metadata object, to break a tie between two answers
-// for the same event. Keyed weakly on the object itself: no ids, no leaks.
+// Which tier supplied a metadata object, to rank two hints (answers with no
+// event behind them). Keyed weakly on the object itself: no ids, no leaks.
 const rankOwners = new WeakMap<object, NostrTier>();
 function rankOwner(metadata: object): NostrTier {
   return rankOwners.get(metadata) ?? 'relay';
@@ -591,7 +598,7 @@ function mergeProfileStats(acc: ProfileStats | undefined, next: ProfileStats): P
   if (!acc) return { ...next };
   return {
     pubkey: acc.pubkey,
-    // The kind-0 is a replaceable event: the newer one is the header's.
+    // The kind-0 is a replaceable event: the one that stands (NIP-01) is the header's.
     ...newerMetadata(acc, next),
     followersCount: acc.followersCount ?? next.followersCount,
     followingCount: acc.followingCount ?? next.followingCount,
@@ -608,12 +615,21 @@ function mergeProfileStats(acc: ProfileStats | undefined, next: ProfileStats): P
 function newerMetadata(
   acc: ProfileStats,
   next: ProfileStats,
-): Pick<ProfileStats, 'metadata' | 'metadataCreatedAt'> {
+): Pick<ProfileStats, 'metadata' | 'metadataCreatedAt' | 'metadataEventId'> {
   const from =
-    next.metadata && (!acc.metadata || (next.metadataCreatedAt ?? 0) > (acc.metadataCreatedAt ?? 0))
+    next.metadata &&
+    (!acc.metadata ||
+      stampSupersedes(
+        { createdAt: next.metadataCreatedAt ?? 0, id: next.metadataEventId },
+        { createdAt: acc.metadataCreatedAt ?? 0, id: acc.metadataEventId },
+      ))
       ? next
       : acc;
-  return { metadata: from.metadata, metadataCreatedAt: from.metadataCreatedAt };
+  return {
+    metadata: from.metadata,
+    metadataCreatedAt: from.metadataCreatedAt,
+    metadataEventId: from.metadataEventId,
+  };
 }
 
 /**
@@ -707,7 +723,11 @@ function mergeMintReviews(): (
   };
 }
 
-/** The newest kind-3 wins the follows/relays/mutes (rank breaks ties); profiles union. */
+/**
+ * The kind-3 that stands under NIP-01 (newest, then lowest id) wins the
+ * follows/relays/mutes; two tiers holding the same list, or lists whose ids
+ * are not both known, are told apart by rank. Profiles union.
+ */
 function mergeSocialGraph(acc: SocialGraph | undefined, next: SocialGraph, tier: NostrTier): SocialGraph {
   if (!acc) {
     const first: SocialGraph = { ...next, profiles: { ...next.profiles } };
@@ -715,9 +735,16 @@ function mergeSocialGraph(acc: SocialGraph | undefined, next: SocialGraph, tier:
     return first;
   }
   const accTier = rankOwner(acc);
+  const sameSecond = next.contactsUpdatedAt === acc.contactsUpdatedAt;
+  const twoLists =
+    sameSecond &&
+    next.contactsEventId !== undefined &&
+    acc.contactsEventId !== undefined &&
+    next.contactsEventId !== acc.contactsEventId;
   const nextWins =
     next.contactsUpdatedAt > acc.contactsUpdatedAt ||
-    (next.contactsUpdatedAt === acc.contactsUpdatedAt && tierRank(tier) < tierRank(accTier));
+    (twoLists && next.contactsEventId! < acc.contactsEventId!) ||
+    (sameSecond && !twoLists && tierRank(tier) < tierRank(accTier));
   const base = nextWins ? next : acc;
   const merged: SocialGraph = {
     pubkey: base.pubkey,
@@ -725,6 +752,7 @@ function mergeSocialGraph(acc: SocialGraph | undefined, next: SocialGraph, tier:
     relayList: [...base.relayList],
     mutes: [...base.mutes],
     contactsUpdatedAt: base.contactsUpdatedAt,
+    ...(base.contactsEventId !== undefined ? { contactsEventId: base.contactsEventId } : {}),
     profiles: { ...next.profiles, ...acc.profiles, ...(nextWins ? next.profiles : {}) },
   };
   rankOwners.set(merged, nextWins ? tier : accTier);
@@ -737,7 +765,7 @@ function short(id: string): string {
 
 /** Strip a cached profile down to the contract `ProfileMetadata` (drop the bookkeeping fields). */
 function metadataOf(cached: CachedProfile): ProfileMetadata {
-  const { pubkey: _pubkey, seenAt: _seenAt, srcRank: _srcRank, fetchedAt: _fetchedAt, verified: _verified, ...metadata } = cached;
+  const { pubkey: _pubkey, seenAt: _seenAt, srcRank: _srcRank, fetchedAt: _fetchedAt, verified: _verified, eventId: _eventId, ...metadata } = cached;
   return metadata;
 }
 

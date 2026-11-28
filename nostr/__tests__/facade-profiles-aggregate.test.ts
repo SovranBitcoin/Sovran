@@ -72,7 +72,9 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
     expect(layer.cache.pendingProfiles.has(A)).toBe(false);
   });
 
-  test('a better-ranked later answer wins the cached fields; a worse-ranked one cannot erase them', async () => {
+  // NIP-01: of two replaceable events made in the same second, the one with
+  // the lowest id stands. Not the tier that answered first, and not its rank.
+  test('two kind-0s of one second: the lowest id stands when the worse-ranked tier holds it and answers first', async () => {
     const primalAnswer = deferred<Result<RawPrimalEvent[], NaggError>>();
     const primal: PrimalConnection = { request: () => primalAnswer.promise };
     const relay: RelayConnection = {
@@ -87,13 +89,13 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
 
     primalAnswer.resolve(ok([kind0(A, 'primal-alice', '2')]));
     await flush();
-    expect(layer.cache.getProfile(A)?.name).toBe('primal-alice');
+    expect(layer.cache.getProfile(A)).toMatchObject({ name: 'relay-alice', eventId: '1'.repeat(64) });
   });
 
-  test('the first tier to answer keeps its rank: a worse-ranked later answer cannot replace what it returned', async () => {
+  test('two kind-0s of one second: the lowest id stands when it arrives second, from the worse-ranked tier', async () => {
     const relayAnswer = deferred<Result<RawRelayEvent[], NaggError>>();
     const primal: PrimalConnection = {
-      request: () => Promise.resolve(ok([kind0(A, 'primal-alice', '1')])),
+      request: () => Promise.resolve(ok([kind0(A, 'primal-alice', '2')])),
     };
     const relay: RelayConnection = { request: () => relayAnswer.promise };
     const layer = createNostrDataLayer({
@@ -103,12 +105,27 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
     // Two keys asked, Primal knows one: the read waits for more before it paints.
     const pending = layer.getProfiles({ pubkeys: [A, B] });
     await flush();
-    relayAnswer.resolve(ok([kind0(A, 'relay-alice', '2'), kind0(B, 'bob', '3')]));
+    expect(layer.cache.getProfile(A)?.name).toBe('primal-alice');
+    relayAnswer.resolve(ok([kind0(A, 'relay-alice', '1'), kind0(B, 'bob', '3')]));
     const result = (await pending)._unsafeUnwrap();
 
     expect(result.profiles[B]?.name).toBe('bob');
-    expect(result.profiles[A]?.name).toBe('primal-alice');
-    expect(layer.cache.getProfile(A)?.name).toBe('primal-alice');
+    // Both the read's own answer and the cache hold the lowest id.
+    expect(result.profiles[A]?.name).toBe('relay-alice');
+    expect(layer.cache.getProfile(A)?.name).toBe('relay-alice');
+  });
+
+  test('one source returning both events of that second keeps the lowest id, in either order', async () => {
+    for (const events of [
+      [kind0(A, 'low', '1'), kind0(A, 'high', '2')],
+      [kind0(A, 'high', '2'), kind0(A, 'low', '1')],
+    ]) {
+      const relay: RelayConnection = { request: () => Promise.resolve(ok(events)) };
+      const layer = createNostrDataLayer({ tiers: [createRelayTier({ connection: relay, verifier: trustingVerifier })] });
+      const result = (await layer.getProfiles({ pubkeys: [A] }))._unsafeUnwrap();
+      expect(result.profiles[A]?.name).toBe('low');
+      expect(layer.cache.getProfile(A)?.name).toBe('low');
+    }
   });
 
   test('all tiers failing still yields one all_tiers_exhausted error and clears pending', async () => {

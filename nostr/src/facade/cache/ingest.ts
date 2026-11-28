@@ -24,6 +24,7 @@ function ingestByEvidence(
   cache: NostrEntityCache,
   metadata: Readonly<Record<string, ProfileMetadata>>,
   createdAt: Readonly<Record<string, number | undefined>> | undefined,
+  eventId: Readonly<Record<string, string | undefined>> | undefined,
   source: CacheSource,
 ): void {
   const verified: Record<string, ProfileMetadata> = {};
@@ -32,7 +33,9 @@ function ingestByEvidence(
     if ((createdAt?.[pubkey] ?? 0) > 0) verified[pubkey] = profile;
     else hints[pubkey] = profile;
   }
-  if (Object.keys(verified).length > 0) cache.ingestVerifiedProfiles(verified, createdAt ?? {}, source);
+  if (Object.keys(verified).length > 0) {
+    cache.ingestVerifiedProfiles(verified, createdAt ?? {}, source, undefined, eventId);
+  }
   if (Object.keys(hints).length > 0) cache.ingestProfileHints(hints, source);
 }
 
@@ -47,7 +50,7 @@ export function ingestProfiles(
   cache: NostrEntityCache,
   resolved: ResolvedProfiles,
 ): void {
-  ingestByEvidence(cache, resolved.profiles, resolved.createdAt, resolved.tier);
+  ingestByEvidence(cache, resolved.profiles, resolved.createdAt, resolved.eventId, resolved.tier);
 }
 
 export function ingestProfileStats(
@@ -59,6 +62,7 @@ export function ingestProfileStats(
       cache,
       { [resolved.pubkey]: resolved.metadata },
       { [resolved.pubkey]: resolved.metadataCreatedAt },
+      { [resolved.pubkey]: resolved.metadataEventId },
       resolved.tier,
     );
   }
@@ -66,6 +70,7 @@ export function ingestProfileStats(
     pubkey: resolved.pubkey,
     metadata: resolved.metadata,
     metadataCreatedAt: resolved.metadataCreatedAt,
+    metadataEventId: resolved.metadataEventId,
     followersCount: resolved.followersCount,
     followingCount: resolved.followingCount,
     noteCount: resolved.noteCount,
@@ -95,11 +100,13 @@ export function ingestSearchHits(
   const seeds: Record<string, ProfileSearchHit["metadata"]> = {};
   const events: Record<string, ProfileSearchHit["metadata"]> = {};
   const createdAt: Record<string, number> = {};
+  const eventId: Record<string, string> = {};
   for (const hit of hits) {
     if (Object.keys(hit.metadata).length > 0) {
       if (hit.metadataCreatedAt !== undefined && hit.metadataCreatedAt > 0) {
         events[hit.pubkey] = hit.metadata;
         createdAt[hit.pubkey] = hit.metadataCreatedAt;
+        if (hit.metadataEventId !== undefined) eventId[hit.pubkey] = hit.metadataEventId;
       } else {
         seeds[hit.pubkey] = hit.metadata;
       }
@@ -134,7 +141,7 @@ export function ingestSearchHits(
     // is not asked for again for a day. Left unstamped, the result rows ask
     // every source for these people once, in one batched request.
     const neverFetched = Object.fromEntries(Object.keys(events).map((pubkey) => [pubkey, 0]));
-    cache.ingestVerifiedProfiles(events, createdAt, source, neverFetched);
+    cache.ingestVerifiedProfiles(events, createdAt, source, neverFetched, eventId);
   }
   if (Object.keys(seeds).length > 0) {
     // An index entry with no verified event behind it: a display hint. It

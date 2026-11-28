@@ -8,6 +8,7 @@ import {
 import type { RequestControls } from '../timeout';
 import type { ReadProvenance } from '../tiers';
 import { parseProfileMetadata, type ProfileMetadata } from './profiles';
+import { stampSupersedes } from '../replaceable';
 
 // ---------------------------------------------------------------------------
 // Search surface — profile (kind-0) full-text search.
@@ -36,6 +37,8 @@ export type ProfileSearchHit = {
    * hit is a display hint and its `lud16` is never a payment destination.
    */
   metadataCreatedAt?: number;
+  /** Id of that kind-0: breaks a tie between two events of one second (NIP-01, lowest id). */
+  metadataEventId?: string;
   /** Vertex / app-view ranking; null on the relay floor (no global rank). */
   vertexFetchedAt?: number | null;
   vertexFresh?: boolean | null;
@@ -121,23 +124,32 @@ function rankedPubkeysFromOrder(envelope: NaggProfilesEnvelope): string[] {
   return out;
 }
 
-/** Latest kind-0 per author → unranked hits. The events must already be verified. */
+/**
+ * The kind-0 that stands per author (NIP-01: newest, then lowest id) → unranked
+ * hits. The events must already be verified.
+ */
 export function profileSearchHitsFromKind0(
-  events: ReadonlyArray<{ pubkey?: string; kind: number; content?: string; created_at?: number }>,
+  events: ReadonlyArray<{ id?: string; pubkey?: string; kind: number; content?: string; created_at?: number }>,
 ): ProfileSearchHit[] {
-  const latestAt: Record<string, number> = {};
   const byPubkey: Record<string, ProfileSearchHit> = {};
   for (const event of events) {
     if (event.kind !== 0 || typeof event.pubkey !== 'string') continue;
     const at = typeof event.created_at === 'number' ? event.created_at : 0;
-    if (event.pubkey in latestAt && at <= latestAt[event.pubkey]) continue;
+    const id = typeof event.id === 'string' ? event.id : undefined;
+    const held = byPubkey[event.pubkey];
+    if (
+      held &&
+      !stampSupersedes({ createdAt: at, id }, { createdAt: held.metadataCreatedAt ?? 0, id: held.metadataEventId })
+    ) {
+      continue;
+    }
     const metadata = parseProfileMetadata(typeof event.content === 'string' ? event.content : '');
     if (!metadata) continue;
-    latestAt[event.pubkey] = at;
     byPubkey[event.pubkey] = {
       pubkey: event.pubkey,
       metadata,
       ...(at > 0 ? { metadataCreatedAt: at } : {}),
+      ...(at > 0 && id !== undefined ? { metadataEventId: id } : {}),
     };
   }
   return Object.values(byPubkey);

@@ -1,6 +1,7 @@
 import type { NostrTier } from '@sovranbitcoin/schemas';
 import type { RequestControls } from '../timeout';
 import type { ReadProvenance } from '../tiers';
+import { stampSupersedes } from '../replaceable';
 
 // ---------------------------------------------------------------------------
 // Profiles surface — batch kind-0 metadata for a set of pubkeys.
@@ -32,23 +33,28 @@ export type ProfilesBundle = {
    * can carry no payment address.
    */
   createdAt?: Record<string, number>;
+  /** pubkey → id of that kind-0: breaks a tie between two events of one second (NIP-01, lowest id). */
+  eventId?: Record<string, string>;
 };
 
 export type ResolvedProfiles = {
   tier: NostrTier;
   profiles: Record<string, ProfileMetadata>;
   createdAt?: Record<string, number>;
+  eventId?: Record<string, string>;
   /** Aggregate reads: which tiers contributed, and whether every tier has settled. */
   provenance?: ReadProvenance;
 };
 
-type Kind0Like = { pubkey?: string; kind: number; content?: string; created_at?: number };
+type Kind0Like = { id?: string; pubkey?: string; kind: number; content?: string; created_at?: number };
 
 /**
- * Reduce kind-0 events to the newest per pubkey, keeping its `created_at` so a
- * merge across sources can let the newest event win. The events must already
- * be verified (`EventVerifier.authentic`): the `created_at` this returns is
- * what marks a profile as backed by a checked event.
+ * Reduce kind-0 events to the one that stands per pubkey (NIP-01: the newest,
+ * and of two made in the same second the one with the lowest id, whatever
+ * order they arrived in), keeping its `created_at` and id so a merge across
+ * sources applies the same rule. The events must already be verified
+ * (`EventVerifier.authentic`): the `created_at` this returns is what marks a
+ * profile as backed by a checked event.
  *
  * A newest event whose content is an empty JSON object is kept as empty
  * metadata: the person cleared their profile, and that has to reach the cache
@@ -57,19 +63,28 @@ type Kind0Like = { pubkey?: string; kind: number; content?: string; created_at?:
  */
 export function latestKind0(events: ReadonlyArray<Kind0Like>): Required<ProfilesBundle> {
   const createdAt: Record<string, number> = {};
+  const eventId: Record<string, string> = {};
   const profiles: Record<string, ProfileMetadata> = {};
   for (const event of events) {
     if (event.kind !== 0 || typeof event.pubkey !== 'string') continue;
     const at = typeof event.created_at === 'number' ? event.created_at : 0;
-    if (event.pubkey in profiles && at <= (createdAt[event.pubkey] ?? 0)) continue;
+    const id = typeof event.id === 'string' ? event.id : undefined;
+    if (
+      event.pubkey in profiles &&
+      !stampSupersedes({ createdAt: at, id }, { createdAt: createdAt[event.pubkey] ?? 0, id: eventId[event.pubkey] })
+    ) {
+      continue;
+    }
     const content = typeof event.content === 'string' ? event.content : '';
     const metadata = parseProfileMetadata(content) ?? (isEmptyJsonObject(content) ? {} : null);
     if (!metadata) continue;
     if (at > 0) createdAt[event.pubkey] = at;
     else delete createdAt[event.pubkey];
+    if (id !== undefined) eventId[event.pubkey] = id;
+    else delete eventId[event.pubkey];
     profiles[event.pubkey] = metadata;
   }
-  return { profiles, createdAt };
+  return { profiles, createdAt, eventId };
 }
 
 function isEmptyJsonObject(content: string): boolean {

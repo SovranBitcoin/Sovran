@@ -10,6 +10,7 @@ import {
 } from "./store";
 import { createPendingSet, type PendingSet } from "./pending";
 import { MAX_FUTURE_SKEW_SEC } from "../verify";
+import { stampSupersedes } from "../../replaceable";
 
 // ---------------------------------------------------------------------------
 // Source ranking — when the SAME datum arrives from more than one transport,
@@ -67,9 +68,15 @@ export type CachedProfile = ProfileMetadata & {
   seenAt: number;
   /** The fields are those of a kind-0 whose id, signature and author were checked. */
   verified?: true;
+  /**
+   * Id of that kind-0, to break a tie between two events of one second
+   * (NIP-01: the lowest id stands). Memory only: a record restored from disk
+   * has none until a source returns its event again.
+   */
+  eventId?: string;
   /** Epoch milliseconds of the latest settled metadata answer; seeds omit it. */
   fetchedAt?: number;
-  /** Source rank of the dominant fields (nagg>primal>relay); breaks freshness ties. */
+  /** Source rank (nagg>primal>relay): decides a conflict between two hints. Verified events are ordered by NIP-01 alone. */
   srcRank: number;
 };
 
@@ -110,12 +117,21 @@ const DEFAULT_LIMITS = {
 
 export type EntityCacheLimits = Partial<typeof DEFAULT_LIMITS>;
 
-const PROFILE_BOOKKEEPING = new Set(['pubkey', 'seenAt', 'srcRank', 'fetchedAt', 'verified']);
+const PROFILE_BOOKKEEPING = new Set(['pubkey', 'seenAt', 'srcRank', 'fetchedAt', 'verified', 'eventId']);
 /**
  * Fields that say where money goes or who someone is. Only a verified kind-0
  * may set them: an index row or a saved copy of unknown origin cannot.
  */
 const VERIFIED_ONLY_FIELDS = ['lud16', 'lud06', 'nip05'] as const;
+
+/** A caller's metadata with every bookkeeping field removed, whatever object it handed in. */
+function profileFieldsOf(metadata: ProfileMetadata): ProfileMetadata {
+  const fields: { [key: string]: unknown } = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    if (!PROFILE_BOOKKEEPING.has(key)) fields[key] = value;
+  }
+  return fields as ProfileMetadata;
+}
 
 function laterFetchedAt(existing: number | undefined, incoming: number | undefined): number | undefined {
   if (incoming === undefined) return existing;
@@ -124,18 +140,21 @@ function laterFetchedAt(existing: number | undefined, incoming: number | undefin
 }
 
 /**
- * Profile merge. A kind-0 is replaceable, so among verified events the newest
- * `created_at` wins the WHOLE value, and nothing else may add to it.
+ * Profile merge. A kind-0 is replaceable, so among verified events the one
+ * that stands under NIP-01 wins the WHOLE value, and nothing else may add to
+ * it: the newest `created_at`, and of two made in the same second the one
+ * with the lowest id, whichever arrived first and whichever source sent it.
  *
- * - Verified over anything older or unverified: replaces every field; one it
- *   does not carry is ABSENT. That is what stops Send paying a Lightning
- *   address the person took down, and what heals a record a forged or stale
- *   source wrote.
- * - Verified at the same `created_at`: the higher-ranked source's copy stands
- *   whole (nagg>primal>relay). Two sources agreeing on the event is the
- *   ordinary case.
- * - Older verified event: ignored. It may not fill a blank: that blank is a
- *   removal.
+ * - Verified over anything it supersedes, or over a hint: replaces every
+ *   field; one it does not carry is ABSENT. That is what stops Send paying a
+ *   Lightning address the person took down, and what heals a record a forged
+ *   or stale source wrote.
+ * - The same event again (two sources agreeing is the ordinary case): what is
+ *   held stays; only the fetch time moves.
+ * - A record restored from disk has a date and no id: an event of that second
+ *   whose id is known replaces it, and from then on the lowest id stands.
+ * - Superseded verified event: ignored. It may not fill a blank: that blank
+ *   is a removal.
  * - Hint onto a verified record: ignored, for the same reason.
  * - Hint onto a hint: fills blanks; a higher-ranked hint wins a conflict.
  */
@@ -147,14 +166,17 @@ const mergeProfile: Merge<CachedProfile> = (existing, patch) => {
 
   const replaces =
     patch.verified === true &&
-    (incomingAt > existing.seenAt ||
-      (incomingAt === existing.seenAt && incomingRank >= existing.srcRank));
+    stampSupersedes(
+      { createdAt: incomingAt, id: patch.eventId },
+      { createdAt: existing.seenAt, id: existing.eventId },
+    );
   if (replaces) {
     const replaced: CachedProfile = {
       pubkey: existing.pubkey,
       seenAt: incomingAt,
       srcRank: incomingRank,
       verified: true,
+      ...(patch.eventId !== undefined ? { eventId: patch.eventId } : {}),
     };
     for (const key in patch) {
       if (PROFILE_BOOKKEEPING.has(key)) continue;
@@ -167,7 +189,7 @@ const mergeProfile: Merge<CachedProfile> = (existing, patch) => {
 
   const base: CachedProfile = { ...existing };
   if (fetchedAt !== undefined) base.fetchedAt = fetchedAt;
-  // An older or equal verified event, or a hint over a verified record.
+  // A superseded (or the same) verified event, or a hint over a verified record.
   if (patch.verified === true || existing.verified === true) return base;
 
   const incomingWins = incomingRank >= existing.srcRank;
@@ -204,13 +226,17 @@ export interface NostrEntityCache {
    * signature checked, author the one asked for (`EventVerifier.authentic`).
    * `createdAt` is each event's `created_at` (unix seconds); an entry without
    * one, or dated more than `MAX_FUTURE_SKEW_SEC` ahead, is dropped.
-   * `fetchedAt` (epoch ms) restores when an entry was fetched; absent means now.
+   * `fetchedAt` (epoch ms) restores when an entry was fetched; absent means
+   * now. `eventId` is each event's id, which settles a tie between two events
+   * of one second. This is the ONLY writer of the `verified` mark: no hint
+   * path can set it.
    */
   ingestVerifiedProfiles(
     metadata: Record<string, ProfileMetadata>,
     createdAt: Readonly<Record<string, number | undefined>>,
     source: CacheSource,
     fetchedAt?: Readonly<Record<string, number | undefined>>,
+    eventId?: Readonly<Record<string, string | undefined>>,
   ): void;
   /**
    * Ingest display hints: profile fields from anything that is not a verified
@@ -328,7 +354,7 @@ export function createNostrEntityCache(
         ]),
       );
     },
-    ingestVerifiedProfiles(metadata, createdAt, source, fetchedAt) {
+    ingestVerifiedProfiles(metadata, createdAt, source, fetchedAt, eventIds) {
       const srcRank = sourceRank(source);
       const now = Date.now();
       const latest = Math.floor(now / 1000) + MAX_FUTURE_SKEW_SEC;
@@ -339,14 +365,17 @@ export function createNostrEntityCache(
         if (typeof at !== 'number' || !(at > 0) || at > latest) continue;
         const given = fetchedAt?.[pubkey];
         const stamp = given !== undefined ? (given > 0 ? given : undefined) : now;
+        const eventId = eventIds?.[pubkey];
         entries.push([
           pubkey,
           {
-            ...m,
+            // Only profile fields: a caller's object cannot carry the mark in.
+            ...profileFieldsOf(m),
             pubkey,
             seenAt: at,
             srcRank,
             verified: true,
+            ...(eventId !== undefined ? { eventId } : {}),
             ...(stamp !== undefined ? { fetchedAt: stamp } : {}),
           },
         ]);
@@ -357,7 +386,9 @@ export function createNostrEntityCache(
       const srcRank = sourceRank(source);
       profiles.setMany(
         Object.entries(metadata).map(([pubkey, m]) => {
-          const hint: Partial<CachedProfile> = { ...m, pubkey, seenAt: 0, srcRank };
+          // Only profile fields, so nothing handed in can set `verified`,
+          // an event id or a fetch time on a hint.
+          const hint: Partial<CachedProfile> = { ...profileFieldsOf(m), pubkey, seenAt: 0, srcRank };
           for (const field of VERIFIED_ONLY_FIELDS) delete hint[field];
           return [pubkey, hint];
         }),

@@ -27,6 +27,7 @@ export function demuxPrimalProfileStats(
   const kind0 = latestKind0(events);
   const metadata: ProfileMetadata | undefined = kind0.profiles[pubkey];
   const metadataCreatedAt = kind0.createdAt[pubkey];
+  const metadataEventId = kind0.eventId[pubkey];
   let followersCount: number | undefined;
   let followingCount: number | undefined;
   let noteCount: number | undefined;
@@ -46,6 +47,7 @@ export function demuxPrimalProfileStats(
     pubkey,
     ...(metadata ? { metadata } : {}),
     ...(metadata && metadataCreatedAt !== undefined ? { metadataCreatedAt } : {}),
+    ...(metadata && metadataCreatedAt !== undefined && metadataEventId !== undefined ? { metadataEventId } : {}),
     ...(followersCount !== undefined ? { followersCount } : {}),
     ...(followingCount !== undefined ? { followingCount } : {}),
     ...(noteCount !== undefined ? { noteCount } : {}),

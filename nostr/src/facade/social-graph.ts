@@ -27,6 +27,8 @@ export type SocialGraph = {
    *  last-writer-wins gate uses this so a facade seed and a relay delta cannot
    *  fight — the newer contact list always wins. */
   contactsUpdatedAt: number;
+  /** Id of that kind-3: breaks a tie between two lists of one second (NIP-01, lowest id). */
+  contactsEventId?: string;
 };
 
 export type SocialGraphRequest = RequestControls & {
@@ -68,6 +70,7 @@ export function socialGraphFromEvents(pubkey: string, events: ReadonlyArray<Nagg
     relayList: relays ? parseRelayList(relays) : [],
     mutes: mutes ? pTagValues(mutes) : [],
     contactsUpdatedAt: contacts?.created_at ?? 0,
+    ...(contacts ? { contactsEventId: contacts.id } : {}),
   };
 }
 
