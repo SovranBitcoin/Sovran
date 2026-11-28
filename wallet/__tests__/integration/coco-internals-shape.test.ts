@@ -1,0 +1,119 @@
+/**
+ * The wallet reads two things Coco keeps `private`: a mint's stored keysets
+ * and the notes a send can use. This runs both reads against the INSTALLED
+ * manager, so a Coco upgrade that renames or drops either fails here, by name,
+ * instead of the wallet quietly reading "no notes" (which is how offline sends
+ * stopped working once already).
+ */
+import type { Manager } from "@cashu/coco-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  CocoInternalsError,
+  getAvailableProofs,
+  getMintKeysets,
+} from "../../src/core/cocoInternals";
+import {
+  createWalletContextTracker,
+  type WalletContextTracker,
+} from "../../src/core/walletContextTracker";
+import { setLogger } from "../../src/logger";
+import { SEEDED_MINT_URL as MINT_URL, seedCoco, staleSec } from "./helpers/seededCoco";
+
+function published(tracker: WalletContextTracker): Promise<void> {
+  return new Promise((resolve) => {
+    const off = tracker.subscribe(() => {
+      off();
+      resolve();
+    });
+  });
+}
+
+const seeded = () =>
+  seedCoco({
+    mintUpdatedAtSec: staleSec(),
+    keysets: { sat: { unit: "sat" }, cents: { unit: "usd" } },
+    proofs: [{ amount: 4 }, { amount: 2 }, { amount: 8, keyset: "cents" }],
+  });
+
+describe("Coco internals the wallet reads", () => {
+  afterEach(() => {
+    setLogger(null);
+  });
+
+  it("reads the installed manager's available notes, by unit", async () => {
+    const { manager } = await seeded();
+    try {
+      const amounts = async (filter?: { unit: string }) =>
+        (await getAvailableProofs(manager, MINT_URL, filter))
+          .map((proof) => Number(proof.amount.toString()))
+          .sort((a, b) => a - b);
+
+      expect(await amounts()).toEqual([2, 4, 8]);
+      expect(await amounts({ unit: "sat" })).toEqual([2, 4]);
+      expect(await amounts({ unit: "usd" })).toEqual([8]);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("reads the installed manager's stored keysets", async () => {
+    const { manager, keysetIds } = await seeded();
+    try {
+      const keysets = await getMintKeysets(manager, MINT_URL);
+      expect(keysets.map((keyset) => keyset.id).sort()).toEqual(
+        Object.values(keysetIds).sort(),
+      );
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("names the missing internal when Coco no longer has it", async () => {
+    const stripped = {} as Manager;
+
+    await expect(getAvailableProofs(stripped, MINT_URL)).rejects.toThrow(
+      CocoInternalsError,
+    );
+    await expect(getAvailableProofs(stripped, MINT_URL)).rejects.toThrow(
+      "proofRepository.getAvailableProofs",
+    );
+    await expect(getMintKeysets(stripped, MINT_URL)).rejects.toThrow(
+      "mintService.keysetRepo.getKeysetsByMintUrl",
+    );
+  });
+
+  it("reports notes it cannot read as unavailable, at error level, never as none", async () => {
+    const { manager } = await seeded();
+    const error = vi.fn();
+    setLogger({ debug() {}, info() {}, warn() {}, error });
+    const repository = (
+      manager as unknown as {
+        proofRepository: { getAvailableProofs: () => Promise<unknown> };
+      }
+    ).proofRepository;
+    vi.spyOn(repository, "getAvailableProofs").mockRejectedValue(
+      new Error("database is locked"),
+    );
+    const tracker = createWalletContextTracker(manager);
+    try {
+      await published(tracker);
+      const context = tracker.getContext();
+
+      expect(context.notesUnavailable).toEqual([MINT_URL]);
+      // No entry at all: an empty list would read as "holds no notes".
+      expect(MINT_URL in context.proofAmounts).toBe(false);
+      // The balance still stands: only the notes are unknown.
+      expect(context.mintBalances[MINT_URL]).toBe(6);
+      expect(error).toHaveBeenCalledWith(
+        "walletContextTracker.notes.unavailable",
+        expect.objectContaining({
+          error: expect.stringContaining("database is locked"),
+        }),
+      );
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+});

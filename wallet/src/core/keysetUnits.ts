@@ -10,21 +10,9 @@
 // the mint-list builder.
 // ---------------------------------------------------------------------------
 
-import type { Keyset, Manager } from "@cashu/coco-core";
+import type { Manager } from "@cashu/coco-core";
 
-/** Shared local keyset read for unit availability and payment-request fees. */
-export async function getMintKeysets(
-  manager: Manager,
-  mintUrl: string,
-): Promise<Keyset[]> {
-  return (
-    manager as unknown as {
-      mintService: {
-        keysetRepo: { getKeysetsByMintUrl(mintUrl: string): Promise<Keyset[]> };
-      };
-    }
-  ).mintService.keysetRepo.getKeysetsByMintUrl(mintUrl);
-}
+import { getMintKeysets } from "./cocoInternals";
 
 export async function getKeysetUnits(
   manager: Manager,

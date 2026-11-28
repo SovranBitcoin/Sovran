@@ -103,6 +103,17 @@ export interface WalletContext {
    * `selectProofs` step when it isn't.
    */
   proofAmounts: Record<string, number[]>;
+  /**
+   * The same notes by unit, then mint, not narrowed to the active unit. A
+   * payment reads its own unit here (`heldNotes`), so switching the active
+   * unit part-way cannot change what the payment is checked against.
+   */
+  proofAmountsByUnit?: Record<string, Record<string, number[]>>;
+  /**
+   * Mints whose notes could not be read. Their notes are unknown, which is
+   * not "none": such a mint has no `proofAmounts` entry.
+   */
+  notesUnavailable?: string[];
 }
 
 export type MintPaymentMethod = 'bolt11' | 'bolt12' | 'onchain';

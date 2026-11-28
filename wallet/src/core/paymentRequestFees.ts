@@ -1,6 +1,6 @@
 import type { Manager } from "@cashu/coco-core";
 import { AuthoredError } from "../errors";
-import { getMintKeysets } from "./keysetUnits";
+import { getMintKeysets } from "./cocoInternals";
 
 type PaymentRequestFeesUnsupportedCode =
   /** The mint's keysets could not be loaded, so fees are unknown. */
