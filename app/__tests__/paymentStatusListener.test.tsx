@@ -1008,20 +1008,23 @@ describe('usePaymentStatusListener', () => {
       unmount();
     });
 
-    it.each(CASES)('$event of another operation leaves the toast alone', ({ event, begin, payload }) => {
-      const { unmount } = mount();
-      begin();
-      const before = toasts();
-      const other = JSON.parse(
-        JSON.stringify({ mintUrl: MINT, ...payload }).replace(
-          /"(s1|r1|mq|q1)"/g,
-          (_match, id: string) => `"other-${id}"`
-        )
-      );
-      act(() => fake.emit(event, other));
-      expect(toasts().filter((entry) => before.includes(entry))).toEqual(before);
-      unmount();
-    });
+    it.each(CASES)(
+      '$event of another operation leaves the toast alone',
+      ({ event, begin, payload }) => {
+        const { unmount } = mount();
+        begin();
+        const before = toasts();
+        const other = JSON.parse(
+          JSON.stringify({ mintUrl: MINT, ...payload }).replace(
+            /"(s1|r1|mq|q1)"/g,
+            (_match, id: string) => `"other-${id}"`
+          )
+        );
+        act(() => fake.emit(event, other));
+        expect(toasts().filter((entry) => before.includes(entry))).toEqual(before);
+        unmount();
+      }
+    );
   });
 
   describe('a failure that comes after the wait was told', () => {

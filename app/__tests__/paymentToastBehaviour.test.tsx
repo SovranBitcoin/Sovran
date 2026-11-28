@@ -801,7 +801,9 @@ describe('deposits to a reusable quote (R3)', () => {
     renderer.root
       .findAll((node) => typeof node.type === 'string')
       .flatMap((node) => [node.props.children].flat())
-      .filter((child): child is string => typeof child === 'string' && /^\d[\d,]* sats$/.test(child));
+      .filter(
+        (child): child is string => typeof child === 'string' && /^\d[\d,]* sats$/.test(child)
+      );
 
   it('shows a second deposit after the first result has closed', () => {
     deposit('op-1', 500);
@@ -879,7 +881,11 @@ describe('a failure after the wait was told (R4)', () => {
     });
     act(
       () =>
-        void notifications.onReceiveFailed!({ id: 'token-a', ...BASE, message: 'Token already spent' })
+        void notifications.onReceiveFailed!({
+          id: 'token-a',
+          ...BASE,
+          message: 'Token already spent',
+        })
     );
     advance(1000);
     expect(stages()).toEqual(['receive-failed']);
@@ -1049,7 +1055,9 @@ describe('a result is on screen only while it can be seen (R7)', () => {
       operation: { quoteId: 'q-address', method: 'onchain', unit: 'sat', amount: 500 },
     });
   const failOwnMelt = () =>
-    act(() => void notifications.onPaymentFailed!({ variant: 'melt', ...BASE, message: 'No route' }));
+    act(
+      () => void notifications.onPaymentFailed!({ variant: 'melt', ...BASE, message: 'No route' })
+    );
 
   it('follows the app going to the background and coming back', () => {
     expect(appStateChange).toEqual(expect.any(Function));
