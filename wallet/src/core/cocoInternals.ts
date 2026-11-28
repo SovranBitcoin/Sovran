@@ -23,13 +23,6 @@ interface CocoInternals {
       filter?: ProofUnitFilter,
     ): Promise<CoreProof[]>;
   };
-  /** Older Coco: a service that listed reserved proofs too. */
-  proofService?: {
-    getReadyProofs?(
-      mintUrl: string,
-      filter?: ProofUnitFilter,
-    ): Promise<CoreProof[]>;
-  };
 }
 
 /** The installed Coco no longer has an internal this wallet reads. */
@@ -65,16 +58,9 @@ export async function getAvailableProofs(
   mintUrl: string,
   filter?: ProofUnitFilter,
 ): Promise<CoreProof[]> {
-  const { proofRepository, proofService } = internals(manager);
-  if (typeof proofRepository?.getAvailableProofs === "function") {
-    return proofRepository.getAvailableProofs(mintUrl, filter);
+  const { proofRepository } = internals(manager);
+  if (typeof proofRepository?.getAvailableProofs !== "function") {
+    throw new CocoInternalsError("proofRepository.getAvailableProofs");
   }
-  if (typeof proofService?.getReadyProofs === "function") {
-    const ready = await proofService.getReadyProofs(mintUrl, filter);
-    return ready.filter(
-      (proof) =>
-        !proof.usedByOperationId && (proof.state ?? "ready") === "ready",
-    );
-  }
-  throw new CocoInternalsError("proofRepository.getAvailableProofs");
+  return proofRepository.getAvailableProofs(mintUrl, filter);
 }

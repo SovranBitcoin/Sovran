@@ -79,9 +79,12 @@ function createMockManager() {
       eventHandlers.get(event)!.add(handler);
       return () => eventHandlers.get(event)?.delete(handler);
     }),
-    // proofService is accessed via cast — same pattern as the real code
-    proofService: {
-      getReadyProofs: vi.fn().mockResolvedValue([
+    // Changed on 2026-11-28 with the owner's approval: the fake offered notes
+    // as `proofService.getReadyProofs`, which the pinned Coco (58abfae) does
+    // not have. It now offers the read Coco has and the wallet uses,
+    // `proofRepository.getAvailableProofs`, reached by the same cast.
+    proofRepository: {
+      getAvailableProofs: vi.fn().mockResolvedValue([
         { amount: 1, unit: 'sat' },
         { amount: 2, unit: 'sat' },
         { amount: 4, unit: 'sat' },
@@ -254,7 +257,9 @@ describe('createWalletContextTracker', () => {
         usd: { spendable: 250, reserved: 0, total: 250 },
       },
     });
-    mockManager.manager.proofService.getReadyProofs.mockResolvedValue([
+    // Changed on 2026-11-28 with the owner's approval: the pinned Coco's read
+    // (see the fake above), in place of `proofService.getReadyProofs`.
+    mockManager.manager.proofRepository.getAvailableProofs.mockResolvedValue([
       { amount: 64, unit: 'sat' },
       { amount: 8, unit: 'sat' },
       { amount: 200, unit: 'usd' },

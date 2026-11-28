@@ -83,6 +83,39 @@ describe("Coco internals the wallet reads", () => {
     );
   });
 
+  it("does not fall back to the service older Coco had: that shape is unavailable too", async () => {
+    // `proofService.getReadyProofs` listed reserved proofs as well. A manager
+    // offering only that is one this wallet cannot read notes from.
+    const legacyRead = vi.fn(async () => [{ amount: 4, unit: "sat" }]);
+    const legacy = {
+      proofService: { getReadyProofs: legacyRead },
+      mint: { getAllTrustedMints: async () => [{ mintUrl: MINT_URL }] },
+      wallet: { balances: { byMintAndUnit: async () => ({}) } },
+      on: () => () => {},
+    } as unknown as Manager;
+    const error = vi.fn();
+    setLogger({ debug() {}, info() {}, warn() {}, error });
+
+    await expect(getAvailableProofs(legacy, MINT_URL)).rejects.toThrow(
+      "proofRepository.getAvailableProofs",
+    );
+    const tracker = createWalletContextTracker(legacy);
+    try {
+      await published(tracker);
+      expect(tracker.getContext().notesUnavailable).toEqual([MINT_URL]);
+      expect(MINT_URL in tracker.getContext().proofAmounts).toBe(false);
+      expect(legacyRead).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        "walletContextTracker.notes.unavailable",
+        expect.objectContaining({
+          error: expect.stringContaining("proofRepository.getAvailableProofs"),
+        }),
+      );
+    } finally {
+      tracker.dispose();
+    }
+  });
+
   it("reports notes it cannot read as unavailable, at error level, never as none", async () => {
     const { manager } = await seeded();
     const error = vi.fn();
