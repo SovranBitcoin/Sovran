@@ -194,12 +194,14 @@ export function unsentOwnProfilePatch(pubkey: string): OwnProfilePatch | null {
   return patches.length ? Object.assign({}, ...patches) : null;
 }
 
-/** Send the last unsent edit again; null when there is none (or a newer save
- *  already took it over), so an old popup cannot publish an older edit. */
+/** Send the last unsent edit again, under any newer save still on its way;
+ *  null when there is none (or a newer save already took it over), so an old
+ *  popup cannot publish an older edit. */
 export function retryUnsentOwnProfile(pubkey: string): OwnProfilePublish | null {
   const draft = unsent.get(pubkey);
   if (!draft) return null;
-  return publishOwnProfileMetadata({ ...draft, pubkey });
+  const patch = unsentOwnProfilePatch(pubkey) ?? draft.patch;
+  return publishOwnProfileMetadata({ ...draft, patch, pubkey });
 }
 
 export function publishOwnProfileMetadata(args: OwnProfilePublishArgs): OwnProfilePublish {

@@ -1,0 +1,287 @@
+/**
+ * @jest-environment node
+ *
+ * Edit profile closes while its save is still sending, so it can be reopened
+ * over that pending save. The real screen and the real save queue run; only
+ * the relay publish is held. Whatever the user changed from what the editor
+ * showed is what ends up published, whether or not the first send succeeds.
+ */
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+import { err, ok, ResultAsync, type Result } from 'neverthrow';
+
+import { SettingsEditProfileScreen } from '@/features/settings/screens/SettingsEditProfileScreen';
+import { accountHolders } from '@/shared/lib/account/accountRegistry';
+import { publishEvent } from '@/shared/lib/nostr/publish/publishEvent';
+import type { PublishError, PublishResult } from '@/shared/lib/nostr/publish/types';
+import { forgetSilentRelays } from '@/shared/lib/nostr/ownReplaceableEvent';
+import { useOwnProfileMetadataStore } from '@/shared/stores/profile/ownProfileMetadataStore';
+import { popup } from '@/shared/lib/popup';
+import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
+import type { RelaySubscriptionHandlers, UnsignedNostrEvent } from 'nostr/client';
+import type { VerifiedEvent } from 'nostr-tools/pure';
+import { asVerified, fakeClient, fakeSigned, fakeSigner } from './helpers/fakeNostrClient';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mockPubkey = 'a'.repeat(64);
+const mockRelay = 'wss://relay.example/';
+const mockClient: { current: unknown } = { current: null };
+jest.mock('wallet', () => ({ verifyNip05: jest.fn() }));
+jest.mock('@/runtime/nostrClient', () => ({
+  useNostrClient: () => ({ client: mockClient.current, isInitialized: true }),
+}));
+jest.mock('@/shared/lib/cashu/npcIdentity', () => ({ loadNpcIdentity: jest.fn() }));
+jest.mock('@/shared/lib/cashu/npc', () => ({ getNpcAddress: () => 'me@npub.cash' }));
+jest.mock('@/shared/hooks/useNip05Verification', () => ({
+  useNip05Verification: () => ({ state: { status: 'verified' }, retry: jest.fn() }),
+}));
+jest.mock('@/shared/lib/logger', () => ({
+  nostrLog: { info: jest.fn(), warn: jest.fn() },
+  storeLog: { warn: jest.fn() },
+}));
+jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
+  withSkippedPersistWrites: (fn: () => void) => fn(),
+  createProfileScopedStorage: () => ({
+    getItem: async () => null,
+    setItem: async () => {},
+    removeItem: async () => {},
+  }),
+}));
+jest.mock('@/shared/stores/global/profileStore', () => {
+  const state = {
+    getActiveProfile: () => ({ pubkey: mockPubkey, accountIndex: 0 }),
+    updateProfileMetadata: jest.fn(),
+  };
+  const useProfileStore = Object.assign(
+    (select: (value: typeof state) => unknown) => select(state),
+    { getState: () => state, subscribe: () => () => {} }
+  );
+  return {
+    useProfileStore,
+    ...jest
+      .requireActual<typeof import('./helpers/profileStoreMock')>('./helpers/profileStoreMock')
+      .activeAccountReaders(() => useProfileStore.getState()),
+  };
+});
+jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({ buildNostrDataLayer: () => null }));
+jest.mock('@/shared/lib/nostr/publish/publishEvent', () => ({ publishEvent: jest.fn() }));
+jest.mock('@/shared/lib/nostr/outbox/relayListStore', () => ({
+  getOwnWriteRelays: () => [],
+  getKnownOwnWriteRelays: () => [mockRelay],
+}));
+jest.mock('nostr-tools/pure', () =>
+  jest.requireActual('./helpers/fakeNostrClient').pureTrustingFakeEvents()
+);
+jest.mock('@/shared/hooks/useGuardedRouter', () => ({ guardedRouter: { back: jest.fn() } }));
+jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => 'white' }));
+jest.mock('@/shared/lib/popup', () => ({
+  actionMenuPopup: jest.fn(),
+  paramPopup: jest.fn(),
+  popup: jest.fn(),
+}));
+jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn() }));
+jest.mock('@/shared/stores/profile/ownedMediaStore', () => ({ useOwnedMediaStore: {} }));
+jest.mock('@/shared/lib/nostr/media/mediaUpload', () => ({ uploadMedia: jest.fn() }));
+jest.mock('@/shared/lib/nostr/media/mediaServerStore', () => ({ getMediaServer: jest.fn() }));
+jest.mock('@/shared/lib/nostr/media/ownedBlobs', () => ({
+  extractOwnedBlobsFromDescriptors: jest.fn(),
+}));
+jest.mock('@/shared/ui/primitives/Field', () => ({
+  TextField: ({ children }: React.PropsWithChildren) => children,
+  Label: () => null,
+  Description: () => null,
+  Input: () => null,
+}));
+jest.mock('@/assets/icons', () => ({ __esModule: true, default: () => null }));
+jest.mock('react-native-svg', () => ({
+  __esModule: true,
+  default: () => null,
+  Circle: () => null,
+}));
+jest.mock('@/shared/ui/composed/Nip05Identity', () => ({ Nip05Status: () => null }));
+jest.mock('@/shared/ui/composed/CapsuleButton', () => ({ CapsuleButton: () => null }));
+jest.mock('@/shared/ui/composed/Screen', () => ({
+  Screen: ({ children, footer }: React.PropsWithChildren<{ footer: React.ReactNode }>) => (
+    <>
+      {children}
+      {footer}
+    </>
+  ),
+}));
+jest.mock('@/shared/ui/composed/BottomButtons', () => ({
+  BottomButtons: ({ children }: React.PropsWithChildren) => children,
+}));
+jest.mock('@/shared/ui/primitives/Avatar', () => ({ Avatar: () => null }));
+jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: () => null }));
+jest.mock('@/shared/ui/primitives/Button', () => ({ Button: () => null }));
+jest.mock('@/shared/ui/primitives/Text', () => ({ Text: () => null }));
+
+const CONFIRMED = {
+  content: { name: 'Alice', display_name: 'Alice', about: 'Old bio' },
+  createdAt: 10,
+  eventId: 'b'.repeat(64),
+};
+const accepted = {
+  eventId: 'e'.repeat(64),
+  anyAccepted: true,
+  accepted: [{ url: mockRelay, ok: true as const, durationMs: 1 }],
+  failed: [],
+  relayResults: [],
+};
+const refused = err<PublishResult, PublishError>({ type: 'all-failed', relayResults: [] });
+
+/** Each relay publish waits here until the test answers it. */
+let answers: ((result: Result<PublishResult, PublishError>) => void)[];
+/** What the relay holds: the confirmed profile, then every accepted send. */
+let relayEvent: VerifiedEvent;
+const sent = () =>
+  jest.mocked(publishEvent).mock.calls.map(([options]) => JSON.parse(options.event.content));
+
+let screen: TestRenderer.ReactTestRenderer | null = null;
+const control = (testID: string) => screen!.root.findByProps({ testID });
+const settle = () =>
+  act(async () => {
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+async function open() {
+  act(() => {
+    screen = TestRenderer.create(<SettingsEditProfileScreen />);
+  });
+  await settle();
+}
+async function type(field: string, value: string) {
+  await act(async () => control(`edit-profile-${field}`).props.onChangeText(value));
+}
+async function save() {
+  act(() => void control('edit-profile-save').props.onPress());
+  await settle();
+}
+function close() {
+  act(() => screen?.unmount());
+  screen = null;
+}
+async function answer(index: number, result: Result<PublishResult, PublishError>) {
+  if (result.isOk()) relayEvent = asVerified(jest.mocked(publishEvent).mock.calls[index][0].event);
+  answers[index](result);
+  await settle();
+}
+
+let holdReads: (() => void)[] | null;
+beforeEach(async () => {
+  jest.clearAllMocks();
+  forgetSilentRelays();
+  void accountHolders.find((holder) => holder.name === 'nostr.profile-publish-flights')!.dispose();
+  answers = [];
+  holdReads = null;
+  relayEvent = asVerified({
+    kind: 0,
+    pubkey: mockPubkey,
+    content: JSON.stringify(CONFIRMED.content),
+    created_at: CONFIRMED.createdAt,
+    id: CONFIRMED.eventId,
+    tags: [],
+    sig: 'sig',
+  });
+  jest
+    .mocked(publishEvent)
+    .mockImplementation(() => new ResultAsync(new Promise((resolve) => answers.push(resolve))));
+  const signer = fakeSigner(mockPubkey);
+  signer.sign.mockImplementation((template: UnsignedNostrEvent) =>
+    fakeSigned(template, mockPubkey)
+  );
+  mockClient.current = fakeClient({
+    signer,
+    relays: [mockRelay],
+    subscribeRelay: (_url: string, _filters: unknown, handlers: RelaySubscriptionHandlers) => {
+      const reply = () => {
+        handlers.onEvent(relayEvent);
+        handlers.onEose();
+      };
+      if (holdReads) holdReads.push(reply);
+      else void Promise.resolve().then(reply);
+      return { stop: () => {} };
+    },
+  });
+  useOwnProfileMetadataStore.setState({ latest: CONFIRMED, optimistic: null, history: {} });
+  // First save: Alice → Alicia, closed while it is still sending.
+  await open();
+  await type('name', 'Alicia');
+  await save();
+  expect(guardedRouter.back).toHaveBeenCalledTimes(1);
+  expect(answers).toHaveLength(1);
+  close();
+});
+afterEach(close);
+
+it.each([
+  ['succeeds', ok<PublishResult, PublishError>(accepted)],
+  ['fails', refused],
+])('a name changed back over a pending save is published when that save %s', async (_, first) => {
+  await open();
+  expect(control('edit-profile-name').props.value).toBe('Alicia');
+  await type('name', 'Alice');
+  await type('about', 'New bio');
+  await save();
+  await answer(0, first);
+  await answer(1, ok(accepted));
+
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1]).toEqual({ name: 'Alice', display_name: 'Alice', about: 'New bio' });
+  expect(useOwnProfileMetadataStore.getState().latest?.content).toEqual(sent()[1]);
+});
+
+it.each([
+  ['succeeds', ok<PublishResult, PublishError>(accepted)],
+  ['fails', refused],
+])('a pending name left alone is kept under a new bio when that save %s', async (_, first) => {
+  await open();
+  await type('about', 'New bio');
+  await save();
+  await answer(0, first);
+  await answer(1, ok(accepted));
+  expect(sent()[1]).toEqual({ name: 'Alicia', display_name: 'Alicia', about: 'New bio' });
+});
+
+it('changing the pending name back is a change on its own: Save is offered', async () => {
+  await open();
+  await type('name', 'Alice');
+  expect(control('edit-profile-save').props.disabled).toBe(false);
+});
+
+it('a name changed back survives the refresh that brings the first save in', async () => {
+  holdReads = [];
+  await open();
+  await type('name', 'Alice');
+  await answer(0, ok(accepted));
+  const reads = holdReads;
+  holdReads = null;
+  await act(async () => reads.forEach((reply) => reply()));
+  await settle();
+  expect(control('edit-profile-name').props.value).toBe('Alice');
+  await save();
+  await answer(1, ok(accepted));
+  expect(sent()[1]).toMatchObject({ name: 'Alice', display_name: 'Alice' });
+});
+
+it('Try again on the refused first save cannot bring its name back over the newer one', async () => {
+  await open();
+  await type('name', 'Alice');
+  await type('about', 'New bio');
+  await save();
+  // The refusal is reported; the second save has not been signed yet.
+  holdReads = [];
+  await answer(0, refused);
+  const failed = jest.mocked(popup).mock.calls.at(-1)![0];
+  act(() => void failed.buttons!.find((button) => button.text === 'Try again')!.onPress!());
+  const reads = holdReads;
+  holdReads = null;
+  await act(async () => reads.forEach((reply) => reply()));
+  await settle();
+  for (let i = 1; i < answers.length; i++) await answer(i, ok(accepted));
+  expect(useOwnProfileMetadataStore.getState().latest?.content).toEqual({
+    name: 'Alice',
+    display_name: 'Alice',
+    about: 'New bio',
+  });
+});

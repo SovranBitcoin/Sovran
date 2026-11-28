@@ -241,10 +241,16 @@ function ProfileEditor({
     ? draftFromContent(stored.content)
     : { name: cachedName ?? '', picture: cachedPicture ?? null, lud16: '', nip05: '', about: '' };
   const [base, setBase] = useState<ProfileDraft>(initialDraft);
-  // A save still sending, or one every relay refused, opens as a draft.
-  const [draft, setDraft] = useState<ProfileDraft>(() =>
-    withUnsent(initialDraft, unsentOwnProfilePatch(pubkey))
-  );
+  // A save still sending, or one every relay refused, opens as a draft. An
+  // edit is whatever differs from what that showed, or from the confirmed
+  // profile: a field put back to its confirmed value must undo that save.
+  const [pending] = useState(() => unsentOwnProfilePatch(pubkey));
+  const shown = withUnsent(base, pending);
+  const [draft, setDraft] = useState(shown);
+  const editsIn = (next: ProfileDraft) => ({
+    ...patchBetween(base, next),
+    ...patchBetween(shown, next),
+  });
   const { name, picture, lud16, nip05, about } = draft;
   const setField = <K extends keyof ProfileDraft>(field: K, value: ProfileDraft[K]) =>
     setDraft((previous) => ({ ...previous, [field]: value }));
@@ -267,7 +273,7 @@ function ProfileEditor({
   const isOwner = () => mounted.current && activePubkey() === pubkey;
 
   const cached = useLatestRef({ name: cachedName, picture: cachedPicture });
-  const baseRef = useLatestRef(base);
+  const shownRef = useLatestRef(shown);
   useEffect(() => {
     mounted.current = true;
     nostrLog.info('nostr.profile.edit.open');
@@ -295,9 +301,9 @@ function ProfileEditor({
             about: '',
           };
       // The fields may already be open on the stored copy and edited.
-      const previousBase = baseRef.current;
+      const previousShown = shownRef.current;
       setBase(next);
-      setDraft((previous) => rebaseDraft(previousBase, previous, next));
+      setDraft((previous) => rebaseDraft(previousShown, previous, withUnsent(next, pending)));
       setMissingBase(
         loaded.status === 'unavailable' ||
           (!snapshot && (cached.current.name !== undefined || cached.current.picture !== undefined))
@@ -309,7 +315,7 @@ function ProfileEditor({
     };
     // Cached display updates must not overwrite an in-progress draft, so the
     // effect reads them through a ref instead of depending on them.
-  }, [client, pubkey, isInitialized, accountIndex, cached, baseRef]);
+  }, [client, pubkey, isInitialized, accountIndex, cached, shownRef, pending]);
 
   const retryBase = useSingleFlight(async () => {
     if (!client || saving || !isOwner()) return;
@@ -451,8 +457,8 @@ function ProfileEditor({
     nip05: checkNip05(nip05),
     about: checkAbout(about),
   };
-  const needsVerification =
-    !!nip05.trim() && nip05 !== base.nip05 && nip05Check.state.status !== 'verified';
+  const nip05Edited = nip05 !== base.nip05 || nip05 !== shown.nip05;
+  const needsVerification = !!nip05.trim() && nip05Edited && nip05Check.state.status !== 'verified';
   const invalid = Object.values(checks).some((check) => !check.ok);
   const npub = nip19.npubEncode(pubkey);
   const npcAddress = getNpcAddress(undefined, npub);
@@ -465,7 +471,7 @@ function ProfileEditor({
       ...draft,
       name: name.trim(),
       lud16: checks.lud16.ok ? checks.lud16.value : lud16,
-      nip05: nip05 === base.nip05 ? nip05 : checks.nip05.ok ? checks.nip05.value : nip05,
+      nip05: nip05Edited && checks.nip05.ok ? checks.nip05.value : nip05,
       about: checks.about.ok ? checks.about.value : about,
     };
     // Close once signed and shown; inline (base, identity) errors come before
@@ -476,7 +482,7 @@ function ProfileEditor({
       pubkey,
       accountIndex,
       initialLoad,
-      patch: patchBetween(base, normalized),
+      patch: editsIn(normalized),
       onCommitted: () => {
         if (!isOwner()) return;
         closed = true;
@@ -526,7 +532,7 @@ function ProfileEditor({
     }
   });
   const preview = upload?.uri ?? picture ?? undefined;
-  const dirty = Object.keys(patchBetween(base, draft)).length > 0;
+  const dirty = Object.keys(editsIn(draft)).length > 0;
   const fieldsLocked = !ready || saving || npcLoading;
   return (
     <Screen
