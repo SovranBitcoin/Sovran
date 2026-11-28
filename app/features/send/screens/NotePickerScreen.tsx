@@ -250,7 +250,9 @@ export function NotePickerScreen() {
         <View style={headerSpacer} />
         {denominations.length === 0 ? (
           <Text size={14} color={quiet} className="py-8 text-center">
-            No notes at this mint.
+            {request?.unavailable
+              ? 'Notes unavailable. The wallet could not read its notes at this mint.'
+              : 'No notes at this mint.'}
           </Text>
         ) : (
           denominations.map((denomination, index) => (

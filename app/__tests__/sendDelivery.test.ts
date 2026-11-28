@@ -47,6 +47,36 @@ describe('describeSendDelivery', () => {
     });
   });
 
+  it('says the notes are unavailable instead of guessing whether the mint is needed', () => {
+    // Even with a stale "exact" from the keypad: nothing is known about the notes.
+    const delivery = describeSendDelivery({
+      ...base,
+      canSendOffline: true,
+      notesUnavailable: true,
+    })!;
+    expect(delivery.headline).toBe('Notes unavailable');
+    expect(delivery.needsMint).toBe(null);
+    expect(delivery.network).toBe('unknown');
+    expect(delivery.caution).toBe(
+      'Notes unavailable. The wallet could not read its notes at this mint.'
+    );
+    expect(delivery.detail).toBe(
+      'The wallet could not read its notes at this mint. Alice scans the QR code or taps by NFC.'
+    );
+  });
+
+  it('has no caution when the notes were read, or when a lock makes them beside the point', () => {
+    expect(describeSendDelivery({ ...base, canSendOffline: true })!.caution).toBeUndefined();
+    const locked = describeSendDelivery({
+      ...base,
+      lockMode: 'required',
+      locked: true,
+      notesUnavailable: true,
+    })!;
+    expect(locked.caution).toBeUndefined();
+    expect(locked.headline).toBe('Locked to Alice · needs internet');
+  });
+
   it('is never offline when locked, even over Bluetooth with exact proofs', () => {
     const delivery = describeSendDelivery({
       ...base,

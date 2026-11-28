@@ -39,6 +39,8 @@ export interface SendDelivery {
   headline: string;
   /** Why: what the mint does, then how it gets there. */
   detail: string;
+  /** Said on the amount line without a tap: something the wallet could not work out. */
+  caution?: string;
 }
 
 interface SendDeliveryInput {
@@ -49,10 +51,17 @@ interface SendDeliveryInput {
   recipientName: string | null;
   /** Whether held proofs make the amount exactly; null when not worked out. */
   canSendOffline: boolean | null;
+  /**
+   * The wallet could not read its notes at this mint. Whether the amount needs
+   * the mint is then unknown, and the screen says so instead of looking like a
+   * wallet that holds none.
+   */
+  notesUnavailable?: boolean;
   carrier: SendCarrier;
 }
 
 const OFFLINE_CARRIERS: readonly SendCarrier[] = ['scan', 'bluetooth'];
+const NOTES_UNAVAILABLE = 'The wallet could not read its notes at this mint.';
 
 /**
  * The carrier a NUT-18 request will actually be paid over. A request may list
@@ -83,9 +92,12 @@ function carrySentence(carrier: SendCarrier, name: string | null, isRequest: boo
 }
 
 export function describeSendDelivery(input: SendDeliveryInput): SendDelivery | null {
-  const { destination, lockMode, locked, recipientName, canSendOffline, carrier } = input;
+  const { destination, lockMode, locked, recipientName, carrier } = input;
   if (lockMode === 'hidden') return null;
 
+  // A lock is a swap whatever is held, so unread notes change nothing for it.
+  const notesUnavailable = input.notesUnavailable === true && !locked;
+  const canSendOffline = notesUnavailable ? null : input.canSendOffline;
   const isRequest = destination === 'paymentRequest';
   const needsMint = locked ? true : canSendOffline === null ? null : !canSendOffline;
   const carrierOffline = OFFLINE_CARRIERS.includes(carrier);
@@ -99,8 +111,9 @@ export function describeSendDelivery(input: SendDeliveryInput): SendDelivery | n
   const lockedTo = isRequest
     ? 'Locked by the request'
     : `Locked to ${recipientName ?? 'their key'}`;
-  const state =
-    network === 'not-needed'
+  const state = notesUnavailable
+    ? 'Notes unavailable'
+    : network === 'not-needed'
       ? 'No internet needed'
       : network === 'needed'
         ? 'Needs internet'
@@ -109,9 +122,11 @@ export function describeSendDelivery(input: SendDeliveryInput): SendDelivery | n
 
   const make = locked
     ? 'The mint applies the lock. '
-    : needsMint === true
-      ? 'The mint makes this amount. '
-      : '';
+    : notesUnavailable
+      ? `${NOTES_UNAVAILABLE} `
+      : needsMint === true
+        ? 'The mint makes this amount. '
+        : '';
 
   return {
     lock: locked ? 'locked' : 'unlocked',
@@ -120,5 +135,6 @@ export function describeSendDelivery(input: SendDeliveryInput): SendDelivery | n
     network,
     headline,
     detail: `${make}${carrySentence(carrier, recipientName, isRequest)}`,
+    ...(notesUnavailable ? { caution: `Notes unavailable. ${NOTES_UNAVAILABLE}` } : {}),
   };
 }

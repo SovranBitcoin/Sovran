@@ -443,7 +443,11 @@ export function AmountSelector({
         warningText={
           // An amount problem is about to block the send; a lock caveat is
           // only worth saying while nothing else is wrong.
-          clampNoticeText ?? minNoticeText ?? (p2pkLocked ? lockWarning : null)
+          clampNoticeText ??
+          minNoticeText ??
+          (p2pkLocked ? lockWarning : null) ??
+          delivery?.caution ??
+          null
         }
         suggestions={suggestions}
         onSuggestionTap={handleSuggestionTap}

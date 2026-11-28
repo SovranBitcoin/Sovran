@@ -4,6 +4,8 @@ import { defineStore as create } from '@/shared/lib/persist/defineStore';
 interface NotePickerRequest {
   /** The value of every note held at the mint being sent from. */
   notes: readonly number[];
+  /** The notes could not be read, which is not the same as holding none. */
+  unavailable?: boolean;
   unit: string;
   /** The amount on the keypad when the picker opened; 0 when empty. */
   amount: number;

@@ -25,6 +25,7 @@ let mockAmountProps: {
   onPickNotes?: () => void;
 } = {};
 let mockProofAmounts: Record<string, number[]> = {};
+let mockWalletExtras: Record<string, unknown> = {};
 
 beforeEach(() => {
   mockEntry = { destination: 'mintQuote' };
@@ -32,6 +33,7 @@ beforeEach(() => {
   mockMetadata = null;
   mockAmountProps = {};
   mockProofAmounts = {};
+  mockWalletExtras = {};
 });
 
 jest.mock('expo-router', () => ({
@@ -68,7 +70,7 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { push: jest.fn(), navigate: jest.fn() },
 }));
 jest.mock('@/runtime/WalletProjection', () => ({
-  useWalletContextWithOverride: () => ({ proofAmounts: mockProofAmounts }),
+  useWalletContextWithOverride: () => ({ proofAmounts: mockProofAmounts, ...mockWalletExtras }),
 }));
 jest.mock('@/shared/stores/runtime/nearPayStore', () => ({
   useNearPaySessionStore: (selector: (s: unknown) => unknown) => selector({ active: null }),
@@ -85,7 +87,11 @@ jest.mock('@/shared/lib/logger', () => ({
   storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   redactError: (error: unknown) => error,
 }));
-jest.mock('wallet', () => ({ fetchNip05Pubkey: jest.fn(async () => null) }));
+jest.mock('wallet', () => ({
+  fetchNip05Pubkey: jest.fn(async () => null),
+  // The real note reads: this suite checks what the picker is handed.
+  ...jest.requireActual('../../wallet/src/heldNotes'),
+}));
 // The lock control's menu host and its coco/nostr lookups are React Native
 // and network surfaces; this suite only cares what the header renders.
 jest.mock('@/shared/lib/popup/popups/actionMenuSheet', () => ({
@@ -237,4 +243,28 @@ test('a payment that is not an ecash send offers no picker', () => {
   });
 
   expect(mockAmountProps.onPickNotes).toBeUndefined();
+});
+
+test('the picker is handed the notes of the payment\'s unit, not the active unit\'s', () => {
+  // The active view holds cents; the payment on screen is in sats.
+  mockWalletExtras = {
+    proofAmountsByUnit: {
+      sat: { 'https://mint.example': [2, 4] },
+      usd: { 'https://mint.example': [64, 8, 2] },
+    },
+  };
+  const request = openPickerWith({ canSendOffline: false, effectiveAmount: { value: 5 } });
+
+  expect(request).toMatchObject({ notes: [2, 4], unit: 'sat' });
+});
+
+test('notes that could not be read are said to be unavailable, on the screen and in the picker', () => {
+  mockWalletExtras = { notesUnavailable: ['https://mint.example'], proofAmountsByUnit: {} };
+  const request = openPickerWith({ canSendOffline: null, effectiveAmount: { value: 5 } });
+
+  expect(request).toMatchObject({ notes: [], unavailable: true });
+  const delivery = (mockAmountProps as { delivery?: { headline: string; caution?: string } })
+    .delivery;
+  expect(delivery?.headline).toBe('Notes unavailable');
+  expect(delivery?.caution).toMatch(/could not read its notes/);
 });

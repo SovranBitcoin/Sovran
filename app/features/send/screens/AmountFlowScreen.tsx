@@ -15,7 +15,9 @@ import { useExecutionState, useScreenActions, usePaymentFlowMachine } from 'wall
 import {
   decodePaymentRequestInfo,
   fetchNip05Pubkey,
+  heldNotes,
   minorToRawInput,
+  notesUnavailableAt,
   startNewEcashSendIfFinished,
   type RecipientProfile,
 } from 'wallet';
@@ -349,6 +351,12 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
       }
     }
   }, [contactTarget, entryPaymentRequest, nearPayRecipient]);
+  // The notes held at the mint being sent from, in the payment's own unit:
+  // the active unit can change under an open amount screen, the payment's
+  // cannot. Only an ecash send picks from them by hand.
+  const entryUnit = typeof entry?.unit === 'string' ? entry.unit : 'sat';
+  const notes = heldNotes(walletContext, mintUrl, entryUnit);
+  const notesUnavailable = notesUnavailableAt(walletContext, mintUrl);
   const delivery = useMemo(
     () =>
       describeSendDelivery({
@@ -357,14 +365,19 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         locked: sendLock.locked,
         recipientName: headerDisplayName,
         canSendOffline,
+        notesUnavailable,
         carrier,
       }),
-    [entryDestination, sendLock.mode, sendLock.locked, headerDisplayName, canSendOffline, carrier]
+    [
+      entryDestination,
+      sendLock.mode,
+      sendLock.locked,
+      headerDisplayName,
+      canSendOffline,
+      notesUnavailable,
+      carrier,
+    ]
   );
-  // The notes held at the mint being sent from, for picking by hand. Only an
-  // ecash send offers it: the point of picking is an amount that needs no mint.
-  const heldNotes = mintUrl ? walletContext?.proofAmounts[mintUrl] : undefined;
-  const entryUnit = typeof entry?.unit === 'string' ? entry.unit : 'sat';
   // In minor units of the account's unit, as the notes are. `numericValue`
   // is the typed figure, which is dollars on a fiat account.
   const effective = entry?.effectiveAmount as { value?: unknown } | undefined;
@@ -375,10 +388,14 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   // the keypad's function column jump. An empty picker says so itself.
   const canPickNotes = entryDestination === 'sendEcash' && !!mintUrl;
   const handlePickNotes = useCallback(() => {
-    const notes = heldNotes ?? [];
-    paymentLog.info('amount_flow.notes.open', { held: notes.length, unit: entryUnit });
+    paymentLog.info('amount_flow.notes.open', {
+      held: notes.length,
+      unit: entryUnit,
+      notesUnavailable,
+    });
     useNotePickerStore.getState().present({
       notes,
+      unavailable: notesUnavailable,
       unit: entryUnit,
       // An amount that can already leave offline opens with its notes picked,
       // whichever currency it was typed in: a fiat entry resolves to a sat
@@ -391,7 +408,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
       },
     });
     router.navigate('/notes');
-  }, [actions.setInput, canSendOffline, effectiveAmount, entryUnit, heldNotes]);
+  }, [actions.setInput, canSendOffline, effectiveAmount, entryUnit, notes, notesUnavailable]);
   const stackOptions = useMemo(
     () =>
       withGlassHeaderItems({
