@@ -109,33 +109,6 @@ export interface RecipientProfile {
 }
 
 /**
- * What re-reading a contact's published Lightning address found, at the moment
- * it is about to be paid (see `MachineOperations.recheckRecipientLightningTarget`).
- *
- * - `notApplicable`: the target was not taken from this person's profile (the
- *   user typed or scanned it): it is theirs to choose and is left alone.
- * - `unchanged`: a fresh, signature-checked profile names the same address.
- * - `changed`: it names a different one. `meltTarget` is that address.
- * - `removed`: it names none. Nothing may be paid.
- * - `unchecked`: the profile could not be re-read (offline), and the address
- *   in hand is the one a signature-checked profile named when last read.
- * - `unverified`: it could not be re-read, and nothing signature-checked backs
- *   the address in hand. Nothing may be paid.
- */
-export type RecipientLightningTargetCheck =
-  | { status: "notApplicable" | "unchanged" | "removed" | "unchecked" | "unverified" }
-  | { status: "changed"; meltTarget: string };
-
-/**
- * Something the pay screen must tell the user about the address it is about to
- * pay: it `changed` from `previous` since they chose this person, or it could
- * not be re-checked (`unchecked`). Pay is their confirmation of it.
- */
-export type RecipientTargetNotice =
-  | { kind: "changed"; previous: string }
-  | { kind: "unchecked" };
-
-/**
  * A melt quote created BEFORE the user confirms (BTC-05 quote-first). The
  * machine creates it when routing to the melt preview so the confirm screen
  * can show the mint's real `fee_reserve` and the amount+fee total; Pay then
@@ -325,8 +298,6 @@ export interface StepDataMap {
      * quote failure (Pay falls back to creating a fresh quote at execution).
      */
     meltQuote?: MeltQuotePreview;
-    /** See `RecipientTargetNotice`. Set by the re-check of a contact's address. */
-    recipientTargetNotice?: RecipientTargetNotice;
     phase: MeltPreviewPhase;
   };
   navigateToPaymentRequest: {
@@ -419,9 +390,7 @@ export type ErrorCode =
   | "NFC_WRITE_FAILED"
   | "NFC_SESSION_LOST"
   | "NFC_READ_FAILED"
-  | "UNIT_NOT_FUNDED"
-  | "RECIPIENT_ADDRESS_REMOVED"
-  | "RECIPIENT_ADDRESS_UNVERIFIED";
+  | "UNIT_NOT_FUNDED";
 
 // ---------------------------------------------------------------------------
 // Flow Context — accumulated data through the flow
@@ -1259,20 +1228,6 @@ export interface MachineOperations {
     meltTarget: string,
     signal?: AbortSignal,
   ) => Promise<string | null>;
-
-  /**
-   * Re-read a contact's published Lightning address when it is about to be
-   * paid, from a fresh signature-checked profile, within a short timeout.
-   * Called beside `quoteMelt` as the pay screen is prepared (and again before
-   * a quote is refreshed), so it does not hold the screen back. The machine
-   * pays `changed.meltTarget` after telling the user, stops on `removed` and
-   * `unverified`, and tells the user on `unchecked`. A wallet that omits it
-   * pays the address it was given. Must not throw; a throw stops the payment.
-   */
-  recheckRecipientLightningTarget?: (request: {
-    recipientPubkey: string;
-    meltTarget: string;
-  }) => Promise<RecipientLightningTargetCheck>;
 
   /**
    * Resolve a Nostr hex pubkey to a profile (kind-0 metadata). Best-effort:

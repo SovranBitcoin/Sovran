@@ -54,9 +54,7 @@ import type {
   PaymentRequestConfirmOutcome,
   PaymentRequestPreviewPhase,
   MeltPreviewPhase,
-  MeltQuotePreview,
   ProcessResult,
-  RecipientLightningTargetCheck,
   RecipientProfile,
   ScanOptions,
   ScanSourceResult,
@@ -771,110 +769,6 @@ export function createPaymentMachine(
    * For single-option flows, notifies failure but keeps the current step
    * so the user can retry.
    */
-  /**
-   * Prepare the pay screen for a melt: quote it, and beside the quote re-read
-   * a contact's published Lightning address
-   * (`operations.recheckRecipientLightningTarget`). The two run together, so
-   * the screen waits for the slower of them, not for one after the other.
-   *
-   * - `stop`: the address was removed, or nothing signature-checked backs it.
-   * - `ready`: the data to show. Its `meltTarget` is the address a fresh
-   *   profile names, which can differ from the one asked about; then
-   *   `recipientTargetNotice` says so, the quote is for the new address, and
-   *   Pay is the user's confirmation of it.
-   */
-  async function prepareMeltPreview(
-    data: StepDataMap["navigateToMeltPreview"],
-    isStale: (op: string) => boolean,
-  ): Promise<
-    | { kind: "stale" }
-    | { kind: "stop"; error: StepDataMap["error"] }
-    | {
-        kind: "ready";
-        data: StepDataMap["navigateToMeltPreview"];
-        /** The quote made just now, for `data.meltTarget`. Absent when it could not be made. */
-        quote?: MeltQuotePreview;
-        quoteError?: unknown;
-      }
-  > {
-    const quoteMelt = operations?.quoteMelt;
-    const recheckTarget = operations?.recheckRecipientLightningTarget;
-    const quoteFor = (fields: StepDataMap["navigateToMeltPreview"]) =>
-      quoteMelt
-        ? runMeltQuotePreviewEffect({ data: fields, operation: quoteMelt, isStale })
-        : null;
-    // Started before the quote is awaited. A throw is not a pass: an address
-    // nobody could vouch for is not paid.
-    const recheck =
-      recheckTarget && data.recipientPubkey
-        ? recheckTarget({
-            recipientPubkey: data.recipientPubkey,
-            meltTarget: data.meltTarget,
-          }).catch((err: unknown): RecipientLightningTargetCheck => {
-            logger.warn("machine.recipientTarget.recheckThrew", {
-              error: errField(err),
-            });
-            return { status: "unverified" };
-          })
-        : null;
-
-    let effect = await quoteFor(data);
-    if (effect?.isOk() && effect.value.kind === "stale") return { kind: "stale" };
-    let preview = data;
-    if (recheck) {
-      const verdict = await recheck;
-      if (isStale("recheckRecipientLightningTarget")) return { kind: "stale" };
-      logger.info("machine.recipientTarget.rechecked", { status: verdict.status });
-      if (verdict.status === "removed" || verdict.status === "unverified") {
-        const code =
-          verdict.status === "removed"
-            ? "RECIPIENT_ADDRESS_REMOVED"
-            : "RECIPIENT_ADDRESS_UNVERIFIED";
-        return {
-          kind: "stop",
-          error: { code, message: t(code, currentLocale()) },
-        };
-      }
-      if (
-        verdict.status === "changed" &&
-        verdict.meltTarget !== data.meltTarget
-      ) {
-        // The flow now pays the address their profile names today: every
-        // later step (a quote made at Pay, a retry) reads it from here.
-        flowCtx = {
-          ...flowCtx,
-          meltTarget: verdict.meltTarget,
-          meltTargetIsNpcFallback: undefined,
-          meltQuotePreview: undefined,
-        };
-        preview = {
-          ...data,
-          meltTarget: verdict.meltTarget,
-          meltQuote: undefined,
-          recipientTargetNotice: { kind: "changed", previous: data.meltTarget },
-        };
-        // The quote in hand is for an address that is no longer theirs.
-        effect = await quoteFor(preview);
-        if (effect?.isOk() && effect.value.kind === "stale") {
-          return { kind: "stale" };
-        }
-      } else if (verdict.status === "unchecked") {
-        preview = { ...data, recipientTargetNotice: { kind: "unchecked" } };
-      } else if (data.recipientTargetNotice) {
-        // Told once: a later re-check that finds nothing new says nothing.
-        preview = { ...data, recipientTargetNotice: undefined };
-      }
-    }
-    if (effect?.isOk() && effect.value.kind === "completed") {
-      return { kind: "ready", data: preview, quote: effect.value.quote };
-    }
-    return {
-      kind: "ready",
-      data: preview,
-      ...(effect?.isErr() ? { quoteError: effect.error.cause } : {}),
-    };
-  }
-
   function routeOperationFailure(
     err: unknown,
     variant: "melt" | "paymentRequest",
@@ -1315,34 +1209,25 @@ export function createPaymentMachine(
         // the fee happens to be unchanged.
         try {
           setExecuting(true);
-          // A new quote is a new invoice from their address: the address is
-          // re-read with it, as it was when the screen was first prepared.
-          const refreshed = await prepareMeltPreview(data, stale);
-          if (refreshed.kind === "stale") return;
-          if (refreshed.kind === "stop") {
-            setStep("error", refreshed.error);
-            const stopped = refreshed.error;
-            const handler = notifications?.[stopped.code];
-            if (handler) tell(stopped.code, () => handler(stopped));
-          } else if (refreshed.quote) {
+          const refreshed = await runMeltQuotePreviewEffect({
+            data,
+            operation: operations.quoteMelt,
+            isStale: stale,
+          });
+          if (refreshed.isOk()) {
+            if (refreshed.value.kind === "stale") return;
             flowCtx = {
               ...flowCtx,
-              meltQuotePreview: refreshed.quote,
+              meltQuotePreview: refreshed.value.quote,
               spentMeltQuoteId: undefined,
             };
             setStep("navigateToMeltPreview", {
-              ...refreshed.data,
-              meltQuote: refreshed.quote,
+              ...data,
+              meltQuote: refreshed.value.quote,
             });
           } else {
-            // No new quote. A changed address or a notice still reaches the
-            // screen; otherwise the preview stays as it was, spent quote and
-            // all, so the next Pay asks for a quote again.
-            if (refreshed.data !== data) {
-              setStep("navigateToMeltPreview", refreshed.data);
-            }
             routeOperationFailure(
-              refreshed.quoteError,
+              refreshed.error.cause,
               "melt",
               data.meltTarget,
               data,
@@ -2335,8 +2220,7 @@ export function createPaymentMachine(
       // their at-execution fee picker (NUT-30 fee options).
       if (
         step === "navigateToMeltPreview" &&
-        (operations?.quoteMelt ||
-          operations?.recheckRecipientLightningTarget) &&
+        operations?.quoteMelt &&
         meltMethodForTarget(
           (stepData as StepDataMap["navigateToMeltPreview"]).meltTarget,
         ) !== "onchain"
@@ -2351,19 +2235,21 @@ export function createPaymentMachine(
           }
         } else {
           setExecuting(true);
-          const prepared = await prepareMeltPreview(data, stale);
-          if (prepared.kind === "stale") return;
-          if (prepared.kind === "stop") {
-            setStep("error", prepared.error);
-          } else if (prepared.quote) {
+          const effect = await runMeltQuotePreviewEffect({
+            data,
+            operation: operations.quoteMelt,
+            isStale: stale,
+          });
+          if (effect.isOk()) {
+            if (effect.value.kind === "stale") return;
             flowCtx = {
               ...flowCtx,
-              meltQuotePreview: prepared.quote,
+              meltQuotePreview: effect.value.quote,
               spentMeltQuoteId: undefined,
             };
             setStep("navigateToMeltPreview", {
-              ...prepared.data,
-              meltQuote: prepared.quote,
+              ...data,
+              meltQuote: effect.value.quote,
             });
           } else {
             // Degrade to pay-then-quote (pre-quote-first shape) — never
@@ -2371,15 +2257,9 @@ export function createPaymentMachine(
             if (flowCtx.meltQuotePreview) {
               flowCtx = { ...flowCtx, meltQuotePreview: undefined };
             }
-            // A changed address or a notice still has to reach the screen.
-            if (prepared.data !== data) {
-              setStep("navigateToMeltPreview", prepared.data);
-            }
-            if (prepared.quoteError !== undefined) {
-              logger.warn("machine.meltQuotePreview.unavailable", {
-                error: errField(prepared.quoteError),
-              });
-            }
+            logger.warn("machine.meltQuotePreview.unavailable", {
+              error: errField(effect.error.cause),
+            });
           }
           setExecuting(false);
         }

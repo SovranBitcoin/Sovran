@@ -60,7 +60,6 @@ import { buildSignedZapRequestJson, lnurlBech32 } from '@/shared/lib/nostr/zap/b
 import { markPendingZapReceipt, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { publishGiftWrappedDM } from '@/shared/lib/nostr/publishGiftWrappedDM';
 import { ingestVerifiedProfileEvents } from '@/shared/lib/nostr/useEntityCache';
-import { recheckContactLightningTarget } from '@/features/send/lib/contactLightningTarget';
 import {
   createSovranHandlers,
   createSovranNotifications,
@@ -573,9 +572,6 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
         // does not block the flow.
         resolveRecipientProfile: (pubkey, signal) =>
           resolveRecipientProfileFromRelays(identity.getClient(), pubkey, signal),
-        // A contact's Lightning address is re-read from a fresh,
-        // signature-checked profile as the pay screen is prepared.
-        recheckRecipientLightningTarget: recheckContactLightningTarget,
       }) as MachineOperations,
     [getOffline, getManager, instance, identity]
   );

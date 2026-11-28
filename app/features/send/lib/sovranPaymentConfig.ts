@@ -81,8 +81,6 @@ import {
   paramPopup,
 } from '@/shared/lib/popup';
 import { RECEIVE_PENDING_TOAST_COPY } from '@/shared/lib/popup/paymentStatusCopy';
-import { acknowledgeSheet } from '@/shared/lib/popup/popups/acknowledgeSheet';
-import { recipientTargetNoticeCopy } from './recipientTargetNoticeCopy';
 import { chooseFallbackPaymentOption, choosePaymentOption } from './paymentOptionPicker';
 import { chooseProofs } from './proofSelectorPicker';
 import { chooseSendFallback } from './sendFallbackPicker';
@@ -223,14 +221,6 @@ export function createSovranNotifications(
     },
     UNIT_NOT_FUNDED: ({ message }) => {
       paramPopup('nfc-error', { title: 'Currency unavailable', message });
-    },
-    RECIPIENT_ADDRESS_REMOVED: ({ message }) => {
-      paymentLog.info('payment.notification.recipient_address_removed');
-      paramPopup('action-unavailable', { title: 'Lightning address removed', message });
-    },
-    RECIPIENT_ADDRESS_UNVERIFIED: ({ message }) => {
-      paymentLog.info('payment.notification.recipient_address_unverified');
-      paramPopup('action-unavailable', { title: 'Lightning address not checked', message });
     },
     NFC_READ_FAILED: ({ code: _code, message, data: _data }) => {
       paramPopup('nfc-error', { title: 'NFC Read Failed', message });
@@ -1237,7 +1227,6 @@ export function createSovranHandlers({
       recipientPubkey,
       recipientProfile,
       meltQuote,
-      recipientTargetNotice,
     }) => {
       paymentLog.info('payment.step.navigate_melt_preview', {
         ...mintUrlLogFields(mintUrl),
@@ -1306,16 +1295,6 @@ export function createSovranHandlers({
           params: { meltHistoryEntry: JSON.stringify(entry) },
         })
       );
-      // The address was re-read as this screen was prepared. What that found
-      // is said before the user can pay: Pay is their confirmation of it.
-      if (recipientTargetNotice) {
-        void acknowledgeSheet(
-          recipientTargetNoticeCopy(recipientTargetNotice, {
-            meltTarget,
-            name: recipientProfile?.displayName,
-          })
-        );
-      }
     },
 
     mintQuoteCreated: ({ historyEntry, unit }) => {

@@ -262,9 +262,6 @@ export function createMockOperations(
     // identity enrichers. No defaults in tests; individual suites opt in.
     resolveRecipientPubkey: wrap('resolveRecipientPubkey', undefined),
     resolveRecipientProfile: wrap('resolveRecipientProfile', undefined),
-    // recheckRecipientLightningTarget: no default, so a contact's address is
-    // paid as given unless a suite opts in.
-    recheckRecipientLightningTarget: wrap('recheckRecipientLightningTarget', undefined),
     // npcAddressForPubkey: no default, so no npub.cash fallback unless a suite opts in.
     npcAddressForPubkey: overrides?.npcAddressForPubkey,
   };
