@@ -191,7 +191,7 @@ describe('payment toast gating (onchain melt)', () => {
       outcomeUnknown: true,
     });
     expect(toast()).toMatchObject({
-      key: 'melt:mq-1',
+      key: 'melt:https://mint1.example.com:mq-1',
       phase: 'slow',
       content: { unconfirmed: true },
     });
@@ -241,7 +241,10 @@ describe('payment confirmation', () => {
       paymentRequest: { role: 'payer', requestId: 'req-1', transport: 'nostr' },
     });
     // Delivered, waiting on the recipient: not spinning, not yet done.
-    expect(toast()).toMatchObject({ key: 'send:op-1', phase: 'handed-off' });
+    expect(toast()).toMatchObject({
+      key: 'send:https://mint1.example.com:op-1',
+      phase: 'handed-off',
+    });
   });
 
   it('annotates the send even when the flow has no toast', () => {
@@ -280,7 +283,9 @@ describe('a payment flow changes only the toast it started', () => {
       }),
     });
     expect(other()).toMatchObject({ phase: 'working', content: { variant: 'receive' } });
-    expect(paymentToasts.get('send:op-1')).toMatchObject({ phase: 'handed-off' });
+    expect(paymentToasts.get('send:https://mint1.example.com:op-1')).toMatchObject({
+      phase: 'handed-off',
+    });
   });
 
   it('fails only its own toast: one from another flow for the same mint and amount is left alone', () => {
@@ -332,7 +337,7 @@ describe('the payment a toast belongs to', () => {
       ...BASE,
     });
     expect(toast()).toMatchObject({
-      key: 'melt:mq-1',
+      key: 'melt:https://mint1.example.com:mq-1',
       phase: 'working',
       content: { target: { type: 'melt', quoteId: 'mq-1' } },
     });
@@ -356,7 +361,7 @@ describe('the payment a toast belongs to', () => {
       }),
     });
     expect(toast()).toMatchObject({
-      key: 'send:op-1',
+      key: 'send:https://mint1.example.com:op-1',
       phase: 'handed-off',
       content: { variant: 'payment-request', target: { type: 'send', operationId: 'op-1' } },
     });
@@ -371,7 +376,7 @@ describe('the payment a toast belongs to', () => {
       historyEntry: JSON.stringify({ id: 'mo-9', type: 'melt', quoteId: 'mq-9', state: 'PENDING' }),
     });
     expect(toast()).toMatchObject({
-      key: 'melt:mq-9',
+      key: 'melt:https://mint1.example.com:mq-9',
       phase: 'working',
       content: { target: { type: 'melt', quoteId: 'mq-9' } },
     });
@@ -386,7 +391,7 @@ describe('the payment a toast belongs to', () => {
       historyEntry: JSON.stringify({ id: 'mo-9', type: 'melt', quoteId: 'mq-9', state: 'PAID' }),
     });
     expect(toast()).toMatchObject({
-      key: 'melt:mq-9',
+      key: 'melt:https://mint1.example.com:mq-9',
       phase: 'done',
       content: { target: { type: 'melt', quoteId: 'mq-9' } },
     });

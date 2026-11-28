@@ -117,6 +117,27 @@ import { useTransactionDistributionStore } from '@/shared/stores/profile/transac
 // createSovranNotifications
 // =============================================================================
 
+/**
+ * The wallet's own event already told this failure, in the failed toast of
+ * that payment (a send Coco had prepared is rolled back, and the rollback is
+ * told): the toast takes this flow's reason and no second notice is shown.
+ * False when that payment has no failed toast.
+ */
+function toldByItsToast(
+  failed: { mintUrl?: unknown; operationId?: unknown } | undefined,
+  reason: string
+): boolean {
+  if (typeof failed?.mintUrl !== 'string' || typeof failed.operationId !== 'string') return false;
+  const key = toastKey.send(failed.mintUrl, failed.operationId);
+  const toast = paymentToasts.get(key);
+  if (toast?.phase !== 'failed' || toast.content.kind !== 'payment') return false;
+  paymentToasts.report(key, 'failed', { ...toast.content, subtitle: reason });
+  return true;
+}
+
+/** What `nfcConnectionLostPopup` says, for the toast that tells it instead. */
+const NFC_CONNECTION_LOST = 'NFC connection lost. Send was rolled back.';
+
 /** What every payment-flow callback says about its payment. */
 type PaymentNotice = Pick<
   Parameters<NonNullable<NotificationHandlerMap['onPaymentCancelled']>>[0],
@@ -162,6 +183,16 @@ export function createSovranNotifications(
   };
   const toastVariant = (variant: PaymentNotice['variant']) =>
     variant === 'paymentRequest' ? ('payment-request' as const) : variant;
+  /**
+   * The redeem toast started for the token `id` is the receive operation's
+   * from here, at the mint its toast names: the same key that operation's
+   * wallet events are told under.
+   */
+  const bindRedeem = (id: string, operationId: string): void => {
+    const toast = paymentToasts.get(toastKey.redeem(id));
+    if (toast?.content.kind !== 'payment') return;
+    paymentToasts.bind(toastKey.redeem(id), toastKey.receive(toast.content.mintUrl, operationId));
+  };
   return {
     NO_AMOUNT: ({ code: _code, message: _message, data: _data }) => {
       paymentLog.warn('payment.notification.no_amount');
@@ -190,6 +221,11 @@ export function createSovranNotifications(
     },
     SEND_FAILED: ({ code: _code, message, data }) => {
       paymentLog.error('payment.notification.send_failed', { message });
+      if (
+        toldByItsToast(data, describeWalletFailure({ message, authored: data?.authored === true }))
+      ) {
+        return;
+      }
       if (data?.mintUnreachable) {
         staticPopup('mint-unreachable');
       } else {
@@ -250,7 +286,9 @@ export function createSovranNotifications(
       // request's send gets its id while it runs: until then the toast is held
       // under a key only this flow knows, and bound once the id is known.
       const quoteId = data.variant === 'melt' && data.quoteId ? data.quoteId : undefined;
-      const key = quoteId ? toastKey.melt(quoteId) : toastKey.pending(mintLocalId(data.variant));
+      const key = quoteId
+        ? toastKey.melt(data.mintUrl, quoteId)
+        : toastKey.pending(mintLocalId(data.variant));
       paymentLog.info('payment.processing', {
         variant: data.variant,
         key,
@@ -278,9 +316,7 @@ export function createSovranNotifications(
         {
           // Started from the screen in front: that screen shows the progress.
           fromFocus: true,
-          ...(quoteId
-            ? { ids: [quoteId] }
-            : { unbound: { group: data.variant === 'melt' ? 'melt' : 'send' } }),
+          ...(quoteId ? {} : { unbound: { group: data.variant === 'melt' ? 'melt' : 'send' } }),
         }
       );
     },
@@ -346,16 +382,13 @@ export function createSovranNotifications(
       let target: Extract<PaymentToastContent, { kind: 'payment' }>['target'];
       if (own) {
         if (data.variant === 'paymentRequest' && entryOperationId) {
-          const key = toastKey.send(entryOperationId);
-          paymentToasts.bind(own.key, key, [entryOperationId]);
+          const key = toastKey.send(data.mintUrl, entryOperationId);
+          paymentToasts.bind(own.key, key);
           own.key = key;
           target = { type: 'send', operationId: entryOperationId };
         } else if (data.variant === 'melt' && typeof confirmedEntry?.quoteId === 'string') {
-          const key = toastKey.melt(confirmedEntry.quoteId);
-          paymentToasts.bind(own.key, key, [
-            confirmedEntry.quoteId,
-            ...(entryOperationId ? [entryOperationId] : []),
-          ]);
+          const key = toastKey.melt(data.mintUrl, confirmedEntry.quoteId);
+          paymentToasts.bind(own.key, key);
           own.key = key;
           target = { type: 'melt', quoteId: confirmedEntry.quoteId };
         }
@@ -415,18 +448,47 @@ export function createSovranNotifications(
         rolledBack: data.rolledBack,
         outcomeUnknown: data.outcomeUnknown,
       });
-      // This flow's own toast when it has one (onchain melts start none, and
-      // it may have closed); otherwise the failure gets a toast of its own —
+      // The payment this failure is of, when the wallet had created its
+      // operation: the same key its rollback event is told under, so the two
+      // reports of one failure are one toast, whichever comes first.
+      const target: Extract<PaymentToastContent, { kind: 'payment' }>['target'] =
+        data.variant === 'melt'
+          ? data.quoteId
+            ? { type: 'melt', quoteId: data.quoteId }
+            : undefined
+          : data.operationId
+            ? { type: 'send', operationId: data.operationId }
+            : undefined;
+      const identity =
+        target?.type === 'melt'
+          ? toastKey.melt(data.mintUrl, target.quoteId)
+          : target?.type === 'send'
+            ? toastKey.send(data.mintUrl, target.operationId)
+            : undefined;
+      // This flow's toast, still under the key only it knows, is that
+      // payment's: the rollback event (held for it, or already in a toast of
+      // its own) lands on it.
+      const flow = startedFor(data);
+      if (identity && flow && flow.key !== identity) {
+        paymentToasts.bind(flow.key, identity);
+        flow.key = identity;
+      }
+      // Otherwise the toast of that payment (the rollback event's, when this
+      // flow started none: onchain melts do not), or a new one of its own —
       // never another payment's.
-      const own = ownToast(data);
-      const key = own?.key ?? toastKey.pending(mintLocalId(data.variant));
-      const content: PaymentToastContent = own?.content ?? {
-        kind: 'payment',
-        variant: toastVariant(data.variant),
-        mintUrl: data.mintUrl,
-        amount: data.amount,
-        unit: data.unit,
-      };
+      const key = ownToast(data)?.key ?? identity ?? toastKey.pending(mintLocalId(data.variant));
+      const current = paymentToasts.get(key);
+      const content: PaymentToastContent =
+        current?.content.kind === 'payment'
+          ? current.content
+          : {
+              kind: 'payment',
+              variant: toastVariant(data.variant),
+              mintUrl: data.mintUrl,
+              amount: data.amount,
+              unit: data.unit,
+              ...(target ? { target } : {}),
+            };
       // The payment left the wallet and its result is not known: it may still
       // complete, so it is not shown as a failure, and a later success corrects it.
       if (data.outcomeUnknown) {
@@ -441,7 +503,7 @@ export function createSovranNotifications(
       const msg = data.rolledBack ? `${reason}\nYour funds have been returned.` : reason;
       paymentLog.info('payment.failed.route', {
         variant: data.variant,
-        action: own ? 'fail_own_toast' : 'new_failed_toast',
+        action: current ? 'fail_its_toast' : 'new_failed_toast',
         rolledBack: data.rolledBack,
       });
       paymentToasts.report(key, 'failed', { ...content, subtitle: msg });
@@ -511,9 +573,10 @@ export function createSovranNotifications(
         },
       });
     },
-    onNfcWriteFailed: ({ message, authored, rolledBack, stage }) => {
+    onNfcWriteFailed: ({ message, authored, rolledBack, stage, mintUrl, operationId }) => {
       const reason = describeWalletFailure({ message, authored });
       const errorMsg = rolledBack ? `${reason} Your funds have been returned.` : reason;
+      if (toldByItsToast({ mintUrl, operationId }, errorMsg)) return;
       // Before the token exists nothing has touched the tag: "write failed"
       // would send the user chasing the NFC link when the mint or the fee
       // gate is what refused.
@@ -572,7 +635,7 @@ export function createSovranNotifications(
       paymentToasts.start(
         toastKey.redeem(id),
         { kind: 'payment', variant: 'receive-ecash', mintUrl, amount, unit },
-        { fromFocus: true, ids: [id] }
+        { fromFocus: true }
       );
     },
 
@@ -580,7 +643,7 @@ export function createSovranNotifications(
       paymentLog.info('payment.receive.prepared', { id, operationId });
       // From here the toast is that operation's: the wallet's events about
       // this receive carry its id, and no other receive's event reaches it.
-      paymentToasts.bind(toastKey.redeem(id), toastKey.receive(operationId), [operationId]);
+      bindRedeem(id, operationId);
     },
 
     onReceivePending: ({ id, mintUrl, amount, unit, operationId, message }) => {
@@ -592,52 +655,40 @@ export function createSovranNotifications(
         operationId,
         expectedNext: 'coco_recovery_then_success',
       });
-      paymentToasts.bind(toastKey.redeem(id), toastKey.receive(operationId), [operationId]);
+      bindRedeem(id, operationId);
       // Not a failure: the ecash is kept and redeemed once the mint answers.
-      paymentToasts.report(
-        toastKey.redeem(id),
-        'slow',
-        {
-          kind: 'payment',
-          variant: 'receive-ecash',
-          mintUrl,
-          amount,
-          unit,
-          title: RECEIVE_PENDING_TOAST_COPY.title,
-          subtitle: message ?? RECEIVE_PENDING_TOAST_COPY.subtitle,
-        },
-        { ids: [id, operationId] }
-      );
+      paymentToasts.report(toastKey.redeem(id), 'slow', {
+        kind: 'payment',
+        variant: 'receive-ecash',
+        mintUrl,
+        amount,
+        unit,
+        title: RECEIVE_PENDING_TOAST_COPY.title,
+        subtitle: message ?? RECEIVE_PENDING_TOAST_COPY.subtitle,
+      });
     },
 
     onReceiveConfirmed: async ({ id, historyEntry }) => {
       const entry = parseHistoryEntryOnce(historyEntry);
       const operationId = typeof entry?.operationId === 'string' ? entry.operationId : undefined;
-      if (operationId) {
-        paymentToasts.bind(toastKey.redeem(id), toastKey.receive(operationId), [operationId]);
-      }
+      if (operationId) bindRedeem(id, operationId);
       const key = toastKey.redeem(id);
       const toast = paymentToasts.get(key);
       paymentLog.info('payment.receive.confirmed', { id, phase: toast?.phase ?? null });
       if (toast?.content.kind === 'payment') {
         const { title: _title, subtitle: _subtitle, ...content } = toast.content;
-        paymentToasts.report(
-          key,
-          'done',
-          {
-            ...content,
-            ...(entry?.id
-              ? {
-                  target: {
-                    type: 'receive' as const,
-                    entryId: entry.id,
-                    ...(operationId ? { operationId } : {}),
-                  },
-                }
-              : {}),
-          },
-          entry?.id ? { ids: [entry.id] } : {}
-        );
+        paymentToasts.report(key, 'done', {
+          ...content,
+          ...(entry?.id
+            ? {
+                target: {
+                  type: 'receive' as const,
+                  entryId: entry.id,
+                  ...(operationId ? { operationId } : {}),
+                },
+              }
+            : {}),
+        });
       }
       if (entry?.id) {
         try {
@@ -654,7 +705,10 @@ export function createSovranNotifications(
       paymentLog.error('payment.receive.failed', { id, message, phase: toast?.phase ?? null });
       // The wallet's own event for this failure (`receive-op:rolled-back`) may
       // have failed the toast a moment earlier: the reason is still this one.
-      if (toast?.phase === 'working' || toast?.phase === 'failed') {
+      if (
+        toast?.content.kind === 'payment' &&
+        (toast.phase === 'working' || toast.phase === 'failed')
+      ) {
         paymentToasts.report(key, 'failed', {
           ...toast.content,
           subtitle: describeError(new Error(message), 'cashu').text,
@@ -1613,7 +1667,13 @@ export function createSovranScreenActionHandlers(): ScreenActionHandlerMap {
             });
             try {
               await manager.ops.send.reclaim(entry.operationId);
-              nfcConnectionLostPopup();
+              // The rollback is told in that send's failed toast; the notice
+              // stands in only when it has none.
+              const told = toldByItsToast(
+                { mintUrl: entry.mintUrl, operationId: entry.operationId },
+                NFC_CONNECTION_LOST
+              );
+              if (!told) nfcConnectionLostPopup();
               return;
             } catch (rollbackError) {
               paymentLog.error('payment.screen_action.nfc.rollback_failed', {

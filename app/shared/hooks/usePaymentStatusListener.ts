@@ -4,13 +4,16 @@
  * Receive (ecash): toast started on redeem, bound to its receive operation → that
  *   operation's receive-op:finalized / history:updated finish it.
  * Send: send:finalized finishes the send / payment-request toast of that send.
- * Every terminal event of every operation type is listed in `TERMINAL_WALLET_EVENTS`.
  * Melt: toast started on confirm → melt-op:finalized / melt-op:rolled-back of that melt end it.
+ * Every event Coco has is classified in `WALLET_EVENTS`.
  *
- * Every toast is keyed by its payment (`toastKey`): an event only ever reaches
- * the toast of the payment it is about, and two payments in flight together
- * have a toast each. What a toast shows, and for how long, is the payment
- * toast machine's (`paymentToastMachine`).
+ * Every toast is keyed by its payment's exact identity (`toastKey`: the mint
+ * and the id the wallet issued): an event only ever reaches the toast of the
+ * payment it is about, and two payments in flight together have a toast each.
+ * A payment that ends in failure while the app runs is always told, with a
+ * toast of its own when it had none (`UNTOLD_FAILURES` lists the exceptions).
+ * What a toast shows, and for how long, is the payment toast machine's
+ * (`paymentToastMachine`).
  */
 
 import { useEffect } from 'react';
@@ -25,6 +28,7 @@ import {
   rotateStandingPaymentRequest,
   standingPaymentRequestKey,
 } from 'wallet';
+import { rollbackIntentOf } from 'wallet/rollbackIntent';
 import { describeError } from '@/shared/lib/errors';
 import {
   paymentToasts,
@@ -33,7 +37,10 @@ import {
 } from '@/shared/stores/runtime/paymentStatusStore';
 import { isSwapStatusActive, useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
-import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
+import {
+  useSwapTransactionsStore,
+  type SwapLeg,
+} from '@/shared/stores/profile/swapTransactionsStore';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { amountToNumber } from 'wallet/amount';
 import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
@@ -41,26 +48,44 @@ import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 const NPC_RECEIVE_POPUP_MAX_AGE_MS = 5 * 60 * 1000;
 
 /**
- * Whether a wallet event is about one of the running swap's own legs: its
- * quote or operation is one the rebalance run recorded for that swap
- * (`rebalanceStepSink.swapPrepared` tags each leg's mint and melt before the
- * leg is paid). Those are told by the swap's one toast. Any other payment that
- * happens while a swap runs is not the swap's, and is shown like any payment.
+ * The toast keys of a swap leg's two payments, as the rebalance run recorded
+ * them (`rebalanceStepSink.swapPrepared`): ecash is issued at the leg's
+ * destination mint and paid from its source mint. The same identity a toast
+ * is keyed by, so a quote of the same id at another mint is not this leg's.
  */
-function isActiveSwapLeg(ids: { quoteId?: string | null; operationId?: string | null }): boolean {
+function swapLegToastKeys(leg: SwapLeg): string[] {
+  return [
+    ...(leg.mintQuoteId ? [toastKey.mint(leg.toMintUrl, leg.mintQuoteId)] : []),
+    ...(leg.mintQuoteId && leg.mintOperationId
+      ? [toastKey.deposit(leg.toMintUrl, leg.mintQuoteId, leg.mintOperationId)]
+      : []),
+    ...(leg.meltQuoteId ? [toastKey.melt(leg.fromMintUrl, leg.meltQuoteId)] : []),
+  ];
+}
+
+/**
+ * Whether the payment with this toast key is one of the running swap's own
+ * legs. Those are told by the swap's one toast. Any other payment that happens
+ * while a swap runs is not the swap's, and is shown like any payment.
+ */
+function isActiveSwapLeg(key: string): boolean {
   if (!isSwapStatusActive()) return false;
   const groupId = useSwapStatusStore.getState().active?.meta.groupId;
   const group = groupId ? useSwapTransactionsStore.getState().groups[groupId] : undefined;
-  if (!group) return false;
-  const { quoteId, operationId } = ids;
-  return group.legs.some(
-    (leg) =>
-      (!!quoteId && (leg.mintQuoteId === quoteId || leg.meltQuoteId === quoteId)) ||
-      (!!operationId &&
-        (leg.mintOperationId === operationId ||
-          leg.meltOperationId === operationId ||
-          leg.mintSwapOperationId === operationId))
-  );
+  return !!group && group.legs.some((leg) => swapLegToastKeys(leg).includes(key));
+}
+
+/**
+ * A swap leg's payments were just recorded. A leg that was paid before that
+ * (its quote existed already) may have started a toast of its own: it is the
+ * swap's now, and the swap's one toast tells it.
+ */
+export function foldIntoSwapToast(leg: SwapLeg): void {
+  for (const key of swapLegToastKeys(leg)) {
+    if (!paymentToasts.get(key)) continue;
+    paymentLog.info('hook.payment_status.folded_into_swap', { kind: key.split(':')[0] });
+    paymentToasts.dismiss(key);
+  }
 }
 
 /**
@@ -232,83 +257,163 @@ function activateReceiveProcessing({
     ...mintUrlLogFields(mintUrl),
     amount,
     unit,
-    isDuplicate: !!paymentToasts.get(toastKey.mint(quoteId)),
+    isDuplicate: !!paymentToasts.get(toastKey.mint(mintUrl, quoteId)),
   });
-  paymentToasts.start(
-    toastKey.mint(quoteId),
-    {
-      kind: 'payment',
-      variant: 'receive',
-      mintUrl,
-      amount,
-      unit,
-      target: { type: 'mint', quoteId },
-    },
-    { ids: [quoteId] }
-  );
+  paymentToasts.start(toastKey.mint(mintUrl, quoteId), {
+    kind: 'payment',
+    variant: 'receive',
+    mintUrl,
+    amount,
+    unit,
+    target: { type: 'mint', quoteId },
+  });
 }
 
 type CocoManager = NonNullable<ReturnType<typeof useManagerContext>['manager']>;
 
 /**
- * Every event Coco emits when an operation is over (coco
- * packages/core/events/types.ts:55-120, at the pinned version), and who tells
- * the person. `payment-toast` is this listener: it must subscribe, and the
- * event must end the toast of that operation. A test reads Coco's own event
- * map and fails when a terminal event is missing here.
+ * Every event in Coco's event map (coco packages/core/events/types.ts:26-124,
+ * at the pinned version), and what it means for a payment's toast:
+ *
+ * - `terminal`: an operation is over. `by` names who tells the person.
+ *   `payment-toast` is this listener: it must subscribe, and the event must end
+ *   the toast of that operation.
+ * - `progress`: a payment is under way; this listener may start or update its
+ *   toast from it, never end it.
+ * - `ignore`: not the progress of a payment, with the reason.
+ *
+ * A test reads Coco's own event map and fails on any event that is not listed
+ * here, so an event a later Coco adds cannot go unclassified, whatever it is
+ * named.
  *
  * Coco has no payment-request events: a claim is a receive operation
  * (`source.type === 'payment-request'`) and a payment is a send operation.
- * It has no `expired` operation event either: an unpaid quote that expires
- * never had a toast.
  */
-export const TERMINAL_WALLET_EVENTS = {
-  'send:finalized': 'payment-toast',
-  'send:rolled-back': 'payment-toast',
-  'receive-op:finalized': 'payment-toast',
-  'receive-op:rolled-back': 'payment-toast',
-  'melt-op:finalized': 'payment-toast',
-  'melt-op:rolled-back': 'payment-toast',
-  'mint-op:finalized': 'payment-toast',
-  'mint-op:failed': 'payment-toast',
-  'batch-mint-op:finalized': 'payment-toast',
-  'batch-mint-op:failed': 'payment-toast',
+export const WALLET_EVENTS = {
+  'send:finalized': { kind: 'terminal', by: 'payment-toast' },
+  'send:rolled-back': { kind: 'terminal', by: 'payment-toast' },
+  'receive-op:finalized': { kind: 'terminal', by: 'payment-toast' },
+  'receive-op:rolled-back': { kind: 'terminal', by: 'payment-toast' },
+  'melt-op:finalized': { kind: 'terminal', by: 'payment-toast' },
+  'melt-op:rolled-back': { kind: 'terminal', by: 'payment-toast' },
+  'mint-op:finalized': { kind: 'terminal', by: 'payment-toast' },
+  'mint-op:failed': { kind: 'terminal', by: 'payment-toast' },
+  'batch-mint-op:finalized': { kind: 'terminal', by: 'payment-toast' },
+  // Terminal for the batch, not for a member Coco then claims on its own:
+  // see `tellFailedBatch`.
+  'batch-mint-op:failed': { kind: 'terminal', by: 'payment-toast' },
   // A swap's own end: `useSwapLegReconciler` and the rebalance run settle the
   // swap status, which `useSwapStatusListener` turns into the swap's toast.
-  'mint-swap:updated': 'swap-toast',
-  // Not a payment: the mint's auth session.
-  'auth-session:expired': 'not-a-payment',
-} as const satisfies Record<string, 'payment-toast' | 'swap-toast' | 'not-a-payment'>;
+  'mint-swap:updated': { kind: 'terminal', by: 'swap-toast' },
+
+  'mint-quote:updated': { kind: 'progress', why: 'a paid BOLT11 invoice starts its receive toast' },
+  'mint-op:pending': { kind: 'progress', why: 'an imported paid invoice starts its receive toast' },
+  'history:updated': { kind: 'progress', why: 'a receive toast learns the entry to open' },
+
+  'send:prepared': { kind: 'ignore', why: 'proofs reserved: the flow that sends tells its start' },
+  'send:pending': { kind: 'ignore', why: 'a token exists: the flow shows it, nothing has ended' },
+  'receive-op:prepared': { kind: 'ignore', why: 'the redeem flow binds its toast itself' },
+  'melt-op:prepared': { kind: 'ignore', why: 'the paying flow tells its own start' },
+  'melt-op:pending': { kind: 'ignore', why: 'still being paid: the toast is already spinning' },
+  'melt-quote:updated': { kind: 'ignore', why: 'a quote row, not an operation: melt-op:* decide' },
+  'mint-op:requeue': { kind: 'ignore', why: 'Coco retries the same operation: nothing ended' },
+  'mint-op:executing': { kind: 'ignore', why: 'still minting: mint-op:finalized/failed decide' },
+  'batch-mint-op:executing': { kind: 'ignore', why: 'still minting: batch-mint-op:* decide' },
+  'mint:added': { kind: 'ignore', why: 'mint list, not a payment' },
+  'mint:updated': { kind: 'ignore', why: 'mint list, not a payment' },
+  'mint:metadata-refreshed': { kind: 'ignore', why: 'mint list, not a payment' },
+  'mint:trusted': { kind: 'ignore', why: 'mint list, not a payment' },
+  'mint:untrusted': { kind: 'ignore', why: 'mint list, not a payment' },
+  'counter:updated': { kind: 'ignore', why: 'key derivation counter, not a payment' },
+  'proofs:saved': { kind: 'ignore', why: 'proof bookkeeping: the operation events tell payments' },
+  'proofs:state-changed': { kind: 'ignore', why: 'proof bookkeeping, as above' },
+  'proofs:deleted': { kind: 'ignore', why: 'proof bookkeeping, as above' },
+  'proofs:wiped': { kind: 'ignore', why: 'proof bookkeeping, as above' },
+  'proofs:reserved': { kind: 'ignore', why: 'proof bookkeeping, as above' },
+  'proofs:released': { kind: 'ignore', why: 'proof bookkeeping, as above' },
+  'auth-session:updated': { kind: 'ignore', why: 'the mint\u2019s auth session, not a payment' },
+  'auth-session:deleted': { kind: 'ignore', why: 'the mint\u2019s auth session, not a payment' },
+  'auth-session:expired': { kind: 'ignore', why: 'the mint\u2019s auth session, not a payment' },
+} as const satisfies Record<
+  string,
+  | { kind: 'terminal'; by: 'payment-toast' | 'swap-toast' }
+  | { kind: 'progress' | 'ignore'; why: string }
+>;
 
 /**
- * A payment ended in failure: the toast of that same payment says so, whether
- * it is on screen or has already closed while waiting (it comes back). A
- * payment that never had a toast gets none here, and one whose toast already
- * ended keeps how it ended. Returns whether the payment had a toast.
+ * A failure that happens while the app is running is told, with a failed toast
+ * of its own when the payment had none. These are the only failures (and
+ * things that look like one) that are not, each with its reason:
  */
-function failOwnToast(key: string, error: string | undefined, fallback: string): boolean {
+export const UNTOLD_FAILURES = {
+  'quote-expired':
+    'An unpaid quote that runs out was never a payment. Coco ends no operation for it: it has no expiry event, and fails a mint operation only for a quote it cannot account for (coco packages/core/operations/mint/MintOperationService.ts:955-962).',
+  'user-cancel':
+    'The person pressed Cancel on the transaction in front, and this session recorded that for this operation before asking Coco (wallet `recordRollbackIntent`). A send rolled back with no error and no such record is a failure: the app cancels a prepared send itself when executing or delivering it fails.',
+  'internal-reclaim':
+    'A reclaim or sweep the app ran on its own (an unredeemed AI payment, an old claim restarted, a swap leg given up): the person did not start it, and its ecash is back in the wallet.',
+  'swap-leg': 'A leg of the running swap: the swap\u2019s one toast tells the swap.',
+  recovery:
+    'A failure Coco\u2019s recovery sweep found for a payment this session never showed (an operation left over from an earlier run): history shows it, and it is not toasted one by one.',
+} as const;
+
+type Untold = keyof typeof UNTOLD_FAILURES;
+type OperationKind = 'send' | 'melt' | 'receive' | 'mint';
+
+/** Whether Coco's recovery sweep of this kind of operation is running (coco packages/core/api/SendOpsApi.ts:60 and its siblings). */
+const recovering = (manager: CocoManager, kind: OperationKind): boolean =>
+  manager.ops[kind].recovery.inProgress();
+
+/**
+ * A payment ended in failure: its toast says so. The toast of that same
+ * payment when it has one, on screen or closed while waiting (it comes back);
+ * otherwise a failed toast of its own, which opens its transaction. A toast
+ * that already ended keeps how it ended: its own flow told it first, and the
+ * flow's reason stays. `holdForGroup` hands the failure to a toast of the same
+ * flow that does not know its payment's id yet.
+ */
+function tellFailure(
+  key: string,
+  fresh: PaymentContent,
+  error: string | undefined,
+  fallback: string,
+  holdForGroup?: 'send' | 'melt'
+): void {
   const own = paymentToasts.get(key);
-  if (!own || own.content.kind !== 'payment') {
-    paymentLog.info('hook.payment_status.failure_without_toast', { kind: key.split(':')[0] });
-    return false;
-  }
-  if (own.phase === 'failed' || own.phase === 'done') {
+  if (own && (own.phase === 'failed' || own.phase === 'done')) {
     paymentLog.info('hook.payment_status.failure_deduped', { phase: own.phase });
-    return true;
+    return;
   }
-  paymentLog.error('hook.payment_status.payment_failed', { kind: key.split(':')[0], error });
-  paymentToasts.report(key, 'failed', {
-    ...resultContent(key, own.content),
-    subtitle: error ? describeError({ message: error }, 'cashu').text : fallback,
+  paymentLog.error('hook.payment_status.payment_failed', {
+    kind: key.split(':')[0],
+    hadToast: !!own,
+    error,
   });
-  return true;
+  paymentToasts.report(
+    key,
+    'failed',
+    {
+      ...resultContent(key, fresh),
+      subtitle: error ? describeError({ message: error }, 'cashu').text : fallback,
+    },
+    holdForGroup ? { holdForGroup } : {}
+  );
+}
+
+/** A failure that is not told (`UNTOLD_FAILURES`): a toast still open for it just leaves. */
+function leaveUntold(key: string, why: Untold): void {
+  paymentLog.info('hook.payment_status.failure_untold', { kind: key.split(':')[0], why });
+  const own = paymentToasts.get(key);
+  if (own && own.phase !== 'done' && own.phase !== 'failed') paymentToasts.dismiss(key);
 }
 
 /** The key of a mint's toast: a bolt11 invoice is paid once, so its quote is
  *  the payment; a reusable quote (bolt12 offer, onchain address) is paid many
  *  times, each payment an operation of its own. */
-const mintToastKey = (method: string, quoteId: string, operationId: string) =>
-  method === 'bolt11' ? toastKey.mint(quoteId) : toastKey.deposit(quoteId, operationId);
+const mintToastKey = (mintUrl: string, method: string, quoteId: string, operationId: string) =>
+  method === 'bolt11'
+    ? toastKey.mint(mintUrl, quoteId)
+    : toastKey.deposit(mintUrl, quoteId, operationId);
 
 /**
  * Ecash was issued for a paid quote: finish the receive toast of that payment.
@@ -325,13 +430,13 @@ function tellMinted(mint: {
   amount: number;
 }): void {
   const { mintUrl, quoteId, operationId, method, unit, amount } = mint;
-  const key = mintToastKey(method, quoteId, operationId);
+  const key = mintToastKey(mintUrl, method, quoteId, operationId);
   const hadToast = !!paymentToasts.get(key);
   // Standing-quote deposits (bolt12 offer / onchain address) auto-mint with no
   // prior toast — surface a confirmed receive so the deposit isn't silent.
   if (!hadToast) {
     if (method === 'bolt11') return;
-    if (isActiveSwapLeg({ quoteId, operationId })) return;
+    if (isActiveSwapLeg(key)) return;
     paymentLog.info('hook.payment_status.reusable_deposit_confirmed', {
       quoteId,
       method,
@@ -350,9 +455,56 @@ function tellMinted(mint: {
       amount,
       unit,
       target: { type: 'mint', quoteId, operationId },
-    }),
-    { ids: [quoteId, operationId] }
+    })
   );
+}
+
+/**
+ * A batch of paid quotes failed for good. That is not yet the end of its
+ * members. Coco's automatic claimer then claims each quote again on its own
+ * (coco packages/core/operations/batchMint/BatchMintQuoteClaims.ts:149 after
+ * :138-148), and that standalone operation's `mint-op:finalized` or
+ * `mint-op:failed` is the member's result. It makes that claim only for a
+ * quote it still finds claimable, paid with ecash left to issue
+ * (packages/core/operations/mint/MintOperationService.ts:619-634), and emits
+ * nothing for one that is not.
+ *
+ * So each member's own quote row decides: while it is still claimable its
+ * toast stays in progress and the standalone result ends it; with nothing left
+ * to claim no retry follows, and the toast says the payment failed. A member
+ * with no toast gets none here: its standalone `mint-op:failed` is what tells
+ * a failure, and a member that is not retried has nothing unissued to lose.
+ */
+async function tellFailedBatch(ctx: {
+  manager: CocoManager;
+  mintUrl: string;
+  operationId: string;
+  method: string;
+  reason: string;
+  quoteIds: string[];
+  isDisposed: () => boolean;
+}): Promise<void> {
+  const { manager, mintUrl, operationId, method, reason, quoteIds, isDisposed } = ctx;
+  for (const quoteId of quoteIds) {
+    const key = mintToastKey(mintUrl, method, quoteId, operationId);
+    let retried: boolean;
+    try {
+      const quote = await manager.quotes.mint.get({ mintUrl, quoteId });
+      retried = !!quote && amountToNumber(quote.amountPaid) > amountToNumber(quote.amountIssued);
+    } catch (error) {
+      // Not known: never say failed for a payment that may yet be minted.
+      paymentLog.warn('hook.payment_status.batch_member_lookup_failed', {
+        quoteId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+    if (isDisposed()) return;
+    paymentLog.info('hook.payment_status.batch_member_failed', { quoteId, retried });
+    if (retried) continue;
+    const own = paymentToasts.get(key);
+    if (own?.content.kind === 'payment') tellFailure(key, own.content, reason, reason);
+  }
 }
 
 /**
@@ -399,7 +551,7 @@ async function surfaceNpcPaidQuote(ctx: {
   });
   if (state !== 'PAID') return;
 
-  if (isActiveSwapLeg({ quoteId })) {
+  if (isActiveSwapLeg(toastKey.mint(mintUrl, quoteId))) {
     paymentLog.info('hook.payment_status.suppressed_for_swap', {
       quoteId,
       ...mintUrlLogFields(mintUrl),
@@ -489,7 +641,7 @@ export function usePaymentStatusListener(): void {
 
         // A leg of the running swap is told by the swap's one toast; an
         // invoice someone else paid meanwhile is not a leg.
-        if (isActiveSwapLeg({ quoteId })) {
+        if (isActiveSwapLeg(toastKey.mint(mintUrl, quoteId))) {
           paymentLog.info('hook.payment_status.suppressed_for_swap', {
             quoteId,
             ...mintUrlLogFields(mintUrl),
@@ -600,17 +752,29 @@ export function usePaymentStatusListener(): void {
       }
     });
 
-    // The mint operation of a paid quote failed for good (coco
+    // A mint operation failed for good (coco
     // packages/core/operations/mint/MintOperationService.ts:886 and :1002):
     // the receive toast that said the payment was being received says it
-    // failed, even after it closed while waiting.
-    const offMintFailed = manager.on('mint-op:failed', ({ operationId, operation }) => {
-      paymentLog.warn('hook.payment_status.mint_failed', {
-        operationId,
-        quoteId: operation.quoteId,
-      });
-      failOwnToast(
-        mintToastKey(operation.method, operation.quoteId, operationId),
+    // failed, even after it closed while waiting; a deposit that had no toast
+    // gets a failed one.
+    const offMintFailed = manager.on('mint-op:failed', ({ mintUrl, operationId, operation }) => {
+      const { quoteId, method } = operation;
+      paymentLog.warn('hook.payment_status.mint_failed', { operationId, quoteId });
+      const key = mintToastKey(mintUrl, method, quoteId, operationId);
+      if (isActiveSwapLeg(key)) return leaveUntold(key, 'swap-leg');
+      if (!paymentToasts.get(key) && recovering(manager, 'mint')) {
+        return leaveUntold(key, 'recovery');
+      }
+      tellFailure(
+        key,
+        {
+          kind: 'payment',
+          variant: 'receive',
+          mintUrl,
+          amount: amountToNumber(operation.amount),
+          unit: operation.unit,
+          target: { type: 'mint', quoteId, operationId },
+        },
         operation.terminalFailure?.reason ?? operation.error,
         'The mint did not issue this payment'
       );
@@ -640,19 +804,24 @@ export function usePaymentStatusListener(): void {
         }
       }
     );
-    const offBatchFailed = manager.on('batch-mint-op:failed', ({ operationId, operation }) => {
-      paymentLog.warn('hook.payment_status.batch_mint_failed', {
-        operationId,
-        members: operation.members.length,
-      });
-      for (const member of operation.members) {
-        failOwnToast(
-          mintToastKey(operation.method, member.quoteId, operationId),
-          operation.terminalFailure.reason,
-          'The mint did not issue this payment'
-        );
+    const offBatchFailed = manager.on(
+      'batch-mint-op:failed',
+      ({ mintUrl, operationId, operation }) => {
+        paymentLog.warn('hook.payment_status.batch_mint_failed', {
+          operationId,
+          members: operation.members.length,
+        });
+        void tellFailedBatch({
+          manager,
+          mintUrl,
+          operationId,
+          method: operation.method,
+          reason: operation.terminalFailure.reason,
+          quoteIds: operation.members.map((member) => member.quoteId),
+          isDisposed: () => disposed,
+        });
       }
-    });
+    );
 
     // An ecash receive finished. Its toast is the one of this receive
     // operation (`toastKey.receive(operation.id)`), which the redeem that
@@ -661,7 +830,7 @@ export function usePaymentStatusListener(): void {
     // operation id). Another receipt of the same amount is never this one.
     const offReceiveFinalized = manager.on('receive-op:finalized', ({ mintUrl, operation }) => {
       const amount = amountToNumber(operation.amount);
-      const key = toastKey.receive(operation.id);
+      const key = toastKey.receive(mintUrl, operation.id);
       const own = paymentToasts.get(key);
       paymentLog.info('hook.payment_status.receive_created', {
         ...mintUrlLogFields(mintUrl),
@@ -678,8 +847,7 @@ export function usePaymentStatusListener(): void {
           resultContent(key, {
             ...own.content,
             target: { type: 'receive', operationId: operation.id },
-          }),
-          { ids: [operation.id] }
+          })
         );
       }
 
@@ -712,19 +880,14 @@ export function usePaymentStatusListener(): void {
         },
       });
       if (!own) {
-        paymentToasts.report(
-          key,
-          'done',
-          {
-            kind: 'payment',
-            variant: 'receive',
-            mintUrl,
-            amount,
-            unit: operation.unit,
-            target: { type: 'receive', operationId: operation.id },
-          },
-          { ids: [operation.id] }
-        );
+        paymentToasts.report(key, 'done', {
+          kind: 'payment',
+          variant: 'receive',
+          mintUrl,
+          amount,
+          unit: operation.unit,
+          target: { type: 'receive', operationId: operation.id },
+        });
       }
 
       // If this payment landed on the STANDING reusable request (the "QR Display"
@@ -753,7 +916,7 @@ export function usePaymentStatusListener(): void {
     const offHistoryUpdated = manager.on('history:updated', ({ mintUrl, entry }) => {
       if (entry.type !== 'receive' || entry.state !== 'finalized') return;
       const operationId = 'operationId' in entry ? entry.operationId : undefined;
-      const key = operationId ? toastKey.receive(operationId) : null;
+      const key = operationId ? toastKey.receive(mintUrl, operationId) : null;
       const own = key ? paymentToasts.get(key) : undefined;
       if (!key || !operationId || !entry.id || own?.content.kind !== 'payment') {
         paymentLog.debug('hook.payment_status.receive_entry_link_skipped', {
@@ -778,8 +941,7 @@ export function usePaymentStatusListener(): void {
         resultContent(key, {
           ...own.content,
           target: { type: 'receive', entryId: entry.id, operationId },
-        }),
-        { ids: [entry.id] }
+        })
       );
     });
 
@@ -787,34 +949,71 @@ export function usePaymentStatusListener(): void {
     // packages/core/operations/receive/ReceiveOperationService.ts:220), or
     // recovery proved a pending redeem can never complete (:336). The redeem's
     // own call may have returned "pending" long before, so its toast is told
-    // here. A receive that never had a toast (an unsolicited payment-request
-    // payload, an internal reclaim) is not told.
-    const offReceiveRolledBack = manager.on('receive-op:rolled-back', ({ operation }) => {
+    // here; a receive that had no toast gets a failed one.
+    const offReceiveRolledBack = manager.on('receive-op:rolled-back', ({ mintUrl, operation }) => {
       paymentLog.warn('hook.payment_status.receive_rolled_back', {
         operationId: operation.id,
         error: operation.error,
       });
-      failOwnToast(toastKey.receive(operation.id), operation.error, 'The token was not redeemed');
+      const key = toastKey.receive(mintUrl, operation.id);
+      if (rollbackIntentOf(operation.id) === 'internal') {
+        return leaveUntold(key, 'internal-reclaim');
+      }
+      if (!paymentToasts.get(key) && recovering(manager, 'receive')) {
+        return leaveUntold(key, 'recovery');
+      }
+      tellFailure(
+        key,
+        {
+          kind: 'payment',
+          variant: 'receive-ecash',
+          mintUrl,
+          amount: amountToNumber(operation.amount),
+          unit: operation.unit,
+          target: { type: 'receive', operationId: operation.id },
+        },
+        operation.error,
+        'The token was not redeemed'
+      );
     });
 
     // A send ended without being spent (coco
     // packages/core/operations/send/SendOperationService.ts): its swap failed
-    // (:1553, the operation carries the error), or the person cancelled (:1566)
-    // or reclaimed (:720) it. A toast still open for that send ends with it: a
-    // failure says so, a payment taken back just leaves.
-    const offSendRolledBack = manager.on('send:rolled-back', ({ operationId, operation }) => {
-      const key = toastKey.send(operationId);
-      paymentLog.info('hook.payment_status.send_rolled_back', {
-        operationId,
-        error: operation.error,
-      });
-      if (operation.error) {
-        failOwnToast(key, operation.error, 'Payment was rolled back');
-        return;
+    // (:1553, the operation carries the error), or it was cancelled (:1566) or
+    // reclaimed (:720). Coco emits the same event, with no error, whoever
+    // asked: the person, or the app giving up a send it could not execute or
+    // deliver (wallet/src/operations/defaultOperations.ts `executeSendWithRescue`).
+    // Only a rollback this session recorded as asked for is not a failure.
+    const offSendRolledBack = manager.on(
+      'send:rolled-back',
+      ({ mintUrl, operationId, operation }) => {
+        const key = toastKey.send(mintUrl, operationId);
+        const intent = rollbackIntentOf(operationId);
+        paymentLog.info('hook.payment_status.send_rolled_back', {
+          operationId,
+          error: operation.error,
+          intent: intent ?? null,
+        });
+        if (intent) return leaveUntold(key, intent === 'user' ? 'user-cancel' : 'internal-reclaim');
+        if (!paymentToasts.get(key) && recovering(manager, 'send')) {
+          return leaveUntold(key, 'recovery');
+        }
+        tellFailure(
+          key,
+          {
+            kind: 'payment',
+            variant: 'send',
+            mintUrl,
+            amount: amountToNumber(operation.amount),
+            unit: operation.unit,
+            target: { type: 'send', operationId },
+          },
+          operation.error,
+          'Payment was rolled back',
+          'send'
+        );
       }
-      const own = paymentToasts.get(key);
-      if (own && own.phase !== 'done' && own.phase !== 'failed') paymentToasts.dismiss(key);
-    });
+    );
 
     const offSendFinalized = manager.on('send:finalized', ({ mintUrl, operationId, operation }) => {
       const amount = amountToNumber(operation.amount);
@@ -826,7 +1025,7 @@ export function usePaymentStatusListener(): void {
       });
       // A payment request still being sent has no id yet, and this may be its
       // own send: the result is held for that toast until its flow binds it.
-      const key = toastKey.send(operationId);
+      const key = toastKey.send(mintUrl, operationId);
       paymentToasts.report(
         key,
         'done',
@@ -838,83 +1037,45 @@ export function usePaymentStatusListener(): void {
           unit,
           target: { type: 'send', operationId },
         }),
-        { ids: [operationId], holdForGroup: 'send' }
+        { holdForGroup: 'send' }
       );
     });
 
+    // A melt ended unpaid and its ecash is back (coco
+    // packages/core/operations/melt/MeltOperationService.ts:345). The toast is
+    // the one of that melt's quote at that mint, and no other: a second melt
+    // of the same amount is another payment. The flow that started it reports
+    // the same failure under the same key (`onPaymentFailed`), so whichever
+    // comes first puts up the toast and the other updates it.
     const offMeltRolledBack = manager.on('melt-op:rolled-back', ({ mintUrl, operation }) => {
       paymentLog.warn('hook.payment_status.melt_rolled_back', { error: operation.error });
-      if (!('amount' in operation)) {
-        paymentLog.warn('hook.payment_status.melt_rolled_back_missing_amount', {
+      if (!('quoteId' in operation) || !('amount' in operation)) {
+        paymentLog.warn('hook.payment_status.melt_rolled_back_before_quote', {
           operationId: operation.id,
         });
         return;
       }
-      const amount = amountToNumber(operation.amount);
-      const unit = operation.unit;
-      const quoteId =
-        'quoteId' in operation && typeof operation.quoteId === 'string' ? operation.quoteId : null;
-      const reason = operation.error
-        ? describeError({ message: operation.error }, 'cashu').text
-        : 'Payment was rolled back';
-      const failed: PaymentContent = {
-        kind: 'payment',
-        variant: 'melt',
-        mintUrl,
-        amount,
-        unit,
-        ...(quoteId ? { target: { type: 'melt' as const, quoteId } } : {}),
-      };
-      const own = quoteId ? paymentToasts.get(toastKey.melt(quoteId)) : undefined;
-      if (quoteId && own) {
-        // Still open → it failed. Already ended → its flow said so first.
-        if (own.phase === 'failed' || own.phase === 'done') {
-          paymentLog.info('hook.payment_status.melt_rolled_back_deduped', { phase: own.phase });
-          return;
-        }
-        paymentLog.error('hook.payment_status.melt_failed', { error: operation.error });
-        paymentToasts.report(toastKey.melt(quoteId), 'failed', {
-          ...resultContent(toastKey.melt(quoteId), failed),
-          subtitle: reason,
-        });
-        return;
+      const { quoteId } = operation;
+      const key = toastKey.melt(mintUrl, quoteId);
+      const intent = rollbackIntentOf(operation.id);
+      if (intent) return leaveUntold(key, intent === 'user' ? 'user-cancel' : 'internal-reclaim');
+      if (isActiveSwapLeg(key)) return leaveUntold(key, 'swap-leg');
+      if (!paymentToasts.get(key) && recovering(manager, 'melt')) {
+        return leaveUntold(key, 'recovery');
       }
-      // A melt like this one already has a toast its own flow ends: the failed
-      // toast `onPaymentFailed` just showed for this rollback, or a toast still
-      // waiting to learn its quote. Do not stack a second toast beside it.
-      const flowsOwn = paymentToasts.tracked().some(({ key, phase, content }) => {
-        if (content.kind !== 'payment' || content.variant !== 'melt') return false;
-        if (content.mintUrl !== mintUrl || content.amount !== amount || content.unit !== unit) {
-          return false;
-        }
-        return phase === 'failed' || key.startsWith(toastKey.pending(''));
-      });
-      if (flowsOwn) {
-        paymentLog.info('hook.payment_status.melt_rolled_back_deduped', { phase: 'flow_owned' });
-        return;
-      }
-      // No toast of its own (onchain melts have none while they settle; the
-      // rollback may also land after the toast closed). A rollback returns
-      // funds silently otherwise — tell it. A leg of the running swap is a
-      // melt too: the swap's own toast tells that one.
-      if (isActiveSwapLeg({ quoteId, operationId: operation.id })) {
-        paymentLog.info('hook.payment_status.suppressed_for_swap', {
-          phase: 'melt_rolled_back',
-        });
-        return;
-      }
-      paymentLog.error('hook.payment_status.melt_new_failed_toast', {
-        quoteId,
-        ...mintUrlLogFields(mintUrl),
-        amount,
-        error: operation.error,
-        reason: 'no_matching_toast',
-      });
-      paymentToasts.report(
-        toastKey.melt(quoteId ?? `rolled-back-${Date.now()}`),
-        'failed',
-        { ...failed, subtitle: reason },
-        quoteId ? { ids: [quoteId, operation.id] } : {}
+      tellFailure(
+        key,
+        {
+          kind: 'payment',
+          variant: 'melt',
+          mintUrl,
+          amount: amountToNumber(operation.amount),
+          unit: operation.unit,
+          target: { type: 'melt', quoteId },
+        },
+        operation.error,
+        'Payment was rolled back',
+        'melt'
       );
     });
 
@@ -935,7 +1096,8 @@ export function usePaymentStatusListener(): void {
           mintUrl,
           operation as unknown as Record<string, unknown>
         );
-        if (isActiveSwapLeg({ quoteId: operation.quoteId, operationId })) {
+        const key = toastKey.melt(mintUrl, operation.quoteId);
+        if (isActiveSwapLeg(key)) {
           paymentLog.info('hook.payment_status.suppressed_for_swap', {
             operationId,
             ...mintUrlLogFields(mintUrl),
@@ -947,7 +1109,6 @@ export function usePaymentStatusListener(): void {
         // A melt started without its quote has a toast that does not know it
         // yet, and this may be its own: the result is held for that toast
         // until its flow binds it.
-        const key = toastKey.melt(operation.quoteId);
         paymentToasts.report(
           key,
           'done',
@@ -959,7 +1120,7 @@ export function usePaymentStatusListener(): void {
             unit: operation.unit,
             target: { type: 'melt', quoteId: operation.quoteId },
           }),
-          { ids: [operation.quoteId, operationId], holdForGroup: 'melt' }
+          { holdForGroup: 'melt' }
         );
       }
     );

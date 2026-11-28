@@ -78,8 +78,7 @@ function getOrchestrator(): MeshRedeemOrchestrator {
       onPrepared: (operationId) =>
         paymentToasts.bind(
           toastKey.redeem(meshTokenDedupeKey(token)),
-          toastKey.receive(operationId),
-          [operationId]
+          toastKey.receive(mintUrl, operationId)
         ),
     });
   };
@@ -118,17 +117,13 @@ function getOrchestrator(): MeshRedeemOrchestrator {
         });
         return;
       }
-      paymentToasts.start(
-        toastKey.redeem(tokenHash),
-        {
-          kind: 'payment',
-          variant: 'receive-ecash',
-          mintUrl: entry.mintUrl,
-          amount: entry.amount,
-          unit: entry.unit,
-        },
-        { ids: [tokenHash] }
-      );
+      paymentToasts.start(toastKey.redeem(tokenHash), {
+        kind: 'payment',
+        variant: 'receive-ecash',
+        mintUrl: entry.mintUrl,
+        amount: entry.amount,
+        unit: entry.unit,
+      });
     },
     onFailed: (tokenHash, entry, recorded) => {
       paymentLog.warn('near_pay.redeem.queue.failed', {
@@ -140,7 +135,7 @@ function getOrchestrator(): MeshRedeemOrchestrator {
       });
       const key = toastKey.redeem(tokenHash);
       const toast = paymentToasts.get(key);
-      if (!toast) {
+      if (toast?.content.kind !== 'payment') {
         paymentLog.info('near_pay.redeem.toast_update_suppressed', {
           tokenHash: tokenHash.slice(0, 12),
           recorded,

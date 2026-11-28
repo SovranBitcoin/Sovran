@@ -20,9 +20,12 @@ import { act, renderHook } from '@testing-library/react-native';
 import { Amount } from '@cashu/coco-core';
 import { useManagerContext } from '@cashu/coco-react';
 import { decodeAnnotation, rotateReusableMintQuote, rotateStandingPaymentRequest } from 'wallet';
+import { recordRollbackIntent } from 'wallet/rollbackIntent';
 
 import {
-  TERMINAL_WALLET_EVENTS,
+  UNTOLD_FAILURES,
+  WALLET_EVENTS,
+  foldIntoSwapToast,
   usePaymentStatusListener,
 } from '@/shared/hooks/usePaymentStatusListener';
 import { accountHolders, registerActiveAccount } from '@/shared/lib/account/accountRegistry';
@@ -54,6 +57,8 @@ const MINT = 'https://mint.example';
 
 type Handler = (payload: never) => void;
 
+const recoveringKinds = new Set<string>();
+
 function createFakeManager() {
   const handlers = new Map<string, Set<Handler>>();
   const mintQuoteGet = jest.fn();
@@ -67,6 +72,13 @@ function createFakeManager() {
     }),
     quotes: { mint: { get: mintQuoteGet }, melt: { get: meltQuoteGet } },
     mint: { getAllTrustedMints: jest.fn().mockResolvedValue([{ mintUrl: MINT }]) },
+    // Coco's recovery sweeps, per kind of operation; none is running unless a test says so.
+    ops: {
+      send: { recovery: { inProgress: () => recoveringKinds.has('send') } },
+      melt: { recovery: { inProgress: () => recoveringKinds.has('melt') } },
+      receive: { recovery: { inProgress: () => recoveringKinds.has('receive') } },
+      mint: { recovery: { inProgress: () => recoveringKinds.has('mint') } },
+    },
   };
   const emit = (event: string, payload: unknown) => {
     for (const handler of handlers.get(event) ?? []) handler(payload as never);
@@ -90,9 +102,16 @@ async function flush(): Promise<void> {
   });
 }
 
+/**
+ * A toast key as these tests write it, without its mint: every payment here is
+ * at `MINT` unless a test says otherwise. `melt:mq-1` is `melt:<MINT>:mq-1`.
+ */
+const full = (key: string) =>
+  key.replace(/^(melt|mint|send|receive):/, (_match, kind: string) => `${kind}:${MINT}:`);
+const short = (key: string) => key.replace(`:${MINT}:`, ':');
 /** Every payment with a toast, as `key:phase`. */
-const toasts = () => paymentToasts.tracked().map((toast) => `${toast.key}:${toast.phase}`);
-const toast = (key: string) => paymentToasts.get(key);
+const toasts = () => paymentToasts.tracked().map((toast) => `${short(toast.key)}:${toast.phase}`);
+const toast = (key: string) => paymentToasts.get(full(key));
 
 const payment = (
   variant: 'receive' | 'send' | 'melt' | 'receive-ecash' | 'payment-request',
@@ -139,6 +158,7 @@ beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   paymentToasts.dismissAll();
+  recoveringKinds.clear();
   useSwapStatusStore.setState({ active: null });
   useSwapTransactionsStore.setState({ groups: {}, quoteIdToGroup: {} });
   useMintStore.setState({ standingQuotes: {} });
@@ -207,7 +227,7 @@ describe('usePaymentStatusListener', () => {
 
   it('finishes a receive toast when its mint finalizes, and starts none for a bolt11 mint that had none', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.mint('q1'), payment('receive', 21));
+    paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
     const finalized = (quoteId: string) =>
       act(() =>
         fake.emit('mint-op:finalized', {
@@ -339,7 +359,7 @@ describe('usePaymentStatusListener', () => {
   /** A redeem its flow started for `token`, bound to its receive operation as the flow does. */
   const startRedeem = (token: string, operationId: string, amount = 10) => {
     paymentToasts.start(toastKey.redeem(token), payment('receive-ecash', amount));
-    paymentToasts.bind(toastKey.redeem(token), toastKey.receive(operationId), [operationId]);
+    paymentToasts.bind(toastKey.redeem(token), toastKey.receive(MINT, operationId));
   };
   const receiveFinalized = (operationId: string, amount = 10) =>
     act(() =>
@@ -400,7 +420,7 @@ describe('usePaymentStatusListener', () => {
       target: { type: 'receive', entryId: 'receive:rop-9', operationId: 'rop-9' },
     });
     // The redeem's starter still reaches it under the key it started it with.
-    expect(toast(toastKey.redeem('token-1'))?.key).toBe('receive:rop-9');
+    expect(toast(toastKey.redeem('token-1'))?.key).toBe(full('receive:rop-9'));
     unmount();
   });
 
@@ -443,8 +463,12 @@ describe('usePaymentStatusListener', () => {
 
   it('finishes the toast of the send that finished, and no other payment’s', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.send('send-1'), payment('send', 5));
-    paymentToasts.report(toastKey.send('pr-send'), 'handed-off', payment('payment-request', 5));
+    paymentToasts.start(toastKey.send(MINT, 'send-1'), payment('send', 5));
+    paymentToasts.report(
+      toastKey.send(MINT, 'pr-send'),
+      'handed-off',
+      payment('payment-request', 5)
+    );
 
     sendFinalized('send-1');
     expect(toasts()).toEqual(['send:send-1:done', 'send:pr-send:handed-off']);
@@ -465,7 +489,11 @@ describe('usePaymentStatusListener', () => {
 
   it('finishes a delivered payment-request toast when its send finishes, still as a payment request', () => {
     const { unmount } = mount();
-    paymentToasts.report(toastKey.send('pr-send'), 'handed-off', payment('payment-request', 5));
+    paymentToasts.report(
+      toastKey.send(MINT, 'pr-send'),
+      'handed-off',
+      payment('payment-request', 5)
+    );
 
     sendFinalized('pr-send');
 
@@ -488,7 +516,7 @@ describe('usePaymentStatusListener', () => {
     expect(toasts()).toEqual(['pending:pr:working']);
 
     // The flow then binds its toast to its send.
-    act(() => paymentToasts.bind(toastKey.pending('pr'), toastKey.send('pr-send'), ['pr-send']));
+    act(() => paymentToasts.bind(toastKey.pending('pr'), toastKey.send(MINT, 'pr-send')));
 
     // The toast catches up with its own send; the other gets a toast of its own.
     expect(toasts()).toEqual(['send:pr-send:done', 'send:unrelated-send:done']);
@@ -507,7 +535,7 @@ describe('usePaymentStatusListener', () => {
     meltFinalized('mq-a', 'mo-a');
     expect(toasts()).toEqual(['pending:melt:working']);
 
-    act(() => paymentToasts.bind(toastKey.pending('melt'), toastKey.melt('mq-a'), ['mq-a']));
+    act(() => paymentToasts.bind(toastKey.pending('melt'), toastKey.melt(MINT, 'mq-a')));
 
     expect(toasts()).toEqual(['melt:mq-a:done']);
     expect(toast('melt:mq-a')?.content).toMatchObject({
@@ -564,8 +592,8 @@ describe('usePaymentStatusListener', () => {
 
   it('gives two melts in flight a toast each: neither’s result touches the other', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.melt('mq-a'), payment('melt', 300));
-    paymentToasts.start(toastKey.melt('mq-b'), payment('melt', 300));
+    paymentToasts.start(toastKey.melt(MINT, 'mq-a'), payment('melt', 300));
+    paymentToasts.start(toastKey.melt(MINT, 'mq-b'), payment('melt', 300));
 
     meltFinalized('mq-b', 'mo-b');
     expect(toasts()).toEqual(['melt:mq-a:working', 'melt:mq-b:done']);
@@ -597,7 +625,7 @@ describe('usePaymentStatusListener', () => {
 
   it('fails a melt toast on its rollback, keeps the reason its flow gave, and lets a later success correct it', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.melt('mq-1'), payment('melt', 300));
+    paymentToasts.start(toastKey.melt(MINT, 'mq-1'), payment('melt', 300));
 
     meltRolledBack('mq-1');
     expect(toasts()).toEqual(['melt:mq-1:failed']);
@@ -605,15 +633,15 @@ describe('usePaymentStatusListener', () => {
 
     // The flow failed its own toast first, in its own words: the rollback
     // event that follows does not reword it.
-    paymentToasts.start(toastKey.melt('mq-2'), payment('melt', 300));
+    paymentToasts.start(toastKey.melt(MINT, 'mq-2'), payment('melt', 300));
     paymentToasts.report(
-      toastKey.melt('mq-2'),
+      toastKey.melt(MINT, 'mq-2'),
       'failed',
       payment('melt', 300, { subtitle: 'In the flow’s words' })
     );
     meltRolledBack('mq-2');
     expect(toast('melt:mq-2')?.content).toMatchObject({ subtitle: 'In the flow’s words' });
-    paymentToasts.dismiss(toastKey.melt('mq-2'));
+    paymentToasts.dismiss(toastKey.melt(MINT, 'mq-2'));
 
     meltFinalized('mq-1', 'mo-1');
     expect(toasts()).toEqual(['melt:mq-1:done']);
@@ -634,42 +662,76 @@ describe('usePaymentStatusListener', () => {
     unmount();
   });
 
-  it('does not stack a failed toast on one the payment flow already failed for the same rollback', () => {
+  it('keeps the one failed toast, and its reason, when the payment flow told the same rollback first', () => {
     const { unmount } = mount();
     paymentToasts.report(
-      toastKey.pending('melt-failed'),
+      toastKey.melt(MINT, 'mq-1'),
       'failed',
       payment('melt', 300, { subtitle: 'Route failed' })
     );
 
     meltRolledBack('mq-1');
 
-    expect(toasts()).toEqual(['pending:melt-failed:failed']);
+    expect(toasts()).toEqual(['melt:mq-1:failed']);
+    expect(toast('melt:mq-1')?.content).toMatchObject({ subtitle: 'Route failed' });
     unmount();
   });
 
-  // T9: the rollback arrives before the flow has failed its own toast.
-  it('leaves a rollback to the flow whose toast is still waiting to learn its quote', () => {
+  // Scenario 1: nothing but the quote at its mint says which melt rolled back.
+  it('tells two rollbacks of the same amount at the same mint as two failures', () => {
+    const { unmount } = mount();
+    meltRolledBack('mq-a', 200);
+    meltRolledBack('mq-b', 200);
+
+    expect(toasts()).toEqual(['melt:mq-a:failed', 'melt:mq-b:failed']);
+    expect(toast('melt:mq-b')?.content).toMatchObject({
+      amount: 200,
+      target: { type: 'melt', quoteId: 'mq-b' },
+    });
+    unmount();
+  });
+
+  it('does not take the rollback of a quote with the same id at another mint for this melt’s', () => {
+    const { unmount } = mount();
+    paymentToasts.start(toastKey.melt(MINT, 'mq-1'), payment('melt', 300));
+    act(() =>
+      fake.emit('melt-op:rolled-back', {
+        mintUrl: 'https://other.example',
+        operation: { id: 'mo-x', quoteId: 'mq-1', amount: 300, unit: 'sat', error: 'No route' },
+      })
+    );
+    expect(toast('melt:mq-1')?.phase).toBe('working');
+    expect(paymentToasts.get(toastKey.melt('https://other.example', 'mq-1'))?.phase).toBe('failed');
+    unmount();
+  });
+
+  // T9: the rollback arrives before the flow, whose toast does not know its
+  // quote yet, has reported the failure itself.
+  it('holds a rollback for the flow whose toast is still waiting to learn its quote, and lands it there', () => {
     const { unmount } = mount();
     paymentToasts.start(toastKey.pending('melt'), payment('melt', 300), {
       unbound: { group: 'melt' },
     });
 
     meltRolledBack('mq-1');
-
     expect(toasts()).toEqual(['pending:melt:working']);
+
+    // The flow's failure names its quote (`onPaymentFailed`): the toast is that melt's.
+    paymentToasts.bind(toastKey.pending('melt'), toastKey.melt(MINT, 'mq-1'));
+    expect(toasts()).toEqual(['melt:mq-1:failed']);
     unmount();
   });
 
-  it('does not take another melt’s rollback of a different amount for the waiting flow’s', () => {
+  it('gives a held rollback its own toast when the waiting flow turns out to be another melt', () => {
     const { unmount } = mount();
     paymentToasts.start(toastKey.pending('melt'), payment('melt', 300), {
       unbound: { group: 'melt' },
     });
 
-    meltRolledBack('mq-b', 999);
+    meltRolledBack('mq-b', 300);
+    paymentToasts.bind(toastKey.pending('melt'), toastKey.melt(MINT, 'mq-a'));
 
-    expect(toasts()).toEqual(['pending:melt:working', 'melt:mq-b:failed']);
+    expect(toasts().sort()).toEqual(['melt:mq-a:working', 'melt:mq-b:failed']);
     unmount();
   });
 
@@ -689,19 +751,21 @@ describe('usePaymentStatusListener', () => {
         .getState()
         .start({ id: 'swap-1', legs: [{ id: legId }], meta: { unit: 'sat', groupId } });
     }
-    const paid = (quoteId: string) =>
+    /** The leg's ecash is issued at its destination mint. */
+    const OTHER = 'https://other.example';
+    const paid = (quoteId: string, mintUrl = MINT) =>
       act(() =>
         fake.emit('mint-quote:updated', {
-          mintUrl: MINT,
+          mintUrl,
           method: 'bolt11',
           quoteId,
           quote: { method: 'bolt11', state: 'PAID', amount: 21, unit: 'sat' },
         })
       );
-    const minted = (quoteId: string, operationId: string, method: string) =>
+    const minted = (quoteId: string, operationId: string, method: string, mintUrl = MINT) =>
       act(() =>
         fake.emit('mint-op:finalized', {
-          mintUrl: MINT,
+          mintUrl,
           operationId,
           operation: { quoteId, method, unit: 'sat', amount: 5 },
         })
@@ -711,9 +775,9 @@ describe('usePaymentStatusListener', () => {
       const { unmount } = mount();
       startSwapWithLeg();
 
-      paid('leg-mint-q');
-      minted('leg-mint-q', 'leg-mint-op', 'bolt11');
-      minted('leg-mint-q', 'leg-mint-op', 'onchain');
+      paid('leg-mint-q', OTHER);
+      minted('leg-mint-q', 'leg-mint-op', 'bolt11', OTHER);
+      minted('leg-mint-q', 'leg-mint-op', 'onchain', OTHER);
       meltFinalized('leg-melt-q', 'leg-melt-op');
       meltRolledBack('leg-melt-q');
       fake.mintQuoteGet.mockResolvedValue({
@@ -726,7 +790,7 @@ describe('usePaymentStatusListener', () => {
       });
       act(() =>
         fake.emit('mint-op:pending', {
-          mintUrl: MINT,
+          mintUrl: OTHER,
           operationId: 'leg-mint-op',
           operation: {
             state: 'pending',
@@ -740,6 +804,53 @@ describe('usePaymentStatusListener', () => {
       await flush();
 
       expect(toasts()).toEqual([]);
+      unmount();
+    });
+
+    // A quote id is the mint's own: the leg's ids at another mint are other payments.
+    it('shows a payment that only shares a quote id with a leg, at another mint', () => {
+      const { unmount } = mount();
+      startSwapWithLeg();
+
+      // The leg mints `leg-mint-q` at OTHER and melts `leg-melt-q` at MINT.
+      paid('leg-mint-q', MINT);
+      act(() =>
+        fake.emit('melt-op:finalized', {
+          mintUrl: OTHER,
+          operationId: 'x-op',
+          operation: { quoteId: 'leg-melt-q', amount: 300, unit: 'sat', method: 'bolt11' },
+        })
+      );
+      minted('leg-mint-q', 'another-deposit-op', 'onchain', OTHER);
+
+      expect(toast('mint:leg-mint-q')?.phase).toBe('working');
+      expect(paymentToasts.get(toastKey.melt(OTHER, 'leg-melt-q'))?.phase).toBe('done');
+      // Another deposit to the quote the leg used is not the leg's deposit.
+      expect(
+        paymentToasts.get(toastKey.deposit(OTHER, 'leg-mint-q', 'another-deposit-op'))?.phase
+      ).toBe('done');
+      unmount();
+    });
+
+    it('takes into the swap a leg that already had a toast of its own when it was recorded', () => {
+      const { unmount } = mount();
+      // Paid before the rebalance run could record the leg: it starts a toast.
+      paid('leg-mint-q', OTHER);
+      paid('q-unrelated', OTHER);
+      expect(toasts().sort()).toEqual(
+        [toastKey.mint(OTHER, 'leg-mint-q'), toastKey.mint(OTHER, 'q-unrelated')]
+          .map((key) => `${key}:working`)
+          .sort()
+      );
+
+      startSwapWithLeg();
+      const group = Object.values(useSwapTransactionsStore.getState().groups)[0]!;
+      foldIntoSwapToast(group.legs[0]!);
+
+      expect(toasts()).toEqual([`${toastKey.mint(OTHER, 'q-unrelated')}:working`]);
+      // And its result is the swap's to tell.
+      minted('leg-mint-q', 'leg-mint-op', 'bolt11', OTHER);
+      expect(toasts()).toEqual([`${toastKey.mint(OTHER, 'q-unrelated')}:working`]);
       unmount();
     });
 
@@ -809,7 +920,7 @@ describe('usePaymentStatusListener', () => {
       const holder = accountHolders.find((entry) => entry.name === 'payment.toasts');
       expect(holder).toBeDefined();
       startRedeem('token-1', 'rop-1');
-      paymentToasts.report(toastKey.mint('q1'), 'done', payment('receive', 21));
+      paymentToasts.report(toastKey.mint(MINT, 'q1'), 'done', payment('receive', 21));
       expect(holder!.inspect!()).toBe(false);
 
       await holder!.dispose();
@@ -847,36 +958,47 @@ describe('usePaymentStatusListener', () => {
       if (!declarations) throw new Error('CoreEvents not found in @cashu/coco-core');
       const start = declarations.indexOf('interface CoreEvents {');
       const block = declarations.slice(start, declarations.indexOf('\n}', start));
-      return [...block.matchAll(/^ {2}'([a-z0-9:-]+)'\??:/gm)].map((match) => match[1]!);
-    }
-    /** An event that says an operation is over, by Coco's own naming. */
-    const endsAnOperation = (name: string) =>
-      /:(finalized|failed|rolled-back|expired|cancelled|canceled|completed|rejected|aborted)$/.test(
-        name
+      // Every member of the interface, however it is named or quoted.
+      return [...block.matchAll(/^ {2}(?:'([^']+)'|"([^"]+)"|([A-Za-z_$][\w$]*))\??:/gm)].map(
+        (match) => (match[1] ?? match[2] ?? match[3])!
       );
+    }
+    const classified = Object.entries(WALLET_EVENTS) as [
+      string,
+      { kind: 'terminal'; by: string } | { kind: 'progress' | 'ignore'; why: string },
+    ][];
+    const toldHere = classified
+      .filter(([, decision]) => decision.kind === 'terminal' && decision.by === 'payment-toast')
+      .map(([name]) => name);
 
     it('reads the installed Coco event map', () => {
       const names = cocoEventNames();
       expect(names.length).toBeGreaterThan(30);
       expect(names).toEqual(expect.arrayContaining(['send:finalized', 'mint-op:failed']));
+      expect(new Set(names).size).toBe(names.length);
     });
 
-    it('has a decision for every terminal event Coco emits, and none for an event Coco no longer has', () => {
-      const names = cocoEventNames();
-      expect(names.filter(endsAnOperation).sort()).toEqual(
-        Object.keys(TERMINAL_WALLET_EVENTS)
-          .filter((name) => endsAnOperation(name))
-          .sort()
-      );
-      for (const name of Object.keys(TERMINAL_WALLET_EVENTS)) expect(names).toContain(name);
+    // Exhaustive over the whole map, not over names that look terminal: an
+    // event a later Coco adds fails here until it is classified, whatever it
+    // is called.
+    it('classifies every event Coco has, and none it does not have', () => {
+      expect(Object.keys(WALLET_EVENTS).sort()).toEqual(cocoEventNames().sort());
     });
 
-    it('subscribes to every terminal event it is the one to tell', () => {
-      const { unmount } = mount();
-      const subscribed = fake.manager.on.mock.calls.map(([event]) => event);
-      for (const [name, teller] of Object.entries(TERMINAL_WALLET_EVENTS)) {
-        if (teller === 'payment-toast') expect(subscribed).toContain(name);
+    it('gives a reason for every event that is not the end of an operation', () => {
+      for (const [, decision] of classified) {
+        if (decision.kind !== 'terminal') expect(decision.why.length).toBeGreaterThan(10);
       }
+    });
+
+    it('subscribes to every terminal and progress event it acts on, and to nothing it ignores', () => {
+      const { unmount } = mount();
+      const subscribed = [...new Set(fake.manager.on.mock.calls.map(([event]) => event))].sort();
+      const acted = [
+        ...toldHere,
+        ...classified.filter(([, decision]) => decision.kind === 'progress').map(([name]) => name),
+      ].sort();
+      expect(subscribed).toEqual(acted);
       unmount();
     });
 
@@ -899,13 +1021,13 @@ describe('usePaymentStatusListener', () => {
     }[] = [
       {
         event: 'send:finalized',
-        begin: () => paymentToasts.start(toastKey.send('s1'), payment('payment-request', 5)),
+        begin: () => paymentToasts.start(toastKey.send(MINT, 's1'), payment('payment-request', 5)),
         payload: { operationId: 's1', operation: { id: 's1', amount: 5, unit: 'sat' } },
         ends: ['send:s1:done'],
       },
       {
         event: 'send:rolled-back',
-        begin: () => paymentToasts.start(toastKey.send('s1'), payment('payment-request', 5)),
+        begin: () => paymentToasts.start(toastKey.send(MINT, 's1'), payment('payment-request', 5)),
         payload: {
           operationId: 's1',
           operation: { id: 's1', amount: 5, unit: 'sat', error: 'Swap failed' },
@@ -929,7 +1051,7 @@ describe('usePaymentStatusListener', () => {
       },
       {
         event: 'melt-op:finalized',
-        begin: () => paymentToasts.start(toastKey.melt('mq'), payment('melt', 300)),
+        begin: () => paymentToasts.start(toastKey.melt(MINT, 'mq'), payment('melt', 300)),
         payload: {
           operationId: 'mo',
           operation: { id: 'mo', quoteId: 'mq', amount: 300, unit: 'sat', method: 'bolt11' },
@@ -938,7 +1060,7 @@ describe('usePaymentStatusListener', () => {
       },
       {
         event: 'melt-op:rolled-back',
-        begin: () => paymentToasts.start(toastKey.melt('mq'), payment('melt', 300)),
+        begin: () => paymentToasts.start(toastKey.melt(MINT, 'mq'), payment('melt', 300)),
         payload: {
           operationId: 'mo',
           operation: { id: 'mo', quoteId: 'mq', amount: 300, unit: 'sat', error: 'No route' },
@@ -947,7 +1069,7 @@ describe('usePaymentStatusListener', () => {
       },
       {
         event: 'mint-op:finalized',
-        begin: () => paymentToasts.start(toastKey.mint('q1'), payment('receive', 21)),
+        begin: () => paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21)),
         payload: {
           operationId: 'op-1',
           operation: { id: 'op-1', quoteId: 'q1', method: 'bolt11', unit: 'sat', amount: 21 },
@@ -956,7 +1078,7 @@ describe('usePaymentStatusListener', () => {
       },
       {
         event: 'mint-op:failed',
-        begin: () => paymentToasts.start(toastKey.mint('q1'), payment('receive', 21)),
+        begin: () => paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21)),
         payload: {
           operationId: 'op-1',
           operation: {
@@ -972,13 +1094,13 @@ describe('usePaymentStatusListener', () => {
       },
       {
         event: 'batch-mint-op:finalized',
-        begin: () => paymentToasts.start(toastKey.mint('q1'), payment('receive', 21)),
+        begin: () => paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21)),
         payload: { operationId: 'batch-1', operation: { ...BATCH, state: 'finalized' } },
         ends: ['mint:q1:done'],
       },
       {
         event: 'batch-mint-op:failed',
-        begin: () => paymentToasts.start(toastKey.mint('q1'), payment('receive', 21)),
+        begin: () => paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21)),
         payload: {
           operationId: 'batch-1',
           operation: {
@@ -992,21 +1114,26 @@ describe('usePaymentStatusListener', () => {
     ];
 
     it('has a case for every terminal event it is the one to tell', () => {
-      expect(CASES.map((item) => item.event).sort()).toEqual(
-        Object.entries(TERMINAL_WALLET_EVENTS)
-          .filter(([, teller]) => teller === 'payment-toast')
-          .map(([name]) => name)
-          .sort()
-      );
+      expect(CASES.map((item) => item.event).sort()).toEqual([...toldHere].sort());
     });
 
-    it.each(CASES)('$event ends the toast of that operation', ({ event, begin, payload, ends }) => {
-      const { unmount } = mount();
-      begin();
-      act(() => fake.emit(event, { mintUrl: MINT, ...payload }));
-      expect(toasts()).toEqual(ends);
-      unmount();
-    });
+    it.each(CASES)(
+      '$event ends the toast of that operation',
+      async ({ event, begin, payload, ends }) => {
+        const { unmount } = mount();
+        begin();
+        // A failed batch member is over only when Coco has nothing left to
+        // claim for it (see "a batch that fails").
+        fake.mintQuoteGet.mockResolvedValue({
+          amountPaid: Amount.from(21),
+          amountIssued: Amount.from(21),
+        });
+        act(() => fake.emit(event, { mintUrl: MINT, ...payload }));
+        await flush();
+        expect(toasts()).toEqual(ends);
+        unmount();
+      }
+    );
 
     it.each(CASES)(
       '$event of another operation leaves the toast alone',
@@ -1062,7 +1189,7 @@ describe('usePaymentStatusListener', () => {
 
     it('fails the receive toast of a paid invoice whose mint operation failed', () => {
       const { unmount } = mount();
-      paymentToasts.start(toastKey.mint('q1'), payment('receive', 21));
+      paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
       act(() =>
         fake.emit('mint-op:failed', {
           mintUrl: MINT,
@@ -1074,57 +1201,316 @@ describe('usePaymentStatusListener', () => {
       unmount();
     });
 
-    it('shows no failure for an operation that never had a toast', () => {
-      const { unmount } = mount();
+    const mintFailed = () =>
       act(() =>
         fake.emit('mint-op:failed', {
           mintUrl: MINT,
           operationId: 'op-1',
-          operation: { id: 'op-1', quoteId: 'q-unpaid', method: 'bolt11', unit: 'sat', amount: 21 },
-        })
-      );
-      act(() =>
-        fake.emit('receive-op:rolled-back', {
-          mintUrl: MINT,
-          operationId: 'r-unsolicited',
           operation: {
-            id: 'r-unsolicited',
-            amount: 1,
+            id: 'op-1',
+            quoteId: 'q-address',
+            method: 'onchain',
             unit: 'sat',
-            error: 'bad token',
-            source: { type: 'payment-request' },
+            amount: 21,
+            terminalFailure: { reason: 'Mint refused the quote', observedAt: 1 },
           },
         })
       );
+    const receiveRolledBack = (error = 'bad token', operationId = 'r1') =>
+      act(() =>
+        fake.emit('receive-op:rolled-back', {
+          mintUrl: MINT,
+          operationId,
+          operation: { id: operationId, amount: 1, unit: 'sat', error },
+        })
+      );
+    const sendRolledBack = (operationId: string, error?: string) =>
       act(() =>
         fake.emit('send:rolled-back', {
           mintUrl: MINT,
-          operationId: 's-cancelled',
-          operation: { id: 's-cancelled', amount: 5, unit: 'sat' },
+          operationId,
+          operation: { id: operationId, amount: 5, unit: 'sat', ...(error ? { error } : {}) },
         })
       );
-      expect(toasts()).toEqual([]);
+
+    // Rule C: a failure while the app runs is always shown.
+    it('shows a failed toast of its own for a failure of a payment that never had a toast', () => {
+      const { unmount } = mount();
+      mintFailed();
+      receiveRolledBack();
+      sendRolledBack('s-swap-failed', 'Swap failed');
+      meltRolledBack('mq-1');
+
+      expect(toasts()).toEqual([
+        'mint:q-address:op-1:failed',
+        'receive:r1:failed',
+        'send:s-swap-failed:failed',
+        'melt:mq-1:failed',
+      ]);
+      // Each says what failed in the existing wording, and opens its transaction.
+      expect(toast('mint:q-address:op-1')?.content).toMatchObject({
+        variant: 'receive',
+        amount: 21,
+        target: { type: 'mint', quoteId: 'q-address', operationId: 'op-1' },
+        subtitle: expect.any(String),
+      });
+      expect(toast('receive:r1')?.content).toMatchObject({
+        variant: 'receive-ecash',
+        target: { type: 'receive', operationId: 'r1' },
+      });
+      expect(toast('send:s-swap-failed')?.content).toMatchObject({
+        variant: 'send',
+        target: { type: 'send', operationId: 's-swap-failed' },
+      });
+      unmount();
+    });
+
+    // The app cancels a send it could not execute or deliver, and Coco emits
+    // the same event with no error as for the person's own cancel.
+    it('tells a send rolled back with no error as failed, unless this session recorded the person’s cancel', () => {
+      const { unmount } = mount();
+      sendRolledBack('s-app-gave-up');
+      expect(toasts()).toEqual(['send:s-app-gave-up:failed']);
+      expect(toast('send:s-app-gave-up')?.content).toMatchObject({
+        subtitle: 'Payment was rolled back',
+      });
+
+      recordRollbackIntent('s-user-cancelled', 'user');
+      sendRolledBack('s-user-cancelled');
+      expect(toasts()).toEqual(['send:s-app-gave-up:failed']);
       unmount();
     });
 
     it('takes down, without a result, the toast of a send the person took back', () => {
       const { unmount } = mount();
-      paymentToasts.start(toastKey.send('s1'), payment('payment-request', 5));
-      paymentToasts.report(toastKey.send('s1'), 'handed-off', payment('payment-request', 5));
-      act(() =>
-        fake.emit('send:rolled-back', {
-          mintUrl: MINT,
-          operationId: 's1',
-          operation: { id: 's1', amount: 5, unit: 'sat' },
-        })
-      );
+      // The record is by operation id and lasts the session: ids here are this test's own.
+      const key = toastKey.send(MINT, 's-took-back');
+      paymentToasts.start(key, payment('payment-request', 5));
+      paymentToasts.report(key, 'handed-off', payment('payment-request', 5));
+      recordRollbackIntent('s-took-back', 'user');
+      sendRolledBack('s-took-back');
       expect(toasts()).toEqual([]);
       unmount();
     });
 
+    it('fails the toast still open for a send the app itself gave up', () => {
+      const { unmount } = mount();
+      paymentToasts.start(toastKey.send(MINT, 's1'), payment('payment-request', 5));
+      sendRolledBack('s1');
+      expect(toasts()).toEqual(['send:s1:failed']);
+      expect(toast('send:s1')?.content).toMatchObject({ variant: 'payment-request' });
+      unmount();
+    });
+
+    describe('the failures that are not told, each for its reason', () => {
+      it('has a reason for each', () => {
+        expect(Object.keys(UNTOLD_FAILURES).sort()).toEqual([
+          'internal-reclaim',
+          'quote-expired',
+          'recovery',
+          'swap-leg',
+          'user-cancel',
+        ]);
+        for (const reason of Object.values(UNTOLD_FAILURES))
+          expect(reason.length).toBeGreaterThan(40);
+      });
+
+      // quote-expired: Coco ends no operation for it; the quote row just changes.
+      it('shows nothing for an unpaid quote that runs out', () => {
+        const { unmount } = mount();
+        act(() =>
+          fake.emit('mint-quote:updated', {
+            mintUrl: MINT,
+            method: 'bolt11',
+            quoteId: 'q-unpaid',
+            quote: { method: 'bolt11', state: 'UNPAID', amount: 21, unit: 'sat', expiry: 1 },
+          })
+        );
+        act(() =>
+          fake.emit('melt-quote:updated', {
+            mintUrl: MINT,
+            method: 'bolt11',
+            quoteId: 'mq-unpaid',
+            quote: { method: 'bolt11', state: 'UNPAID', amount: 21, unit: 'sat', expiry: 1 },
+          })
+        );
+        expect(toasts()).toEqual([]);
+        unmount();
+      });
+
+      // user-cancel: Cancel on the melt in front.
+      it('shows nothing for a melt the person cancelled, and takes its toast down', () => {
+        const { unmount } = mount();
+        paymentToasts.start(toastKey.melt(MINT, 'mq-cancelled'), payment('melt', 300));
+        recordRollbackIntent('mo-mq-cancelled', 'user');
+        meltRolledBack('mq-cancelled', 300, 'User cancelled');
+        expect(toasts()).toEqual([]);
+        unmount();
+      });
+
+      it('tells the rollback as failed once the cancel record was withdrawn (Coco refused the cancel)', () => {
+        const { unmount } = mount();
+        const withdraw = recordRollbackIntent('s-refused', 'user');
+        withdraw();
+        sendRolledBack('s-refused');
+        expect(toasts()).toEqual(['send:s-refused:failed']);
+        unmount();
+      });
+
+      // internal-reclaim: a sweep nobody started.
+      it('shows nothing for a reclaim or sweep the app ran on its own', () => {
+        const { unmount } = mount();
+        recordRollbackIntent('s-ai-unredeemed', 'internal');
+        sendRolledBack('s-ai-unredeemed');
+        recordRollbackIntent('r-restarted', 'internal');
+        receiveRolledBack('Old ecash claim restarted', 'r-restarted');
+        recordRollbackIntent('mo-mq-leg', 'internal');
+        meltRolledBack('mq-leg', 300, 'Swap leg given up before it was sent');
+        expect(toasts()).toEqual([]);
+        unmount();
+      });
+
+      // recovery: found by Coco's sweep, for a payment this session never showed.
+      it('shows nothing for a failure Coco’s recovery finds for a payment this session never showed', () => {
+        const { unmount } = mount();
+        for (const kind of ['send', 'melt', 'receive', 'mint']) recoveringKinds.add(kind);
+        mintFailed();
+        receiveRolledBack();
+        sendRolledBack('s-old', 'Swap failed');
+        meltRolledBack('mq-old');
+        expect(toasts()).toEqual([]);
+        unmount();
+      });
+
+      it('still tells a failure recovery finds for a payment this session did show', () => {
+        const { unmount } = mount();
+        startRedeem('token-1', 'r1');
+        paymentToasts.start(toastKey.melt(MINT, 'mq-1'), payment('melt', 300));
+        for (const kind of ['send', 'melt', 'receive', 'mint']) recoveringKinds.add(kind);
+        receiveRolledBack();
+        meltRolledBack('mq-1');
+        expect(toasts()).toEqual(['receive:r1:failed', 'melt:mq-1:failed']);
+        unmount();
+      });
+
+      it('only goes quiet for the kind of operation whose sweep is running', () => {
+        const { unmount } = mount();
+        recoveringKinds.add('melt');
+        sendRolledBack('s-live', 'Swap failed');
+        expect(toasts()).toEqual(['send:s-live:failed']);
+        unmount();
+      });
+    });
+
+    // Scenario 7: a failed batch is not the end of a member Coco claims again.
+    describe('a batch that fails', () => {
+      const batchFailed = (members: { quoteId: string; amount: number }[], method = 'bolt11') =>
+        act(() =>
+          fake.emit('batch-mint-op:failed', {
+            mintUrl: MINT,
+            operationId: 'batch-1',
+            operation: {
+              id: 'batch-1',
+              method,
+              unit: 'sat',
+              state: 'failed',
+              members: members.map((member, ordinal) => ({ ordinal, ...member })),
+              terminalFailure: { reason: 'Mint refused the batch', observedAt: 1 },
+            },
+          })
+        );
+      /** The quote row Coco's own retry reads: claimable while paid ecash is unissued. */
+      const quoteRows = (rows: Record<string, { paid: number; issued: number } | null>) =>
+        fake.mintQuoteGet.mockImplementation(async ({ quoteId }: { quoteId: string }) => {
+          const row = rows[quoteId];
+          return row
+            ? { amountPaid: Amount.from(row.paid), amountIssued: Amount.from(row.issued) }
+            : null;
+        });
+      const standalone = (event: 'mint-op:finalized' | 'mint-op:failed', quoteId: string) =>
+        act(() =>
+          fake.emit(event, {
+            mintUrl: MINT,
+            operationId: `retry-${quoteId}`,
+            operation: {
+              id: `retry-${quoteId}`,
+              quoteId,
+              method: 'bolt11',
+              unit: 'sat',
+              amount: 21,
+              ...(event === 'mint-op:failed'
+                ? { terminalFailure: { reason: 'Quote already issued', observedAt: 2 } }
+                : {}),
+            },
+          })
+        );
+
+      it('keeps a member in progress while Coco will claim it on its own, and lets that claim decide', async () => {
+        const { unmount } = mount();
+        paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
+        paymentToasts.start(toastKey.mint(MINT, 'q2'), payment('receive', 21));
+        quoteRows({ q1: { paid: 21, issued: 0 }, q2: { paid: 21, issued: 0 } });
+
+        batchFailed([
+          { quoteId: 'q1', amount: 21 },
+          { quoteId: 'q2', amount: 21 },
+        ]);
+        await flush();
+        // Never "failed" for a payment that is about to be received.
+        expect(toasts()).toEqual(['mint:q1:working', 'mint:q2:working']);
+
+        standalone('mint-op:finalized', 'q1');
+        standalone('mint-op:failed', 'q2');
+        expect(toasts()).toEqual(['mint:q1:done', 'mint:q2:failed']);
+        unmount();
+      });
+
+      it('fails a member at once when nothing is left for Coco to claim, so no retry follows', async () => {
+        const { unmount } = mount();
+        paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
+        paymentToasts.start(toastKey.mint(MINT, 'q2'), payment('receive', 21));
+        // q1: issued elsewhere already. q2: its row is gone.
+        quoteRows({ q1: { paid: 21, issued: 21 }, q2: null });
+
+        batchFailed([
+          { quoteId: 'q1', amount: 21 },
+          { quoteId: 'q2', amount: 21 },
+        ]);
+        await flush();
+        expect(toasts()).toEqual(['mint:q1:failed', 'mint:q2:failed']);
+        unmount();
+      });
+
+      it('says nothing it cannot know: a member whose quote cannot be read stays in progress', async () => {
+        const { unmount } = mount();
+        paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
+        fake.mintQuoteGet.mockRejectedValue(new Error('database is locked'));
+
+        batchFailed([{ quoteId: 'q1', amount: 21 }]);
+        await flush();
+        expect(toasts()).toEqual(['mint:q1:working']);
+        unmount();
+      });
+
+      it('creates no toast for a member that had none: its own claim’s failure is what is told', async () => {
+        const { unmount } = mount();
+        quoteRows({ q1: { paid: 21, issued: 21 }, q2: { paid: 21, issued: 0 } });
+        batchFailed([
+          { quoteId: 'q1', amount: 21 },
+          { quoteId: 'q2', amount: 21 },
+        ]);
+        await flush();
+        expect(toasts()).toEqual([]);
+
+        standalone('mint-op:failed', 'q2');
+        expect(toasts()).toEqual(['mint:q2:failed']);
+        unmount();
+      });
+    });
+
     it('tells each quote of a batch that minted, and each deposit of a reusable quote in it', () => {
       const { unmount } = mount();
-      paymentToasts.start(toastKey.mint('q1'), payment('receive', 21));
+      paymentToasts.start(toastKey.mint(MINT, 'q1'), payment('receive', 21));
       act(() =>
         fake.emit('batch-mint-op:finalized', {
           mintUrl: MINT,

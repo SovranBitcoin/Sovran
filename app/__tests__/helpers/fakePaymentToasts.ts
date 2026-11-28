@@ -21,11 +21,11 @@ export function resetFakePaymentToasts(): void {
 
 export const fakePaymentStatusStore = {
   toastKey: {
-    receive: (id: string) => `receive:${id}`,
+    receive: (mintUrl: string, id: string) => `receive:${mintUrl}:${id}`,
     redeem: (id: string) => `redeem:${id}`,
-    melt: (id: string) => `melt:${id}`,
-    mint: (id: string) => `mint:${id}`,
-    send: (id: string) => `send:${id}`,
+    melt: (mintUrl: string, id: string) => `melt:${mintUrl}:${id}`,
+    mint: (mintUrl: string, id: string) => `mint:${mintUrl}:${id}`,
+    send: (mintUrl: string, id: string) => `send:${mintUrl}:${id}`,
     swap: (id: string) => `swap:${id}`,
     pending: (id: string) => `pending:${id}`,
   },

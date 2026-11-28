@@ -6,6 +6,7 @@ import {
   UnknownMintError,
   type Manager,
 } from '@cashu/coco-core';
+import { recordRollbackIntent } from 'wallet/rollbackIntent';
 import { z } from 'zod';
 import {
   LegacyClaimFault,
@@ -120,7 +121,11 @@ function walletPort(manager: Manager): LegacyClaimPorts['wallet'] {
       return operation.state === 'rolled_back' ? 'rolled-back' : 'prepared';
     },
 
-    cancelReceive: (operationId) => receive.cancel(operationId, 'Old ecash claim restarted'),
+    cancelReceive: (operationId) => {
+      // The app restarting its own claim: not a receive that failed.
+      recordRollbackIntent(operationId, 'internal');
+      return receive.cancel(operationId, 'Old ecash claim restarted');
+    },
   };
 }
 

@@ -12,6 +12,7 @@
 import type { AppStateStatus } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
+import { Amount, type HistoryEntry } from '@cashu/coco-core';
 import { useManagerContext } from '@cashu/coco-react';
 
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
@@ -21,10 +22,14 @@ import { staticPopup } from '@/shared/lib/popup';
 import { showToast } from '@/shared/lib/popup/popups/bridge';
 // The module that puts the payment toasts on the stack; the app's popup index loads it.
 import { followAppState } from '@/shared/lib/popup/popups/payment';
-import { focusTransaction, paymentToasts } from '@/shared/stores/runtime/paymentStatusStore';
+import {
+  focusTransaction,
+  paymentToasts,
+  toastKey,
+} from '@/shared/stores/runtime/paymentStatusStore';
 import { useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
 import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
-import { transactionFocusIds } from '@/features/transactions/lib/useFocusedTransaction';
+import { transactionToastKeys } from '@/features/transactions/lib/useFocusedTransaction';
 import { ToastHost } from '@/shared/ui/composed/ToastHost';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -217,6 +222,13 @@ const fakeManager = {
   },
   quotes: { mint: { get: jest.fn() }, melt: { get: mockMeltQuoteGet } },
   mint: { getAllTrustedMints: jest.fn().mockResolvedValue([]) },
+  // No recovery sweep is running in these cases.
+  ops: {
+    send: { recovery: { inProgress: () => false } },
+    melt: { recovery: { inProgress: () => false } },
+    receive: { recovery: { inProgress: () => false } },
+    mint: { recovery: { inProgress: () => false } },
+  },
 };
 
 function emit(event: string, payload: unknown): void {
@@ -232,6 +244,15 @@ function Listener(): null {
 
 let renderer: TestRenderer.ReactTestRenderer;
 let notifications: ReturnType<typeof createSovranNotifications>;
+
+/** The app's tree: the listener always, the toast stack unless a test takes it away. */
+const tree = (withStack: boolean) => (
+  <>
+    {withStack ? <ToastHost key="stack" /> : null}
+    <Listener key="listener" />
+  </>
+);
+const mountStack = (withStack: boolean) => act(() => renderer.update(tree(withStack)));
 
 const advance = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
 
@@ -325,12 +346,7 @@ beforeEach(() => {
     .mocked(useManagerContext)
     .mockReturnValue(Object.assign(Object.create(null), { manager: fakeManager }));
   act(() => {
-    renderer = TestRenderer.create(
-      <>
-        <ToastHost />
-        <Listener />
-      </>
-    );
+    renderer = TestRenderer.create(tree(true));
   });
   notifications = createSovranNotifications();
 });
@@ -343,6 +359,10 @@ afterEach(() => {
   paymentToasts.dismissAll();
   jest.useRealTimers();
 });
+
+/** A history entry with only the fields a case needs. */
+const historyEntry = (fields: Record<string, unknown>): HistoryEntry =>
+  fields as unknown as HistoryEntry;
 
 const startMelt = (quoteId?: string) =>
   act(
@@ -482,16 +502,30 @@ describe('View opens that transaction (T3)', () => {
 });
 
 describe('timing', () => {
-  it('closes a result on time whatever other toasts come and go (T4)', () => {
+  it('closes a result on time whatever other toasts come and go behind it (T4)', () => {
+    act(() => showToast({ variant: 'success', label: 'Copied', durationMs: 'persistent' }));
     mintFinalized('deposit-1', 'onchain');
     advance(100);
     expect(stages()).toEqual(['receive-confirmed']);
-    advance(1900);
+    advance(2800);
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(200);
+    // 3.1 s in front: gone, whatever sits behind it.
+    expect(stages()).toEqual([]);
+  });
+
+  it('stops a result’s time while a passing notice is over it, and gives it the rest after', () => {
+    mintFinalized('deposit-1', 'onchain');
+    advance(2000);
+    // Covered for four seconds: nobody can read the result meanwhile.
     act(() => showToast({ variant: 'success', label: 'Copied' }));
-    advance(900);
-    act(() => showToast({ variant: 'success', label: 'Copied again' }));
-    advance(400);
-    // 3.3 s after it appeared: gone, though two toasts arrived in between.
+    advance(3900);
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(200);
+    // In front again, with the second it had left.
+    advance(800);
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(200);
     expect(stages()).toEqual([]);
   });
 
@@ -648,7 +682,7 @@ describe('the transaction screen in front (T11)', () => {
   it('shows no toast for the invoice whose screen is open, and shows it once the screen is left', () => {
     let blur: () => void = () => undefined;
     act(() => {
-      blur = focusTransaction('screen-1', ['q1']);
+      blur = focusTransaction('screen-1', [toastKey.mint(MINT, 'q1')]);
     });
     paidInvoice('q1');
     advance(1000);
@@ -662,6 +696,8 @@ describe('the transaction screen in front (T11)', () => {
     advance(100);
     expect(stages()).toEqual(['melt-confirmed']);
 
+    // Shown once the screen is left, with what was left of its time.
+    advance(1000);
     act(() => blur());
     expect(stages().sort()).toEqual(['melt-confirmed', 'receive-confirmed']);
   });
@@ -669,14 +705,14 @@ describe('the transaction screen in front (T11)', () => {
   it('shows no toast for a payment started from the screen in front, before it has an id', () => {
     let blur: () => void = () => undefined;
     act(() => {
-      blur = focusTransaction('screen-1', ['preview-entry']);
+      blur = focusTransaction('screen-1', []);
     });
     startRequest();
     advance(1000);
     expect(stages()).toEqual([]);
     // The preview becomes the payment's own entry: same screen, new ids, still quiet.
     act(() => {
-      blur = focusTransaction('screen-1', ['send-op-1']);
+      blur = focusTransaction('screen-1', [toastKey.send(MINT, 'send-op-1')]);
     });
     expect(stages()).toEqual([]);
     act(() => blur());
@@ -686,8 +722,8 @@ describe('the transaction screen in front (T11)', () => {
   it('is not cleared by a screen that is no longer the one in front', () => {
     let blurFirst: () => void = () => undefined;
     act(() => {
-      blurFirst = focusTransaction('screen-1', ['q0']);
-      focusTransaction('screen-2', ['q1']);
+      blurFirst = focusTransaction('screen-1', [toastKey.mint(MINT, 'q0')]);
+      focusTransaction('screen-2', [toastKey.mint(MINT, 'q1')]);
     });
     paidInvoice('q1');
     advance(1000);
@@ -696,20 +732,99 @@ describe('the transaction screen in front (T11)', () => {
     expect(stages()).toEqual([]);
   });
 
-  it('knows a transaction screen by every id a toast could know its entry by', () => {
-    const entry = (fields: Record<string, unknown>) => fields as never;
+  it('claims for a transaction screen exactly the keys its own toast can have', () => {
+    const entry = (fields: Record<string, unknown>) => historyEntry({ mintUrl: MINT, ...fields });
+    // A mint entry: its invoice's key, and its own deposit's. Not its quote's other deposits.
     expect(
-      transactionFocusIds(
-        entry({
-          id: 'entry-1',
-          operationId: 'op-1',
-          quoteId: 'q-1',
-          metadata: { operationId: 'op-2' },
-        })
-      )
-    ).toEqual(['entry-1', 'op-1', 'q-1', 'op-2']);
-    expect(transactionFocusIds(entry({ id: 'same', operationId: 'same' }))).toEqual(['same']);
-    expect(transactionFocusIds(undefined)).toEqual([]);
+      transactionToastKeys(entry({ type: 'mint', quoteId: 'q', operationId: 'op-a' }))
+    ).toEqual([toastKey.mint(MINT, 'q'), toastKey.deposit(MINT, 'q', 'op-a')]);
+    expect(transactionToastKeys(entry({ type: 'melt', id: 'op', quoteId: 'mq' }))).toEqual([
+      toastKey.melt(MINT, 'mq'),
+    ]);
+    expect(
+      transactionToastKeys(entry({ type: 'send', id: 'x', metadata: { operationId: 'op-2' } }))
+    ).toEqual([toastKey.send(MINT, 'op-2')]);
+    expect(transactionToastKeys(entry({ type: 'receive', operationId: 'rop' }))).toEqual([
+      toastKey.receive(MINT, 'rop'),
+    ]);
+    // A preview has no id the wallet issued: it claims nothing by key.
+    expect(transactionToastKeys(entry({ type: 'melt', id: 'preview', quoteId: '' }))).toEqual([]);
+    expect(transactionToastKeys(undefined)).toEqual([]);
+  });
+
+  // Scenario 2: the screen of one deposit says nothing about another.
+  describe('another payment that shares an id with the one in front', () => {
+    const deposit = (operationId: string, amount: number) =>
+      emit('mint-op:finalized', {
+        mintUrl: MINT,
+        operationId,
+        operation: { quoteId: 'q-address', method: 'onchain', unit: 'sat', amount },
+      });
+    const mintEntry = (quoteId: string, operationId: string) =>
+      historyEntry({
+        type: 'mint',
+        mintUrl: MINT,
+        quoteId,
+        operationId,
+        id: `mint:${operationId}`,
+      });
+
+    it('shows a second deposit to the reusable quote whose first deposit is on screen', () => {
+      deposit('op-a', 500);
+      advance(4000);
+      expect(stages()).toEqual([]);
+      act(
+        () =>
+          void focusTransaction('screen-a', transactionToastKeys(mintEntry('q-address', 'op-a')))
+      );
+
+      deposit('op-b', 700);
+      advance(100);
+      expect(stages()).toEqual(['receive-confirmed']);
+      expect(paymentToasts.views().map((view) => view.key)).toEqual([
+        toastKey.deposit(MINT, 'q-address', 'op-b'),
+      ]);
+    });
+
+    it('shows the other quote of a batch whose first quote is on screen (they share the batch’s operation id)', () => {
+      act(
+        () => void focusTransaction('screen-a', transactionToastKeys(mintEntry('q-a', 'batch-1')))
+      );
+      emit('batch-mint-op:finalized', {
+        mintUrl: MINT,
+        operationId: 'batch-1',
+        operation: {
+          id: 'batch-1',
+          method: 'onchain',
+          unit: 'sat',
+          state: 'finalized',
+          members: [
+            { ordinal: 0, quoteId: 'q-a', amount: 500 },
+            { ordinal: 1, quoteId: 'q-b', amount: 700 },
+          ],
+        },
+      });
+      advance(100);
+      // `q-a` is the one in front; `q-b` is another payment.
+      expect(paymentToasts.views().map((view) => view.key)).toEqual([
+        toastKey.deposit(MINT, 'q-b', 'batch-1'),
+      ]);
+    });
+
+    it('is not quietened by the same quote id at another mint', () => {
+      act(
+        () =>
+          void focusTransaction(
+            'screen-a',
+            transactionToastKeys(
+              historyEntry({ type: 'mint', mintUrl: 'https://other.example', quoteId: 'q1' })
+            )
+          )
+      );
+      paidInvoice('q1');
+      advance(1000);
+      expect(stages()).toEqual(['receive-processing']);
+    });
   });
 });
 
@@ -784,8 +899,8 @@ describe('a receipt confirms only its own redeem (R1)', () => {
     receiveFinalized('rop-c');
     advance(1000);
     expect(stages().sort()).toEqual(['receive-confirmed', 'receive-processing']);
-    expect(paymentToasts.get('receive:rop-a')?.phase).toBe('working');
-    expect(paymentToasts.get('receive:rop-c')?.phase).toBe('done');
+    expect(paymentToasts.get(toastKey.receive(MINT, 'rop-a'))?.phase).toBe('working');
+    expect(paymentToasts.get(toastKey.receive(MINT, 'rop-c'))?.phase).toBe('done');
   });
 });
 
@@ -815,7 +930,9 @@ describe('deposits to a reusable quote (R3)', () => {
     deposit('op-2', 700);
     advance(1000);
     expect(stages()).toEqual(['receive-confirmed']);
-    expect(paymentToasts.get('mint:q-address:op-2')?.content).toMatchObject({ amount: 700 });
+    expect(paymentToasts.get(toastKey.deposit(MINT, 'q-address', 'op-2'))?.content).toMatchObject({
+      amount: 700,
+    });
   });
 
   it('shows a second deposit beside the first, each with its own amount', () => {
@@ -894,6 +1011,7 @@ describe('a failure after the wait was told (R4)', () => {
 });
 
 describe('more payments than the stack holds (R5)', () => {
+  const depositKey = (operationId: string) => toastKey.deposit(MINT, 'q-address', operationId);
   const deposit = (operationId: string, amount = 500) =>
     emit('mint-op:finalized', {
       mintUrl: MINT,
@@ -904,59 +1022,120 @@ describe('more payments than the stack holds (R5)', () => {
   const drawnToasts = () =>
     renderer.root.findAll((node) => testIdOf(node) === 'payment-status-toast').length;
   const onScreen = () => paymentToasts.views().map((view) => view.key);
-  const failMelt = () =>
-    act(
-      () =>
-        void createSovranNotifications().onPaymentFailed!({
-          variant: 'melt',
-          ...BASE,
-          message: 'No route',
-        })
-    );
+  const waiting = () =>
+    paymentToasts
+      .tracked()
+      .map((toast) => toast.key)
+      .filter((key) => !onScreen().includes(key));
+  let failures = 0;
+  /** A melt that rolls back with no toast of its own: a failed toast under its quote. */
+  const failMelt = () => {
+    failures += 1;
+    const quoteId = `failed-mq-${failures}`;
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: `op-${quoteId}`,
+      operation: { id: `op-${quoteId}`, quoteId, amount: 200, unit: 'sat', error: 'No route' },
+    });
+    return toastKey.melt(MINT, quoteId);
+  };
 
-  it.each([4, 5, 7])(
-    'keeps the three newest of %i results, each drawn once, and closes them all on time',
-    (count) => {
-      for (let i = 1; i <= count; i += 1) {
-        deposit(`op-${i}`);
-        advance(100);
-      }
-      const newest = [count - 2, count - 1, count].map((i) => `mint:q-address:op-${i}`);
-      expect(onScreen()).toEqual(newest);
-      expect(stages()).toEqual(['receive-confirmed', 'receive-confirmed', 'receive-confirmed']);
-      expect(drawnToasts()).toBe(3);
-
-      advance(10_000);
-      // Nothing outlives the machine's records: no copy is left on the stack.
-      expect(paymentToasts.tracked()).toEqual([]);
-      expect(stages()).toEqual([]);
-      expect(drawnToasts()).toBe(0);
+  it('shows three results, keeps a fourth waiting until one has been seen, and tells them all', () => {
+    for (let i = 1; i <= 4; i += 1) {
+      deposit(`op-${i}`);
+      advance(100);
     }
-  );
+    // The newest is in front and has been seen 100 ms: nothing may be closed yet.
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(depositKey));
+    expect(waiting()).toEqual([depositKey('op-4')]);
+    expect(drawnToasts()).toBe(3);
+
+    advance(500);
+    // `op-3`, in front since 200 ms, has had its minimum time: `op-4` takes its place.
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-4'].map(depositKey));
+    expect(drawnToasts()).toBe(3);
+
+    advance(20_000);
+    // Nothing outlives the machine's records: no copy is left on the stack.
+    expect(paymentToasts.tracked()).toEqual([]);
+    expect(stages()).toEqual([]);
+    expect(drawnToasts()).toBe(0);
+  });
+
+  it('tells a long run of results as one toast once more are waiting than fit', () => {
+    for (let i = 1; i <= 8; i += 1) deposit(`op-${i}`);
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(depositKey));
+    // Five wait: they are one record, however many more arrive.
+    expect(waiting()).toHaveLength(1);
+    expect(paymentToasts.tracked().at(-1)?.content).toEqual({
+      kind: 'summary',
+      received: 5,
+      sent: 0,
+    });
+
+    advance(700);
+    expect(drawnToasts()).toBe(3);
+    expect(titleOf('summary-confirmed')).toBe('5 payments received');
+    advance(20_000);
+    expect(paymentToasts.tracked()).toEqual([]);
+    expect(drawnToasts()).toBe(0);
+  });
 
   it('never takes a failure off the screen to make room: the next result waits its turn', () => {
-    failMelt();
-    advance(1000);
-    failMelt();
-    advance(1000);
-    failMelt();
+    const [first, second, third] = [failMelt(), failMelt(), failMelt()];
     advance(500);
     expect(stages()).toEqual(['melt-failed', 'melt-failed', 'melt-failed']);
 
     deposit('op-1');
-    advance(100);
-    // The three failures are still up, each for its full time.
-    expect(stages()).toEqual(['melt-failed', 'melt-failed', 'melt-failed']);
-    expect(paymentToasts.get('mint:q-address:op-1')?.phase).toBe('done');
+    advance(2400);
+    // The three failures are still up; the deposit waits.
+    expect(onScreen()).toEqual([first, second, third]);
+    expect(waiting()).toEqual([depositKey('op-1')]);
 
-    advance(500);
-    // The oldest failure has had its three seconds: the deposit takes its place.
-    expect(stages().sort()).toEqual(['melt-failed', 'melt-failed', 'receive-confirmed']);
-    advance(2800);
-    // And the deposit, which waited, still gets its own full time on screen.
-    expect(stages()).toEqual(['receive-confirmed']);
     advance(200);
-    expect(stages()).toEqual([]);
+    // The failure in front has had its three seconds: the deposit takes its place.
+    expect(onScreen()).toEqual([first, second, depositKey('op-1')]);
+    advance(2800);
+    // And the deposit, which waited, still gets its own full time in front.
+    expect(onScreen()).toEqual([first, second, depositKey('op-1')]);
+    advance(200);
+    expect(onScreen()).toEqual([first, second]);
+    // The failures behind it are shown in turn, each for its full time.
+    advance(2800);
+    expect(onScreen()).toEqual([first, second]);
+    advance(300);
+    expect(onScreen()).toEqual([first]);
+    advance(3100);
+    expect(onScreen()).toEqual([]);
+  });
+
+  // Scenario 5 (and Rule D's hard limit): failures queue rather than exceed three.
+  it('queues a fourth failure, and one that comes out from behind its own screen', () => {
+    const behind = toastKey.melt(MINT, 'mq-front');
+    act(() => void focusTransaction('screen-1', [behind]));
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'op-mq-front',
+      operation: { id: 'op-mq-front', quoteId: 'mq-front', amount: 200, unit: 'sat', error: 'x' },
+    });
+    const up = [failMelt(), failMelt(), failMelt()];
+    const fifth = failMelt();
+    advance(100);
+    expect(onScreen()).toEqual(up);
+    expect(drawnToasts()).toBe(3);
+
+    // Leaving the detail screen brings its failure into the queue, not onto a full screen.
+    act(() => paymentToasts.setFocus(null));
+    expect(onScreen()).toEqual(up);
+    expect(drawnToasts()).toBe(3);
+    expect(waiting()).toEqual([behind, fifth]);
+
+    advance(3000);
+    // One left; the one that waited longest is next, and still only three are up.
+    expect(onScreen()).toEqual([behind, up[0], up[1]]);
+    expect(drawnToasts()).toBe(3);
+    advance(30_000);
+    expect(paymentToasts.tracked()).toEqual([]);
   });
 
   it('puts the oldest spinner aside for a result, and still tells that payment’s own result', () => {
@@ -969,7 +1148,7 @@ describe('more payments than the stack holds (R5)', () => {
     deposit('op-1');
     advance(100);
     expect(stages().sort()).toEqual(['melt-processing', 'melt-processing', 'receive-confirmed']);
-    expect(paymentToasts.get('melt:mq1')?.phase).toBe('working');
+    expect(paymentToasts.get(toastKey.melt(MINT, 'mq1'))?.phase).toBe('working');
 
     emit('melt-op:rolled-back', {
       mintUrl: MINT,
@@ -981,25 +1160,37 @@ describe('more payments than the stack holds (R5)', () => {
     expect(stages()).toHaveLength(3);
   });
 
-  it('draws a result once when showing it makes the stack take an older result down', () => {
+  it('draws a result once when showing it makes the stack close an older result the person has seen', () => {
     deposit('op-1');
-    advance(100);
-    deposit('op-2');
-    advance(100);
+    advance(700);
     act(() => showToast({ variant: 'success', label: 'Copied' }));
+    act(() => showToast({ variant: 'success', label: 'Copied again' }));
     advance(100);
-    expect(drawnToasts()).toBe(2);
+    expect(drawnToasts()).toBe(1);
 
     // The stack is full: showing this one takes the oldest result down, which
     // reports back to the machine while this one is still being put up.
-    deposit('op-3');
+    deposit('op-2');
     advance(100);
-    expect(onScreen()).toEqual(['mint:q-address:op-2', 'mint:q-address:op-3']);
-    expect(drawnToasts()).toBe(2);
+    expect(onScreen()).toEqual([depositKey('op-2')]);
+    expect(drawnToasts()).toBe(1);
 
     advance(10_000);
     expect(paymentToasts.tracked()).toEqual([]);
     expect(drawnToasts()).toBe(0);
+  });
+
+  it('lets a passing notice give way, not a result nobody has had time to read', () => {
+    deposit('op-1');
+    deposit('op-2');
+    act(() => showToast({ variant: 'success', label: 'Copied' }));
+    advance(100);
+    deposit('op-3');
+    advance(100);
+    // Neither older result was in view its minimum time: the notice leaves.
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(depositKey));
+    expect(drawnToasts()).toBe(3);
+    expect(renderer.root.findAll((node) => testIdOf(node) === 'toast-Copied')).toHaveLength(0);
   });
 
   it('does not let a passing notice push a failure or a payment in flight off the stack', () => {
@@ -1013,6 +1204,274 @@ describe('more payments than the stack holds (R5)', () => {
     advance(100);
     expect(stages().sort()).toEqual(['melt-failed', 'melt-processing', 'melt-processing']);
     expect(renderer.root.findAll((node) => testIdOf(node) === 'toast-Copied')).toHaveLength(1);
+  });
+});
+
+// Scenario 6 (Rule E): the stack going away dismisses nothing.
+describe('the toast stack being unmounted and mounted again', () => {
+  const onScreen = () => paymentToasts.views().map((view) => view.key);
+  const drawnToasts = () =>
+    renderer.root.findAll((node) => testIdOf(node) === 'payment-status-toast').length;
+  const failMelt = (quoteId: string) => {
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: `op-${quoteId}`,
+      operation: { id: `op-${quoteId}`, quoteId, amount: 200, unit: 'sat', error: 'No route' },
+    });
+    return toastKey.melt(MINT, quoteId);
+  };
+
+  it('keeps every failure, on screen and waiting, and shows them again', () => {
+    const keys = ['mq-1', 'mq-2', 'mq-3', 'mq-4'].map(failMelt);
+    advance(1000);
+    expect(drawnToasts()).toBe(3);
+
+    mountStack(false);
+    expect(drawnToasts()).toBe(0);
+    // Not one was dismissed: all four are still the machine's.
+    expect(paymentToasts.tracked().map((toast) => `${toast.key}:${toast.phase}`)).toEqual(
+      keys.map((key) => `${key}:failed`)
+    );
+    // And no time passes for a toast nobody can see.
+    advance(60_000);
+    expect(paymentToasts.tracked()).toHaveLength(4);
+
+    mountStack(true);
+    expect(onScreen()).toEqual(keys.slice(0, 3));
+    expect(stages()).toEqual(['melt-failed', 'melt-failed', 'melt-failed']);
+    // The one in front had been seen for a second: two more, then the fourth comes.
+    advance(1900);
+    expect(onScreen()).toEqual(keys.slice(0, 3));
+    advance(200);
+    expect(onScreen()).toEqual([keys[0], keys[1], keys[3]]);
+    advance(30_000);
+    expect(paymentToasts.tracked()).toEqual([]);
+  });
+
+  it('still counts a swipe as the person’s own dismissal', () => {
+    const key = failMelt('mq-1');
+    advance(100);
+    const id = paymentToasts.views()[0]!.id;
+    act(() => paymentToasts.userDismissed(id));
+    mountStack(false);
+    mountStack(true);
+    expect(onScreen()).toEqual([]);
+    expect(paymentToasts.get(key)).toBeUndefined();
+  });
+});
+
+// Rules A, B and C for payments that fail: one toast per failure, under the
+// payment's own identity, whichever of the wallet and the flow reports first.
+describe('a payment that fails (round two)', () => {
+  const rolledBack = (quoteId: string, error = 'Execute failed') =>
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: `op-${quoteId}`,
+      operation: { id: `op-${quoteId}`, quoteId, amount: 200, unit: 'sat', error },
+    });
+  const subtitleOf = (key: string) => {
+    const content = paymentToasts.get(key)?.content;
+    return content?.kind === 'payment' ? content.subtitle : undefined;
+  };
+
+  // Scenario 1.
+  it('shows both failures when two melts of the same amount at the same mint roll back with no toast', () => {
+    rolledBack('mq-a');
+    rolledBack('mq-b');
+    advance(100);
+    expect(stages()).toEqual(['melt-failed', 'melt-failed']);
+    expect(paymentToasts.views().map((view) => view.key)).toEqual([
+      toastKey.melt(MINT, 'mq-a'),
+      toastKey.melt(MINT, 'mq-b'),
+    ]);
+  });
+
+  // Scenario 4: no processing toast (on-chain), the rescue's rollback first,
+  // then the flow's own failure.
+  it('shows one failure for an on-chain send that fails before it is submitted', () => {
+    act(
+      () =>
+        void notifications.onPaymentProcessing!({
+          variant: 'melt',
+          ...BASE,
+          method: 'onchain',
+          quoteId: 'mq-chain',
+        })
+    );
+    advance(1000);
+    expect(stages()).toEqual([]);
+
+    rolledBack('mq-chain');
+    act(
+      () =>
+        void notifications.onPaymentFailed!({
+          variant: 'melt',
+          ...BASE,
+          message: 'The mint refused the transaction',
+          authored: true,
+          quoteId: 'mq-chain',
+          operationId: 'op-mq-chain',
+        })
+    );
+    advance(100);
+    expect(stages()).toEqual(['melt-failed']);
+    expect(paymentToasts.tracked()).toHaveLength(1);
+    // The flow's reason, on the toast the wallet's event put up.
+    expect(subtitleOf(toastKey.melt(MINT, 'mq-chain'))).toBe('The mint refused the transaction');
+  });
+
+  it('shows one failure when the flow reports before the wallet’s rollback event', () => {
+    act(
+      () =>
+        void notifications.onPaymentFailed!({
+          variant: 'melt',
+          ...BASE,
+          message: 'The mint refused the transaction',
+          authored: true,
+          quoteId: 'mq-chain',
+          operationId: 'op-mq-chain',
+        })
+    );
+    rolledBack('mq-chain');
+    advance(100);
+    expect(stages()).toEqual(['melt-failed']);
+    expect(paymentToasts.tracked()).toHaveLength(1);
+    expect(subtitleOf(toastKey.melt(MINT, 'mq-chain'))).toBe('The mint refused the transaction');
+  });
+
+  it('opens the failed send from its one toast', async () => {
+    mockHistory.push(meltEntry('mq-chain', 'rolled_back'));
+    rolledBack('mq-chain');
+    advance(100);
+    const body = renderer.root.find(
+      (n) =>
+        typeof n.type !== 'string' &&
+        n.props?.accessibilityRole === 'button' &&
+        typeof n.props.onPress === 'function' &&
+        n.props.testID === undefined
+    );
+    await act(async () => {
+      await body.props.onPress();
+    });
+    await settle();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('lands the rollback of a Lightning send on the flow’s own toast when it did not know its quote yet', () => {
+    startMelt();
+    advance(1000);
+    expect(stages()).toEqual(['melt-processing']);
+    rolledBack('mq-late');
+    // Held for the flow whose toast is waiting to learn its quote.
+    expect(stages()).toEqual(['melt-processing']);
+    act(
+      () =>
+        void notifications.onPaymentFailed!({
+          variant: 'melt',
+          ...BASE,
+          message: 'No route',
+          quoteId: 'mq-late',
+          operationId: 'op-mq-late',
+          rolledBack: true,
+        })
+    );
+    advance(1000);
+    expect(stages()).toEqual(['melt-failed']);
+    expect(paymentToasts.tracked().map((toast) => toast.key)).toEqual([
+      toastKey.melt(MINT, 'mq-late'),
+    ]);
+  });
+
+  // A send the app cancels itself because it could not be executed: Coco's
+  // event carries no error, and it is a failure all the same.
+  it('shows one failure for a payment request whose send the app had to cancel', () => {
+    startRequest();
+    advance(1000);
+    emit('send:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'send-op-9',
+      operation: { id: 'send-op-9', amount: 200, unit: 'sat' },
+    });
+    act(
+      () =>
+        void notifications.onPaymentFailed!({
+          variant: 'paymentRequest',
+          ...BASE,
+          message: 'Swap failed',
+          operationId: 'send-op-9',
+        })
+    );
+    advance(1000);
+    expect(stages()).toEqual(['payment-request-failed']);
+    expect(paymentToasts.tracked().map((toast) => toast.key)).toEqual([
+      toastKey.send(MINT, 'send-op-9'),
+    ]);
+  });
+
+  it('shows the failure of a plain send in its toast, and no second notice from the flow', () => {
+    emit('send:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'send-op-3',
+      operation: { id: 'send-op-3', amount: 200, unit: 'sat' },
+    });
+    act(
+      () =>
+        void notifications.SEND_FAILED!({
+          code: 'SEND_FAILED',
+          message: 'The mint is not reachable right now.',
+          data: { authored: true, mintUrl: MINT, operationId: 'send-op-3' },
+        })
+    );
+    advance(100);
+    expect(stages()).toEqual(['send-failed']);
+    expect(subtitleOf(toastKey.send(MINT, 'send-op-3'))).toBe(
+      'The mint is not reachable right now.'
+    );
+    expect(jest.mocked(staticPopup)).not.toHaveBeenCalled();
+  });
+
+  it('still shows the flow’s notice for a send that failed before the wallet created it', () => {
+    act(
+      () =>
+        void notifications.SEND_FAILED!({
+          code: 'SEND_FAILED',
+          message: 'Not enough ecash',
+          data: { authored: true },
+        })
+    );
+    expect(stages()).toEqual([]);
+    expect(jest.mocked(staticPopup)).toHaveBeenCalledTimes(1);
+  });
+
+  // Scenario 7, end to end: never "failed" and then "received" for one payment.
+  it('keeps a paid invoice in progress through a failed batch that Coco retries, and then shows it received', async () => {
+    const drawn: string[] = [];
+    paidInvoice('q1');
+    advance(1000);
+    fakeManager.quotes.mint.get.mockResolvedValue({
+      amountPaid: Amount.from(21),
+      amountIssued: Amount.from(0),
+    });
+    emit('batch-mint-op:failed', {
+      mintUrl: MINT,
+      operationId: 'batch-1',
+      operation: {
+        id: 'batch-1',
+        method: 'bolt11',
+        unit: 'sat',
+        state: 'failed',
+        members: [{ ordinal: 0, quoteId: 'q1', amount: 21 }],
+        terminalFailure: { reason: 'Mint refused the batch', observedAt: 1 },
+      },
+    });
+    await settle();
+    drawn.push(...stages());
+    advance(1000);
+    drawn.push(...stages());
+    mintFinalized('q1');
+    advance(1000);
+    drawn.push(...stages());
+    expect(drawn).toEqual(['receive-processing', 'receive-processing', 'receive-confirmed']);
   });
 });
 
@@ -1102,7 +1561,40 @@ describe('a result is on screen only while it can be seen (R7)', () => {
     advance(2900);
     expect(stages().sort()).toEqual(['melt-failed', 'receive-confirmed']);
     advance(200);
+    // The one in front has had its time; the one behind it starts its own.
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(2800);
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(200);
     expect(stages()).toEqual([]);
+  });
+
+  // Scenario 3.
+  it('loses none of four results that arrive while the app is in the background', () => {
+    const key = (operationId: string) => toastKey.deposit(MINT, 'q-address', operationId);
+    const onScreen = () => paymentToasts.views().map((view) => view.key);
+    appState('background');
+    for (const operationId of ['op-1', 'op-2', 'op-3', 'op-4']) deposit(operationId);
+    advance(60_000);
+    expect(paymentToasts.tracked().map((toast) => toast.key)).toEqual(
+      ['op-1', 'op-2', 'op-3', 'op-4'].map(key)
+    );
+
+    appState('active');
+    // Three on screen, none closed unseen; the fourth is waiting.
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(key));
+    advance(600);
+    // The one in front has been seen: the fourth takes its place.
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-4'].map(key));
+    // Every one of them gets its turn in front before it goes.
+    advance(2900);
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-4'].map(key));
+    advance(200);
+    expect(onScreen()).toEqual(['op-1', 'op-2'].map(key));
+    advance(3100);
+    expect(onScreen()).toEqual([key('op-1')]);
+    advance(3100);
+    expect(onScreen()).toEqual([]);
   });
 
   it('gives a result the time it had left when the app comes back', () => {
