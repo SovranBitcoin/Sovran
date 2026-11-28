@@ -121,6 +121,8 @@ jest.mock('@/features/transactions', () => ({
   ),
   TransactionLocationSection: () => null,
   HistoryEntryRefresh: () => null,
+  // No timeline: these tests are about the footer, not the quote's expiry.
+  useTimelineModel: () => null,
   useBip321Info: () => ({ isBip321: false, optionKinds: null }),
   amountDetailItem: () => null,
   stateDetailItem: () => null,

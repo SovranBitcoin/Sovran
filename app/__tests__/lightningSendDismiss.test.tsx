@@ -19,6 +19,7 @@ jest.mock('expo-router', () => ({
 jest.mock('wallet', () => ({
   isMeltQuotePaid: (entry: { state: string }) => entry.state === 'PAID',
   isMeltQuoteReadyToPay: (entry: { state: string }) => entry.state === 'UNPAID',
+  meltQuotePayAvailability: jest.requireActual('wallet').meltQuotePayAvailability,
 }));
 jest.mock('wallet/react', () => ({
   useScreenActions: (...args: unknown[]) => mockUseScreenActions(...args),
@@ -37,6 +38,8 @@ jest.mock('@/features/transactions', () => ({
   ),
   TransactionLocationSection: () => null,
   HistoryEntryRefresh: () => null,
+  // No timeline: these tests are about the footer, not the quote's expiry.
+  useTimelineModel: () => null,
   useBip321Info: jest.fn(() => ({ isBip321: false, optionKinds: null })),
   amountDetailItem: ({ amount, unit }: { amount: unknown; unit: string }) => ({
     title: 'Amount',
