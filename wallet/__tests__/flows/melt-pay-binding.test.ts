@@ -248,6 +248,32 @@ describe('Pay on another payment than the one being confirmed', () => {
     expect(refusals()).toBe(1);
   });
 
+  // The screen's own preview, and yet the quote it shows is not the one that
+  // would be paid: what the user reads on screen is what they approve.
+  it('refuses a screen that shows another quote than the preview pays', async () => {
+    const { tm, paid } = await onPreview(quoted);
+    const entry = shown(tm);
+    const other = screen(tm.machine, {
+      ...entry,
+      id: 'op-9',
+      localPreviewId: entry.id,
+      quoteId: 'quote-9',
+    });
+    expect(other.offered()).toBe(false);
+    await other.pay();
+    expect(paid()).toBe(0);
+    // Its own operation, on the approved quote, is the same payment.
+    const own = screen(tm.machine, {
+      ...entry,
+      id: 'op-1',
+      localPreviewId: entry.id,
+      quoteId: 'quote-1',
+    });
+    expect(own.offered()).toBe(true);
+    await own.pay();
+    expect(paid()).toBe(1);
+  });
+
   it('says so while another payment is being sent, and once it was', async () => {
     let finish!: (value: { historyEntry: string }) => void;
     const { tm } = await onPreview({

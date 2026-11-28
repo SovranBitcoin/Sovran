@@ -26,7 +26,7 @@ export interface MeltPayTarget {
   /** The preview it was opened on; empty for one opened from history. */
   localPreviewId: string;
   mintUrl: string;
-  /** The quotes the entry answers to: its own, and its preview's. */
+  /** The quote the entry shows, if any: its operation's, else its preview's. */
   quoteIds: readonly string[];
 }
 
@@ -38,12 +38,11 @@ export function meltPayTarget(entry: Record<string, unknown>): MeltPayTarget {
   // coco's operation takes over a preview's `id`; the entry merge keeps the
   // preview's own as `localPreviewId`.
   const localPreviewId = text(entry.localPreviewId) ?? text(entry.id) ?? "";
+  const quoteId = text(entry.quoteId) ?? text(metadata.meltQuoteId);
   return {
     localPreviewId: isMeltPreviewId(localPreviewId) ? localPreviewId : "",
     mintUrl: text(entry.mintUrl) ?? "",
-    quoteIds: [text(metadata.meltQuoteId), text(entry.quoteId)].filter(
-      (id): id is string => id !== undefined,
-    ),
+    quoteIds: quoteId ? [quoteId] : [],
   };
 }
 
