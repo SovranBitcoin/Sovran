@@ -81,6 +81,9 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
   // fails nothing else is scheduled, so it has to be tried again.
   let awaitingVerdict = false;
   let failedVerdictReads = 0;
+  // One read at a time: a tick that lands while a slow read is still out is
+  // skipped, so an older answer can never be applied over a newer one.
+  let inFlight = false;
   // Captured once per quote: an entry that was already finalized needs only
   // one fresh PAID-no-outpoint read (coco's finalize check was the other).
   const requiredVerdictReads = entrySettledRef.current ? 1 : 2;
@@ -101,6 +104,7 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
     }
   };
   const fetchQuote = async () => {
+    inFlight = true;
     setIsLoading(true);
     try {
       const result = await manager.quotes.melt.refresh({ mintUrl, quoteId });
@@ -210,6 +214,7 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
         }, wait);
       }
     } finally {
+      inFlight = false;
       if (mounted) setIsLoading(false);
     }
   };
@@ -218,7 +223,7 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
   // (in case the mint published the outpoint late) instead of polling.
   if (!persistedVerdictRef.current) {
     interval = setInterval(() => {
-      if (activeRef.current) void fetchQuote();
+      if (activeRef.current && !inFlight) void fetchQuote();
     }, MELT_QUOTE_POLL_MS);
   }
   return () => {
