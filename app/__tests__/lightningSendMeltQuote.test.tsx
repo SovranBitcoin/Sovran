@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 
-// The Lightning send screen hands its timeline the melt quote's expiry, so an
+// The Lightning send screen builds its timeline with the melt quote's expiry, so an
 // unpaid quote that runs out says so instead of "Tap Send" for ever (I-6).
 
 import React from 'react';
@@ -30,8 +30,9 @@ jest.mock('wallet/react', () => ({
 jest.mock('@/features/wallet', () => ({ MintSelector: () => null }));
 jest.mock('@/features/transactions', () => ({
   entryDetailItems: () => [],
-  TransactionDetailShell: ({ timeline }: { timeline?: React.ReactNode }) => <>{timeline}</>,
-  HistoryEntryTimeline: (props: { meltQuote?: { expiry: number } }) => mockTimeline(props),
+  TransactionDetailShell: () => null,
+  useTimelineModel: (_entry: unknown, inputs: { meltQuote?: { expiry: number } }) =>
+    mockTimeline(inputs),
   TransactionLocationSection: () => null,
   HistoryEntryRefresh: () => null,
   useBip321Info: jest.fn(() => ({ isBip321: false, optionKinds: null })),

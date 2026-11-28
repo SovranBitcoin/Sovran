@@ -1,0 +1,289 @@
+/**
+ * @jest-environment node
+ */
+
+// The detail screen's title and its timeline card are read from ONE model,
+// built in the shell's own render. So the first title committed is already
+// the right one: never the entry-only guess, and never what the previous
+// entry's timeline said.
+
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+import type { HistoryEntry } from '@cashu/coco-core';
+import type { TimelineModel } from 'wallet';
+import {
+  TIMELINE_SPACES,
+  walkTimelineSpace,
+  describeTimelineSurfaces,
+  type TimelineSpaceNode,
+} from 'wallet/timeline-space';
+
+import { TransactionDetailShell } from '@/features/transactions/components/detail/TransactionDetailShell';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** One row per commit: the title the header shows and the model the card drew. */
+const mockCommits: { title: string; card: TimelineModel | null }[] = [];
+let mockCardModel: TimelineModel | null = null;
+let mockOurPubkeys: readonly string[] | undefined;
+
+jest.mock('@/shared/ui/composed/IdentityHeader', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  return {
+    useIdentityHeader: ({ title }: { title: string }) => {
+      // No deps: runs once per COMMIT, never for a render React threw away.
+      ReactActual.useLayoutEffect(() => {
+        mockCommits.push({ title, card: mockCardModel });
+      });
+      return { headerTitle: title, probe: null, contentStyle: undefined };
+    },
+  };
+});
+jest.mock('@/features/transactions/components/detail/timeline', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  return {
+    useTimelineModel: jest.requireActual(
+      '@/features/transactions/components/detail/timeline/useTimelineModel'
+    ).useTimelineModel,
+    ResolvedTimelineCard: ({ timeline }: { timeline: { model: TimelineModel } }) => {
+      // Children commit first: the shell's layout effect then reads this.
+      ReactActual.useLayoutEffect(() => {
+        mockCardModel = timeline.model;
+      });
+      return null;
+    },
+  };
+});
+jest.mock('@/shared/ui/composed/Screen', () => ({
+  Screen: ({ children }: React.PropsWithChildren) => <>{children}</>,
+  useScreenOptions: () => undefined,
+}));
+jest.mock('@/shared/hooks/useOurP2pkPubkeys', () => ({
+  useOurP2pkPubkeys: () => mockOurPubkeys,
+}));
+jest.mock('@/shared/hooks/useVisualActivityEffect', () => ({
+  useVisualActivityEffect: (effect: () => void | (() => void)) => {
+    const ReactActual = jest.requireActual<typeof import('react')>('react');
+    ReactActual.useEffect(effect, [effect]);
+  },
+}));
+jest.mock('@/features/transactions/lib/transactionIdentity', () => ({
+  transactionIdentitySnapshot: () => undefined,
+  useTransactionIdentity: () => undefined,
+}));
+jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
+  useNostrProfileMetadata: () => ({ metadata: null, isResolving: false }),
+}));
+jest.mock('@/shared/ui/composed/Nip05Identity', () => ({ PaymentIdentity: () => null }));
+jest.mock('@/shared/ui/composed/ContactRow', () => ({
+  ContactRow: () => null,
+  nostrIdentity: () => null,
+}));
+jest.mock('@/shared/hooks/useGuardedRouter', () => ({ guardedRouter: { push: jest.fn() } }));
+jest.mock('@/shared/lib/nav/profileRoutes', () => ({ buildModalProfileHref: () => '/' }));
+jest.mock('@/features/transactions/components/detail/HistoryEntryHeader', () => ({
+  HistoryEntryHeader: () => null,
+}));
+jest.mock('@/features/transactions/components/detail/HistoryEntryRefresh', () => ({
+  HistoryEntryRefresh: () => null,
+}));
+jest.mock('@/features/transactions/components/detail/TransactionProbe', () => ({
+  TransactionProbe: () => null,
+}));
+jest.mock('@/features/transactions/components/CounterpartyTransactions', () => ({
+  CounterpartyTransactions: () => null,
+}));
+jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EToastProbe: () => null }));
+jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EActionMenuProbe: () => null }));
+jest.mock('@/shared/ui/primitives/View/View', () => ({
+  View: ({ children }: React.PropsWithChildren) => <>{children}</>,
+}));
+jest.mock('@/shared/ui/primitives/View/VStack', () => ({
+  VStack: ({ children }: React.PropsWithChildren) => <>{children}</>,
+}));
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
+jest.mock('@/shared/lib/logger', () => {
+  const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  return { log: logger, cashuLog: logger, paymentLog: logger, storeLog: logger };
+});
+
+/** The shell as a screen with nothing but the entry renders it. */
+function shellFor(node: TimelineSpaceNode) {
+  return (
+    <TransactionDetailShell
+      screenName="DetailFixture"
+      testID="detail-fixture"
+      entry={node.input.historyEntry}
+      footer={null}
+      cancelling={node.input.cancelling}>
+      {null}
+    </TransactionDetailShell>
+  );
+}
+
+/** Screens with inputs beyond the entry build the model and hand it over. */
+function ScreenFixture({ node }: { node: TimelineSpaceNode }) {
+  const { useTimelineModel } = jest.requireActual<
+    typeof import('@/features/transactions/components/detail/timeline/useTimelineModel')
+  >('@/features/transactions/components/detail/timeline/useTimelineModel');
+  const { historyEntry, currentTime: _time, ourPubkeys: _keys, cancelling, ...inputs } = node.input;
+  const timeline = useTimelineModel(historyEntry, { ...inputs, cancelling });
+  return (
+    <TransactionDetailShell
+      screenName="DetailFixture"
+      testID="detail-fixture"
+      entry={historyEntry}
+      footer={null}
+      timeline={timeline}>
+      {null}
+    </TransactionDetailShell>
+  );
+}
+
+const usesScreenInputs = (node: TimelineSpaceNode) => {
+  const {
+    meltQuote,
+    tokenCreated,
+    nostrSent,
+    onchainConfirmationProgress,
+    onchainSettledInternally,
+  } = node.input;
+  return (
+    meltQuote !== undefined ||
+    tokenCreated !== undefined ||
+    nostrSent !== undefined ||
+    onchainConfirmationProgress != null ||
+    onchainSettledInternally !== undefined
+  );
+};
+
+const element = (node: TimelineSpaceNode) =>
+  usesScreenInputs(node) ? <ScreenFixture node={node} /> : shellFor(node);
+
+function enterNode(node: TimelineSpaceNode) {
+  jest.setSystemTime(node.input.currentTime);
+  mockOurPubkeys = node.input.ourPubkeys;
+}
+
+function titlesCommittedBy(work: () => void): typeof mockCommits {
+  mockCommits.length = 0;
+  act(work);
+  return [...mockCommits];
+}
+
+describe('transaction detail title', () => {
+  beforeAll(() => jest.useFakeTimers());
+  afterAll(() => jest.useRealTimers());
+  beforeEach(() => {
+    mockCommits.length = 0;
+    mockCardModel = null;
+  });
+
+  const frames = TIMELINE_SPACES.flatMap((space) =>
+    walkTimelineSpace(space).map((frame) => ({ flow: space.flow, frame }))
+  );
+  const coldNodes = [
+    ...new Map(
+      frames.map(({ flow, frame }) => [`${flow}|${frame.node.name}`, { flow, frame }])
+    ).values(),
+  ];
+
+  it('commits the final title first, on a cold open of every state', () => {
+    const shifted: string[] = [];
+    for (const { flow, frame } of coldNodes) {
+      enterNode(frame.node);
+      let renderer!: TestRenderer.ReactTestRenderer;
+      const commits = titlesCommittedBy(() => {
+        renderer = TestRenderer.create(element(frame.node));
+      });
+      const titles = [...new Set(commits.map((commit) => commit.title))];
+      const expected = describeTimelineSurfaces({
+        node: frame.node,
+        model: commits[0].card!,
+      }).headerTitle;
+      if (titles.length !== 1 || titles[0] !== expected || commits.some((c) => !c.card)) {
+        shifted.push(`${flow} ${frame.node.name}: ${titles.join(' -> ')} (card says ${expected})`);
+      }
+      act(() => renderer.unmount());
+    }
+    expect(shifted).toEqual([]);
+    expect(coldNodes.length).toBeGreaterThan(100);
+  });
+
+  it('commits one title per arrival, for every step the space can take', () => {
+    const shifted: string[] = [];
+    const seen = new Set<string>();
+    for (const space of TIMELINE_SPACES) {
+      walkTimelineSpace(space, (frame) => {
+        if (!frame.from) return;
+        const from = space.nodes.find((node) => node.name === frame.from!.name)!;
+        // Time moving on is a real change of state, not a second opinion.
+        if (from.input.currentTime !== frame.node.input.currentTime) return;
+        // Same screen shape on both sides, as on a real screen.
+        if (usesScreenInputs(from) !== usesScreenInputs(frame.node)) return;
+        const key = `${space.flow}|${from.name}|${frame.node.name}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        enterNode(from);
+        let renderer!: TestRenderer.ReactTestRenderer;
+        act(() => {
+          renderer = TestRenderer.create(element(from));
+        });
+        enterNode(frame.node);
+        const commits = titlesCommittedBy(() => renderer.update(element(frame.node)));
+        const titles = [...new Set(commits.map((commit) => commit.title))];
+        if (titles.length > 1) shifted.push(`${key}: ${titles.join(' -> ')}`);
+        act(() => renderer.unmount());
+      });
+    }
+    expect(shifted).toEqual([]);
+    expect(seen.size).toBeGreaterThan(100);
+  });
+
+  it("names entry B by B's timeline from its first commit when the shell is reused", () => {
+    const at = 1_800_000_000_000;
+    jest.setSystemTime(at);
+    mockOurPubkeys = undefined;
+    const settledA = {
+      id: 'melt-a',
+      type: 'melt',
+      state: 'PAID',
+      quoteId: 'quote-a',
+      operationId: 'op-a',
+      amount: 50,
+      unit: 'sat',
+      mintUrl: 'https://mint.example.com',
+      createdAt: at - 60_000,
+      updatedAt: at - 30_000,
+    } as unknown as HistoryEntry;
+    const unpaidB = {
+      ...settledA,
+      id: 'melt-b',
+      state: 'UNPAID',
+      quoteId: 'quote-b',
+      operationId: 'op-b',
+      updatedAt: at - 1_000,
+    } as unknown as HistoryEntry;
+    const shell = (entry: HistoryEntry) => (
+      <TransactionDetailShell
+        screenName="LightningSendScreen"
+        testID="reused"
+        entry={entry}
+        footer={null}>
+        {null}
+      </TransactionDetailShell>
+    );
+    let renderer!: TestRenderer.ReactTestRenderer;
+    const first = titlesCommittedBy(() => {
+      renderer = TestRenderer.create(shell(settledA));
+    });
+    expect(new Set(first.map((commit) => commit.title))).toEqual(new Set(['Sent Lightning']));
+    const swapped = titlesCommittedBy(() => renderer.update(shell(unpaidB)));
+    expect(swapped[0].title).toBe('Send Lightning');
+    expect(new Set(swapped.map((commit) => commit.title))).toEqual(new Set(['Send Lightning']));
+    // The card drew B's own timeline in that same commit, not A's rows.
+    expect(swapped[0].card?.outcome.kind).toBe('pending');
+    expect(swapped[0].card?.steps.map((step) => step.rowKey)).not.toContain('paid');
+    act(() => renderer.unmount());
+  });
+});

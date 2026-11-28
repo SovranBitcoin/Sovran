@@ -12,7 +12,7 @@
  * the detail is instant.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { withAlpha } from '@/shared/lib/color';
 
@@ -32,8 +32,9 @@ import {
 import {
   AccelerateSection,
   transactionLeadDetailItems,
-  HistoryEntryTimeline,
   TransactionDetailShell,
+  useTimelineModel,
+  type TimelineInputs,
   useBip321Info,
   amountDetailItem,
   stateDetailItem,
@@ -208,6 +209,24 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     void machine.scan?.(bolt11, { source: 'paste', reset: true });
   }, [acceleration, machine]);
 
+  // The screen knows more than the entry: the quote's state and expiry, the
+  // explorer's count, an off-chain settlement. Built here, before the title
+  // and the card both read it.
+  const timeline = useTimelineModel(timelineEntry ? asHistoryEntry(timelineEntry) : undefined, {
+    // Only `expiry` is read for melts: it drives the countdown badge while
+    // UNPAID and flips the timeline to "Expired" once passed. Gated on the
+    // RESOLVED state so a settled/in-flight send never shows a countdown or
+    // regresses to "Expired" off a stale expiry.
+    meltQuote:
+      quote.expiry != null && canOnchainMeltQuoteExpire(meltState)
+        ? // Typed for the bolt11 quote; only `expiry` is read for melts.
+          // ast-grep-ignore: double-assertion-tsx
+          ({ expiry: quote.expiry } as unknown as TimelineInputs['meltQuote'])
+        : undefined,
+    onchainConfirmationProgress,
+    onchainSettledInternally: settledInternally,
+  });
+
   if (error) {
     log.warn('send.onchain.error', { error });
     return <ScreenErrorState message={error} onGoBack={onCancel} />;
@@ -287,28 +306,9 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
       mintInfo={mintInfo}
       source={source}
       footer={bottomButtons}
-      timeline={
+      timeline={timeline}
+      afterTimeline={
         <>
-          <HistoryEntryTimeline
-            historyEntry={asHistoryEntry(timelineEntry ?? entry)}
-            // Only `expiry` is read for melts: it drives the countdown badge
-            // while UNPAID and flips the timeline to "Expired" once passed.
-            // Gated on the RESOLVED state so a settled/in-flight send never
-            // shows a countdown or regresses to "Expired" off a stale expiry.
-            // (Prop is typed for bolt11; redesign will retype it.)
-            meltQuote={
-              quote.expiry != null && canOnchainMeltQuoteExpire(meltState)
-                ? // Prop is typed for the bolt11 quote; only `expiry` is read
-                  // for melts (retype queued).
-                  // ast-grep-ignore: double-assertion-tsx
-                  ({ expiry: quote.expiry } as unknown as React.ComponentProps<
-                    typeof HistoryEntryTimeline
-                  >['meltQuote'])
-                : undefined
-            }
-            onchainConfirmationProgress={onchainConfirmationProgress}
-            onchainSettledInternally={settledInternally}
-          />
           {explorerLinkUrl && (
             <OpenInExplorerLink url={explorerLinkUrl} inferred={outpointIsHeuristic} />
           )}

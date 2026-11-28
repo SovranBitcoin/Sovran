@@ -12,7 +12,7 @@ import { MintSelector } from '@/features/wallet';
 import {
   transactionLeadDetailItems,
   HistoryEntryRefresh,
-  HistoryEntryTimeline,
+  useTimelineModel,
   TransactionDetailShell,
   TransactionLocationSection,
   useBip321Info,
@@ -98,10 +98,9 @@ export function OnchainReceiveScreen({
   // KEPT as a manual memo — identity contract, not an optimization. React
   // Compiler will not preserve it (`observedConfirmationProgress` is a fresh
   // object whenever the helper has a summary to report, so it cannot prove the
-  // dependency stable) and this screen therefore stays on the bailout list.
-  // Dropping the memo is worse: on the null path the fallback would allocate
-  // every render, re-running the logging effect below and invalidating the
-  // whole timeline model in TimelineCard.
+  // dependency stable). Dropping the memo is worse: on the null path the
+  // fallback would allocate every render, re-running the logging effect below
+  // and invalidating the whole timeline model (`useTimelineModel`).
   // ast-grep-ignore: no-manual-memo-tsx
   const onchainConfirmationProgress = useMemo(
     () =>
@@ -113,6 +112,8 @@ export function OnchainReceiveScreen({
         : buildOnchainRequiredConfirmationProgress(requiredConfirmations)),
     [isPaid, observedConfirmationProgress, requiredConfirmations, requirementFromMint]
   );
+  // Our explorer's count reaches the title as well as the card: both read this.
+  const timeline = useTimelineModel(historyEntry, { onchainConfirmationProgress });
   const paymentInfoValue = getMintQuotePaymentValue(historyEntry) ?? entry.paymentRequest;
   // Once the deposit is visible on our own explorer, offer a deep link to the
   // funding transaction (falling back to the address page) so the user can
@@ -263,15 +264,8 @@ export function OnchainReceiveScreen({
           )}
         </>
       }
-      timeline={
-        <>
-          <HistoryEntryTimeline
-            historyEntry={historyEntry}
-            onchainConfirmationProgress={onchainConfirmationProgress}
-          />
-          {explorerLinkUrl && <OpenInExplorerLink url={explorerLinkUrl} />}
-        </>
-      }>
+      timeline={timeline}
+      afterTimeline={explorerLinkUrl && <OpenInExplorerLink url={explorerLinkUrl} />}>
       <DetailsSection
         trigger="none"
         open={detailsOpen}

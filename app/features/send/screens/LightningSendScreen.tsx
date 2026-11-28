@@ -11,7 +11,7 @@
  * entry; the pay action handles LNURL resolution + prepareMeltBolt11 + executeMelt.
  */
 
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import type { MeltHistoryEntry } from '@cashu/coco-core';
@@ -22,8 +22,9 @@ import { MintSelector } from '@/features/wallet';
 import { log, useLifecycleLogger } from '@/shared/lib/logger';
 import {
   HistoryEntryRefresh,
-  HistoryEntryTimeline,
   TransactionDetailShell,
+  useTimelineModel,
+  type TimelineInputs,
   TransactionLocationSection,
   useBip321Info,
   transactionLeadDetailItems,
@@ -82,6 +83,18 @@ export function LightningSendScreen({
   const previewQuoteId =
     typeof entry?.metadata?.meltQuoteId === 'string' ? entry.metadata.meltQuoteId : undefined;
   const quoteExpiry = useMeltQuoteExpiry(entry?.mintUrl, entry?.quoteId || previewQuoteId);
+  // Built here, not inside the card, so the title, the card and the Pay button
+  // all read the one model, on one clock.
+  const timeline = useTimelineModel(entry, {
+    // Only `expiry` is read for melts, and only while the quote can still
+    // expire: a paid or reversed send never shows a countdown.
+    meltQuote:
+      entry && quoteExpiry !== undefined && canOnchainMeltQuoteExpire(String(entry.state))
+        ? // Typed for the full bolt11 quote; only `expiry` is read.
+          // ast-grep-ignore: double-assertion-tsx
+          ({ expiry: quoteExpiry } as unknown as TimelineInputs['meltQuote'])
+        : undefined,
+  });
   const bip321 = useBip321Info(entry?.id);
   // History view (transactions list) → fixed mint, non-clickable "Sent with".
   const isHistoryView = useIsTransactionHistoryView();
@@ -291,22 +304,7 @@ export function LightningSendScreen({
       entry={entry}
       source={source}
       footer={bottomButtons}
-      timeline={
-        <HistoryEntryTimeline
-          historyEntry={entry}
-          // Only `expiry` is read for melts, and only while the quote can
-          // still expire: a paid or reversed send never shows a countdown.
-          meltQuote={
-            quoteExpiry !== undefined && canOnchainMeltQuoteExpire(String(entry.state))
-              ? // Prop is typed for the full bolt11 quote; only `expiry` is read.
-                // ast-grep-ignore: double-assertion-tsx
-                ({ expiry: quoteExpiry } as unknown as ComponentProps<
-                  typeof HistoryEntryTimeline
-                >['meltQuote'])
-              : undefined
-          }
-        />
-      }
+      timeline={timeline}
       headerIdentity={
         recipientPubkey && headerDisplayName
           ? {

@@ -1,0 +1,258 @@
+// The timeline a detail screen draws, resolved before anything paints.
+//
+// The screen title and the timeline card name the same thing — where the
+// payment is — and the card reads more than the entry does: the quote's
+// expiry, our explorer's count, a cancel tap, and the rows it has already
+// drawn. So the model is built HERE, once per render, and the title and the
+// card are both derived from the one value. Nothing waits for the card to
+// mount and report back, so no title is ever corrected after paint.
+
+import { MintQuoteState, type MeltQuoteBolt11Response } from '@cashu/cashu-ts';
+import type { HistoryEntry } from '@cashu/coco-core';
+import { useMemo, useState } from 'react';
+import {
+  buildTimelineModel,
+  decodeBolt11Invoice,
+  describeSendLock,
+  LOCK_CLOCK_SKEW_MS,
+  type ChainOnchainConfirmationProgress as OnchainConfirmationProgress,
+  type TimelineFlowVariant,
+  type TimelineModel,
+} from 'wallet';
+
+import { useBoundaryClock } from '@/shared/hooks/useBoundaryClock';
+import { useOurP2pkPubkeys } from '@/shared/hooks/useOurP2pkPubkeys';
+import { usePaymentCopyResolver } from '@/shared/hooks/usePaymentCopyResolver';
+import { getOnchainMintAddress } from '@/shared/lib/cashu/onchainMint';
+
+/** What a screen knows about its payment beyond the history entry. */
+export interface TimelineInputs {
+  /** Local action feedback only; history remains the authority for the outcome. */
+  cancelling?: boolean;
+  meltQuote?: MeltQuoteBolt11Response;
+  /** For NUT-18 payment requests - indicates token was created (prepared step complete) */
+  tokenCreated?: boolean;
+  /** For NUT-18 payment requests - indicates Nostr DM was sent */
+  nostrSent?: boolean;
+  /** For onchain mint quotes - network confirmations observed for the funding tx. */
+  onchainConfirmationProgress?: OnchainConfirmationProgress | null;
+  /** For onchain SEND (melt) - true when the mint settled PAID internally (no
+   *  outpoint / on-chain tx), so the terminal copy must not claim "on-chain". */
+  onchainSettledInternally?: boolean;
+}
+
+/** One entry's timeline, with everything the card draws beside the rows. */
+export interface ResolvedTimeline {
+  historyEntry: HistoryEntry;
+  inputs: TimelineInputs;
+  /** The payment's identity; every piece of state held for it is keyed by this. */
+  entryId: string;
+  model: TimelineModel;
+  /** The instant the model was built for. */
+  currentTime: number;
+  conditions: ReturnType<typeof describeSendLock>;
+  unlockAt: number | undefined;
+  isOnchainMint: boolean;
+}
+
+const NO_ROWS: readonly string[] = [];
+
+/**
+ * One payment reaches a screen under more than one id: the history stream
+ * calls a melt `melt:<operation>` and the operation stream calls it
+ * `<operation>`, and the entry merge takes whichever spoke last. Memory of
+ * what was drawn has to follow the payment, not the label.
+ */
+function timelineIdentity(entry: HistoryEntry): string {
+  const record = entry as {
+    id?: unknown;
+    operationId?: unknown;
+    quoteId?: unknown;
+    metadata?: { operationId?: unknown };
+  };
+  const identity =
+    record.operationId ?? record.metadata?.operationId ?? record.quoteId ?? record.id;
+  return `${entry.type}:${String(identity ?? 'no-id')}`;
+}
+
+/**
+ * Builds the entry's timeline model. Returns null without an entry (hooks
+ * cannot be skipped, so a screen that has none still calls it).
+ */
+export function useTimelineModel(
+  historyEntry: HistoryEntry | null | undefined,
+  {
+    cancelling = false,
+    meltQuote,
+    tokenCreated,
+    nostrSent,
+    onchainConfirmationProgress,
+    onchainSettledInternally,
+  }: TimelineInputs = {}
+): ResolvedTimeline | null {
+  const paymentCopy = usePaymentCopyResolver();
+  const entryId = historyEntry ? timelineIdentity(historyEntry) : '';
+  const isOnchainMint = historyEntry?.type === 'mint' && !!getOnchainMintAddress(historyEntry);
+
+  // Expiry boundary (ms epoch). Melt quotes mirror the engine's
+  // model.expiresAt (meltQuote.expiry * 1000) — the clock must exist before
+  // the model builds, so it derives from the same input. Lightning mint
+  // invoices are app-derived from the bolt11 (the engine's expired outcome
+  // checks the clock internally, so it only needs a rebuild nudge at the
+  // boundary); onchain deposit addresses never expire.
+  const meltExpiresAt =
+    historyEntry?.type === 'melt' && meltQuote?.expiry ? meltQuote.expiry * 1000 : undefined;
+  const mintExpiresAt = useMemo(() => {
+    if (historyEntry?.type !== 'mint' || isOnchainMint) return undefined;
+    if (String(historyEntry.state) !== MintQuoteState.UNPAID) return undefined;
+    if (!historyEntry.paymentRequest) return undefined;
+    const info = decodeBolt11Invoice(historyEntry.paymentRequest);
+    if (!info) return undefined;
+    return ((info.timestampSec ?? 0) + (info.expirySec ?? 3600)) * 1000;
+  }, [historyEntry, isOnchainMint]);
+  // A locked send has a boundary too: the moment its locktime opens changes
+  // what the last row says. Same one-shot timeout as an expiry.
+  const ourPubkeys = useOurP2pkPubkeys();
+  const unlockAt = useMemo(() => {
+    if (historyEntry?.type !== 'send') return undefined;
+    return (
+      describeSendLock(historyEntry, {
+        now: Date.now(),
+        ...(ourPubkeys ? { ourPubkeys } : {}),
+      })?.unlockAt ?? undefined
+    );
+  }, [historyEntry, ourPubkeys]);
+  const expiresAt = meltExpiresAt ?? mintExpiresAt ?? unlockAt;
+  // Quote expiry predicates compare whole seconds, so wait one full second.
+  const expiryClock = useBoundaryClock(
+    expiresAt === undefined ? undefined : expiresAt + 1000,
+    entryId
+  );
+  const reclaimClock = useBoundaryClock(
+    unlockAt === undefined ? undefined : unlockAt + LOCK_CLOCK_SKEW_MS,
+    entryId
+  );
+  // The model also names its own next moment: when a payment that has been
+  // in flight this long should start saying so. It is known only after the
+  // model is built, so it is carried over from the previous build — of THIS
+  // entry only.
+  const [recheck, setRecheck] = useState<{ entryId: string; at: number | undefined }>({
+    entryId,
+    at: undefined,
+  });
+  const recheckAt = recheck.entryId === entryId ? recheck.at : undefined;
+  const recheckClock = useBoundaryClock(recheckAt, entryId);
+  const currentTime = Math.max(expiryClock, reclaimClock, recheckClock);
+  const conditions = useMemo(
+    () =>
+      historyEntry?.type === 'send'
+        ? describeSendLock(historyEntry, {
+            now: currentTime,
+            ...(ourPubkeys ? { ourPubkeys } : {}),
+          })
+        : null,
+    [historyEntry, currentTime, ourPubkeys]
+  );
+
+  // The rows already drawn as finished, for this entry. A terminal state
+  // forgets how far the flow got (`rolled_back` does not say from where), so
+  // the model is handed back its own previous answer: that is what keeps a
+  // row on screen once it has been shown.
+  const [drawn, setDrawn] = useState<{
+    entryId: string;
+    flow?: TimelineFlowVariant;
+    rowKeys: readonly string[];
+  }>({ entryId, rowKeys: NO_ROWS });
+  const ownDrawn = drawn.entryId === entryId;
+  const doneRowKeys = ownDrawn ? drawn.rowKeys : NO_ROWS;
+  const doneRowKeysFlow = ownDrawn ? drawn.flow : undefined;
+  const model = useMemo(
+    () =>
+      historyEntry
+        ? buildTimelineModel({
+            historyEntry,
+            meltQuote,
+            currentTime,
+            tokenCreated,
+            nostrSent,
+            onchainConfirmationProgress,
+            onchainSettledInternally,
+            paymentCopy,
+            // Local feedback for the tap; the engine draws coco's own
+            // `rolling_back` the same way, so the answer lands in the same row.
+            cancelling: cancelling && historyEntry.type === 'send',
+            doneRowKeys,
+            // The engine drops the rows if the entry now resolves to another flow.
+            ...(doneRowKeysFlow ? { doneRowKeysFlow } : {}),
+            ...(ourPubkeys ? { ourPubkeys } : {}),
+          })
+        : null,
+    [
+      ourPubkeys,
+      historyEntry,
+      meltQuote,
+      currentTime,
+      tokenCreated,
+      nostrSent,
+      onchainConfirmationProgress,
+      onchainSettledInternally,
+      paymentCopy,
+      cancelling,
+      doneRowKeys,
+      doneRowKeysFlow,
+    ]
+  );
+  // Derived state, set during render, so React re-renders before committing.
+  // Within one flow the model only ever returns a superset of what it was
+  // given, and a change of flow starts the memory again, so this settles
+  // after one extra pass either way.
+  if (
+    model &&
+    (!ownDrawn ||
+      drawn.flow !== model.flow ||
+      model.doneRowKeys.join('|') !== drawn.rowKeys.join('|'))
+  ) {
+    setDrawn({ entryId, flow: model.flow, rowKeys: model.doneRowKeys });
+  }
+  if (model && (recheck.entryId !== entryId || model.recheckAt !== recheck.at)) {
+    setRecheck({ entryId, at: model.recheckAt });
+  }
+
+  return useMemo(
+    () =>
+      historyEntry && model
+        ? {
+            historyEntry,
+            inputs: {
+              cancelling,
+              meltQuote,
+              tokenCreated,
+              nostrSent,
+              onchainConfirmationProgress,
+              onchainSettledInternally,
+            },
+            entryId,
+            model,
+            currentTime,
+            conditions,
+            unlockAt,
+            isOnchainMint,
+          }
+        : null,
+    [
+      historyEntry,
+      model,
+      cancelling,
+      meltQuote,
+      tokenCreated,
+      nostrSent,
+      onchainConfirmationProgress,
+      onchainSettledInternally,
+      entryId,
+      currentTime,
+      conditions,
+      unlockAt,
+      isOnchainMint,
+    ]
+  );
+}

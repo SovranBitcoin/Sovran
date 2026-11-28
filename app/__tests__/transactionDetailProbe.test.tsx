@@ -11,7 +11,6 @@ import type { TimelineModel } from 'wallet';
 
 import { PaymentIdentity } from '@/shared/ui/composed/Nip05Identity';
 import { TransactionDetailShell } from '@/features/transactions/components/detail/TransactionDetailShell';
-import { useReportTimeline } from '@/features/transactions/components/detail/timeline/timelineReport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -172,8 +171,11 @@ jest.mock('@/features/transactions/components/detail/HistoryEntryHeader', () => 
 jest.mock('@/features/transactions/components/detail/HistoryEntryRefresh', () => ({
   HistoryEntryRefresh: () => null,
 }));
+let mockTimelineModel: TimelineModel | null = null;
 jest.mock('@/features/transactions/components/detail/timeline', () => ({
-  HistoryEntryTimeline: () => null,
+  ResolvedTimelineCard: () => null,
+  useTimelineModel: (entry: unknown) =>
+    entry && mockTimelineModel ? { historyEntry: entry, model: mockTimelineModel } : null,
 }));
 jest.mock('@/features/transactions/components/CounterpartyTransactions', () => ({
   CounterpartyTransactions: () => <view data-testid="related-transactions" />,
@@ -240,12 +242,19 @@ describe('TransactionDetailShell device probe', () => {
       mockReducedMotion = reducedMotion;
       mockScrollTo.mockClear();
       let timelineY = 540;
+      const pendingSend = {
+        id: 'send-1',
+        type: 'send' as const,
+        amount: 50,
+        unit: 'sat',
+        state: 'pending',
+      };
       const detail = (key?: string, cancelling = false) => (
         <TransactionDetailShell
           screenName="SendTokenScreen"
           testID="scroll-fixture"
+          entry={pendingSend as never}
           footer={null}
-          timeline={<view />}
           timelineFocusKey={key}
           cancelling={cancelling}>
           <view />
@@ -290,9 +299,9 @@ describe('TransactionDetailShell device probe', () => {
     }
   );
 
-  it('names the screen from the timeline it draws, once the timeline has reported', () => {
+  it('names the screen from the timeline built in the same render, from the first call', () => {
     const entry = { id: 'melt-1', type: 'melt' as const, amount: 50, unit: 'sat', state: 'UNPAID' };
-    const model: TimelineModel = {
+    mockTimelineModel = {
       steps: [
         {
           id: 'expired',
@@ -306,10 +315,6 @@ describe('TransactionDetailShell device probe', () => {
       doneRowKeys: [],
       flow: 'lightning-melt',
     };
-    function ReportingTimeline() {
-      useReportTimeline(model);
-      return null;
-    }
     mockHeaderTitle.mockClear();
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
@@ -318,19 +323,18 @@ describe('TransactionDetailShell device probe', () => {
           screenName="LightningSendScreen"
           testID="title-follows-timeline"
           entry={entry as never}
-          footer={null}
-          timeline={<ReportingTimeline />}>
+          footer={null}>
           <view />
         </TransactionDetailShell>
       );
     });
-    // First paint reads the entry alone; the report then hands over the model.
-    expect(mockHeaderTitle.mock.calls[0][1]).toMatchObject({ timeline: null });
-    expect(mockHeaderTitle).toHaveBeenLastCalledWith(
-      entry,
-      expect.objectContaining({ timeline: model })
-    );
+    // No call ever reads the entry alone: there is nothing to wait for.
+    for (const call of mockHeaderTitle.mock.calls) {
+      expect(call[1]).toMatchObject({ timeline: mockTimelineModel });
+    }
+    expect(mockHeaderTitle).toHaveBeenCalled();
     act(() => renderer.unmount());
+    mockTimelineModel = null;
   });
 
   it('commits the known detail and exact blank QR frame before deferred work or payload resolution', () => {
