@@ -652,7 +652,9 @@ export function createSovranNotifications(
       const key = toastKey.redeem(id);
       const toast = paymentToasts.get(key);
       paymentLog.error('payment.receive.failed', { id, message, phase: toast?.phase ?? null });
-      if (toast?.phase === 'working') {
+      // The wallet's own event for this failure (`receive-op:rolled-back`) may
+      // have failed the toast a moment earlier: the reason is still this one.
+      if (toast?.phase === 'working' || toast?.phase === 'failed') {
         paymentToasts.report(key, 'failed', {
           ...toast.content,
           subtitle: describeError(new Error(message), 'cashu').text,

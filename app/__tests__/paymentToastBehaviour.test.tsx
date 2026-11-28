@@ -16,6 +16,7 @@ import { useManagerContext } from '@cashu/coco-react';
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
 import { usePaymentStatusListener } from '@/shared/hooks/usePaymentStatusListener';
+import { staticPopup } from '@/shared/lib/popup';
 import { showToast } from '@/shared/lib/popup/popups/bridge';
 // The module that puts the payment toasts on the stack; the app's popup index loads it.
 import '@/shared/lib/popup/popups/payment';
@@ -808,5 +809,66 @@ describe('deposits to a reusable quote (R3)', () => {
     advance(1000);
     expect(stages()).toEqual(['receive-confirmed', 'receive-confirmed']);
     expect(receivedAmounts().sort()).toEqual(['500 sats', '700 sats']);
+  });
+});
+
+describe('a failure after the wait was told (R4)', () => {
+  it('shows the failure of a pending redeem that recovery rolled back, after its toast had closed', () => {
+    startRedeem('token-a', 'rop-a');
+    act(
+      () =>
+        void notifications.onReceivePending!({
+          id: 'token-a',
+          ...BASE,
+          operationId: 'rop-a',
+          pendingReason: 'network',
+          historyEntry: '{}',
+        })
+    );
+    advance(1000);
+    expect(stages()).toEqual(['receive-warning']);
+    advance(10_000);
+    expect(stages()).toEqual([]);
+
+    emit('receive-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'rop-a',
+      operation: { id: 'rop-a', amount: 200, unit: 'sat', error: 'Token already spent' },
+    });
+    advance(100);
+    expect(stages()).toEqual(['receive-failed']);
+    advance(10_000);
+    expect(stages()).toEqual([]);
+  });
+
+  it('shows the failure of a paid invoice whose mint operation failed, instead of spinning out', () => {
+    paidInvoice('q1');
+    advance(1000);
+    expect(stages()).toEqual(['receive-processing']);
+
+    emit('mint-op:failed', {
+      mintUrl: MINT,
+      operationId: 'mint-op-q1',
+      operation: { quoteId: 'q1', method: 'bolt11', unit: 'sat', amount: 21, error: 'Refused' },
+    });
+    advance(1000);
+    expect(stages()).toEqual(['receive-failed']);
+  });
+
+  it('does not pop up a second failure when the redeem’s own flow reports the same rollback', () => {
+    startRedeem('token-a', 'rop-a');
+    advance(1000);
+    emit('receive-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'rop-a',
+      operation: { id: 'rop-a', amount: 200, unit: 'sat', error: 'Token already spent' },
+    });
+    act(
+      () =>
+        void notifications.onReceiveFailed!({ id: 'token-a', ...BASE, message: 'Token already spent' })
+    );
+    advance(1000);
+    expect(stages()).toEqual(['receive-failed']);
+    expect(jest.mocked(staticPopup)).not.toHaveBeenCalled();
   });
 });
