@@ -1203,7 +1203,7 @@ export function createSovranHandlers({
       leaveMintPicker('(send-flow)', () =>
         router.navigate({
           pathname: '/(send-flow)/sendToken',
-          params: { sendHistoryEntry: historyEntry },
+          params: { sendHistoryEntry: historyEntry, forPaymentRequest: 'true' },
         })
       );
     },

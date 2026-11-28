@@ -67,6 +67,15 @@ export function requestCarrierOf(transports: readonly { type: string }[] | undef
   return 'server';
 }
 
+/**
+ * How a token shown on screen reaches whoever it is for. Said on the amount
+ * screen before the send, and on the token screen of a payment request that
+ * names no transport, where the payee is waiting for exactly this.
+ */
+export function scanHandOverSentence(name: string | null): string {
+  return `${name ?? 'They'} scan${name ? 's' : ''} the QR code or tap${name ? 's' : ''} by NFC.`;
+}
+
 function carrySentence(carrier: SendCarrier, name: string | null, isRequest: boolean): string {
   switch (carrier) {
     case 'nostr':
@@ -76,9 +85,7 @@ function carrySentence(carrier: SendCarrier, name: string | null, isRequest: boo
     case 'server':
       return "Sent to the requester's server.";
     case 'scan':
-      return isRequest
-        ? 'You hand it over yourself.'
-        : `${name ?? 'They'} scan${name ? 's' : ''} the QR code or tap${name ? 's' : ''} by NFC.`;
+      return isRequest ? 'You hand it over yourself.' : scanHandOverSentence(name);
   }
 }
 

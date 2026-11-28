@@ -219,7 +219,13 @@ const contact = (pubkey: string, displayName: string) => ({
 
 const tokenScreens = () =>
   mockNavigate.mock.calls
-    .map(([route]) => route as { pathname: string; params: { sendHistoryEntry?: string } })
+    .map(
+      ([route]) =>
+        route as {
+          pathname: string;
+          params: { sendHistoryEntry?: string; forPaymentRequest?: string };
+        }
+    )
     .filter((route) => route.pathname === '/(send-flow)/sendToken');
 
 // The app's router drops a repeat of a navigation made a moment ago; each
@@ -254,6 +260,8 @@ describe('a contact selection does not outlive the send it was made for', () => 
       operationId: 'op-request',
       tokenString: TOKEN,
     });
+    // The screen is told whose token this is, to say how it is handed over.
+    expect(tokenScreens()[0].params).toMatchObject({ forPaymentRequest: 'true' });
   });
 
   it('drops the armed contact as soon as another destination is entered', async () => {

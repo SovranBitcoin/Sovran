@@ -5,6 +5,7 @@
 import {
   describeSendDelivery,
   requestCarrierOf,
+  scanHandOverSentence,
   type SendCarrier,
 } from '@/features/send/lib/sendDelivery';
 
@@ -99,5 +100,12 @@ describe('requestCarrierOf', () => {
     expect(requestCarrierOf([{ type: 'nostr' }, { type: 'post' }])).toBe('server');
     expect(requestCarrierOf([{ type: 'nostr' }])).toBe('nostr');
     expect(requestCarrierOf([{ type: 'post' }])).toBe('server');
+  });
+});
+
+describe('scanHandOverSentence', () => {
+  it('is the sentence the amount screen uses for a token shown on screen', () => {
+    expect(scanHandOverSentence(null)).toBe('They scan the QR code or tap by NFC.');
+    expect(scanHandOverSentence('Alice')).toBe('Alice scans the QR code or taps by NFC.');
   });
 });

@@ -154,6 +154,13 @@ jest.mock('@/shared/blocks/PaymentInfo', () => {
       ReactActual.createElement('MockPaymentInfo', { ...props, testID: 'mock-payment-info' }),
   };
 });
+jest.mock('@/shared/ui/composed/Notice', () => {
+  const ReactActual = jest.requireActual<typeof React>('react');
+  return {
+    Notice: (props: { status: string; description?: string }) =>
+      ReactActual.createElement('MockNotice', props),
+  };
+});
 jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));
 jest.mock('@/shared/ui/composed/Surface', () => ({ Surface: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({
@@ -251,5 +258,38 @@ describe('SendTokenScreen Copy menu', () => {
         expect.objectContaining({ text: 'as Emoji', testID: 'send-token-copy-menu-emoji' }),
       ],
     });
+  });
+});
+
+// A token made for a payment request that names no transport: the payee is
+// standing there, and nothing on the plain token screen says what to do.
+describe('SendTokenScreen for a payment request’s token', () => {
+  const notices = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.findAll((node) => (node.type as unknown) === 'MockNotice');
+
+  it('says how the token reaches the payee', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" forPaymentRequest onNavigateBack={jest.fn()} />
+      );
+    });
+    expect(notices(renderer).map((notice) => notice.props)).toEqual([
+      {
+        status: 'info',
+        testID: 'send-token-hand-over',
+        description: 'They scan the QR code or tap by NFC.',
+      },
+    ]);
+  });
+
+  it('says nothing more on an ordinary token', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+      );
+    });
+    expect(notices(renderer)).toEqual([]);
   });
 });

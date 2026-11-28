@@ -58,11 +58,17 @@ import { resolveIdentityName } from '@/shared/lib/identity';
 import { useSpendingConditions } from '../hooks/useSpendingConditions';
 import { spendingConditionDetailItems } from '../components/SpendingConditionsCard';
 import { hasFeature } from '@/shared/config/features';
+import { scanHandOverSentence } from '../lib/sendDelivery';
 
 interface SendTokenScreenProps {
   sendHistoryEntry?: SendHistoryEntry | string;
   createdOffline?: boolean;
   mintWasOffline?: boolean;
+  /**
+   * The token was just made for a payment request that names no transport:
+   * the payee is waiting for it, so the screen says how it is handed over.
+   */
+  forPaymentRequest?: boolean;
   onNavigateBack: () => void;
 }
 
@@ -70,6 +76,7 @@ export function SendTokenScreen({
   sendHistoryEntry,
   createdOffline,
   mintWasOffline,
+  forPaymentRequest,
   onNavigateBack,
 }: SendTokenScreenProps) {
   useLifecycleLogger('SendTokenScreen');
@@ -325,6 +332,16 @@ export function SendTokenScreen({
                 status="warning"
                 title={reachabilityWarning.title}
                 description={reachabilityWarning.description}
+              />
+            </View>
+          )}
+
+          {forPaymentRequest && !isComplete && !isCancelled && (
+            <View style={styles.reachabilityWarning}>
+              <Notice
+                status="info"
+                testID="send-token-hand-over"
+                description={scanHandOverSentence(null)}
               />
             </View>
           )}

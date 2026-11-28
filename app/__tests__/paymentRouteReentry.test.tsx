@@ -434,6 +434,19 @@ describe('reopening an ecash send (route shell only)', () => {
     });
   });
 
+  // Set by the hand-over of a payment request's token, and by nothing else:
+  // a send reopened from history carries no such flag.
+  it('tells the screen when the token was made for a payment request', async () => {
+    await open(<SendTokenRoute where="test.sendToken" />, {
+      sendHistoryEntry: '{}',
+      forPaymentRequest: 'true',
+    });
+    expect(mockSendScreenProps.current).toMatchObject({ forPaymentRequest: true });
+
+    await open(<SendTokenRoute where="test.sendToken" />, { sendHistoryEntry: '{}' });
+    expect(mockSendScreenProps.current).toMatchObject({ forPaymentRequest: false });
+  });
+
   it('closes back through the router', async () => {
     await open(<SendTokenRoute where="test.sendToken" />, { sendHistoryEntry: '{}' });
 
