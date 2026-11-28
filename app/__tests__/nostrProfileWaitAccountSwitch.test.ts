@@ -1,0 +1,167 @@
+/**
+ * @jest-environment node
+ *
+ * An account switch while a profile operation is waiting. Two waits exist:
+ * for the saved mirror to be read (`fetchProfiles.ts`) and for the signature
+ * checks of events the app read itself (`ingestProfileEvents`). What one
+ * account queued or fetched must not be delivered into the next account's
+ * data layer. The real data layer, entity cache and metadata store run.
+ */
+import type { facade } from 'nostr';
+
+import { accountHolders } from '@/shared/lib/account/accountRegistry';
+import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
+import { ensureProfilesViaFacade, fetchProfilesViaFacade } from '@/shared/lib/nostr/fetchProfiles';
+import { ingestProfileEvents } from '@/shared/lib/nostr/useEntityCache';
+import { useNostrMetadataCache } from '@/shared/stores/global/nostrMetadataCache';
+
+import { kind0, person } from '../../nostr/__tests__/signedEvents';
+
+const ACCOUNT_A = 'a'.repeat(64);
+const ACCOUNT_B = 'b'.repeat(64);
+const CONTACT_OF_A = 'c'.repeat(64);
+const CONTACT_OF_B = 'd'.repeat(64);
+
+const mockDisk = new Map<string, string>();
+let mockReleaseRead: (() => void) | null = null;
+let mockHoldReads = false;
+let mockOwnProfile: Record<string, unknown> | null = { pubkey: ACCOUNT_A };
+
+jest.mock('@/shared/lib/logger', () => ({
+  log: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  redactError: (error: unknown) => error,
+}));
+jest.mock('@/shared/lib/nostr/nostrTierConfig', () => ({
+  getNostrTierConfig: () => ({
+    primal: { enabled: false, urls: [] },
+    relay: { enabled: true, relays: ['wss://relay.invalid'] },
+  }),
+}));
+jest.mock('@/shared/stores/global/profileStore', () => {
+  const useProfileStore = { getState: () => ({ getActiveProfile: () => mockOwnProfile }) };
+  return {
+    useProfileStore,
+    ...jest
+      .requireActual<typeof import('./helpers/profileStoreMock')>('./helpers/profileStoreMock')
+      .activeAccountReaders(() => useProfileStore.getState()),
+  };
+});
+jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
+  createProfileScopedStorage: () => ({
+    getItem: async (key: string) => {
+      if (mockHoldReads) await new Promise<void>((resolve) => (mockReleaseRead = resolve));
+      return mockDisk.get(key) ?? null;
+    },
+    setItem: async (key: string, value: string) => void mockDisk.set(key, value),
+    removeItem: async (key: string) => void mockDisk.delete(key),
+  }),
+}));
+
+const dataLayerHolder = () => accountHolders.find((entry) => entry.name === 'nostr.data-layer')!;
+
+function layer(): facade.NostrDataLayer {
+  const built = buildNostrDataLayer();
+  if (!built) throw new Error('No data layer was built');
+  return built;
+}
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+
+/** The saved mirror is being read and has not finished. */
+async function whileTheMirrorIsBeingRead() {
+  mockHoldReads = true;
+  const reading = useNostrMetadataCache.persist.rehydrate();
+  await settle();
+  expect(useNostrMetadataCache.persist.hasHydrated()).toBe(false);
+  return async () => {
+    mockHoldReads = false;
+    mockReleaseRead?.();
+    await reading;
+    await settle();
+  };
+}
+
+/** The in-process switch: the active account changes and its layer is built. */
+function switchToAccountB() {
+  mockOwnProfile = { pubkey: ACCOUNT_B };
+  return layer();
+}
+
+beforeEach(async () => {
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+  mockHoldReads = false;
+  mockReleaseRead = null;
+  mockOwnProfile = { pubkey: ACCOUNT_A };
+  await dataLayerHolder().dispose();
+  mockDisk.clear();
+  useNostrMetadataCache.setState({ byPubkey: {} });
+  await useNostrMetadataCache.persist.rehydrate();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+describe('profiles a row asked for before the saved mirror was read', () => {
+  it('go out on the layer that queued them once the read finishes', async () => {
+    const finishRead = await whileTheMirrorIsBeingRead();
+    const ensure = jest.spyOn(layer(), 'ensureProfiles');
+    ensureProfilesViaFacade([CONTACT_OF_A]);
+    await finishRead();
+    expect(ensure).toHaveBeenCalledWith([CONTACT_OF_A], expect.anything());
+  });
+
+  it('are dropped when the account changed during the wait, and the next account keeps its own', async () => {
+    const finishRead = await whileTheMirrorIsBeingRead();
+    const ensureA = jest.spyOn(layer(), 'ensureProfiles');
+    ensureProfilesViaFacade([CONTACT_OF_A]);
+
+    const layerB = switchToAccountB();
+    const ensureB = jest.spyOn(layerB, 'ensureProfiles');
+    ensureProfilesViaFacade([CONTACT_OF_B]);
+    await finishRead();
+
+    expect(ensureA).not.toHaveBeenCalled();
+    expect(ensureB).toHaveBeenCalledTimes(1);
+    expect(ensureB).toHaveBeenCalledWith([CONTACT_OF_B], expect.anything());
+  });
+
+  it('a fetch that was waiting returns nothing and asks the next account for nothing', async () => {
+    const finishRead = await whileTheMirrorIsBeingRead();
+    layer();
+    const fetching = fetchProfilesViaFacade([CONTACT_OF_A]);
+
+    const loadB = jest.spyOn(switchToAccountB(), 'loadProfiles');
+    await finishRead();
+    jest.advanceTimersByTime(2_000);
+
+    await expect(fetching).resolves.toEqual({});
+    expect(loadB).not.toHaveBeenCalled();
+  });
+});
+
+describe('events the app read itself, verified across an account switch', () => {
+  const contact = person(11);
+  const event = kind0(contact, { name: 'dana', lud16: 'dana@pay.example' }, 1_700_000_000);
+
+  it('are cached for the account that read them', async () => {
+    const layerA = layer();
+    await ingestProfileEvents([event], [contact.pubkey]);
+    expect(layerA.cache.profiles.peek(contact.pubkey)).toMatchObject({ name: 'dana' });
+  });
+
+  it('are not written into the next account when it changed during the checks', async () => {
+    layer();
+    const ingesting = ingestProfileEvents([event], [contact.pubkey]);
+    const layerB = switchToAccountB();
+    jest.advanceTimersByTime(1_000);
+    const standing = await ingesting;
+
+    // The caller still gets what it read: a name to show for this one send.
+    expect(standing.profiles[contact.pubkey]).toMatchObject({ name: 'dana' });
+    expect(layerB.cache.profiles.peek(contact.pubkey)).toBeUndefined();
+  });
+});

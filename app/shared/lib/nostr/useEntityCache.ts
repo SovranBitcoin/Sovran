@@ -261,10 +261,13 @@ export async function ingestProfileEvents(
   events: readonly facade.RawWireEvent[],
   authors: readonly string[]
 ): Promise<Required<facade.ProfilesBundle>> {
+  const layer = buildNostrDataLayer();
   const verified = await facade.sharedEventVerifier.authentic(events, { authors, kinds: [0] });
   const standing = facade.latestKind0(verified);
-  if (Object.keys(standing.profiles).length > 0) {
-    buildNostrDataLayer()?.cache.ingestVerifiedProfiles(
+  // Written only to the layer that was current when the read began: after an
+  // account switch during the checks the result is the caller's alone.
+  if (Object.keys(standing.profiles).length > 0 && buildNostrDataLayer() === layer) {
+    layer?.cache.ingestVerifiedProfiles(
       standing.profiles,
       standing.createdAt,
       'relay',

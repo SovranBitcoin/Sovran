@@ -30,8 +30,13 @@ type ProfileMetadata = facade.ProfileMetadata;
 const MIRROR_WAIT_MS = 1_500;
 const MIRROR_WAIT = { orFailed: true, timeoutMs: MIRROR_WAIT_MS } as const;
 
-/** Pubkeys rows asked for before the saved mirror was known. */
-const heldForMirror = new Set<string>();
+/**
+ * Pubkeys rows asked for before the saved mirror was known, with the data
+ * layer that was current when they asked. A layer belongs to one account: if
+ * another is current when the wait ends, the keys are dropped, not asked for
+ * on the next account's layer.
+ */
+let heldForMirror: { layer: facade.NostrDataLayer; pubkeys: Set<string> } | null = null;
 
 /**
  * Fetch kind-0 metadata for a set of pubkeys through the tier-selecting facade
@@ -49,16 +54,15 @@ export async function fetchProfilesViaFacade(
   pubkeys: readonly string[]
 ): Promise<Record<string, ProfileMetadata>> {
   if (pubkeys.length === 0) return {};
-  if (!buildNostrDataLayer()) return {};
-  if (useNostrMetadataCache.persist.hasHydrated()) {
-    return buildNostrDataLayer()?.loadProfiles(pubkeys) ?? {};
-  }
+  const layer = buildNostrDataLayer();
+  if (!layer) return {};
+  if (useNostrMetadataCache.persist.hasHydrated()) return layer.loadProfiles(pubkeys);
   // Asked before the saved profiles were read: the caller could not know
   // which of these are on disk and fresh. Wait for the read (the layer seeds
   // the cache on it), then fetch only what is still missing or stale.
   await whenLoaded(useNostrMetadataCache, MIRROR_WAIT);
-  const layer = buildNostrDataLayer();
-  if (!layer) return {};
+  // The account changed during the wait: this request was the previous one's.
+  if (buildNostrDataLayer() !== layer) return {};
   const now = Date.now();
   const held: Record<string, ProfileMetadata> = {};
   const owed: string[] = [];
@@ -92,23 +96,27 @@ export async function fetchProfilesViaFacade(
  */
 export function ensureProfilesViaFacade(pubkeys: readonly string[]): void {
   if (pubkeys.length === 0) return;
-  if (!buildNostrDataLayer()) return;
+  const layer = buildNostrDataLayer();
+  if (!layer) return;
   if (useNostrMetadataCache.persist.hasHydrated()) {
-    buildNostrDataLayer()?.ensureProfiles(pubkeys, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
+    layer.ensureProfiles(pubkeys, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
     return;
   }
   // Before the saved profiles are read: held, and asked for once they are.
-  const waiting = heldForMirror.size > 0;
-  for (const pubkey of pubkeys) heldForMirror.add(pubkey);
-  if (waiting) return;
+  if (heldForMirror?.layer === layer) {
+    for (const pubkey of pubkeys) heldForMirror.pubkeys.add(pubkey);
+    return;
+  }
+  const held = { layer, pubkeys: new Set(pubkeys) };
+  heldForMirror = held;
   onceLoaded(
     useNostrMetadataCache,
     () =>
       // After the layer's own listener on this notification has seeded the cache.
       queueMicrotask(() => {
-        const held = [...heldForMirror];
-        heldForMirror.clear();
-        buildNostrDataLayer()?.ensureProfiles(held, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
+        if (heldForMirror === held) heldForMirror = null;
+        if (buildNostrDataLayer() !== layer) return;
+        layer.ensureProfiles([...held.pubkeys], { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
       }),
     MIRROR_WAIT
   );
