@@ -404,6 +404,22 @@ function meltQuoteAvailability(
   };
 }
 
+/**
+ * A melt is paid from its own preview only. Pay is offered when that is what
+ * the payment machine is on, and not for any other payment on screen.
+ */
+export function payForCurrentPayment(
+  pay: ActionAvailability,
+  isCurrent: boolean,
+): ActionAvailability {
+  if (!pay.available || isCurrent) return pay;
+  return {
+    available: false,
+    reason: "This payment is no longer open to pay",
+    reasonCode: "not-current-payment",
+  };
+}
+
 /** `reasonCode` of a Pay that fetches a new quote instead of paying this one. */
 export const REQUOTE_REASON_CODE = "quote-requote";
 

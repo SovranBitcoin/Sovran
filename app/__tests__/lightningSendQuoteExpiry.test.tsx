@@ -5,20 +5,26 @@
 // An expired Lightning quote cannot be paid. The screen's Pay button and its
 // timeline read one model on one clock, so in no commit does the timeline say
 // "Quote expired" over a live Pay button, nor hide Pay while the quote is good.
+// The actions are the real ones, over a real payment machine: only coco is not.
 
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { buildTimelineModel } from 'wallet';
 import { describeTimelineSurfaces, TIMELINE_SPACES } from 'wallet/timeline-space';
-import { getAvailableActions } from '../../wallet/src/screen-actions/availability';
 
 import { LightningSendScreen } from '@/features/send/screens/LightningSendScreen';
+
+import {
+  createMeltScreenWallet,
+  takenOver,
+  type MeltEntry,
+  type MeltScreenWallet,
+} from './helpers/meltScreenWallet';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const EXPIRY_SEC = 1_800_000_600;
-const mockUseScreenActions = jest.fn();
-const mockQuoteGet = jest.fn();
+let mockWallet: MeltScreenWallet;
 /** One row per commit: what the timeline concluded, and the footer it sat over. */
 const mockCommits: {
   outcome: string | null;
@@ -54,7 +60,10 @@ jest.mock('expo-router', () => ({
   router: { push: jest.fn(), navigate: jest.fn(), back: jest.fn() },
 }));
 jest.mock('wallet/react', () => ({
-  useScreenActions: (...args: unknown[]) => mockUseScreenActions(...args),
+  useScreenActions: jest.requireActual('../../wallet/src/react/useScreenActions').useScreenActions,
+}));
+jest.mock('../../wallet/src/react/ColadaProvider', () => ({
+  useColadaContext: () => mockWallet.colada,
 }));
 jest.mock('@/features/wallet', () => ({ MintSelector: () => null }));
 jest.mock('@/features/transactions', () => ({
@@ -97,10 +106,10 @@ jest.mock('@/features/transactions', () => ({
   ],
   useIsTransactionHistoryView: jest.fn(() => false),
 }));
-const mockManagerContext = {
-  manager: { quotes: { melt: { get: (...args: unknown[]) => mockQuoteGet(...args) } } },
-};
-jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => mockManagerContext }));
+let mockHasManager = true;
+jest.mock('@cashu/coco-react', () => ({
+  useManagerContext: () => ({ manager: mockHasManager ? mockWallet.coco : null }),
+}));
 jest.mock('@/shared/lib/logger', () => ({
   log: { debug: jest.fn(), warn: jest.fn() },
   cashuLog: { debug: jest.fn(), warn: jest.fn() },
@@ -182,48 +191,46 @@ jest.mock('@/shared/hooks/useVisualActivityEffect', () => ({
   },
 }));
 
-function screenActions(quoteId: string, metadata: Record<string, string> = {}) {
-  return {
-    entry: {
-      id: quoteId || 'melt-preview-1',
-      type: 'melt',
-      state: 'UNPAID',
-      quoteId,
-      amount: 40,
-      unit: 'sat',
-      mintUrl: 'https://mint.sovran.money',
-      metadata,
-      createdAt: { datetime: '13 July 2026' },
-    },
-    error: null,
-    source: null,
-    mintUrl: 'https://mint.sovran.money',
-    actions: {
-      pay: { available: true, loading: false, execute: jest.fn() },
-      cancel: { available: !!quoteId, loading: false, execute: jest.fn() },
-    },
-  };
-}
-
-/** Mounts one second before the quote's expiry, then lets that second and one more run out. */
-async function acrossTheBoundary(actions: ReturnType<typeof screenActions>) {
-  mockUseScreenActions.mockReturnValue(actions);
-  jest.setSystemTime(EXPIRY_SEC * 1000 - 1000);
+async function open(entry: MeltEntry) {
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
-    renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+    renderer = TestRenderer.create(
+      <LightningSendScreen meltHistoryEntry={entry as never} onCancel={jest.fn()} />
+    );
   });
+  return renderer;
+}
+
+const pass = (ms: number) =>
+  act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+
+/** The mint could not quote when the preview opened, so its quote came with coco's operation. */
+async function unquotedThen(quoteId: string): Promise<MeltEntry> {
+  mockWallet.coco.quotes.melt.create.mockRejectedValueOnce(new Error('mint down'));
+  return takenOver(await mockWallet.preview(), quoteId);
+}
+
+/** A preview whose quote expires at `expiry`. */
+async function quoted(expiry = EXPIRY_SEC): Promise<MeltEntry> {
+  mockWallet.coco.quotes.melt.create.mockImplementationOnce(async () =>
+    mockWallet.quote({ method: 'bolt12', expiry })
+  );
+  return mockWallet.preview();
+}
+
+/** Opens one second before the expiry, then lets that second run out. */
+async function acrossTheBoundary(entry: MeltEntry) {
+  jest.setSystemTime(EXPIRY_SEC * 1000 - 1000);
+  const renderer = await open(entry);
   const before = [...mockCommits];
   mockCommits.length = 0;
   // To the last millisecond the quote can be paid, then the expiry itself.
-  await act(async () => {
-    jest.advanceTimersByTime(999);
-  });
+  await pass(999);
   const during = [...mockCommits];
   mockCommits.length = 0;
-  await act(async () => {
-    jest.advanceTimersByTime(1);
-  });
+  await pass(1);
   const after = [...mockCommits];
   act(() => renderer.unmount());
   return { before, during, after };
@@ -235,15 +242,20 @@ describe('LightningSendScreen quote expiry', () => {
   beforeEach(() => {
     mockCommits.length = 0;
     mockButtons = [];
-    mockUseScreenActions.mockReset();
-    mockQuoteGet.mockReset();
-    mockQuoteGet.mockResolvedValue({ quoteId: 'quote-1', expiry: EXPIRY_SEC });
+    mockHasManager = true;
+    jest.setSystemTime((EXPIRY_SEC - 600) * 1000);
+    mockWallet = createMeltScreenWallet();
+    mockWallet.coco.quotes.melt.get.mockResolvedValue({ expiry: EXPIRY_SEC });
   });
 
+  const pressPay = (renderer: TestRenderer.ReactTestRenderer) =>
+    act(async () => renderer.root.findByProps({ testID: 'melt-pay' }).props.onPress());
+  const paid = () => mockWallet.coco.ops.melt.prepare.mock.calls.length;
+  const quotes = () => mockWallet.coco.quotes.melt.create.mock.calls.length;
+
   it('withdraws Pay in the same commit the timeline says the quote expired', async () => {
-    const { before, after } = await acrossTheBoundary(screenActions('quote-1'));
-    const all = [...before, ...after];
-    for (const commit of all) {
+    const { before, after } = await acrossTheBoundary(await unquotedThen('quote-1'));
+    for (const commit of [...before, ...after]) {
       expect(commit.pay?.text).toBe('Pay');
       if (commit.outcome === 'expired') expect(commit.pay?.disabled).toBe(true);
     }
@@ -252,7 +264,7 @@ describe('LightningSendScreen quote expiry', () => {
   });
 
   it("keeps Pay to the last moment before the quote's expiry", async () => {
-    const { before, during } = await acrossTheBoundary(screenActions('quote-1'));
+    const { before, during } = await acrossTheBoundary(await unquotedThen('quote-1'));
     const held = [...before, ...during];
     expect(held.at(-1)?.pay?.text).toBe('Pay');
     for (const commit of held.filter(({ awaiting }) => !awaiting))
@@ -260,24 +272,70 @@ describe('LightningSendScreen quote expiry', () => {
     for (const commit of held) expect(commit.pay).not.toBeNull();
   });
 
-  it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {
-    const { after } = await acrossTheBoundary(screenActions('', { meltQuoteId: 'quote-1' }));
-    expect(after.at(-1)).toMatchObject({
+  // The label says what the tap does, on the machine's own clock.
+  it('a second before the expiry the button says Pay, and pays', async () => {
+    const entry = await quoted();
+    jest.setSystemTime(EXPIRY_SEC * 1000 - 1000);
+    const renderer = await open(entry);
+    expect(mockCommits.at(-1)?.pay).toMatchObject({ text: 'Pay', disabled: false });
+    await pressPay(renderer);
+    expect({ paid: paid(), quotes: quotes() }).toEqual({ paid: 1, quotes: 1 });
+    act(() => renderer.unmount());
+  });
+
+  it('at the expiry the button says Get new quote, and fetches one without paying', async () => {
+    const entry = await quoted();
+    jest.setSystemTime(EXPIRY_SEC * 1000 - 1000);
+    const renderer = await open(entry);
+    await pass(1000);
+    expect(Date.now()).toBe(EXPIRY_SEC * 1000);
+    expect(mockCommits.at(-1)).toMatchObject({
       outcome: 'expired',
       pay: { text: 'Get new quote', description: expect.stringMatching(/expired/i) },
     });
+    await pressPay(renderer);
+    expect({ paid: paid(), quotes: quotes() }).toEqual({ paid: 0, quotes: 2 });
+    // The new quote is a preview of its own: the old screen is left behind.
+    expect(mockWallet.shown().id).not.toBe(entry.id);
+    expect(mockCommits.at(-1)?.pay).toBeNull();
+    act(() => renderer.unmount());
   });
 
-  it('never offers a live Pay on a reopened quote before its expiry is read', async () => {
+  it('offers no Pay on a preview another payment of the same terms has replaced', async () => {
+    const create = mockWallet.coco.quotes.melt.create;
+    create.mockRejectedValue(new Error('mint down'));
+    const stale = await mockWallet.preview();
+    const renderer = await open(stale);
+    expect(mockCommits.at(-1)?.pay).toMatchObject({ text: 'Pay', disabled: false });
+    const press = renderer.root.findByProps({ testID: 'melt-pay' }).props.onPress;
+    create.mockReset();
+    create.mockRejectedValueOnce(new Error('mint down'));
+    let current!: MeltEntry;
+    await act(async () => {
+      current = await mockWallet.preview();
+    });
+    expect({ ...current, id: '', legacyHistoryId: '' }).toEqual({
+      ...stale,
+      id: '',
+      legacyHistoryId: '',
+    });
+    expect(mockCommits.at(-1)?.pay).toBeNull();
+    // A tap that landed as it went is refused, and says why.
+    await act(async () => press());
+    expect(paid()).toBe(0);
+    expect(mockWallet.notifications.onPaymentNotCurrent).toHaveBeenCalledTimes(1);
+    act(() => renderer.unmount());
+  });
+
+  it('never offers a live Pay on a quote before its expiry is read', async () => {
     let resolveRead!: (quote: unknown) => void;
-    mockQuoteGet.mockReturnValue(new Promise((resolve) => (resolveRead = resolve)));
-    mockUseScreenActions.mockReturnValue(screenActions('quote-1'));
+    mockWallet.coco.quotes.melt.get.mockReturnValue(
+      new Promise((resolve) => (resolveRead = resolve))
+    );
+    const entry = await unquotedThen('quote-1');
     // Long past the quote's expiry.
     jest.setSystemTime((EXPIRY_SEC + 3600) * 1000);
-    let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
-    });
+    const renderer = await open(entry);
     const reading = [...mockCommits];
     mockCommits.length = 0;
     await act(async () => resolveRead({ quoteId: 'quote-1', expiry: EXPIRY_SEC }));
@@ -298,111 +356,75 @@ describe('LightningSendScreen quote expiry', () => {
   });
 
   it("knows a live preview's expiry on its first frame", async () => {
-    mockUseScreenActions.mockReturnValue(
-      screenActions('', { meltQuoteId: 'quote-1', meltQuoteExpiresAt: String(EXPIRY_SEC) })
-    );
+    const entry = await quoted();
     jest.setSystemTime((EXPIRY_SEC + 60) * 1000);
-    let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
-    });
+    const renderer = await open(entry);
     act(() => renderer.unmount());
     expect(mockCommits[0]).toMatchObject({
       outcome: 'expired',
       awaiting: false,
       pay: { text: 'Get new quote' },
     });
-    expect(mockQuoteGet).not.toHaveBeenCalled();
+    expect(mockWallet.coco.quotes.melt.get).not.toHaveBeenCalled();
   });
 
   it('does not judge a payment by a preview quote it no longer stands on', async () => {
     // The approved quote could not be used: the payment runs on another one.
-    mockQuoteGet.mockResolvedValue({ quoteId: 'quote-2', expiry: EXPIRY_SEC + 3600 });
-    mockUseScreenActions.mockReturnValue(
-      screenActions('quote-2', { meltQuoteId: 'quote-1', meltQuoteExpiresAt: String(EXPIRY_SEC) })
-    );
+    mockWallet.coco.quotes.melt.get.mockResolvedValue({ expiry: EXPIRY_SEC + 3600 });
+    const entry = takenOver(await quoted(), 'quote-2');
     jest.setSystemTime((EXPIRY_SEC + 60) * 1000);
-    let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
-    });
+    const renderer = await open(entry);
     act(() => renderer.unmount());
-    expect(mockQuoteGet).toHaveBeenCalledWith(expect.objectContaining({ quoteId: 'quote-2' }));
+    expect(mockWallet.coco.quotes.melt.get).toHaveBeenCalledWith(
+      expect.objectContaining({ quoteId: 'quote-2' })
+    );
     expect(mockCommits.map((commit) => commit.outcome)).not.toContain('expired');
-  });
-
-  it('claims nothing before the wallet can be asked', async () => {
-    const { manager } = mockManagerContext;
-    mockManagerContext.manager = null as never;
-    mockUseScreenActions.mockReturnValue(screenActions('quote-1'));
-    let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
-    });
-    act(() => renderer.unmount());
-    mockManagerContext.manager = manager;
-    for (const commit of mockCommits) {
-      expect(commit).toMatchObject({ awaiting: true, pay: { disabled: true } });
-    }
   });
 
   // The read is local, and still may never settle: the screen waits a second.
   describe('when the expiry cannot be read', () => {
     const never = () => new Promise(() => {});
-    const { manager } = mockManagerContext;
-    afterEach(() => {
-      mockManagerContext.manager = manager;
-    });
-
-    async function openFor(actions: ReturnType<typeof screenActions>, ms: number) {
-      mockUseScreenActions.mockReturnValue(actions);
-      let renderer!: TestRenderer.ReactTestRenderer;
-      await act(async () => {
-        renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
-      });
-      await act(async () => {
-        jest.advanceTimersByTime(ms);
-      });
-      return renderer;
-    }
+    const get = () => mockWallet.coco.quotes.melt.get;
 
     it.each([
-      ['never settles', () => mockQuoteGet.mockImplementation(never), 1000],
-      ['has no wallet to ask', () => (mockManagerContext.manager = null as never), 1000],
-      ['fails', () => mockQuoteGet.mockRejectedValue(new Error('locked')), 0],
-      ['finds no row', () => mockQuoteGet.mockResolvedValue(null), 0],
+      ['never settles', () => get().mockImplementation(never), 1000],
+      ['has no wallet to ask', () => (mockHasManager = false), 1000],
+      ['fails', () => get().mockRejectedValue(new Error('locked')), 0],
+      ['finds no row', () => get().mockResolvedValue(null), 0],
     ])('a read that %s names the screen and leaves no live Pay', async (_name, arrange, ms) => {
+      const entry = await unquotedThen('quote-1');
       arrange();
-      const renderer = await openFor(screenActions('quote-1'), ms);
+      const renderer = await open(entry);
+      await pass(ms);
       for (const commit of mockCommits) expect(commit.pay?.disabled).toBe(true);
       expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { text: 'Pay' } });
       act(() => renderer.unmount());
     });
 
     it('offers a new quote where the flow can fetch one, and only that', async () => {
-      mockQuoteGet.mockImplementation(never);
-      const actions = screenActions('', { meltQuoteId: 'quote-1' });
-      const renderer = await openFor(actions, 1000);
+      const entry = await quoted();
+      // A preview that lost its expiry on the way, over a quote still good.
+      delete (entry.metadata as Record<string, unknown>).meltQuoteExpiresAt;
+      get().mockImplementation(never);
+      const renderer = await open(entry);
+      await pass(1000);
       expect(mockCommits.at(-1)).toMatchObject({
         awaiting: false,
         pay: { text: 'Get new quote', description: expect.stringMatching(/may have expired/) },
       });
       expect(mockCommits.at(-1)?.pay?.disabled).toBe(false);
-      await act(async () => renderer.root.findByProps({ testID: 'melt-pay' }).props.onPress());
-      // Never a plain Pay: the quote may still be good.
-      expect(actions.actions.pay.execute.mock.calls).toEqual([[{ requote: true }]]);
+      await pressPay(renderer);
+      expect({ paid: paid(), quotes: quotes() }).toEqual({ paid: 0, quotes: 2 });
       act(() => renderer.unmount());
     });
 
     it('waits no longer than a second, and takes a late answer', async () => {
       let land!: (quote: unknown) => void;
-      mockQuoteGet.mockReturnValue(new Promise((resolve) => (land = resolve)));
-      jest.setSystemTime((EXPIRY_SEC - 600) * 1000);
-      const renderer = await openFor(screenActions('quote-1'), 999);
+      get().mockReturnValue(new Promise((resolve) => (land = resolve)));
+      const renderer = await open(await unquotedThen('quote-1'));
+      await pass(999);
       expect(mockCommits.at(-1)?.awaiting).toBe(true);
-      await act(async () => {
-        jest.advanceTimersByTime(1);
-      });
+      await pass(1);
       expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: true } });
       await act(async () => land({ quoteId: 'quote-1', expiry: EXPIRY_SEC }));
       expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: false } });
@@ -410,38 +432,34 @@ describe('LightningSendScreen quote expiry', () => {
     });
   });
 
-  it('offers Pay and Cancel exactly where the state space says, in every lightning-melt state', async () => {
+  it.each([
+    ['reopened from history', false],
+    ['on the payment being made', true],
+  ])('%s, offers exactly what the state space says in every state', async (_name, live) => {
     const space = TIMELINE_SPACES.find(({ flow }) => flow === 'lightning-melt')!;
     const wrong: string[] = [];
+    let paysSomewhere = false;
     for (const node of space.nodes) {
       const model = buildTimelineModel({ ...node.input, doneRowKeys: [] });
-      const { offered } = describeTimelineSurfaces({ node, model });
+      const surfaces = describeTimelineSurfaces({ node, model });
+      const offered = live ? surfaces.offeredLive : surfaces.offered;
       const { historyEntry, currentTime, meltQuote } = node.input;
       const expiry = meltQuote?.expiry ?? null;
-      mockQuoteGet.mockResolvedValue(expiry === null ? null : { expiry });
-      const actions = getAvailableActions('meltQuote', historyEntry as never, currentTime);
-      mockUseScreenActions.mockReturnValue({
-        entry: { ...historyEntry, createdAt: { datetime: '', valueOf: () => 0 } },
-        error: null,
-        source: null,
-        mintUrl: historyEntry.mintUrl,
-        actions: {
-          pay: { ...actions.pay, loading: false, execute: jest.fn() },
-          cancel: { ...actions.cancel, loading: false, execute: jest.fn() },
-        },
-      });
+      mockWallet = createMeltScreenWallet();
+      mockWallet.coco.quotes.melt.get.mockResolvedValue(expiry === null ? null : { expiry });
+      const localPreviewId = live ? (await unquotedThen('mq1')).localPreviewId : undefined;
       jest.setSystemTime(currentTime);
-      let renderer!: TestRenderer.ReactTestRenderer;
-      await act(async () => {
-        renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
-      });
+      const entry: MeltEntry = { ...historyEntry, localPreviewId };
+      const renderer = await open(entry);
       const shown = ['pay', 'cancel'].filter((name) =>
         mockButtons.some(({ testID, disabled }) => testID === `melt-${name}` && !disabled)
       );
       act(() => renderer.unmount());
+      paysSomewhere ||= shown.includes('pay');
       if (shown.join() !== offered.join()) wrong.push(`${node.name}: ${shown} / ${offered}`);
     }
     expect(wrong).toEqual([]);
+    expect(paysSomewhere).toBe(live);
     expect(space.nodes.length).toBeGreaterThan(40);
   });
 });

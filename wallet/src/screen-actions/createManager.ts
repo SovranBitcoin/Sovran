@@ -39,7 +39,7 @@ import { errField, logger } from "../logger";
 import type { PaymentRequestInfo } from "../types";
 import { isMeltPreviewId, meltPayTarget } from "../machine/meltPayTarget";
 import type { PaymentMachine } from "../machine/types";
-import { getAvailableActions } from "./availability";
+import { getAvailableActions, payForCurrentPayment } from "./availability";
 import type {
   ActionAvailability,
   ActionState,
@@ -146,10 +146,6 @@ export function createScreenActionManager<S extends ScreenType>(
     return entry;
   }
 
-  /**
-   * A melt is paid from its own preview only. Pay is offered when that is what
-   * the payment machine is on, and not for any other payment on screen.
-   */
   function boundToMachine<A extends Record<ScreenActionName[S], ActionAvailability>>(
     availability: A,
     effectiveEntry: Record<string, unknown>,
@@ -158,20 +154,13 @@ export function createScreenActionManager<S extends ScreenType>(
     const { pay } = availability as Record<string, ActionAvailability>;
     const machine = getContext().paymentMachine as
       Pick<PaymentMachine, "canConfirmMelt"> | undefined;
-    if (
-      !pay.available ||
-      !machine?.canConfirmMelt ||
-      machine.canConfirmMelt(meltPayTarget(effectiveEntry))
-    ) {
-      return availability;
-    }
+    if (!machine?.canConfirmMelt) return availability;
     return {
       ...availability,
-      pay: {
-        available: false,
-        reason: "This payment is no longer open to pay",
-        reasonCode: "not-current-payment",
-      },
+      pay: payForCurrentPayment(
+        pay,
+        machine.canConfirmMelt(meltPayTarget(effectiveEntry)),
+      ),
     };
   }
 

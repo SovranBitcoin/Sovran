@@ -9,19 +9,21 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { buildTimelineModel } from 'wallet';
 import { describeTimelineSurfaces, TIMELINE_SPACES } from 'wallet/timeline-space';
-import { getAvailableActions } from '../../wallet/src/screen-actions/availability';
 
 import { OnchainSendScreen } from '@/features/send/screens/OnchainSendScreen';
+
+import {
+  createMeltScreenWallet,
+  takenOver,
+  type MeltEntry,
+  type MeltScreenWallet,
+} from './helpers/meltScreenWallet';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const EXPIRY_SEC = 1_800_000_600;
-const mockUseScreenActions = jest.fn();
+let mockWallet: MeltScreenWallet;
 let mockQuoteExpiry: number | null = EXPIRY_SEC;
-const mockLocalGet = jest.fn();
-const mockManagerContext = {
-  manager: { quotes: { melt: { get: (...args: unknown[]) => mockLocalGet(...args) } } },
-};
 /** One row per commit: what the timeline concluded, and the Pay it sat over. */
 const mockCommits: {
   outcome: string | null;
@@ -30,11 +32,14 @@ const mockCommits: {
 }[] = [];
 let mockButtons: { testID: string; text: string; disabled?: boolean }[] = [];
 
-jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => mockManagerContext }));
+jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => ({ manager: mockWallet.coco }) }));
 jest.mock('wallet/react', () => ({
-  useScreenActions: (...args: unknown[]) => mockUseScreenActions(...args),
+  useScreenActions: jest.requireActual('../../wallet/src/react/useScreenActions').useScreenActions,
   useColadaTransactionAnnotation: () => ({}),
   usePaymentFlowMachine: () => ({}),
+}));
+jest.mock('../../wallet/src/react/ColadaProvider', () => ({
+  useColadaContext: () => mockWallet.colada,
 }));
 jest.mock('@/features/transactions', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
@@ -63,7 +68,6 @@ jest.mock('@/features/transactions', () => {
     AccelerateSection: () => null,
     transactionLeadDetailItems: () => [],
     useBip321Info: () => ({ isBip321: false, optionKinds: null }),
-    useIsTransactionHistoryView: () => false,
     amountDetailItem: () => null,
     stateDetailItem: () => null,
     mintDetailItem: () => null,
@@ -145,36 +149,21 @@ jest.mock('@/shared/ui/primitives/View/HStack', () => ({
 }));
 jest.mock('assets/icons', () => () => null);
 
-function screenActions(quoteId: string, metadata: Record<string, string> = {}) {
-  return {
-    entry: {
-      id: quoteId || 'melt-preview-1',
-      type: 'melt',
-      state: 'UNPAID',
-      quoteId,
-      amount: 40_000,
-      unit: 'sat',
-      mintUrl: 'https://mint.sovran.money',
-      metadata: { method: 'onchain', onchainAddress: 'bc1qexample', ...metadata },
-      createdAt: { datetime: '13 July 2026', valueOf: () => EXPIRY_SEC * 1000 - 600_000 },
-    },
-    error: null,
-    source: null,
-    mintUrl: 'https://mint.sovran.money',
-    actions: {
-      pay: { available: true, loading: false, execute: jest.fn() },
-      cancel: { available: !!quoteId, loading: false, execute: jest.fn() },
-    },
-  };
-}
-
-async function open(actions: ReturnType<typeof screenActions>, nowMs: number) {
-  mockUseScreenActions.mockReturnValue(actions);
-  jest.setSystemTime(nowMs);
+async function open(entry: MeltEntry) {
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
-    renderer = TestRenderer.create(<OnchainSendScreen onCancel={jest.fn()} />);
+    renderer = TestRenderer.create(
+      <OnchainSendScreen meltHistoryEntry={entry as never} onCancel={jest.fn()} />
+    );
   });
+  return renderer;
+}
+
+/** A live onchain send after coco's operation took it over, opened at `nowMs`. */
+async function commitsAt(nowMs: number) {
+  const entry = takenOver(await mockWallet.preview('onchain'), 'quote-1');
+  jest.setSystemTime(nowMs);
+  const renderer = await open(entry);
   act(() => renderer.unmount());
   return mockCommits.map(({ outcome, pay }) => ({ outcome, pay }));
 }
@@ -186,24 +175,24 @@ describe('OnchainSendScreen quote expiry', () => {
     mockCommits.length = 0;
     mockButtons = [];
     mockQuoteExpiry = EXPIRY_SEC;
-    mockLocalGet.mockReset();
-    mockLocalGet.mockResolvedValue({ quoteId: 'quote-1', expiry: EXPIRY_SEC });
+    mockWallet = createMeltScreenWallet();
+    mockWallet.coco.quotes.melt.get.mockResolvedValue({ expiry: EXPIRY_SEC });
   });
 
   it('offers Pay while the quote is good', async () => {
-    const commits = await open(screenActions('quote-1'), (EXPIRY_SEC - 60) * 1000);
+    const commits = await commitsAt((EXPIRY_SEC - 60) * 1000);
     expect(commits.at(-1)).toEqual({ outcome: 'pending', pay: { text: 'Pay', disabled: false } });
   });
 
   it('offers no Pay once the timeline says the quote expired', async () => {
-    const commits = await open(screenActions('quote-1'), (EXPIRY_SEC + 60) * 1000);
+    const commits = await commitsAt(EXPIRY_SEC * 1000);
     expect(commits.length).toBeGreaterThan(0);
     for (const commit of commits) expect(commit).toEqual({ outcome: 'expired', pay: null });
   });
 
-  it('never offers a live Pay on a reopened quote while the mint is still being asked', async () => {
+  it('never offers a live Pay on a quote while the mint is still being asked', async () => {
     mockQuoteExpiry = null;
-    const commits = await open(screenActions('quote-1'), (EXPIRY_SEC + 60) * 1000);
+    const commits = await commitsAt((EXPIRY_SEC + 60) * 1000);
     expect(commits[0]).toMatchObject({ pay: { text: 'Pay', disabled: true } });
     // Pay keeps its place, so nothing beside it moves.
     expect(commits.at(-1)).toEqual({ outcome: 'expired', pay: { text: 'Pay', disabled: true } });
@@ -212,12 +201,8 @@ describe('OnchainSendScreen quote expiry', () => {
 
   it('waits a second for an answer, then goes on without a live Pay', async () => {
     mockQuoteExpiry = null;
-    mockLocalGet.mockImplementation(() => new Promise(() => {}));
-    mockUseScreenActions.mockReturnValue(screenActions('quote-1'));
-    let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(<OnchainSendScreen onCancel={jest.fn()} />);
-    });
+    mockWallet.coco.quotes.melt.get.mockImplementation(() => new Promise(() => {}));
+    const renderer = await open(takenOver(await mockWallet.preview('onchain'), 'quote-1'));
     await act(async () => {
       jest.advanceTimersByTime(1000);
     });
@@ -227,52 +212,46 @@ describe('OnchainSendScreen quote expiry', () => {
     for (const commit of mockCommits) expect(commit.pay).toEqual({ text: 'Pay', disabled: true });
   });
 
-  it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {
-    const commits = await open(
-      screenActions('', { meltQuoteId: 'quote-1', meltQuoteExpiresAt: String(EXPIRY_SEC) }),
-      (EXPIRY_SEC + 60) * 1000
-    );
-    for (const commit of commits) {
-      expect(commit).toEqual({
-        outcome: 'expired',
-        pay: { text: 'Get new quote', disabled: false },
-      });
-    }
+  it('offers no Pay on a preview another payment of the same terms has replaced', async () => {
+    const stale = await mockWallet.preview('onchain');
+    const renderer = await open(stale);
+    expect(mockCommits.at(-1)?.pay).toEqual({ text: 'Pay', disabled: false });
+    await act(async () => {
+      await mockWallet.preview('onchain');
+    });
+    expect(mockCommits.at(-1)?.pay).toBeNull();
+    act(() => renderer.unmount());
   });
 
-  it('offers Pay and Cancel exactly where the state space says, in every onchain-melt state', async () => {
+  it.each([
+    ['reopened from history', false],
+    ['on the payment being made', true],
+  ])('%s, offers exactly what the state space says in every state', async (_name, live) => {
     const space = TIMELINE_SPACES.find(({ flow }) => flow === 'onchain-melt')!;
     const wrong: string[] = [];
+    let paysSomewhere = false;
     for (const node of space.nodes) {
       const model = buildTimelineModel({ ...node.input, doneRowKeys: [] });
-      const { offered } = describeTimelineSurfaces({ node, model });
+      const surfaces = describeTimelineSurfaces({ node, model });
+      const offered = live ? surfaces.offeredLive : surfaces.offered;
       const { historyEntry, currentTime, meltQuote } = node.input;
       const expiry = meltQuote?.expiry ?? null;
       mockQuoteExpiry = expiry;
-      mockLocalGet.mockResolvedValue(expiry === null ? null : { expiry });
-      const actions = getAvailableActions('meltQuote', historyEntry as never, currentTime);
-      mockUseScreenActions.mockReturnValue({
-        entry: { ...historyEntry, createdAt: { datetime: '', valueOf: () => 0 } },
-        error: null,
-        source: null,
-        mintUrl: historyEntry.mintUrl,
-        actions: {
-          pay: { ...actions.pay, loading: false, execute: jest.fn() },
-          cancel: { ...actions.cancel, loading: false, execute: jest.fn() },
-        },
-      });
+      mockWallet = createMeltScreenWallet();
+      mockWallet.coco.quotes.melt.get.mockResolvedValue(expiry === null ? null : { expiry });
+      const localPreviewId = live ? (await mockWallet.preview('onchain')).id : undefined;
       jest.setSystemTime(currentTime);
-      let renderer!: TestRenderer.ReactTestRenderer;
-      await act(async () => {
-        renderer = TestRenderer.create(<OnchainSendScreen onCancel={jest.fn()} />);
-      });
+      const entry: MeltEntry = { ...historyEntry, localPreviewId };
+      const renderer = await open(entry);
       const shown = ['pay', 'cancel'].filter((name) =>
         mockButtons.some(({ testID, disabled }) => testID === `onchain-send-${name}` && !disabled)
       );
       act(() => renderer.unmount());
+      paysSomewhere ||= shown.includes('pay');
       if (shown.join() !== offered.join()) wrong.push(`${node.name}: ${shown} / ${offered}`);
     }
     expect(wrong).toEqual([]);
+    expect(paysSomewhere).toBe(live);
     expect(space.nodes.length).toBeGreaterThan(40);
   });
 });

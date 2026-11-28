@@ -36,7 +36,6 @@ import {
   useTimelineModel,
   type TimelineInputs,
   useBip321Info,
-  useIsTransactionHistoryView,
   amountDetailItem,
   stateDetailItem,
   mintDetailItem,
@@ -94,7 +93,6 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     meltHistoryEntry
   );
   const bip321 = useBip321Info(entry?.id);
-  const isHistoryView = useIsTransactionHistoryView();
   // The mint the melt was processed with — resolves the "Processing with" row's
   // name + icon (without it the row skeletons forever).
   const mintInfo = useMintInfo(mintUrl);
@@ -240,7 +238,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
   const pay = useMeltPay({
     pay: actions.pay,
     timeline,
-    canRequote: !entry?.quoteId && !isHistoryView,
+    // The fee is picked at execution (NUT-30): there is no quote to refresh.
+    canRequote: false,
     expiryUnknown: quoteCanExpire && quote.expiry == null && localExpiry.status === 'unknown',
   });
 
@@ -302,13 +301,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
             },
             {
               testID: 'onchain-send-pay',
-              text: actions.pay.loading ? 'Sending...' : pay.requote ? 'Get new quote' : 'Pay',
-              icon: actions.pay.loading
-                ? 'ri:loader-line'
-                : pay.requote
-                  ? 'mdi:refresh'
-                  : 'ri:send-plane-2-fill',
-              ...(pay.requote && pay.reason ? { description: pay.reason } : {}),
+              text: actions.pay.loading ? 'Sending...' : 'Pay',
+              icon: actions.pay.loading ? 'ri:loader-line' : 'ri:send-plane-2-fill',
               variant: 'primary',
               onPress: pay.press,
               condition: railEnabled && pay.shown,

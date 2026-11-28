@@ -141,7 +141,7 @@ jest.mock('@/features/send/components/MeltSelectedMintProbe', () => ({
 }));
 jest.mock('@/shared/hooks/useMintInfo', () => ({ useMintInfo: () => null }));
 jest.mock('@/shared/hooks/useMeltQuoteExpiry', () => ({
-  useMeltQuoteExpiry: () => ({ expiry: undefined, known: true }),
+  useMeltQuoteExpiry: () => ({ expiry: undefined, status: 'known' }),
 }));
 jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
   useNostrProfileMetadata: () => ({ metadata: null }),
