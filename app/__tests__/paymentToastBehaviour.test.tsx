@@ -22,6 +22,7 @@ import { showToast } from '@/shared/lib/popup/popups/bridge';
 import '@/shared/lib/popup/popups/payment';
 import { focusTransaction, paymentToasts } from '@/shared/stores/runtime/paymentStatusStore';
 import { useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
+import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
 import { transactionFocusIds } from '@/features/transactions/lib/useFocusedTransaction';
 import { ToastHost } from '@/shared/ui/composed/ToastHost';
 
@@ -993,5 +994,36 @@ describe('more payments than the stack holds (R5)', () => {
     advance(100);
     expect(stages().sort()).toEqual(['melt-failed', 'melt-processing', 'melt-processing']);
     expect(renderer.root.findAll((node) => testIdOf(node) === 'toast-Copied')).toHaveLength(1);
+  });
+});
+
+describe('a payment that is not the swap’s, while a swap runs (R6)', () => {
+  it('is shown, while the swap’s own leg is left to the swap toast', () => {
+    const history = useSwapTransactionsStore.getState();
+    const groupId = history.startGroup({ unit: 'sat' });
+    const legId = history.addLeg(groupId, {
+      fromMintUrl: MINT,
+      toMintUrl: 'https://other.example',
+      amount: 200,
+    });
+    history.tagMelt(groupId, legId, { quoteId: 'leg-melt-q', operationId: 'op-leg-melt-q' });
+    act(() =>
+      useSwapStatusStore
+        .getState()
+        .start({ id: 'swap-1', legs: [{ id: legId }], meta: { unit: 'sat', groupId } })
+    );
+
+    // The swap's melt settles: no toast of its own.
+    emit('melt-op:finalized', meltFinalized('leg-melt-q'));
+    advance(1000);
+    expect(stages()).toEqual([]);
+
+    // Someone pays an invoice meanwhile, and the ecash is issued.
+    paidInvoice('q1');
+    advance(1000);
+    expect(stages()).toEqual(['receive-processing']);
+    mintFinalized('q1');
+    advance(1000);
+    expect(stages()).toEqual(['receive-confirmed']);
   });
 });

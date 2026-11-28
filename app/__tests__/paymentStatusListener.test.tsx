@@ -33,6 +33,7 @@ import {
 } from '@/shared/stores/runtime/paymentStatusStore';
 import { useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
+import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
 import { useTransactionAnnotationStore } from '@/shared/stores/profile/transactionAnnotationStore';
 
 jest.mock('@cashu/coco-react', () => ({
@@ -111,12 +112,6 @@ function annotation(key: string) {
   return record ? decodeAnnotation(record) : undefined;
 }
 
-function startSwap() {
-  useSwapStatusStore
-    .getState()
-    .start({ id: 'swap-1', legs: [{ id: 'leg' }], meta: { unit: 'sat' } });
-}
-
 const sendFinalized = (operationId: string, amount = 5, unit = 'sat') =>
   act(() =>
     fake.emit('send:finalized', { mintUrl: MINT, operationId, operation: { amount, unit } })
@@ -145,6 +140,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   paymentToasts.dismissAll();
   useSwapStatusStore.setState({ active: null });
+  useSwapTransactionsStore.setState({ groups: {}, quoteIdToGroup: {} });
   useMintStore.setState({ standingQuotes: {} });
   useTransactionAnnotationStore.setState({ annotations: {} });
   fake = createFakeManager();
@@ -677,40 +673,127 @@ describe('usePaymentStatusListener', () => {
     unmount();
   });
 
-  it('stays silent while a swap is running', async () => {
-    const { unmount } = mount();
-    startSwap();
+  describe('while a swap is running', () => {
+    /** A running swap whose one leg melts `leg-melt-q` and mints `leg-mint-q`, as the rebalance run records it. */
+    function startSwapWithLeg() {
+      const history = useSwapTransactionsStore.getState();
+      const groupId = history.startGroup({ unit: 'sat' });
+      const legId = history.addLeg(groupId, {
+        fromMintUrl: MINT,
+        toMintUrl: 'https://other.example',
+        amount: 300,
+      });
+      history.tagMintQuote(groupId, legId, { quoteId: 'leg-mint-q', operationId: 'leg-mint-op' });
+      history.tagMelt(groupId, legId, { quoteId: 'leg-melt-q', operationId: 'leg-melt-op' });
+      useSwapStatusStore
+        .getState()
+        .start({ id: 'swap-1', legs: [{ id: legId }], meta: { unit: 'sat', groupId } });
+    }
+    const paid = (quoteId: string) =>
+      act(() =>
+        fake.emit('mint-quote:updated', {
+          mintUrl: MINT,
+          method: 'bolt11',
+          quoteId,
+          quote: { method: 'bolt11', state: 'PAID', amount: 21, unit: 'sat' },
+        })
+      );
+    const minted = (quoteId: string, operationId: string, method: string) =>
+      act(() =>
+        fake.emit('mint-op:finalized', {
+          mintUrl: MINT,
+          operationId,
+          operation: { quoteId, method, unit: 'sat', amount: 5 },
+        })
+      );
 
-    act(() =>
-      fake.emit('mint-quote:updated', {
-        mintUrl: MINT,
+    it('shows nothing for the swap’s own legs: the swap toast tells them', async () => {
+      const { unmount } = mount();
+      startSwapWithLeg();
+
+      paid('leg-mint-q');
+      minted('leg-mint-q', 'leg-mint-op', 'bolt11');
+      minted('leg-mint-q', 'leg-mint-op', 'onchain');
+      meltFinalized('leg-melt-q', 'leg-melt-op');
+      meltRolledBack('leg-melt-q');
+      fake.mintQuoteGet.mockResolvedValue({
+        amountPaid: Amount.from(21),
+        amountIssued: Amount.from(0),
+        amount: Amount.from(21),
+        unit: 'sat',
         method: 'bolt11',
-        quoteId: 'q1',
-        quote: { method: 'bolt11', state: 'PAID', amount: 21, unit: 'sat' },
-      })
-    );
-    act(() =>
-      fake.emit('mint-op:finalized', {
-        mintUrl: MINT,
-        operationId: 'op-1',
-        operation: { quoteId: 'q2', method: 'onchain', unit: 'sat', amount: 5 },
-      })
-    );
-    act(() =>
-      fake.emit('receive-op:finalized', {
-        mintUrl: MINT,
-        operationId: 'r1',
-        operation: { id: 'r1', amount: 1, unit: 'sat', source: { type: 'payment-request' } },
-      })
-    );
-    sendFinalized('s1');
-    meltFinalized('mq', 'mo');
-    meltRolledBack('mq2');
-    await flush();
+        updatedAt: Date.now(),
+      });
+      act(() =>
+        fake.emit('mint-op:pending', {
+          mintUrl: MINT,
+          operationId: 'leg-mint-op',
+          operation: {
+            state: 'pending',
+            method: 'bolt11',
+            quoteId: 'leg-mint-q',
+            unit: 'sat',
+            amount: 21,
+          },
+        })
+      );
+      await flush();
 
-    expect(toasts()).toEqual([]);
-    expect(annotation('op:r1')).toBeUndefined();
-    unmount();
+      expect(toasts()).toEqual([]);
+      unmount();
+    });
+
+    it('still shows every payment that is not one of the swap’s legs', async () => {
+      const { unmount } = mount();
+      startSwapWithLeg();
+
+      // Each is told as it happens (only three toasts fit on screen, so each
+      // is read before the next arrives).
+      // An invoice someone paid.
+      paid('q1');
+      expect(toast('mint:q1')?.phase).toBe('working');
+      // A deposit to the standing address.
+      minted('q2', 'op-1', 'onchain');
+      expect(toast('mint:q2:op-1')?.phase).toBe('done');
+      // A payment-request claim.
+      act(() =>
+        fake.emit('receive-op:finalized', {
+          mintUrl: MINT,
+          operationId: 'r1',
+          operation: {
+            id: 'r1',
+            amount: 1,
+            unit: 'sat',
+            source: { type: 'payment-request', transport: 'nostr' },
+          },
+        })
+      );
+      expect(toast('receive:r1')?.phase).toBe('done');
+      // A send that was claimed.
+      sendFinalized('s1');
+      expect(toast('send:s1')?.phase).toBe('done');
+      // A melt of another flow that settled, and one that was rolled back.
+      meltFinalized('mq', 'mo');
+      expect(toast('melt:mq')?.phase).toBe('done');
+      meltRolledBack('mq2');
+      expect(toast('melt:mq2')?.phase).toBe('failed');
+      await flush();
+      // What is saved about a payment is saved whether or not a swap runs.
+      expect(annotation('op:r1')).toEqual({
+        paymentRequest: { role: 'payee', transport: 'nostr' },
+      });
+      unmount();
+    });
+
+    it('shows the legs of a swap that is no longer running like any payment', () => {
+      const { unmount } = mount();
+      startSwapWithLeg();
+      useSwapStatusStore.getState().settleUnknown('Still settling');
+
+      meltFinalized('leg-melt-q', 'leg-melt-op');
+      expect(toasts()).toEqual(['melt:leg-melt-q:done']);
+      unmount();
+    });
   });
 
   describe('a profile switch', () => {

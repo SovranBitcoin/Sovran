@@ -31,13 +31,37 @@ import {
   toastKey,
   type PaymentToastContent,
 } from '@/shared/stores/runtime/paymentStatusStore';
-import { isSwapStatusActive } from '@/shared/stores/runtime/swapStatusStore';
+import { isSwapStatusActive, useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
+import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { amountToNumber } from 'wallet/amount';
 import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 
 const NPC_RECEIVE_POPUP_MAX_AGE_MS = 5 * 60 * 1000;
+
+/**
+ * Whether a wallet event is about one of the running swap's own legs: its
+ * quote or operation is one the rebalance run recorded for that swap
+ * (`rebalanceStepSink.swapPrepared` tags each leg's mint and melt before the
+ * leg is paid). Those are told by the swap's one toast. Any other payment that
+ * happens while a swap runs is not the swap's, and is shown like any payment.
+ */
+function isActiveSwapLeg(ids: { quoteId?: string | null; operationId?: string | null }): boolean {
+  if (!isSwapStatusActive()) return false;
+  const groupId = useSwapStatusStore.getState().active?.meta.groupId;
+  const group = groupId ? useSwapTransactionsStore.getState().groups[groupId] : undefined;
+  if (!group) return false;
+  const { quoteId, operationId } = ids;
+  return group.legs.some(
+    (leg) =>
+      (!!quoteId && (leg.mintQuoteId === quoteId || leg.meltQuoteId === quoteId)) ||
+      (!!operationId &&
+        (leg.mintOperationId === operationId ||
+          leg.meltOperationId === operationId ||
+          leg.mintSwapOperationId === operationId))
+  );
+}
 
 /**
  * Persist the durable settlement facts of an onchain melt (NUT-30 send) into
@@ -307,7 +331,7 @@ function tellMinted(mint: {
   // prior toast — surface a confirmed receive so the deposit isn't silent.
   if (!hadToast) {
     if (method === 'bolt11') return;
-    if (isSwapStatusActive()) return;
+    if (isActiveSwapLeg({ quoteId, operationId })) return;
     paymentLog.info('hook.payment_status.reusable_deposit_confirmed', {
       quoteId,
       method,
@@ -375,7 +399,7 @@ async function surfaceNpcPaidQuote(ctx: {
   });
   if (state !== 'PAID') return;
 
-  if (isSwapStatusActive()) {
+  if (isActiveSwapLeg({ quoteId })) {
     paymentLog.info('hook.payment_status.suppressed_for_swap', {
       quoteId,
       ...mintUrlLogFields(mintUrl),
@@ -463,9 +487,9 @@ export function usePaymentStatusListener(): void {
         });
         if (remoteState !== 'PAID') return;
 
-        // Suppress per-leg toasts while a swap is running — the unified
-        // swap toast owns the user-facing surface for the duration.
-        if (isSwapStatusActive()) {
+        // A leg of the running swap is told by the swap's one toast; an
+        // invoice someone else paid meanwhile is not a leg.
+        if (isActiveSwapLeg({ quoteId })) {
           paymentLog.info('hook.payment_status.suppressed_for_swap', {
             quoteId,
             ...mintUrlLogFields(mintUrl),
@@ -665,7 +689,6 @@ export function usePaymentStatusListener(): void {
       // deposit toast above.
       const source = operation.source;
       if (source?.type !== 'payment-request') return;
-      if (isSwapStatusActive()) return;
       paymentLog.info('hook.payment_status.payment_request_claimed', {
         operationId: operation.id,
         ...mintUrlLogFields(mintUrl),
@@ -801,14 +824,6 @@ export function usePaymentStatusListener(): void {
         ...mintUrlLogFields(mintUrl),
         amount,
       });
-      if (isSwapStatusActive()) {
-        paymentLog.info('hook.payment_status.suppressed_for_swap', {
-          operationId,
-          ...mintUrlLogFields(mintUrl),
-          phase: 'send_finalized',
-        });
-        return;
-      }
       // A payment request still being sent has no id yet, and this may be its
       // own send: the result is held for that toast until its flow binds it.
       const key = toastKey.send(operationId);
@@ -880,9 +895,9 @@ export function usePaymentStatusListener(): void {
       }
       // No toast of its own (onchain melts have none while they settle; the
       // rollback may also land after the toast closed). A rollback returns
-      // funds silently otherwise — tell it. Swap legs are melts too: while the
-      // unified swap toast owns the surface, stay quiet.
-      if (isSwapStatusActive()) {
+      // funds silently otherwise — tell it. A leg of the running swap is a
+      // melt too: the swap's own toast tells that one.
+      if (isActiveSwapLeg({ quoteId, operationId: operation.id })) {
         paymentLog.info('hook.payment_status.suppressed_for_swap', {
           phase: 'melt_rolled_back',
         });
@@ -920,7 +935,7 @@ export function usePaymentStatusListener(): void {
           mintUrl,
           operation as unknown as Record<string, unknown>
         );
-        if (isSwapStatusActive()) {
+        if (isActiveSwapLeg({ quoteId: operation.quoteId, operationId })) {
           paymentLog.info('hook.payment_status.suppressed_for_swap', {
             operationId,
             ...mintUrlLogFields(mintUrl),
