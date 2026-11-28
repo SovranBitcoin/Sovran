@@ -89,18 +89,22 @@ it('checks a healthy foreground connection once a minute, a full minute after th
   view.unmount();
 });
 
-it('reuses a verdict from the last few seconds when a payment asks for a recheck', async () => {
+it('answers every payment recheck, joining one check that has only just begun', async () => {
   renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
   await flush();
-  act(() => recheckConnectivity());
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(1);
+  // Even a second after the last verdict a payment gets a check of its own.
   await act(async () => {
-    await jest.advanceTimersByTimeAsync(5_000);
+    await jest.advanceTimersByTimeAsync(1_000);
   });
-  act(() => recheckConnectivity());
+  act(() => {
+    recheckConnectivity(); // the screen action
+    recheckConnectivity(); // the machine turn it starts
+  });
   await flush();
   expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
+  act(() => recheckConnectivity());
+  await flush();
+  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(3);
 });
 
 it('reacts to an OS network change at once, and confirms offline within seconds', async () => {
