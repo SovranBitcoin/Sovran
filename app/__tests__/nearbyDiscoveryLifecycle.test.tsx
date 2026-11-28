@@ -3,7 +3,7 @@
  *
  * Characterization of `useNearbyDiscovery`, the account's warm nearby
  * directory, against a fake BitChat native module: when Bluetooth discovery is
- * started and stopped (only while a view holds the radio, in the foreground), how the public-mesh lease changes the start, which
+ * started and stopped (only while a view holds the radio, in the foreground), how a public-mesh hold changes the start, which
  * peers get a Noise handshake or a signed wallet capability, how a received
  * capability lands in the peer directory, how the nearby payment journal is
  * pumped, and what unmounting tears down. The real bitchat-module JS wrapper,
@@ -113,9 +113,9 @@ const mod = {
       isConnected: boolean;
     };
   }),
-  ...(require('bitchat-module') as { acquirePublicBLEMesh: () => () => void }),
   ...(require('@/features/nearPay/lib/nearbyRadio') as {
     holdNearbyRadio: () => () => void;
+    holdPublicMesh: () => () => void;
     useNearbyRadio: () => void;
   }),
   ...(require('expo-router/react-navigation') as {
@@ -589,10 +589,10 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
-  it('restarts without wallet discovery while a public-mesh lease is held, and with it after', async () => {
+  it('restarts without wallet discovery while the public mesh is held, and with it after', async () => {
     const view = await mount();
 
-    const release = mod.acquirePublicBLEMesh();
+    const release = mod.holdPublicMesh();
     await flush();
     expect(mockNative.startBLE.mock.calls.at(-1)!.at(-1)).toBe(false);
 
@@ -603,13 +603,13 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
-  it('starts nothing when a lease is taken after discovery stopped', async () => {
+  it('starts nothing when a hold is taken after discovery stopped', async () => {
     const view = await mount();
     view.unmount();
     await flush();
     mockNative.startBLE.mockClear();
 
-    const release = mod.acquirePublicBLEMesh();
+    const release = mod.holdPublicMesh();
     release();
     await flush();
 
@@ -876,8 +876,8 @@ describe('peers and wallet capabilities', () => {
     view.unmount();
   });
 
-  it('sends wallet messages to no unverified peer while the public mesh is leased', async () => {
-    const release = mod.acquirePublicBLEMesh();
+  it('sends wallet messages to no unverified peer while the public mesh is held', async () => {
+    const release = mod.holdPublicMesh();
     const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
     mockNative.getBLEPeers.mockReturnValue([
       peer('abcdefabcdefabcd', { authenticatedNoiseFingerprint: fingerprint }),

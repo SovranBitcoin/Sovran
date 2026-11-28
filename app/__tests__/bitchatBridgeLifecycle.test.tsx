@@ -1,7 +1,7 @@
 /**
  * The BitChat bridge (`bitchat-module`'s TypeScript facade) and the account
  * provider that listens to it: how a BLE start and stop are checked and
- * queued, how a public-mesh lease is announced, how native events reach
+ * queued, how it joins the public mesh, how native events reach
  * JS listeners (and which are dropped), what changes when another account
  * starts, and what `useBitchatAccountServices` mounts and removes.
  *
@@ -64,12 +64,9 @@ const JEST_PLATFORM = Platform.OS;
 Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
 /* eslint-disable @typescript-eslint/no-require-imports */
 const {
-  acquirePublicBLEMesh,
-  addPublicBLEMeshListener,
   addBLEDeliveryStatusListener,
   addBLEMessageListener,
   addBLEPrivateMessageListener,
-  isPublicBLEMesh,
   startBLE,
   stopBLE,
 } = require('bitchat-module') as typeof import('bitchat-module');
@@ -130,9 +127,7 @@ beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
 
-const leases: (() => void)[] = [];
 beforeEach(async () => {
-  while (leases.length) leases.pop()!();
   await stopBLE();
   jest.clearAllMocks();
   useBitchatDmMessagesStore.setState({ byPeer: {} });
@@ -215,33 +210,11 @@ describe('starting and stopping the mesh', () => {
   });
 });
 
-describe('public mesh leases', () => {
+describe('the public mesh', () => {
   it('starts with wallet discovery off when asked to join the public mesh', async () => {
     await startBLE({ ...REQUEST, publicMesh: true });
 
     expect(walletDiscoveryArgs()).toEqual([false]);
-  });
-
-  it('a lease commands nothing: it tells its listener when the first is taken and the last released', async () => {
-    await startBLE(REQUEST);
-    const seen: boolean[] = [];
-    const sub = addPublicBLEMeshListener(() => seen.push(isPublicBLEMesh()));
-
-    const first = acquirePublicBLEMesh();
-    const second = acquirePublicBLEMesh();
-    leases.push(first, second);
-    first();
-    first();
-    expect(isPublicBLEMesh()).toBe(true);
-    second();
-    expect(isPublicBLEMesh()).toBe(false);
-    sub.remove();
-    leases.push(acquirePublicBLEMesh());
-    await stopQueueSettled();
-
-    expect(seen).toEqual([true, false]);
-    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
-    expect(mockNative.stopBLE).not.toHaveBeenCalled();
   });
 });
 
@@ -431,7 +404,3 @@ describe('without the native module', () => {
     });
   });
 });
-
-async function stopQueueSettled() {
-  for (let i = 0; i < 10; i += 1) await Promise.resolve();
-}

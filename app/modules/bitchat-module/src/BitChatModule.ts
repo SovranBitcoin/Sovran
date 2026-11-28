@@ -169,11 +169,6 @@ function startNativeBLE({
 // Serialize ownership changes. A profile teardown cannot stop a newer start.
 let lifecycle: Promise<void> = Promise.resolve();
 let currentStart: StartBLERequest | null = null;
-const publicMeshLeases = new Set<symbol>();
-const publicMeshListeners = new Set<() => void>();
-function notifyPublicMesh(): void {
-  for (const listener of publicMeshListeners) listener();
-}
 function enqueueLifecycle(action: () => Promise<void>): Promise<void> {
   const next = lifecycle.catch(() => undefined).then(action);
   lifecycle = next;
@@ -186,27 +181,6 @@ export function startBLE(request: StartBLERequest): Promise<void> {
 export function stopBLE(): Promise<void> {
   currentStart = null;
   return enqueueLifecycle(() => NativeModule?.stopBLE() ?? Promise.resolve());
-}
-export function isPublicBLEMesh(): boolean {
-  return publicMeshLeases.size > 0;
-}
-/**
- * Public chat is an explicit lease; ordinary wallet discovery never joins it.
- * A lease starts nothing: the discovery owner restarts the mesh when the need
- * changes (`addPublicBLEMeshListener`).
- */
-export function acquirePublicBLEMesh(): () => void {
-  const lease = Symbol('public mesh');
-  publicMeshLeases.add(lease);
-  if (publicMeshLeases.size === 1) notifyPublicMesh();
-  return () => {
-    if (publicMeshLeases.delete(lease) && publicMeshLeases.size === 0) notifyPublicMesh();
-  };
-}
-/** Tells the discovery owner when the first lease is taken and the last released. */
-export function addPublicBLEMeshListener(listener: () => void): { remove(): void } {
-  publicMeshListeners.add(listener);
-  return { remove: () => void publicMeshListeners.delete(listener) };
 }
 
 export function sendBLEMessage(content: string): Promise<void> {

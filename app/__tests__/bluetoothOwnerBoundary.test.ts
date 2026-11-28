@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 
 // Bluetooth runs if and only if a nearby view holds the radio and the app is
 // active (ADR 0023). That holds because one file commands it; anything else
-// takes a hold (`useNearbyRadio`, `holdNearbyRadio`).
+// takes a hold (`useNearbyRadio`, `holdPublicMesh`).
 const OWNER = 'features/nearPay/hooks/useNearbyDiscovery.ts';
 const ROOT = join(__dirname, '..');
 const SKIPPED = new Set(['node_modules', '__tests__', 'android', 'ios', 'assets', 'e2e', 'docs']);
@@ -32,11 +32,22 @@ it('only the discovery owner names the native Bluetooth start and stop', () => {
   expect(commanders).toEqual([OWNER]);
 });
 
-it('a public mesh lease is a need, not a command: the module starts only what it is asked to', () => {
-  const module = withoutComments(
-    readFileSync(join(ROOT, 'modules/bitchat-module/src/BitChatModule.ts'), 'utf8')
-  );
-  // The one exported definition and the one native call behind it.
-  expect(module.match(/\bstartBLE\(/g)).toHaveLength(3);
-  expect(module.match(/\bstopBLE\(/g)).toHaveLength(3);
+it('only nearby views hold the radio: Send opens Nut Drop instead of turning it on', () => {
+  const holders = sources(ROOT)
+    .filter((path) =>
+      /\b(useNearbyRadio\(|holdNearbyRadio|holdPublicMesh)/.test(
+        withoutComments(readFileSync(path, 'utf8'))
+      )
+    )
+    .map((path) => relative(ROOT, path))
+    .filter((path) => path !== 'features/nearPay/lib/nearbyRadio.ts');
+
+  expect(holders.sort()).toEqual([
+    'features/bitchat/hooks/useBitChat.ts',
+    'features/bitchat/screens/NetworkSheet.tsx',
+    'features/nearPay/screens/NearPayPeerListScreen.tsx',
+    'features/nearPay/screens/NearPayScreen.tsx',
+  ]);
+  const send = readFileSync(join(ROOT, 'features/send/screens/SendScreen.tsx'), 'utf8');
+  expect(send).toContain("router.navigate('/(send-flow)/nearPay')");
 });

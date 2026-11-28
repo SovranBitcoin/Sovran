@@ -41,7 +41,6 @@ function mockAddListener(name: string) {
   };
 }
 const mockNative = {
-  acquirePublicBLEMesh: jest.fn(() => () => undefined),
   sendBLEMessage: jest.fn(async (_content: string) => undefined),
   startBLEPrivateChat: jest.fn(async (_peer: string) => undefined),
   sendBLEPrivateMessage: jest.fn(
@@ -60,7 +59,6 @@ function mockForward(name: NativeName) {
 jest.mock('bitchat-module', () => ({
   ...Object.fromEntries(
     [
-      'acquirePublicBLEMesh',
       'sendBLEMessage',
       'startBLEPrivateChat',
       'sendBLEPrivateMessage',
@@ -102,6 +100,7 @@ jest.mock('@/features/bitchat/lib/profileScope', () => ({
 }));
 jest.mock('@/features/bitchat/hooks/useBLEPeers', () => ({
   useBLEPeers: () => ({ peers: [], connectedCount: 0 }),
+  useBLEPeerDirectory: () => null,
 }));
 jest.mock('@/features/bitchat/hooks/useBluetoothState', () => ({
   useBluetoothState: () => ({ status: 'ready' }),

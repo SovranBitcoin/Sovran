@@ -1,7 +1,6 @@
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  acquirePublicBLEMesh,
   sendBLEMessage,
   startBLEPrivateChat,
   sendBLEPrivateMessage,
@@ -22,9 +21,10 @@ import {
 } from 'bitchat-module';
 import { useBitchatNickname } from './useBitchatNickname';
 import { useBitchatDmMessagesStore, type BleDmMessage } from '../stores/bitchatDmMessages';
+import { useBLEPeerDirectory } from './useBLEPeers';
 import { useBitchatProfileScope } from '../lib/profileScope';
 import { bitchatLog } from '@/shared/lib/logger';
-import { holdNearbyRadio, useNearbyRadioSession } from '@/features/nearPay/lib/nearbyRadio';
+import { holdPublicMesh } from '@/features/nearPay/lib/nearbyRadio';
 import { mintLocalId } from '@/shared/lib/id';
 import { asNostrPubkeyHex } from '@/shared/lib/protocolIds';
 import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
@@ -284,7 +284,7 @@ export function useBitChat({
 }: UseBitChatOptions): UseBitChatResult {
   const nickname = useBitchatNickname();
   const profileScope = useBitchatProfileScope();
-  const radioSession = useNearbyRadioSession();
+  const radioSession = useBLEPeerDirectory((state) => state.session);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isWired, setIsWired] = useState(false);
   const [retried, setRetried] = useState<ReadonlySet<string>>(() => new Set(retriedBleDmIds));
@@ -293,17 +293,7 @@ export function useBitChat({
   // front, and the discovery owner runs the public mesh for it.
   const isBle = transport === 'ble' || transport === 'ble-dm';
   const publicSession = isBle && radioSession?.publicMesh ? radioSession : null;
-  useVisualActivityEffect(
-    useCallback(() => {
-      const releaseMesh = acquirePublicBLEMesh();
-      const releaseRadio = holdNearbyRadio();
-      return () => {
-        releaseRadio();
-        releaseMesh();
-      };
-    }, []),
-    isBle
-  );
+  useVisualActivityEffect(holdPublicMesh, isBle);
 
   // Open the Noise handshake eagerly, once per mesh, so the first DM isn't delayed.
   const handshakePeerID = transport === 'ble-dm' && publicSession ? dmPeerID : undefined;

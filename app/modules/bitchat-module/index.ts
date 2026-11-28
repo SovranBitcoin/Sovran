@@ -2,9 +2,6 @@ export {
   // BLE Mesh
   startBLE,
   stopBLE,
-  acquirePublicBLEMesh,
-  isPublicBLEMesh,
-  addPublicBLEMeshListener,
   sendBLEMessage,
   startBLEPrivateChat,
   sendBLEPrivateMessage,

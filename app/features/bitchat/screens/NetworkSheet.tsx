@@ -1,5 +1,5 @@
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
-import { acquirePublicBLEMesh } from 'bitchat-module';
+import {} from 'bitchat-module';
 import { Screen } from '@/shared/ui/composed/Screen';
 /**
  * @fileoverview Bluetooth mesh network / peer list
@@ -29,7 +29,7 @@ import { List } from '@/shared/ui/composed/List';
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { BLUETOOTH_ACCENT } from '@/shared/lib/brandColors';
 import { useBLEPeers } from '../hooks/useBLEPeers';
-import { useNearbyRadio } from '@/features/nearPay/lib/nearbyRadio';
+import { holdPublicMesh } from '@/features/nearPay/lib/nearbyRadio';
 import { useBluetoothState } from '../hooks/useBluetoothState';
 import { BluetoothNotice } from '../components/BluetoothNotice';
 
@@ -88,9 +88,7 @@ export default function NetworkSheet() {
     'surface-secondary',
   ] as const);
 
-  // The lease first, so the hold starts the mesh once, already public.
-  useVisualActivityEffect(acquirePublicBLEMesh);
-  useNearbyRadio();
+  useVisualActivityEffect(holdPublicMesh);
   const { peers, connectedCount } = useBLEPeers();
   const bluetooth = useBluetoothState();
   const bluetoothBlocked = bluetooth.status !== 'ready' && bluetooth.status !== 'unknown';
