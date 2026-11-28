@@ -17,6 +17,7 @@ import {
   type WalletContextTracker,
 } from "../../src/core/walletContextTracker";
 import { heldNotes } from "../../src/heldNotes";
+import { composeSatoshis } from "../../src/offline";
 import { runConfirmSendEffect } from "../../src/machine/effects";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
@@ -507,6 +508,83 @@ describe("a note the redemption fee would consume", () => {
         offline: true,
       });
       expect(prepared.state).toBe("prepared");
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+});
+
+/**
+ * The amount screen approves an amount from a snapshot of the notes; Coco
+ * selects, at Send, from what is free at that moment, by face value only. In
+ * between another send can take the note the snapshot counted on. What Coco
+ * then selects is checked by the screen's own rule before any token exists.
+ */
+describe("a local send whose notes changed between the amount screen and Send", () => {
+  const fetchSpy = vi.fn(async () => {
+    throw new TypeError("Network request failed");
+  });
+
+  beforeEach(() => {
+    fetchSpy.mockClear();
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("makes no token when a competing send left only a note the fee would consume", async () => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: staleSec(),
+      keysets: { free: { unit: "sat" }, paid: { unit: "sat", feePpk: 100 } },
+      proofs: [{ amount: 1 }, { amount: 1, keyset: "paid" }],
+    });
+    const tracker = createWalletContextTracker(manager);
+    await published(tracker);
+    try {
+      // The screen's snapshot: two 1-sat notes, and 1 sat is the free one.
+      const screenNotes = heldNotes(tracker.getContext(), MINT_URL, "sat");
+      expect(composeSatoshis(screenNotes, 1).exactMatch).toBe(true);
+
+      // Another send takes the free note.
+      const other = await manager.ops.send.prepare({
+        mintUrl: MINT_URL,
+        amount: 1,
+        unit: "sat",
+        offline: true,
+      });
+      expect(other.inputProofSecrets).toEqual(["p-0-1"]);
+
+      const operations = createDefaultOperations({
+        getManager: () => manager,
+      }) as Parameters<typeof runConfirmSendEffect>[0]["operations"];
+      const result = await runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount: 1 },
+        operations,
+        context: { unit: "sat", offline: true },
+        proofAmounts: screenNotes,
+        getOffline: () => true,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+
+      // Coco selected the 100 ppk note: 1 sat that costs 1 sat to redeem.
+      expect(sentSecrets(result)).toBeNull();
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: "SEND_FAILED",
+        data: {
+          offlineSendRefusal: "no_exact_match",
+          title: "Can't send this amount offline",
+        },
+      });
+      // The note is released: only the other send holds one, and no send of
+      // this wallet is left prepared or pending besides it.
+      expect(await reservedCount(manager)).toBe(1);
+      expect(await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" })).toEqual([1]);
+      expect((await manager.ops.send.listPrepared()).map((op) => op.id)).toEqual([other.id]);
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       tracker.dispose();
       await manager.dispose();

@@ -55,6 +55,7 @@ import {
 import { parsePaymentInput } from "../parse";
 import {
   AuthoredError,
+  OfflineSendRefused,
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
   PaymentRequestUndeliveredError,
@@ -73,7 +74,7 @@ import {
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
 } from "../mint-capabilities";
-import { readNotesByUnit } from "../heldNotes";
+import { preparedSendIsSendable, readNotesByUnit } from "../heldNotes";
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
@@ -890,6 +891,32 @@ export function createDefaultOperations(
         ...mintUrlFields(mintUrl),
         amount,
       });
+      // Coco chose by face value from what was free at this moment, which may
+      // not be what the amount screen approved. Nothing has left the wallet.
+      // A check that cannot be made is a refusal; an operation that lists no
+      // selection (not Coco's) is the one thing let through, and said loudly.
+      const sendable = await preparedSendIsSendable(mgr, prepared, amount).catch(
+        (error: unknown) => {
+          logger.error("operations.executeOfflineSend.checkFailed", {
+            operationId: prepared.id,
+            error: errField(error),
+          });
+          return false;
+        },
+      );
+      if (sendable === undefined) {
+        logger.error("operations.executeOfflineSend.unverified", {
+          operationId: prepared.id,
+        });
+      } else if (!sendable) {
+        logger.warn("operations.executeOfflineSend.refused", {
+          operationId: prepared.id,
+          ...mintUrlFields(mintUrl),
+          amount,
+        });
+        await mgr.ops.send.cancel(prepared.id);
+        throw new OfflineSendRefused();
+      }
 
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeOfflineSend",

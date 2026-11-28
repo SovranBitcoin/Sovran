@@ -103,6 +103,19 @@ export function offlineSendRefusal(
 }
 
 /**
+ * The wallet's own refusal of a local send Coco had prepared, after cancelling
+ * it. Named and reasoned like Coco's refusal, because it is the same outcome:
+ * nothing is reserved, and no stored notes can be sent for the amount.
+ */
+export class OfflineSendRefused extends Error {
+  readonly reason: OfflineSendRefusal = "no_exact_match";
+  constructor() {
+    super("The notes selected for this send cannot be sent as they are");
+    this.name = "OfflineSendError";
+  }
+}
+
+/**
  * An error whose message this package wrote for the person using the app.
  * Everything else that can be thrown here (a mint's reply, a library's
  * exception) carries someone else's wording: the app shows its own copy for

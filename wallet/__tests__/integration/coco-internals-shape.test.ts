@@ -12,7 +12,9 @@ import {
   CocoInternalsError,
   getAvailableProofs,
   getMintKeysets,
+  getProofsBySecrets,
 } from "../../src/core/cocoInternals";
+import { preparedSendIsSendable } from "../../src/heldNotes";
 import {
   createWalletContextTracker,
   type WalletContextTracker,
@@ -63,6 +65,32 @@ describe("Coco internals the wallet reads", () => {
       const keysets = await getMintKeysets(manager, MINT_URL);
       expect(keysets.map((keyset) => keyset.id).sort()).toEqual(
         Object.values(keysetIds).sort(),
+      );
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("a prepared offline send says which proofs it selected, and they can be read back", async () => {
+    // The check made before a token exists (`preparedSendIsSendable`) depends
+    // on both. An operation that stopped listing its inputs would go unchecked.
+    const { manager } = await seeded();
+    try {
+      const prepared = await manager.ops.send.prepare({
+        mintUrl: MINT_URL,
+        amount: 4,
+        unit: "sat",
+        offline: true,
+      });
+
+      expect(prepared.inputProofSecrets).toEqual(["p-0-4"]);
+      expect(prepared).toMatchObject({ mintUrl: MINT_URL, unit: "sat" });
+      const selected = await getProofsBySecrets(manager, MINT_URL, prepared.inputProofSecrets);
+      expect(selected.map((proof) => Number(proof.amount.toString()))).toEqual([4]);
+      expect(await preparedSendIsSendable(manager, prepared, 4)).toBe(true);
+      expect(await preparedSendIsSendable(manager, { ...prepared, inputProofSecrets: undefined }, 4)).toBeUndefined();
+      await expect(getProofsBySecrets({} as Manager, MINT_URL, [])).rejects.toThrow(
+        "proofRepository.getProofsBySecrets",
       );
     } finally {
       await manager.dispose();

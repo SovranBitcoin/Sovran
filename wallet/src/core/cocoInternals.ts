@@ -22,6 +22,7 @@ interface CocoInternals {
       mintUrl: string,
       filter?: ProofUnitFilter,
     ): Promise<CoreProof[]>;
+    getProofsBySecrets?(mintUrl: string, secrets: string[]): Promise<CoreProof[]>;
   };
 }
 
@@ -63,4 +64,17 @@ export async function getAvailableProofs(
     throw new CocoInternalsError("proofRepository.getAvailableProofs");
   }
   return proofRepository.getAvailableProofs(mintUrl, filter);
+}
+
+/** The stored proofs with these secrets, whatever their state. Local read. */
+export async function getProofsBySecrets(
+  manager: Manager,
+  mintUrl: string,
+  secrets: string[],
+): Promise<CoreProof[]> {
+  const { proofRepository } = internals(manager);
+  if (typeof proofRepository?.getProofsBySecrets !== "function") {
+    throw new CocoInternalsError("proofRepository.getProofsBySecrets");
+  }
+  return proofRepository.getProofsBySecrets(mintUrl, secrets);
 }
