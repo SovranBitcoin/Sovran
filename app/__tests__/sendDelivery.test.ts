@@ -93,13 +93,20 @@ describe('describeSendDelivery', () => {
 });
 
 describe('requestCarrierOf', () => {
-  it('reads no transport as in-band, and a listed server ahead of Nostr', () => {
-    expect(requestCarrierOf(undefined)).toBe('scan');
-    expect(requestCarrierOf([])).toBe('scan');
-    // The wallet posts whenever a server is listed; Nostr only when alone.
-    expect(requestCarrierOf([{ type: 'nostr' }, { type: 'post' }])).toBe('server');
-    expect(requestCarrierOf([{ type: 'nostr' }])).toBe('nostr');
-    expect(requestCarrierOf([{ type: 'post' }])).toBe('server');
+  it('follows where the wallet says the request is delivered', () => {
+    expect(requestCarrierOf({ via: 'handOver' })).toBe('scan');
+    expect(requestCarrierOf({ via: 'post', host: 'pay.example.com' })).toBe('server');
+    expect(
+      requestCarrierOf({ via: 'nostr', transport: { type: 'nostr', target: 'npub1x' } })
+    ).toBe('nostr');
+  });
+
+  it('names the host a request is posted to', () => {
+    const posted = { ...base, destination: 'paymentRequest', carrier: 'server' } as const;
+    expect(describeSendDelivery({ ...posted, serverHost: 'pay.example.com' })!.detail).toBe(
+      'Sent to pay.example.com.'
+    );
+    expect(describeSendDelivery(posted)!.detail).toBe("Sent to the requester's server.");
   });
 });
 

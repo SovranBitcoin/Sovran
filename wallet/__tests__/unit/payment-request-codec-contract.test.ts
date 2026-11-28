@@ -18,7 +18,7 @@ import { defaultDetectors } from "../../src/detectors";
 import {
   decodePaymentRequestInfo,
   lockableMintsFromRequest,
-  nip17Transport,
+  paymentRequestDelivery,
   sdkPaymentRequest,
   supportedMethodsRefusal,
 } from "../../src/payment-request";
@@ -170,9 +170,14 @@ describe("NUT-18 transport tags reach the caller", () => {
     ]);
   });
 
+  const answered = (info: Parameters<typeof paymentRequestDelivery>[0]) => {
+    const delivery = paymentRequestDelivery(info);
+    return delivery.via === "nostr" ? delivery.transport : null;
+  };
+
   it("tells NIP-17, an untagged transport, and another NIP apart", () => {
     const usable = (tags?: string[][]) =>
-      nip17Transport(decodePaymentRequestInfo(request(tags))!);
+      answered(decodePaymentRequestInfo(request(tags))!);
     const nostr = { type: "nostr", target: NOSTR_TARGET };
     expect(usable([["n", "17"]])).toEqual({ ...nostr, tags: [["n", "17"]] });
     expect(usable([["n", "4", "17"]])).toEqual({ ...nostr, tags: [["n", "4", "17"]] });
@@ -182,22 +187,26 @@ describe("NUT-18 transport tags reach the caller", () => {
       tags: [["relay", "wss://relay.example"]],
     });
     expect(usable([["n", "4"]])).toBeNull();
-    expect(nip17Transport({ transports: [{ type: "post", target: "https://x" }] })).toBeNull();
-    expect(nip17Transport({})).toBeNull();
+    expect(answered({ transports: [{ type: "post", target: "https://x" }] })).toBeNull();
+    expect(answered({})).toBeNull();
   });
 
   // NUT-18 sorts transports by preference: the first usable one is answered,
-  // not the first that happens to carry the tag.
+  // not the first that happens to carry the tag. A POST transport is answered
+  // ahead of any of them, wherever it stands: that is where Coco delivers.
   it("answers the first usable Nostr transport in the request's order", () => {
     const untaggedA = { type: "nostr", target: "nprofile1a" };
     const nip17B = { type: "nostr", target: "nprofile1b", tags: [["n", "17"]] };
     const nip04A = { type: "nostr", target: "nprofile1a", tags: [["n", "4"]] };
     const post = { type: "post", target: "https://x" };
-    expect(nip17Transport({ transports: [untaggedA, nip17B] })).toBe(untaggedA);
-    expect(nip17Transport({ transports: [nip17B, untaggedA] })).toBe(nip17B);
-    expect(nip17Transport({ transports: [nip04A, nip17B] })).toBe(nip17B);
-    expect(nip17Transport({ transports: [post, nip04A, untaggedA, nip17B] })).toBe(untaggedA);
-    expect(nip17Transport({ transports: [nip04A] })).toBeNull();
+    expect(answered({ transports: [untaggedA, nip17B] })).toBe(untaggedA);
+    expect(answered({ transports: [nip17B, untaggedA] })).toBe(nip17B);
+    expect(answered({ transports: [nip04A, nip17B] })).toBe(nip17B);
+    expect(answered({ transports: [nip04A] })).toBeNull();
+    expect(paymentRequestDelivery({ transports: [post, nip04A, untaggedA, nip17B] })).toEqual({
+      via: "post",
+      host: "x",
+    });
   });
 });
 

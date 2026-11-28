@@ -58,7 +58,6 @@ import {
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
   NFC_LOCKED_REQUEST_UNSUPPORTED,
-  NOSTR_TRANSPORT_UNSUPPORTED,
   PaymentRequestUndeliveredError,
   PaymentSupersededError,
   UnitRateUnavailableError,
@@ -67,7 +66,7 @@ import { normalizeNostrPubkey, resolveRecipientPubkey } from "../recipient";
 import { amountToNumber, requireAmount, type AmountLike } from "../amount";
 import { toAccountUnit } from "../units/accounts";
 import {
-  nip17Transport,
+  paymentRequestDelivery,
   sdkPaymentRequest,
   supportedMethodsRefusal,
 } from "../payment-request";
@@ -1978,16 +1977,12 @@ export function createDefaultOperations(
         transportCount: info.transports?.length ?? 0,
       });
 
-      // Only a Nostr transport that means NIP-17 is one this wallet can use.
-      const nostrTransport = nip17Transport(info);
-      const httpTransport = info.transports?.find((t) => t.type === "post");
-      if (
-        !nostrTransport &&
-        !httpTransport &&
-        info.transports?.some((t) => t.type === "nostr")
-      ) {
-        logger.warn("operations.executePaymentRequest.nostr.notNip17");
-        throw new AuthoredError(NOSTR_TRANSPORT_UNSUPPORTED);
+      // Where the ecash goes; the screens asked the same function. A request
+      // this wallet cannot deliver is refused before anything is reserved.
+      const delivery = paymentRequestDelivery(info);
+      if (delivery.via === "none") {
+        logger.warn("operations.executePaymentRequest.undeliverable");
+        throw new AuthoredError(delivery.reason);
       }
 
       // The machine enforces request-unit === active unit at scan time
@@ -2015,7 +2010,7 @@ export function createDefaultOperations(
         { type: "inband" }
       > | null = null;
 
-      if (nostrTransport && !httpTransport) {
+      if (delivery.via === "nostr") {
         // Sovran creates plain permanent P2PK requests. Reject conditions we
         // cannot preserve rather than silently stripping their tags.
         const nut10 = info.lockP2pkPubkey
@@ -2137,7 +2132,7 @@ export function createDefaultOperations(
             throw new Error("Mock delivery failure (dev)");
           }
           await sendNostrDM({
-            nprofile: nostrTransport.target,
+            nprofile: delivery.transport.target,
             message: JSON.stringify(payload),
           });
           logger.info("operations.executePaymentRequest.nostr.sent", {
@@ -2197,7 +2192,7 @@ export function createDefaultOperations(
           logger.info("operations.executePaymentRequest.http.executed", {
             operationId,
           });
-          if (!httpTransport && executed.type === "inband") {
+          if (delivery.via === "handOver" && executed.type === "inband") {
             handOver = executed;
           }
         } catch (deliveryErr) {
@@ -2276,14 +2271,14 @@ export function createDefaultOperations(
           paymentRequest,
           phase: "delivered",
           tokenCreated: "true",
-          ...(nostrTransport
+          ...(delivery.via === "nostr"
             ? { nostrSent: "true", transportType: "nostr" }
             : { transportType: "http" }),
         },
       };
       logger.info("operations.executePaymentRequest.done", {
         operationId,
-        transport: nostrTransport ? "nostr" : "http",
+        transport: delivery.via === "nostr" ? "nostr" : "http",
       });
       return { historyEntry: JSON.stringify(enriched) };
     },

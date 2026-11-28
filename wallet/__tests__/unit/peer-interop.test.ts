@@ -27,8 +27,14 @@ import { decodePaymentRequest } from "@cashu/cashu-ts";
 
 import {
   decodePaymentRequestInfo,
-  nip17Transport,
+  paymentRequestDelivery,
 } from "../../src/payment-request";
+
+/** The Nostr transport Sovran would pay the request over, if it is one. */
+const nip17Transport = (info: Parameters<typeof paymentRequestDelivery>[0]) => {
+  const delivery = paymentRequestDelivery(info);
+  return delivery.via === "nostr" ? delivery.transport : null;
+};
 
 // ── A CBOR writer for the "rebuilt" fixtures ───────────────────────────────
 

@@ -191,6 +191,8 @@ export { isEvenHex, isFixedHex } from "./hex";
 export {
   decodePaymentRequestInfo,
   lockableMintsFromRequest,
+  paymentRequestDelivery,
+  type PaymentRequestDelivery,
 } from "./payment-request";
 export { decodeBolt11Invoice } from "./bolt11";
 export { defaultDetectors } from "./detectors";

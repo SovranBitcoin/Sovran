@@ -15,7 +15,13 @@ import { nip19 } from "nostr-tools";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestMachine } from "../_harness/createTestMachine";
-import { NOSTR_TRANSPORT_UNSUPPORTED, RESERVATION_HELD } from "../../src/errors";
+import {
+  NOSTR_TRANSPORT_UNSUPPORTED,
+  PAYMENT_REQUEST_UNDELIVERABLE,
+  RESERVATION_HELD,
+} from "../../src/errors";
+import { decodePaymentRequestInfo, paymentRequestDelivery } from "../../src/payment-request";
+import { decorateEntry } from "../../src/screen-actions/createManager";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import { isCancellablePendingEcash } from "../../src/history";
 import type { WalletContext } from "../../src/types";
@@ -200,20 +206,21 @@ function wallet({
     releaseSession: vi.fn(async () => {}),
     isAvailable: vi.fn(async () => true),
   };
+  const operations = createDefaultOperations({
+    getManager: () => coco.manager,
+    sendNostrDM: publish,
+  });
   const tm = createTestMachine({
     getContext: () => context,
     nfcAdapter: adapter,
-    operations: createDefaultOperations({
-      getManager: () => coco.manager,
-      sendNostrDM: publish,
-    }),
+    operations,
   });
   const published = () =>
     publish.mock.calls.map(([dm]) => ({
       to: dm.nprofile,
       ...(JSON.parse(dm.message) as { id?: string; proofs: { secret: string }[] }),
     }));
-  return { tm, adapter, coco, publish, published };
+  return { tm, adapter, coco, publish, published, operations };
 }
 
 const tap = (w: ReturnType<typeof wallet>, encoded = request()) =>
@@ -448,5 +455,96 @@ describe("a scanned request that lists several Nostr transports", () => {
       message: NOSTR_TRANSPORT_UNSUPPORTED,
       authored: true,
     });
+  });
+});
+
+// Where a request's ecash goes is asked once (`paymentRequestDelivery`), by
+// the send and by everything that shows or records it. Coco posts to an HTTP
+// endpoint wherever the request lists one, so a request that lists both is
+// shown, labelled and recorded as that, not as its Nostr inbox.
+describe("what a scanned request shows and records is where its ecash goes", () => {
+  const A = "aa".repeat(32);
+  const B = "bb".repeat(32);
+  const inbox = (hex: string) => nip19.nprofileEncode({ pubkey: hex, relays: ["wss://relay.example"] });
+  const viaNostr = (hex: string, ...nips: string[]) => ({
+    type: PaymentRequestTransportType.NOSTR,
+    target: inbox(hex),
+    ...(nips.length ? { tags: [["n", ...nips]] } : {}),
+  });
+  const post = { type: PaymentRequestTransportType.POST, target: "https://pay.example.com/tokens" };
+  type Listed = typeof post | ReturnType<typeof viaNostr>;
+  const encode = (transports: Listed[]) =>
+    new PaymentRequest(transports, "sale-1", 50, "sat", [MINT]).toEncodedRequest();
+  const label = (encoded: string) =>
+    decorateEntry({ id: "preview", metadata: { paymentRequest: encoded } }, "en")?.transportLabel;
+
+  it.each<{
+    name: string;
+    transports: Listed[];
+    goesTo: "post" | "nostr" | "handOver";
+    payee?: string;
+    shownLabel: string;
+  }>([
+    { name: "[POST, Nostr]", transports: [post, viaNostr(A, "17")], goesTo: "post", shownLabel: "HTTP POST to pay.example.com" },
+    { name: "[Nostr, POST]", transports: [viaNostr(A, "17"), post], goesTo: "post", shownLabel: "HTTP POST to pay.example.com" },
+    { name: "[untagged A, tagged-17 B]", transports: [viaNostr(A), viaNostr(B, "17")], goesTo: "nostr", payee: A, shownLabel: "Nostr" },
+    { name: "[tagged-4 A, tagged-17 B]", transports: [viaNostr(A, "4"), viaNostr(B, "17")], goesTo: "nostr", payee: B, shownLabel: "Nostr" },
+    { name: "no transport", transports: [], goesTo: "handOver", shownLabel: "Inband" },
+  ])("$name", async ({ transports, goesTo, payee, shownLabel }) => {
+    const w = wallet();
+    const encoded = encode(transports);
+    const delivery = paymentRequestDelivery(decodePaymentRequestInfo(encoded)!);
+    expect(delivery.via).toBe(goesTo);
+    if (delivery.via === "post") expect(delivery.host).toBe("pay.example.com");
+
+    await w.tm.machine.scan!(encoded, { source: "qr" });
+    w.tm.assertStep("navigateToPaymentRequest");
+    // Shown: a Nostr payee only when the ecash goes to that inbox.
+    expect(w.tm.machine.getContext().recipientPubkey).toBe(payee);
+    expect(label(encoded)).toBe(shownLabel);
+
+    // Delivered: where the screens said.
+    const outcome = await w.tm.machine.confirmPaymentRequest();
+    expect(w.published().map(({ to }) => to)).toEqual(payee ? [inbox(payee)] : []);
+    expect(w.coco.manager.paymentRequests.execute).toHaveBeenCalledTimes(payee ? 0 : 1);
+    expect(w.coco.tokensCreated()).toBe(1);
+
+    // Recorded: the same.
+    const recorded = JSON.parse(
+      (await w.operations.executePaymentRequest!({
+        mintUrl: MINT,
+        paymentRequest: encoded,
+        amount: 50,
+        unit: "sat",
+      })).historyEntry,
+    ) as { metadata?: { transportType?: string; nostrSent?: string } };
+    if (goesTo === "handOver") {
+      expect(outcome).toMatchObject({ kind: "handOver" });
+      expect(recorded.metadata?.transportType).toBeUndefined();
+    } else {
+      expect(outcome).toEqual({ kind: "delivered" });
+      expect(recorded.metadata?.transportType).toBe(goesTo === "post" ? "http" : "nostr");
+      expect(recorded.metadata?.nostrSent).toBe(goesTo === "nostr" ? "true" : undefined);
+    }
+  });
+
+  it("[tagged-4 A] alone: goes nowhere, names nobody, and says so on every surface", async () => {
+    const w = wallet();
+    const encoded = encode([viaNostr(A, "4")]);
+    expect(paymentRequestDelivery(decodePaymentRequestInfo(encoded)!)).toEqual({
+      via: "none",
+      reason: NOSTR_TRANSPORT_UNSUPPORTED,
+    });
+    await w.tm.machine.scan!(encoded, { source: "qr" });
+    expect(w.tm.machine.getContext().recipientPubkey).toBeUndefined();
+    expect(label(encoded)).toBe("Not supported");
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "failed" });
+    expect(w.coco.reservations()).toBe(0);
+  });
+
+  it("a transport of a kind this wallet does not know is not payable either", () => {
+    expect(
+      paymentRequestDelivery({ transports: [{ type: "carrier-pigeon", target: "x" }] }),
+    ).toEqual({ via: "none", reason: PAYMENT_REQUEST_UNDELIVERABLE });
   });
 });

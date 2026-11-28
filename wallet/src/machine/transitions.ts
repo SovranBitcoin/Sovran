@@ -3,7 +3,7 @@ import { logger, mintUrlFields } from "../logger";
 import { createAmountEntryMethodContext } from "../mint-capabilities";
 import { parsePaymentInput } from "../parse";
 import { isValidSatAmount } from "../guards";
-import { nip17Transport } from "../payment-request";
+import { paymentRequestDelivery } from "../payment-request";
 import { normalizeNostrPubkey } from "../recipient";
 import { normalizeP2pkLock, type P2pkLockSpec } from "../p2pk";
 import type { Detectors, WalletContext } from "../types";
@@ -161,15 +161,13 @@ function handleExecute(
           amount: intent.info.amount,
         });
       }
-      // A nostr transport entry is the request's identity disclosure
-      // (NUT-18 convention). Seeding recipientPubkey here lets the stage-2
-      // profile resolver paint "Pay <name>" on the amount screen for any
-      // scanned creq. It is the transport the payment is sent to
-      // (`executePaymentRequest` asks the same function), so the name on the
-      // screens is the inbox that gets the ecash.
-      const nostrTransport = nip17Transport(intent.info);
-      if (nostrTransport?.target) {
-        const recipientPubkey = normalizeNostrPubkey(nostrTransport.target);
+      // The Nostr inbox the ecash is sent to is the payee the amount screen
+      // names ("Pay <name>", resolved from this key). Only when it is sent
+      // there: a request delivered to an HTTP endpoint, or to nobody, names
+      // no Nostr payee, whatever other transports it lists.
+      const delivery = paymentRequestDelivery(intent.info);
+      if (delivery.via === "nostr") {
+        const recipientPubkey = normalizeNostrPubkey(delivery.transport.target);
         if (recipientPubkey) ctx.recipientPubkey = recipientPubkey;
       }
       break;

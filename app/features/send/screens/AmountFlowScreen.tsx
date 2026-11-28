@@ -16,6 +16,7 @@ import {
   decodePaymentRequestInfo,
   fetchNip05Pubkey,
   minorToRawInput,
+  paymentRequestDelivery,
   startNewEcashSendIfFinished,
   type RecipientProfile,
 } from 'wallet';
@@ -332,10 +333,16 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   // sent a Nostr message, and anything else is shown for the other phone.
   const contactTarget = useContactSendStore((state) => state.active);
   const routedRecipientPubkey = entryRecipientPubkey ?? liveCtx.recipientPubkey;
+  // Where a request's ecash will go, by the one function the send asks.
+  const requestDelivery = useMemo(
+    () =>
+      entryPaymentRequest
+        ? paymentRequestDelivery(decodePaymentRequestInfo(entryPaymentRequest) ?? {})
+        : null,
+    [entryPaymentRequest]
+  );
   const carrier = useMemo(() => {
-    if (entryPaymentRequest) {
-      return requestCarrierOf(decodePaymentRequestInfo(entryPaymentRequest)?.transports);
-    }
+    if (requestDelivery) return requestCarrierOf(requestDelivery);
     const route = sendRouteOf({
       nearby: nearPayRecipient,
       contact: contactTarget,
@@ -355,7 +362,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         return unreachable;
       }
     }
-  }, [contactTarget, entryPaymentRequest, nearPayRecipient, routedRecipientPubkey]);
+  }, [contactTarget, nearPayRecipient, requestDelivery, routedRecipientPubkey]);
   const delivery = useMemo(
     () =>
       describeSendDelivery({
@@ -365,8 +372,17 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         recipientName: headerDisplayName,
         canSendOffline,
         carrier,
+        serverHost: requestDelivery?.via === 'post' ? requestDelivery.host : null,
       }),
-    [entryDestination, sendLock.mode, sendLock.locked, headerDisplayName, canSendOffline, carrier]
+    [
+      entryDestination,
+      sendLock.mode,
+      sendLock.locked,
+      headerDisplayName,
+      canSendOffline,
+      carrier,
+      requestDelivery,
+    ]
   );
   // The notes held at the mint being sent from, for picking by hand. Only an
   // ecash send offers it: the point of picking is an amount that needs no mint.
@@ -415,8 +431,11 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
     void actions.back.execute();
   }, [actions.back]);
 
-  if (error) {
-    return <ScreenErrorState message={error} onGoBack={handleErrorGoBack} />;
+  // A request this wallet cannot deliver is refused here, before an amount
+  // is typed, with the reason Pay would give.
+  const refusal = error ?? (requestDelivery?.via === 'none' ? requestDelivery.reason : null);
+  if (refusal) {
+    return <ScreenErrorState message={refusal} onGoBack={handleErrorGoBack} />;
   }
 
   if (!entry) {

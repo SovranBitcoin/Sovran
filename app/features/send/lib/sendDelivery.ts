@@ -23,6 +23,8 @@
  * Pure: no hooks, no I/O, so every row of the table is a unit test.
  */
 
+import type { PaymentRequestDelivery } from 'wallet';
+
 import type { SendLockMode } from './sendLockControl';
 
 /** How the ecash reaches the other side. */
@@ -50,21 +52,25 @@ interface SendDeliveryInput {
   /** Whether held proofs make the amount exactly; null when not worked out. */
   canSendOffline: boolean | null;
   carrier: SendCarrier;
+  /** The host a request's ecash is posted to, when the carrier is a server. */
+  serverHost?: string | null;
 }
 
 const OFFLINE_CARRIERS: readonly SendCarrier[] = ['scan', 'bluetooth'];
 
 /**
- * The carrier a NUT-18 request will actually be paid over. A request may list
- * several transports; the wallet posts to the server whenever one is listed
- * and uses Nostr only when it is the sole transport (`executePaymentRequest`).
- * No transport means in-band: the ecash is handed over by other means.
+ * The carrier of a NUT-18 request, from where the wallet says its ecash goes
+ * (`paymentRequestDelivery`, which the send itself asks). A request the
+ * wallet cannot deliver never reaches this: the amount screen refuses it.
  */
-export function requestCarrierOf(transports: readonly { type: string }[] | undefined): SendCarrier {
-  if (!transports?.length) return 'scan';
-  if (transports.some((t) => t.type === 'post')) return 'server';
-  if (transports.some((t) => t.type === 'nostr')) return 'nostr';
-  return 'server';
+const REQUEST_CARRIER: Record<PaymentRequestDelivery['via'], SendCarrier> = {
+  post: 'server',
+  nostr: 'nostr',
+  handOver: 'scan',
+  none: 'scan',
+};
+export function requestCarrierOf(delivery: PaymentRequestDelivery): SendCarrier {
+  return REQUEST_CARRIER[delivery.via];
 }
 
 /**
@@ -76,14 +82,19 @@ export function scanHandOverSentence(name: string | null): string {
   return `${name ?? 'They'} scan${name ? 's' : ''} the QR code or tap${name ? 's' : ''} by NFC.`;
 }
 
-function carrySentence(carrier: SendCarrier, name: string | null, isRequest: boolean): string {
+function carrySentence(
+  carrier: SendCarrier,
+  name: string | null,
+  isRequest: boolean,
+  serverHost: string | null
+): string {
   switch (carrier) {
     case 'nostr':
       return name ? `Sent to ${name} over Nostr.` : 'Sent over Nostr.';
     case 'bluetooth':
       return name ? `Sent to ${name} over Bluetooth.` : 'Sent over Bluetooth.';
     case 'server':
-      return "Sent to the requester's server.";
+      return serverHost ? `Sent to ${serverHost}.` : "Sent to the requester's server.";
     case 'scan':
       return isRequest ? 'You hand it over yourself.' : scanHandOverSentence(name);
   }
@@ -91,6 +102,7 @@ function carrySentence(carrier: SendCarrier, name: string | null, isRequest: boo
 
 export function describeSendDelivery(input: SendDeliveryInput): SendDelivery | null {
   const { destination, lockMode, locked, recipientName, canSendOffline, carrier } = input;
+  const serverHost = input.serverHost ?? null;
   if (lockMode === 'hidden') return null;
 
   const isRequest = destination === 'paymentRequest';
@@ -126,6 +138,6 @@ export function describeSendDelivery(input: SendDeliveryInput): SendDelivery | n
     carrier,
     network,
     headline,
-    detail: `${make}${carrySentence(carrier, recipientName, isRequest)}`,
+    detail: `${make}${carrySentence(carrier, recipientName, isRequest, serverHost)}`,
   };
 }

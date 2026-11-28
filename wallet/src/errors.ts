@@ -93,6 +93,13 @@ export const NFC_LOCKED_REQUEST_UNSUPPORTED =
 export const NOSTR_TRANSPORT_UNSUPPORTED =
   "This request asks to be paid over a Nostr message type this wallet cannot send. Ask for one that accepts NIP-17 messages.";
 
+/**
+ * A payment request lists ways to be paid and this wallet has none of them.
+ * Said before any ecash is reserved.
+ */
+export const PAYMENT_REQUEST_UNDELIVERABLE =
+  "This request cannot be paid from this wallet: it asks to be paid in a way this wallet does not support.";
+
 export interface FailureText {
   message: string;
   /** True when `message` was written by this package and can be shown as is. */

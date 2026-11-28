@@ -10,6 +10,10 @@
 import { decodePaymentRequest } from "@cashu/cashu-ts";
 
 import { amountToNumberOrUndefined } from "./amount";
+import {
+  NOSTR_TRANSPORT_UNSUPPORTED,
+  PAYMENT_REQUEST_UNDELIVERABLE,
+} from "./errors";
 import { P2PK_PUBKEY_RE, p2pkXOnly } from "./p2pk";
 import { logger } from "./logger";
 import { canonicalizePaymentRequest } from "./payment-request-canonical";
@@ -138,12 +142,9 @@ export function decodePaymentRequestInfo(
 }
 
 /**
- * The Nostr transport of a request that this wallet answers, and so the
- * payee its screens name: the one choice behind both. It is the first Nostr
- * transport, in the request's own order (NUT-18 sorts `t` by preference,
- * `nuts/18.md:45`), that takes a NIP-17 gift-wrapped DM, the one way this
- * wallet sends. NUT-18 (`nuts/18.md:132`): the transport's `n` tag names the
- * NIPs the receiver supports.
+ * A Nostr transport this wallet can answer: one that takes a NIP-17
+ * gift-wrapped DM, the one way this wallet sends. NUT-18 (`nuts/18.md:132`):
+ * the transport's `n` tag names the NIPs the receiver supports.
  *
  * - An `n` tag that lists `17` (minibits, cashu.me, cashu-wallet, Numo and
  *   Sovran write `["n","17"]`).
@@ -152,21 +153,54 @@ export function decodePaymentRequestInfo(
  *   (`Settings/nostr/NostrService.swift:383`), so these stay payable, as on
  *   `main`.
  *
- * A transport whose `n` tags name other NIPs only (`["n","4"]`) is skipped: a
+ * A transport whose `n` tags name other NIPs only (`["n","4"]`) is not: a
  * NIP-17 message there is ecash the payee never reads.
  */
-export function nip17Transport(
+function takesNip17(transport: PaymentRequestTransport): boolean {
+  if (transport.type !== "nostr") return false;
+  const nips = (transport.tags ?? []).filter((tag) => tag[0] === "n");
+  return nips.length === 0 || nips.some((tag) => tag.slice(1).includes("17"));
+}
+
+/** Where a request's ecash goes once it is made. */
+export type PaymentRequestDelivery =
+  /** Posted to the request's HTTP endpoint; `host` is what to call it. */
+  | { via: "post"; host: string }
+  /** Sent to this transport's target as a NIP-17 message. */
+  | { via: "nostr"; transport: PaymentRequestTransport }
+  /** No transport: the payer hands the token over themselves. */
+  | { via: "handOver" }
+  /** Transports are listed and this wallet can use none: not payable here. */
+  | { via: "none"; reason: string };
+
+/**
+ * The one answer to "where will this request's ecash go", asked by the send
+ * (`executePaymentRequest`) and by everything that shows or records it: the
+ * payee named on the amount screen, the Details label, the history entry.
+ *
+ * A POST transport wins wherever it stands in the list, because that is what
+ * Coco delivers to (`PaymentRequestService.getPaymentRequestTransport`).
+ * Otherwise the first Nostr transport this wallet can answer, in the
+ * request's own order (NUT-18 sorts `t` by preference, `nuts/18.md:45`).
+ */
+export function paymentRequestDelivery(
   info: Pick<PaymentRequestInfo, "transports">,
-): PaymentRequestTransport | null {
-  return (
-    (info.transports ?? []).find((transport) => {
-      if (transport.type !== "nostr") return false;
-      const nips = (transport.tags ?? []).filter((tag) => tag[0] === "n");
-      return (
-        nips.length === 0 || nips.some((tag) => tag.slice(1).includes("17"))
-      );
-    }) ?? null
-  );
+): PaymentRequestDelivery {
+  const transports = info.transports ?? [];
+  if (transports.length === 0) return { via: "handOver" };
+  const post = transports.find((transport) => transport.type === "post");
+  if (post) {
+    const host = tryDecode(() => new URL(post.target).host);
+    return { via: "post", host: host || post.target };
+  }
+  const nostr = transports.find(takesNip17);
+  if (nostr) return { via: "nostr", transport: nostr };
+  return {
+    via: "none",
+    reason: transports.some((transport) => transport.type === "nostr")
+      ? NOSTR_TRANSPORT_UNSUPPORTED
+      : PAYMENT_REQUEST_UNDELIVERABLE,
+  };
 }
 
 /**
