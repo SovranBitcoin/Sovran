@@ -454,6 +454,38 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     expect(confirmed).toBeUndefined();
   });
 
+  it('carries one preview id on every payment notification of a confirm, and another for the next preview', async () => {
+    const outcomes = ['fail', 'pay'];
+    const tm = createTestMachine({
+      operations: {
+        executeMelt: async () => {
+          if (outcomes.shift() === 'fail') throw new Error('Lightning route failed');
+          return { historyEntry: JSON.stringify({ id: 'melt-1', type: 'melt' }) };
+        },
+      },
+    });
+    const previewIds = (key: string) =>
+      tm.notificationCalls
+        .filter((c) => c.key === key)
+        .map((c) => (c.data as { previewId: string }).previewId);
+    const pay = async () => {
+      await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
+      await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
+      await tm.machine.confirmMelt();
+    };
+
+    // Two previews of the same mint, amount and unit: only the id tells them apart.
+    await pay();
+    await pay();
+
+    const [first, second] = previewIds('onPaymentProcessing');
+    expect(first).toEqual(expect.any(String));
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+    expect(previewIds('onPaymentFailed')).toEqual([first]);
+    expect(previewIds('onPaymentConfirmed')).toEqual([second]);
+  });
+
   it('calls executeMelt with correct arguments', async () => {
     const tm = createTestMachine();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });

@@ -19,6 +19,7 @@ import { compareMintDisplayOrder } from "../mint-capabilities";
 import { errField, logger, mintUrlFields } from "../logger";
 import { buildProofSuggestions } from "./amountFallback";
 import {
+  previewIdOf,
   runConfirmMeltEffect,
   runConfirmPaymentRequestEffect,
   runConfirmSendEffect,
@@ -797,6 +798,7 @@ export function createPaymentMachine(
       logger.info("machine.operationFailure.userCancelled", { variant });
       tell("onPaymentCancelled", () =>
         notifications?.onPaymentCancelled?.({
+          previewId: previewIdOf(data),
           variant,
           mintUrl: data.mintUrl,
           amount: data.amount,
@@ -816,6 +818,7 @@ export function createPaymentMachine(
     // Always notify failure so the processing notification is dismissed.
     tell("onPaymentFailed", () =>
       notifications?.onPaymentFailed?.({
+        previewId: previewIdOf(data),
         variant,
         mintUrl: data.mintUrl,
         amount: data.amount,
@@ -1265,6 +1268,7 @@ export function createPaymentMachine(
 
       tell("onPaymentProcessing", () =>
         notifications?.onPaymentProcessing?.({
+          previewId: previewIdOf(data),
           variant: "melt",
           mintUrl: data.mintUrl,
           amount: data.amount,
@@ -1310,6 +1314,7 @@ export function createPaymentMachine(
           // Do not offer another rail or refresh the invoice: this one may pay.
           tell("onPaymentFailed", () =>
             notifications?.onPaymentFailed?.({
+              previewId: previewIdOf(data),
               variant: "melt",
               mintUrl: data.mintUrl,
               amount: data.amount,
@@ -1353,6 +1358,7 @@ export function createPaymentMachine(
 
       tell("onPaymentProcessing", () =>
         notifications?.onPaymentProcessing?.({
+          previewId: previewIdOf(data),
           variant: "paymentRequest",
           mintUrl: data.mintUrl,
           amount: data.amount,

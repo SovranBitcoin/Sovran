@@ -37,6 +37,24 @@ type NfcWriteFailedNotificationData = Parameters<
   NonNullable<NotificationHandlerMap['onNfcWriteFailed']>
 >[0];
 
+const previewIds = new WeakMap<object, string>();
+let previewCount = 0;
+
+/**
+ * The identity of one preview: the step data a payment is confirmed from.
+ * Every payment notification of that confirm carries it. A refreshed quote
+ * is new step data, and so another preview.
+ */
+export function previewIdOf(stepData: object): string {
+  let id = previewIds.get(stepData);
+  if (!id) {
+    previewCount += 1;
+    id = `preview-${previewCount}`;
+    previewIds.set(stepData, id);
+  }
+  return id;
+}
+
 export type MachineEffectNotification =
   | {
       type: 'onPaymentConfirmed';
@@ -580,6 +598,7 @@ function buildConfirmMeltResult(
     {
       type: 'onPaymentConfirmed',
       data: {
+        previewId: previewIdOf(data),
         variant: 'melt',
         mintUrl: data.mintUrl,
         amount: data.amount,
@@ -658,6 +677,7 @@ function buildConfirmPaymentRequestResult(
     {
       type: 'onPaymentConfirmed',
       data: {
+        previewId: previewIdOf(data),
         variant: 'paymentRequest',
         mintUrl: data.mintUrl,
         amount: data.amount,
@@ -725,6 +745,7 @@ function buildNfcWriteBackResult(
     {
       type: 'onPaymentConfirmed',
       data: {
+        previewId: previewIdOf(data),
         variant: 'send',
         mintUrl: data.mintUrl,
         amount: data.amount,

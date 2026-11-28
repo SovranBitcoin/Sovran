@@ -727,6 +727,13 @@ export type NotificationHandlerMap = {
    * The wallet shows a processing indicator (toast/sheet).
    */
   onPaymentProcessing?: (data: {
+    /**
+     * The preview this payment is confirmed from (`previewIdOf`). The other
+     * payment notifications of the same confirm carry the same id, and no
+     * other preview's do: it is how the wallet tells this payment's
+     * notifications from those of another of the same mint, amount and unit.
+     */
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;
@@ -749,6 +756,7 @@ export type NotificationHandlerMap = {
    * The wallet updates the processing indicator to show success.
    */
   onPaymentConfirmed?: (data: {
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;
@@ -761,6 +769,7 @@ export type NotificationHandlerMap = {
    * the processing indicator WITHOUT showing a failure.
    */
   onPaymentCancelled?: (data: {
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;
@@ -772,6 +781,7 @@ export type NotificationHandlerMap = {
    * `chooseFallbackOption` instead of firing this notification.
    */
   onPaymentFailed?: (data: {
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;

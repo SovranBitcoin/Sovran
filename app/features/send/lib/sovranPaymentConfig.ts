@@ -143,11 +143,9 @@ function toldByItsToast(
 /** What `nfcConnectionLostPopup` says, for the toast that tells it instead. */
 const NFC_CONNECTION_LOST = 'NFC connection lost. Send was rolled back.';
 
-/** What every payment-flow callback says about its payment. */
-type PaymentNotice = Pick<
-  Parameters<NonNullable<NotificationHandlerMap['onPaymentCancelled']>>[0],
-  'variant' | 'mintUrl' | 'amount' | 'unit'
->;
+type PaymentVariant = Parameters<
+  NonNullable<NotificationHandlerMap['onPaymentCancelled']>
+>[0]['variant'];
 
 interface CreateSovranNotificationsConfig {
   getPubkey?: () => string | undefined;
@@ -161,32 +159,18 @@ export function createSovranNotifications(
 ): NotificationHandlerMap {
   paymentLog.debug('payment.notifications.created');
   /**
-   * The toast this payment flow started, by its key, and the payment it
-   * started it for. The flow's later callbacks change that toast only, and
-   * only for that payment: a late callback for another payment is left alone.
+   * The key of the toast a confirm of this preview started. Its later
+   * callbacks carry the same preview id and no other preview's do, so they
+   * change that toast only; once the toast is bound to its payment, this key
+   * still reaches it.
    */
-  let started: {
-    key: string;
-    variant: PaymentNotice['variant'];
-    mintUrl: string;
-    amount: number;
-    unit: string;
-  } | null = null;
-  const startedFor = (data: PaymentNotice) =>
-    started &&
-    started.variant === data.variant &&
-    started.mintUrl === data.mintUrl &&
-    started.amount === data.amount &&
-    started.unit === data.unit
-      ? started
-      : null;
-  /** The toast this flow started for this payment, while it still has one. */
-  const ownToast = (data: PaymentNotice) => {
-    const own = startedFor(data);
-    const toast = own ? paymentToasts.get(own.key) : undefined;
+  const flowKey = (data: { previewId: string }) => toastKey.pending(data.previewId);
+  /** The toast this preview's confirm started, while it still has one. */
+  const ownToast = (data: { previewId: string }) => {
+    const toast = paymentToasts.get(flowKey(data));
     return toast?.content.kind === 'payment' ? { key: toast.key, content: toast.content } : null;
   };
-  const toastVariant = (variant: PaymentNotice['variant']) =>
+  const toastVariant = (variant: PaymentVariant) =>
     variant === 'paymentRequest' ? ('payment-request' as const) : variant;
   /**
    * The redeem toast started for the token `id` is the receive operation's
@@ -281,7 +265,6 @@ export function createSovranNotifications(
       // toast; the melt-op:finalized listener's no-active fallback shows the
       // single terminal toast, and onPaymentFailed shows failures.
       if (data.variant === 'melt' && data.method === 'onchain') {
-        started = null;
         paymentLog.info('payment.processing.skipped', {
           variant: data.variant,
           method: data.method,
@@ -289,14 +272,12 @@ export function createSovranNotifications(
         });
         return;
       }
-      // A melt from a preview already has its quote, which every event of the
-      // melt carries: its toast is keyed by it from the start. A payment
-      // request's send gets its id while it runs: until then the toast is held
-      // under a key only this flow knows, and bound once the id is known.
+      // The toast starts under this preview's own key. A melt from a preview
+      // already has its quote, which every event of the melt carries: its
+      // toast is bound to it at once. A payment request's send gets its id
+      // while it runs, and is bound once that is known.
       const quoteId = data.variant === 'melt' && data.quoteId ? data.quoteId : undefined;
-      const key = quoteId
-        ? toastKey.melt(data.mintUrl, quoteId)
-        : toastKey.pending(mintLocalId(data.variant));
+      const key = flowKey(data);
       paymentLog.info('payment.processing', {
         variant: data.variant,
         key,
@@ -304,13 +285,6 @@ export function createSovranNotifications(
         amount: data.amount,
         unit: data.unit,
       });
-      started = {
-        key,
-        variant: data.variant,
-        mintUrl: data.mintUrl,
-        amount: data.amount,
-        unit: data.unit,
-      };
       paymentToasts.start(
         key,
         {
@@ -324,9 +298,10 @@ export function createSovranNotifications(
         {
           // Started from the screen in front: that screen shows the progress.
           fromFocus: true,
-          ...(quoteId ? {} : { unbound: { group: data.variant === 'melt' ? 'melt' : 'send' } }),
+          unbound: { group: data.variant === 'melt' ? 'melt' : 'send' },
         }
       );
+      if (quoteId) paymentToasts.bind(key, toastKey.melt(data.mintUrl, quoteId));
     },
     onPaymentConfirmed: (data) => {
       paymentLog.info('payment.confirmed', {
@@ -386,20 +361,13 @@ export function createSovranNotifications(
           : typeof confirmedEntry?.id === 'string' && data.variant === 'melt'
             ? confirmedEntry.id
             : undefined;
-      const own = startedFor(data);
       let target: Extract<PaymentToastContent, { kind: 'payment' }>['target'];
-      if (own) {
-        if (data.variant === 'paymentRequest' && entryOperationId) {
-          const key = toastKey.send(data.mintUrl, entryOperationId);
-          paymentToasts.bind(own.key, key);
-          own.key = key;
-          target = { type: 'send', operationId: entryOperationId };
-        } else if (data.variant === 'melt' && typeof confirmedEntry?.quoteId === 'string') {
-          const key = toastKey.melt(data.mintUrl, confirmedEntry.quoteId);
-          paymentToasts.bind(own.key, key);
-          own.key = key;
-          target = { type: 'melt', quoteId: confirmedEntry.quoteId };
-        }
+      if (data.variant === 'paymentRequest' && entryOperationId) {
+        paymentToasts.bind(flowKey(data), toastKey.send(data.mintUrl, entryOperationId));
+        target = { type: 'send', operationId: entryOperationId };
+      } else if (data.variant === 'melt' && typeof confirmedEntry?.quoteId === 'string') {
+        paymentToasts.bind(flowKey(data), toastKey.melt(data.mintUrl, confirmedEntry.quoteId));
+        target = { type: 'melt', quoteId: confirmedEntry.quoteId };
       }
 
       const toast = ownToast(data);
@@ -443,8 +411,7 @@ export function createSovranNotifications(
         amount: data.amount,
         unit: data.unit,
       });
-      const own = startedFor(data);
-      if (own) paymentToasts.dismiss(own.key);
+      paymentToasts.dismiss(flowKey(data));
     },
     onPaymentFailed: (data) => {
       paymentLog.error('payment.failed', {
@@ -473,16 +440,12 @@ export function createSovranNotifications(
           : target?.type === 'send'
             ? toastKey.send(data.mintUrl, target.operationId)
             : undefined;
-      // This flow's toast, still under the key only it knows, is that
+      // This preview's toast, still under the key only it knows, is that
       // payment's: the rollback event (held for it, or already in a toast of
       // its own) lands on it.
-      const flow = startedFor(data);
-      if (identity && flow && flow.key !== identity) {
-        paymentToasts.bind(flow.key, identity);
-        flow.key = identity;
-      }
+      if (identity) paymentToasts.bind(flowKey(data), identity);
       // Otherwise the toast of that payment (the rollback event's, when this
-      // flow started none: onchain melts do not), or a new one of its own —
+      // preview started none: onchain melts do not), or a new one of its own —
       // never another payment's.
       const key = ownToast(data)?.key ?? identity ?? toastKey.pending(mintLocalId(data.variant));
       const current = paymentToasts.get(key);

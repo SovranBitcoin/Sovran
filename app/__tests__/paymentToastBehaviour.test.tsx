@@ -372,23 +372,34 @@ afterEach(() => {
 const historyEntry = (fields: Record<string, unknown>): HistoryEntry =>
   fields as unknown as HistoryEntry;
 
+/**
+ * The preview the payment flow is on. Every notification of one confirm
+ * carries its id; `startMelt` and `startRequest` are each a new preview's.
+ */
+let preview = 0;
+const flow = () => ({ ...BASE, previewId: `preview-${preview}` });
+const nextPreview = () => void (preview += 1);
+
 const startMelt = (quoteId?: string) =>
-  act(
-    () =>
-      void notifications.onPaymentProcessing!({
-        variant: 'melt',
-        ...BASE,
-        ...(quoteId ? { quoteId } : {}),
-      })
-  );
+  act(() => {
+    nextPreview();
+    void notifications.onPaymentProcessing!({
+      variant: 'melt',
+      ...flow(),
+      ...(quoteId ? { quoteId } : {}),
+    });
+  });
 const startRequest = () =>
-  act(() => void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...BASE }));
+  act(() => {
+    nextPreview();
+    void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...flow() });
+  });
 const confirm = (variant: 'melt' | 'paymentRequest', entry: Record<string, unknown>) =>
   act(
     () =>
       void notifications.onPaymentConfirmed!({
         variant,
-        ...BASE,
+        ...flow(),
         historyEntry: JSON.stringify(entry),
       })
   );
@@ -435,7 +446,7 @@ describe('cancel (T2)', () => {
     startMelt();
     advance(1000);
     expect(stages()).toEqual(['melt-processing']);
-    act(() => void notifications.onPaymentCancelled!({ variant: 'melt', ...BASE }));
+    act(() => void notifications.onPaymentCancelled!({ variant: 'melt', ...flow() }));
     advance(500);
     expect(stages()).toEqual([]);
   });
@@ -613,7 +624,7 @@ describe('wording', () => {
       () =>
         void notifications.onPaymentFailed!({
           variant: 'melt',
-          ...BASE,
+          ...flow(),
           message: 'The payment may still complete. Check your history before you pay again.',
           authored: true,
           outcomeUnknown: true,
@@ -631,7 +642,7 @@ describe('wording', () => {
     advance(1000);
     act(
       () =>
-        void notifications.onPaymentFailed!({ variant: 'melt', ...BASE, message: 'Route failed' })
+        void notifications.onPaymentFailed!({ variant: 'melt', ...flow(), message: 'Route failed' })
     );
     advance(1000);
     expect(stages()).toEqual(['melt-failed']);
@@ -1330,7 +1341,7 @@ describe('a payment that fails (round two)', () => {
       () =>
         void notifications.onPaymentProcessing!({
           variant: 'melt',
-          ...BASE,
+          ...flow(),
           method: 'onchain',
           quoteId: 'mq-chain',
         })
@@ -1343,7 +1354,7 @@ describe('a payment that fails (round two)', () => {
       () =>
         void notifications.onPaymentFailed!({
           variant: 'melt',
-          ...BASE,
+          ...flow(),
           message: 'The mint refused the transaction',
           authored: true,
           quoteId: 'mq-chain',
@@ -1362,7 +1373,7 @@ describe('a payment that fails (round two)', () => {
       () =>
         void notifications.onPaymentFailed!({
           variant: 'melt',
-          ...BASE,
+          ...flow(),
           message: 'The mint refused the transaction',
           authored: true,
           quoteId: 'mq-chain',
@@ -1376,6 +1387,40 @@ describe('a payment that fails (round two)', () => {
     expect(subtitleOf(toastKey.melt(MINT, 'mq-chain'))).toBe('The mint refused the transaction');
   });
 
+  // One notification handler serves every preview: only the preview's id says whose a callback is.
+  it('shows the failure of a second preview of the same amount that never began paying, beside the first one’s success', () => {
+    startMelt('mq1');
+    advance(1000);
+    emit('melt-op:finalized', meltFinalized('mq1'));
+    advance(700);
+    expect(stages()).toEqual(['melt-confirmed']);
+
+    // Another preview, same mint, amount and unit: its expired quote could
+    // not be refreshed, so no payment was started for it.
+    nextPreview();
+    act(
+      () =>
+        void notifications.onPaymentFailed!({
+          variant: 'melt',
+          ...flow(),
+          message: 'The quote expired',
+          authored: true,
+        })
+    );
+    advance(100);
+    expect(stages().sort()).toEqual(['melt-confirmed', 'melt-failed']);
+  });
+
+  it('does not let a late callback of one preview cancel or fail another preview’s payment', () => {
+    startMelt('mq1');
+    const first = flow();
+    startMelt('mq2');
+    advance(1000);
+    act(() => void notifications.onPaymentCancelled!({ variant: 'melt', ...first }));
+    expect(paymentToasts.get(toastKey.melt(MINT, 'mq1'))).toBeUndefined();
+    expect(paymentToasts.get(toastKey.melt(MINT, 'mq2'))?.phase).toBe('working');
+  });
+
   // A toast bound to its payment can open it, whoever reported first.
   it('opens a failure the flow reported first, though its toast began without the payment’s id', async () => {
     mockHistory.push(meltEntry('mq-late', 'rolled_back'));
@@ -1385,7 +1430,7 @@ describe('a payment that fails (round two)', () => {
       () =>
         void notifications.onPaymentFailed!({
           variant: 'melt',
-          ...BASE,
+          ...flow(),
           message: 'The mint refused the transaction',
           authored: true,
           quoteId: 'mq-late',
@@ -1460,7 +1505,7 @@ describe('a payment that fails (round two)', () => {
       () =>
         void notifications.onPaymentFailed!({
           variant: 'melt',
-          ...BASE,
+          ...flow(),
           message: 'No route',
           quoteId: 'mq-late',
           operationId: 'op-mq-late',
@@ -1488,7 +1533,7 @@ describe('a payment that fails (round two)', () => {
       () =>
         void notifications.onPaymentFailed!({
           variant: 'paymentRequest',
-          ...BASE,
+          ...flow(),
           message: 'Swap failed',
           operationId: 'send-op-9',
         })
@@ -1690,7 +1735,7 @@ describe('a result is on screen only while it can be seen (R7)', () => {
     });
   const failOwnMelt = () =>
     act(
-      () => void notifications.onPaymentFailed!({ variant: 'melt', ...BASE, message: 'No route' })
+      () => void notifications.onPaymentFailed!({ variant: 'melt', ...flow(), message: 'No route' })
     );
 
   it('follows the app going to the background and coming back', () => {

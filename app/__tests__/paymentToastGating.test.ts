@@ -91,6 +91,9 @@ jest.mock('@/shared/stores/profile/transactionDistributionStore', () => ({
 }));
 
 const BASE = { mintUrl: 'https://mint1.example.com', amount: 200, unit: 'sat' };
+/** What a payment notification carries: the payment, and the preview it was confirmed from. */
+const P1 = { ...BASE, previewId: 'preview-1' };
+const P2 = { ...BASE, previewId: 'preview-2' };
 // NUT-18 request with id 'req-1' for 200 sat at BASE.mintUrl.
 const PAYMENT_REQUEST =
   'creqApWF0gGFpZXJlcS0xYWEYyGF1Y3NhdGFtgXgZaHR0cHM6Ly9taW50MS5leGFtcGxlLmNvbQ==';
@@ -114,13 +117,13 @@ afterEach(() => paymentToasts.dismissAll());
 describe('payment toast gating (onchain melt)', () => {
   it('starts no toast for an onchain melt', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', method: 'onchain', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', method: 'onchain', ...P1 });
     expect(toasts()).toEqual([]);
   });
 
   it('starts a toast for a lightning melt (no method)', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     expect(toast()).toMatchObject({ phase: 'working', content: { variant: 'melt', ...BASE } });
   });
 
@@ -129,7 +132,7 @@ describe('payment toast gating (onchain melt)', () => {
     const notifications = createSovranNotifications();
     void notifications.onPaymentFailed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       message: 'Mint rejected the melt',
       rolledBack: true,
     });
@@ -144,18 +147,18 @@ describe('payment toast gating (onchain melt)', () => {
 
   it('fails the toast the flow started instead of adding one', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     const { key } = toast();
-    void notifications.onPaymentFailed!({ variant: 'melt', ...BASE, message: 'Route failed' });
+    void notifications.onPaymentFailed!({ variant: 'melt', ...P1, message: 'Route failed' });
     expect(toast()).toMatchObject({ key, phase: 'failed' });
   });
 
   it('says the funds came back when the failed payment already had a toast', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     void notifications.onPaymentFailed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       message: 'Route failed',
       rolledBack: true,
     });
@@ -167,10 +170,10 @@ describe('payment toast gating (onchain melt)', () => {
 
   it("shows the wallet package's own wording as it is", () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     void notifications.onPaymentFailed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       message: 'Amount must be between 1 and 10 sats',
       authored: true,
     });
@@ -182,10 +185,10 @@ describe('payment toast gating (onchain melt)', () => {
 
   it('does not show a payment whose outcome is unknown as a failure', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', quoteId: 'mq-1', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', quoteId: 'mq-1', ...P1 });
     void notifications.onPaymentFailed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       message: 'The payment may still complete. Check your history before you pay again.',
       authored: true,
       outcomeUnknown: true,
@@ -203,14 +206,14 @@ describe('payment confirmation', () => {
   /** A flow that has started its toast for a payment of `variant`. */
   function started(variant: 'melt' | 'paymentRequest') {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant, ...BASE });
+    void notifications.onPaymentProcessing!({ variant, ...P1 });
     return notifications;
   }
 
   it('keeps the melt toast working while the history entry is still PENDING', () => {
     void started('melt').onPaymentConfirmed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({ id: 'h1', type: 'melt', state: 'PENDING' }),
     });
     expect(toast().phase).toBe('working');
@@ -219,7 +222,7 @@ describe('payment confirmation', () => {
   it('finishes the melt when the history entry is malformed', () => {
     void started('melt').onPaymentConfirmed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       historyEntry: 'not json',
     });
     expect(toast().phase).toBe('done');
@@ -228,7 +231,7 @@ describe('payment confirmation', () => {
   it('annotates a delivered payment-request send from its parsed metadata, and hands the toast off', () => {
     void started('paymentRequest').onPaymentConfirmed!({
       variant: 'paymentRequest',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({
         id: 'h1',
         type: 'send',
@@ -250,7 +253,7 @@ describe('payment confirmation', () => {
   it('annotates the send even when the flow has no toast', () => {
     void createSovranNotifications().onPaymentConfirmed!({
       variant: 'paymentRequest',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({
         id: 'h1',
         type: 'send',
@@ -270,11 +273,11 @@ describe('a payment flow changes only the toast it started', () => {
 
   it('leaves another payment’s toast alone when its own payment is confirmed', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...P1 });
     receiving();
     void notifications.onPaymentConfirmed!({
       variant: 'paymentRequest',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({
         id: 'h1',
         type: 'send',
@@ -288,12 +291,13 @@ describe('a payment flow changes only the toast it started', () => {
     });
   });
 
-  it('fails only its own toast: one from another flow for the same mint and amount is left alone', () => {
-    void createSovranNotifications().onPaymentProcessing!({ variant: 'melt', ...BASE });
+  it('fails only its own toast: one from another preview for the same mint and amount is left alone', () => {
+    const notifications = createSovranNotifications();
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     const before = toast();
-    void createSovranNotifications().onPaymentFailed!({
+    void notifications.onPaymentFailed!({
       variant: 'melt',
-      ...BASE,
+      ...P2,
       message: 'This melt failed',
       authored: true,
     });
@@ -307,25 +311,21 @@ describe('a payment flow changes only the toast it started', () => {
 
   it('dismisses only its own toast when its payment is cancelled', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     receiving();
-    void notifications.onPaymentCancelled!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentCancelled!({ variant: 'melt', ...P1 });
     expect(toasts().map((t) => t.key)).toEqual(['mint:quote-in']);
 
-    // A flow that started nothing dismisses nothing.
-    void createSovranNotifications().onPaymentCancelled!({ variant: 'melt', ...BASE });
+    // A preview that started nothing dismisses nothing.
+    void notifications.onPaymentCancelled!({ variant: 'melt', ...P2 });
     expect(toasts().map((t) => t.key)).toEqual(['mint:quote-in']);
   });
 
-  it('starts each toast under its own key, even in the same millisecond', () => {
-    const now = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
-    try {
-      void createSovranNotifications().onPaymentProcessing!({ variant: 'melt', ...BASE });
-      void createSovranNotifications().onPaymentProcessing!({ variant: 'melt', ...BASE });
-      expect(new Set(toasts().map((t) => t.key)).size).toBe(2);
-    } finally {
-      now.mockRestore();
-    }
+  it('starts each preview’s toast under its own key', () => {
+    const notifications = createSovranNotifications();
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P2 });
+    expect(new Set(toasts().map((t) => t.key)).size).toBe(2);
   });
 });
 
@@ -334,7 +334,7 @@ describe('the payment a toast belongs to', () => {
     void createSovranNotifications().onPaymentProcessing!({
       variant: 'melt',
       quoteId: 'mq-1',
-      ...BASE,
+      ...P1,
     });
     expect(toast()).toMatchObject({
       key: 'melt:https://mint1.example.com:mq-1',
@@ -345,14 +345,14 @@ describe('the payment a toast belongs to', () => {
 
   it('is held under the starter’s key, with nothing to open, until a payment request’s send reports its operation', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...P1 });
     expect(toast().key).toMatch(/^pending:/);
     // No id the wallet issued yet: a tap could only open something made up.
     expect(toast().content).not.toHaveProperty('target');
 
     void notifications.onPaymentConfirmed!({
       variant: 'paymentRequest',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({
         id: 'h1',
         type: 'send',
@@ -369,10 +369,10 @@ describe('the payment a toast belongs to', () => {
 
   it('is the quote of a melt without a preview once its flow reports it, even still pending', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     void notifications.onPaymentConfirmed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({ id: 'mo-9', type: 'melt', quoteId: 'mq-9', state: 'PENDING' }),
     });
     expect(toast()).toMatchObject({
@@ -384,10 +384,10 @@ describe('the payment a toast belongs to', () => {
 
   it('is done, and opens its melt, when the flow confirms it paid', () => {
     const notifications = createSovranNotifications();
-    void notifications.onPaymentProcessing!({ variant: 'melt', ...BASE });
+    void notifications.onPaymentProcessing!({ variant: 'melt', ...P1 });
     void notifications.onPaymentConfirmed!({
       variant: 'melt',
-      ...BASE,
+      ...P1,
       historyEntry: JSON.stringify({ id: 'mo-9', type: 'melt', quoteId: 'mq-9', state: 'PAID' }),
     });
     expect(toast()).toMatchObject({
@@ -397,11 +397,12 @@ describe('the payment a toast belongs to', () => {
     });
   });
 
-  it('is not bound by another flow', () => {
-    void createSovranNotifications().onPaymentProcessing!({ variant: 'paymentRequest', ...BASE });
-    void createSovranNotifications().onPaymentConfirmed!({
+  it('is not bound by another preview', () => {
+    const notifications = createSovranNotifications();
+    void notifications.onPaymentProcessing!({ variant: 'paymentRequest', ...P1 });
+    void notifications.onPaymentConfirmed!({
       variant: 'paymentRequest',
-      ...BASE,
+      ...P2,
       historyEntry: JSON.stringify({ id: 'h1', type: 'send', operationId: 'op-other' }),
     });
     expect(toast().key).toMatch(/^pending:/);
