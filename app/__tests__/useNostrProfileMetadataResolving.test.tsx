@@ -19,6 +19,12 @@ import { facade } from 'nostr';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 
 import { kind0 as signedKind0, person } from '../../nostr/__tests__/signedEvents';
+import { useNostrMetadataCache } from '@/shared/stores/global/nostrMetadataCache';
+// These tests are about a running app: the saved profiles were read at launch
+// (rows that mount before that read are coldStartRowsBeforeMirror.test.tsx).
+beforeEach(() => {
+  jest.spyOn(useNostrMetadataCache.persist, 'hasHydrated').mockReturnValue(true);
+});
 
 let mockLayer: facade.NostrDataLayer | null;
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({

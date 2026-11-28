@@ -1,14 +1,44 @@
 import type { facade } from 'nostr';
 
 import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
-import { NOSTR_METADATA_STALE_TTL_MS } from '@/shared/stores/global/nostrMetadataCache';
+import { onceLoaded, whenLoaded } from '@/shared/lib/persist/hydrationOutcome';
+import {
+  NOSTR_METADATA_STALE_TTL_MS,
+  useNostrMetadataCache,
+} from '@/shared/stores/global/nostrMetadataCache';
 
 type ProfileMetadata = facade.ProfileMetadata;
+
+// ---------------------------------------------------------------------------
+// Waiting for the saved profiles before asking the network.
+//
+// The saved mirror is not one of the stores the app waits for at launch, so a
+// list can be on screen before its read has finished. Until then the entity
+// cache is empty, and an empty cache reads as "nobody has fetched this
+// person": every row on the first screen asked the network for a profile that
+// was sitting on disk, fetched an hour ago.
+//
+// So a request made before the read is known is held until it is. The data
+// layer seeds the cache from the mirror on that same notification
+// (`buildNostrDataLayer`), and the held request then runs against a cache that
+// knows what was saved: fresh profiles are not asked for, and the rest go out
+// together. A read that fails, or takes longer than `MIRROR_WAIT_MS`, releases
+// the requests as they are: a slow disk must not leave rows blank.
+// ---------------------------------------------------------------------------
+
+/** The longest a profile request waits for the saved mirror. A read is normally a few milliseconds. */
+const MIRROR_WAIT_MS = 1_500;
+const MIRROR_WAIT = { orFailed: true, timeoutMs: MIRROR_WAIT_MS } as const;
+
+/** Pubkeys rows asked for before the saved mirror was known. */
+const heldForMirror = new Set<string>();
 
 /**
  * Fetch kind-0 metadata for a set of pubkeys through the tier-selecting facade
  * (every enabled tier is asked at once and the newest event wins). Always asks
- * the tiers, never answers from the cache alone.
+ * the tiers, never answers from the cache alone, with one exception: a call
+ * made before the saved profiles have been read waits for them and does not
+ * refetch the ones that turn out to be saved and fresh.
  *
  * Batched in the facade: every pubkey asked for within one frame, by any
  * caller, goes out as ONE request per source, and a pubkey already being
@@ -19,9 +49,36 @@ export async function fetchProfilesViaFacade(
   pubkeys: readonly string[]
 ): Promise<Record<string, ProfileMetadata>> {
   if (pubkeys.length === 0) return {};
+  if (!buildNostrDataLayer()) return {};
+  if (useNostrMetadataCache.persist.hasHydrated()) {
+    return buildNostrDataLayer()?.loadProfiles(pubkeys) ?? {};
+  }
+  // Asked before the saved profiles were read: the caller could not know
+  // which of these are on disk and fresh. Wait for the read (the layer seeds
+  // the cache on it), then fetch only what is still missing or stale.
+  await whenLoaded(useNostrMetadataCache, MIRROR_WAIT);
   const layer = buildNostrDataLayer();
   if (!layer) return {};
-  return layer.loadProfiles(pubkeys);
+  const now = Date.now();
+  const held: Record<string, ProfileMetadata> = {};
+  const owed: string[] = [];
+  for (const pubkey of pubkeys) {
+    const record = layer.cache.profiles.peek(pubkey);
+    if (record?.verified && now - (record.fetchedAt ?? 0) <= NOSTR_METADATA_STALE_TTL_MS) {
+      const {
+        pubkey: _p,
+        seenAt: _s,
+        srcRank: _r,
+        fetchedAt: _f,
+        verified: _v,
+        ...metadata
+      } = record;
+      held[pubkey] = metadata;
+    } else {
+      owed.push(pubkey);
+    }
+  }
+  return owed.length === 0 ? held : { ...held, ...(await layer.loadProfiles(owed)) };
 }
 
 /**
@@ -29,11 +86,31 @@ export async function fetchProfilesViaFacade(
  * batched fetch for each one that is missing or older than the staleness
  * window, unless a recent fetch already found nothing or one is in flight.
  * The row reads the result from the entity cache. Safe to call from every row
- * on every mount: a call that has nothing to do costs a few map lookups.
+ * on every mount: a call that has nothing to do costs a few map lookups. A
+ * call made before the saved profiles have been read is held until they are.
  */
 export function ensureProfilesViaFacade(pubkeys: readonly string[]): void {
   if (pubkeys.length === 0) return;
-  buildNostrDataLayer()?.ensureProfiles(pubkeys, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
+  if (!buildNostrDataLayer()) return;
+  if (useNostrMetadataCache.persist.hasHydrated()) {
+    buildNostrDataLayer()?.ensureProfiles(pubkeys, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
+    return;
+  }
+  // Before the saved profiles are read: held, and asked for once they are.
+  const waiting = heldForMirror.size > 0;
+  for (const pubkey of pubkeys) heldForMirror.add(pubkey);
+  if (waiting) return;
+  onceLoaded(
+    useNostrMetadataCache,
+    () =>
+      // After the layer's own listener on this notification has seeded the cache.
+      queueMicrotask(() => {
+        const held = [...heldForMirror];
+        heldForMirror.clear();
+        buildNostrDataLayer()?.ensureProfiles(held, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
+      }),
+    MIRROR_WAIT
+  );
 }
 
 /**

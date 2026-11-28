@@ -12,6 +12,13 @@ import { facade } from 'nostr';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 
 import { trustingVerifier } from '../../nostr/__tests__/signedEvents';
+import { useNostrMetadataCache } from '@/shared/stores/global/nostrMetadataCache';
+// These tests are about a running app: the saved profiles were read at launch
+// (rows that mount before that read are coldStartRowsBeforeMirror.test.tsx).
+beforeEach(() => {
+  jest.spyOn(useNostrMetadataCache.persist, 'hasHydrated').mockReturnValue(true);
+});
+
 // The answers scripted here are unsigned: these tests are about sharing and
 // batching requests, not about authenticity, so events are taken at their word.
 beforeEach(() => {
