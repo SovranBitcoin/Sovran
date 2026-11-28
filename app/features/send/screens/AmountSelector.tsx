@@ -21,6 +21,7 @@ import {
 } from '@/shared/ui/composed/AmountEntryView';
 import { Log, useLifecycleLogger, walletLog } from '@/shared/lib/logger';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
+import { withoutNoAddressClaim } from '@/features/send/lib/npcFallbackWording';
 import { hasP2PKLock } from '@/features/send/lib/p2pkLock';
 import type { SendDelivery } from '@/features/send/lib/sendDelivery';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
@@ -88,7 +89,8 @@ function buildNextVariants(
   nextExecuteParams: NextExecuteParams,
   suppress: boolean,
   confirmLock?: () => Promise<P2pkLockSpec | null>,
-  askLock?: () => Promise<P2pkLockSpec | null | undefined>
+  askLock?: () => Promise<P2pkLockSpec | null | undefined>,
+  recipientAddressUnsettled = false
 ): ActionMenuVariant[] | undefined {
   if (suppress) return undefined;
   const raw = nextAction.variants as ActionVariant[] | undefined;
@@ -102,7 +104,11 @@ function buildNextVariants(
       .map((v) => ({
         id: v.id,
         label: v.label,
-        description: v.description,
+        // The npub.cash fallback may not say "they haven't published an
+        // address" of a profile still awaiting its verified kind-0.
+        description: recipientAddressUnsettled
+          ? withoutNoAddressClaim(v.description)
+          : v.description,
         icon: v.icon,
         isDisabled: !v.available,
         reason: v.reason,
@@ -224,6 +230,8 @@ interface AmountSelectorProps {
   onPickNotes?: () => void;
   /** Hide variant menu when the caller owns delivery after ecash creation. */
   suppressNextVariants?: boolean;
+  /** See `recipientAddressUnsettled` in `npcFallbackWording.ts`. */
+  recipientAddressUnsettled?: boolean;
 }
 
 export function AmountSelector({
@@ -242,6 +250,7 @@ export function AmountSelector({
   confirmLock,
   askLock,
   suppressNextVariants = false,
+  recipientAddressUnsettled = false,
   delivery = null,
   onPickNotes,
 }: AmountSelectorProps) {
@@ -342,7 +351,8 @@ export function AmountSelector({
     nextExecuteParams,
     suppressNextVariants || isCreateEcashEntry,
     confirmLock,
-    askLock
+    askLock,
+    recipientAddressUnsettled
   );
 
   const extraButtons = buildExtraButtons(actions.paste, actions.scanQr, isCreateEcashEntry);

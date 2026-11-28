@@ -25,6 +25,7 @@ import { useMints } from '@cashu/coco-react';
 import { useWalletContextWithOverride } from '@/runtime/WalletProjection';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
+import { recipientAddressUnsettled } from '@/features/send/lib/npcFallbackWording';
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -450,6 +451,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
           delivery={delivery}
           onPickNotes={canPickNotes ? handlePickNotes : undefined}
           suppressNextVariants={!!nearPayRecipient}
+          recipientAddressUnsettled={recipientAddressUnsettled(liveNostrMetadata)}
         />
       </View>
     </Log>

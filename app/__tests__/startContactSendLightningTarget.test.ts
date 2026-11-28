@@ -13,6 +13,7 @@ const mockListeners = new Map<string, Set<() => void>>();
 
 jest.mock('@/shared/lib/nostr/dataLayerRegistry', () => ({
   peekNostrDataLayer: () => ({
+    ensureProfiles: (pubkeys: readonly string[]) => mockEnsureProfiles(pubkeys),
     cache: {
       profiles: {
         peek: (pubkey: string) => mockProfiles.get(pubkey),
@@ -26,6 +27,7 @@ jest.mock('@/shared/lib/nostr/dataLayerRegistry', () => ({
     },
   }),
 }));
+const mockEnsureProfiles = jest.fn();
 jest.mock('@/shared/lib/cashu/npc', () => ({
   npcAddressForPubkey: (pubkey: string) => `npub1${pubkey.slice(0, 6)}@npub.cash`,
 }));
@@ -53,6 +55,7 @@ beforeEach(() => {
   mockProfiles.clear();
   mockListeners.clear();
   startSendEcash.mockClear();
+  mockEnsureProfiles.mockClear();
 });
 
 describe('startContactSend lightning target', () => {
@@ -86,6 +89,19 @@ describe('startContactSend lightning target', () => {
       meltTarget: `npub1${PUBKEY.slice(0, 6)}@npub.cash`,
       meltTargetIsNpcFallback: true,
     });
+  });
+});
+
+describe('startContactSend re-validates the contact', () => {
+  it('asks for their profile through the batched request as Send opens, before the fallback is chosen', async () => {
+    // A saved copy awaiting its verified kind-0: a name, the address withheld.
+    mockProfiles.set(PUBKEY, { name: 'Alice' });
+    startSendEcash.mockImplementationOnce(async () => {
+      expect(mockEnsureProfiles).toHaveBeenCalledWith([PUBKEY]);
+    });
+    await startContactSend(machine, target());
+    expect(mockEnsureProfiles).toHaveBeenCalledTimes(1);
+    expect(startSendEcash.mock.calls[0][0]).toMatchObject({ meltTargetIsNpcFallback: true });
   });
 });
 
