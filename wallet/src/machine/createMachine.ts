@@ -227,6 +227,28 @@ type NfcTapEnd =
 // createPaymentMachine
 // ---------------------------------------------------------------------------
 
+/**
+ * A Bitcoin URI that names an amount asks for exactly that many sats. From any
+ * other unit the mint would be asked for what the wallet reckons those sats
+ * are worth and pays out at its own rate, so the payment is declined before
+ * an amount or a quote: only a sats balance pays it exactly.
+ */
+function onchainFixedAmountRefusal(ctx: FlowContext) {
+  const intent = ctx.intent;
+  const unit = ctx.unit.trim().toLowerCase();
+  if (intent?.type !== "meltOnchainAddress" || unit === "sat") return null;
+  if (!isValidSatAmount(intent.option.amount)) return null;
+  logger.warn("machine.onchainFixedAmount.declined", { unit });
+  return {
+    step: "error" as const,
+    context: ctx,
+    data: {
+      code: "UNSUPPORTED_PAYMENT_METHOD" as const,
+      message: `This Bitcoin request asks for an exact amount in sats, but your wallet is using ${unit}. Switch your wallet unit to sat to pay it.`,
+    },
+  };
+}
+
 export function createPaymentMachine(
   config: CreateMachineConfig,
 ): PaymentMachine {
@@ -1572,7 +1594,7 @@ export function createPaymentMachine(
       // post-transition resolver only fires when something actually changed.
       const prevMeltTarget = flowCtx.meltTarget;
       const prevRecipientPubkey = flowCtx.recipientPubkey;
-      const result = nfcError
+      const transitioned = nfcError
         ? { step: "error" as const, context: { unit }, data: nfcError }
         : transition(
             step,
@@ -1585,6 +1607,10 @@ export function createPaymentMachine(
             enableEcashSendMemo,
             getSatsPerUnitMinor,
           );
+      const result =
+        "kind" in transitioned
+          ? transitioned
+          : (onchainFixedAmountRefusal(transitioned.context) ?? transitioned);
 
       if ("kind" in result) {
         // No transition: keep the step and its data, dispatch nothing.

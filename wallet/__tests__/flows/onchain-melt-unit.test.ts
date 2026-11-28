@@ -145,3 +145,80 @@ describe('an on-chain send in sats', () => {
     expect(recorded).toMatchObject({ type: 'melt', amount: 500, unit: 'sat' });
   });
 });
+
+/**
+ * A Bitcoin URI that names an amount asks for exactly that many sats. From a
+ * cents balance the wallet could only ask the mint for the cents it reckons
+ * those sats are worth, and the mint pays out at its own rate: 1,000 sats
+ * asked for, 900 sent. Such a request is declined before any quote; a sats
+ * balance pays it exactly.
+ */
+describe('a Bitcoin URI with a fixed amount', () => {
+  const machineFor = (unit: string) =>
+    createTestMachine({
+      unit,
+      wallet: {
+        mintBalances: { [MINT1]: 10_000_000 },
+        unitBalances: { [unit]: { [MINT1]: 10_000_000 } },
+        mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints(
+          [
+            {
+              mintUrl: MINT1,
+              mintInfo: {
+                nuts: {
+                  '4': { methods: [{ method: 'bolt11', unit }] },
+                  '5': {
+                    methods: [
+                      { method: 'bolt11', unit },
+                      { method: 'onchain', unit },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+          unit,
+        ),
+      },
+    });
+  const MESSAGE =
+    'This Bitcoin request asks for an exact amount in sats, but your wallet is using usd. Switch your wallet unit to sat to pay it.';
+
+  it('is declined from a cents balance, before any quote', async () => {
+    const tm = machineFor('usd');
+    await tm.machine.execute(INPUTS.bip321OnchainWithAmount, { reset: true });
+
+    tm.assertStep('error');
+    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({
+      code: 'UNSUPPORTED_PAYMENT_METHOD',
+      message: MESSAGE,
+    });
+    expect(tm.operationCalls.map((call) => call.name)).not.toContain('quoteMelt');
+    expect(tm.operationCalls.map((call) => call.name)).not.toContain('executeMelt');
+  });
+
+  it('is paid from a sats balance for exactly the sats it names, as before', async () => {
+    const tm = machineFor('sat');
+    await tm.machine.execute(INPUTS.bip321OnchainWithAmount, { reset: true });
+
+    tm.assertStep('navigateToMeltPreview');
+    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({
+      amount: 10_000,
+      unit: 'sat',
+      meltTarget: INPUTS.onchainAddress,
+    });
+    await tm.machine.confirmMelt();
+    expect(
+      tm.operationCalls.find((call) => call.name === 'executeMelt')?.args[0],
+    ).toMatchObject({ amount: 10_000, unit: 'sat' });
+  });
+
+  it('leaves a bare address with an amount typed in cents alone', async () => {
+    const tm = machineFor('usd');
+    await tm.machine.execute(INPUTS.onchainAddress, { reset: true });
+    await tm.machine.enterAmount({ value: 50, unit: 'usd' }, MINT1);
+
+    tm.assertStep('navigateToMeltPreview');
+    expect(tm.handlerCalls.at(-1)?.data).toMatchObject({ amount: 50, unit: 'usd' });
+  });
+});
