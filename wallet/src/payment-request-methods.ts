@@ -16,6 +16,8 @@
 // it.
 // ---------------------------------------------------------------------------
 
+import { bech32m } from "@scure/base";
+
 import {
   base64UrlDecode,
   base64UrlEncode,
@@ -125,70 +127,21 @@ function splitCreqA(value: string): SplitRequest | null {
 
 // ── creqB: bech32m TLV ─────────────────────────────────────────────────────
 
-const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-const BECH32M_CONST = 0x2bc830a3;
-const GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
 const HRP = "creqb";
 const TAG_SUPPORTED_METHOD = 0x0a;
 
-function polymod(values: number[]): number {
-  let chk = 1;
-  for (const value of values) {
-    const top = chk >>> 25;
-    chk = ((chk & 0x1ffffff) << 5) ^ value;
-    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GENERATOR[i];
-  }
-  return chk >>> 0;
-}
-
-const hrpExpanded = [
-  ...[...HRP].map((char) => char.charCodeAt(0) >>> 5),
-  0,
-  ...[...HRP].map((char) => char.charCodeAt(0) & 31),
-];
-
-function regroup(data: number[], from: number, to: number, pad: boolean) {
-  const out: number[] = [];
-  let acc = 0;
-  let bits = 0;
-  for (const value of data) {
-    acc = (acc << from) | value;
-    bits += from;
-    while (bits >= to) {
-      bits -= to;
-      out.push((acc >>> bits) & ((1 << to) - 1));
-    }
-    acc &= (1 << bits) - 1;
-  }
-  if (pad && bits > 0) out.push((acc << (to - bits)) & ((1 << to) - 1));
-  // Reading (no padding added): what is left over must be padding, fewer
-  // bits than one input word and all zero, as `@scure/base` requires. A
-  // request re-encoded from here would otherwise launder a string the SDK
-  // refuses.
-  if (!pad && (bits >= from || acc !== 0)) throw new Unreadable("padding");
-  return out;
-}
-
+// `@scure/base` is what the SDK decodes NUT-26 with. Decoding with it here
+// means that what the SDK refuses (mixed case, a bad checksum, left-over bits
+// that are not zero padding) throws here too, so a request re-encoded without
+// its methods is never one the SDK would have refused as it came.
 function creqBBytes(value: string): Uint8Array | null {
-  const lower = value.toLowerCase();
-  if (!lower.startsWith(`${HRP}1`)) return null;
-  const words: number[] = [];
-  for (const char of lower.slice(HRP.length + 1)) {
-    const word = CHARSET.indexOf(char);
-    if (word < 0) return null;
-    words.push(word);
-  }
-  if (words.length < 6) return null;
-  if (polymod([...hrpExpanded, ...words]) !== BECH32M_CONST) return null;
-  return Uint8Array.from(regroup(words.slice(0, -6), 5, 8, false));
+  if (!/^creqb1/i.test(value)) return null;
+  const { prefix, words } = bech32m.decode(value as `${string}1${string}`, false);
+  return prefix === HRP ? bech32m.fromWords(words) : null;
 }
 
 function creqBEncode(bytes: number[]): string {
-  const words = regroup(bytes, 8, 5, true);
-  const mod =
-    polymod([...hrpExpanded, ...words, 0, 0, 0, 0, 0, 0]) ^ BECH32M_CONST;
-  const checksum = [0, 1, 2, 3, 4, 5].map((i) => (mod >>> (5 * (5 - i))) & 31);
-  return `${HRP}1${[...words, ...checksum].map((word) => CHARSET[word]).join("")}`;
+  return bech32m.encode(HRP, bech32m.toWords(Uint8Array.from(bytes)), false);
 }
 
 /** NUT-26 TLV: a 1-byte tag, a 2-byte big-endian length, then the value. */

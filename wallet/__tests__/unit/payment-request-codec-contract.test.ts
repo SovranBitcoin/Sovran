@@ -312,6 +312,14 @@ describe("NUT-18 supported methods that cannot be enforced", () => {
       expect(decodePaymentRequestInfo(creqB)?.supportedMethods).toHaveLength(2);
     });
 
+    // bech32m is one case. The SDK refuses a mixed-case string, so it is not
+    // re-encoded into one it would take.
+    it("refuses mixed case", () => {
+      const mixed = `CREQB1${creqB.slice(6)}`;
+      expect(decodePaymentRequestInfo(mixed)).toBeNull();
+      expect(sdkPaymentRequest(mixed)).toBe(mixed);
+    });
+
     it("refuses a whole extra word of padding", () => {
       const padded = bech32m.encode(prefix, [...words, 0], false);
       expect(() => bech32m.fromWords([...words, 0])).toThrow();
