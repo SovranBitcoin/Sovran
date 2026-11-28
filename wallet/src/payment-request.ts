@@ -17,6 +17,7 @@ import { splitSupportedMethods } from "./payment-request-methods";
 import type {
   MeltMethodOffer,
   PaymentRequestInfo,
+  PaymentRequestSupportedMethod,
   PaymentRequestTransport,
 } from "./types";
 
@@ -61,7 +62,10 @@ const tryDecode = <T>(fn: () => T): T | null => {
 export function decodePaymentRequestInfo(
   value: string,
 ): PaymentRequestInfo | null {
-  const trimmed = canonicalizePaymentRequest(value);
+  // NUT-18 `sm` is read here, not by the SDK (see payment-request-methods),
+  // and from the request as it came: respelling it first would drop a null
+  // field that a repeated one hides behind.
+  const { request: trimmed, methods } = splitForSdk(value);
   if (!CREQ_PREFIX.test(trimmed)) return null;
   // NUT-26 is bech32m: an all-upper or all-lower string is valid, but mixed
   // case must be rejected. cashu-ts 4.5.1 lowercases before its bech32m
@@ -77,11 +81,7 @@ export function decodePaymentRequestInfo(
     });
     return null;
   }
-  // NUT-18 `sm` is read here, not by the SDK (see payment-request-methods).
-  const split = splitSupportedMethods(trimmed);
-  const decoded = tryDecode(() =>
-    decodePaymentRequest(split?.request ?? trimmed),
-  );
+  const decoded = tryDecode(() => decodePaymentRequest(trimmed));
   if (!decoded) {
     logger.warn("paymentRequest.decode.failed", {
       inputLength: trimmed.length,
@@ -123,10 +123,8 @@ export function decodePaymentRequestInfo(
     unit: decoded.unit ?? "sat",
     transports,
     lockP2pkPubkey,
-    ...(split ? { supportedMethods: split.methods } : {}),
-    ...(split
-      ? supportedMethodsProblem(split.methods, decoded.unit)
-      : {}),
+    ...(methods ? { supportedMethods: methods } : {}),
+    ...(methods ? supportedMethodsProblem(methods, decoded.unit) : {}),
   };
   logger.debug("paymentRequest.decode.ok", {
     inputLength: trimmed.length,
@@ -197,9 +195,26 @@ function supportedMethodsProblem(
  * caller that hands this on must have checked `supportedMethodsRefusal`.
  */
 export function sdkPaymentRequest(value: string): string {
-  return (
-    splitSupportedMethods(canonicalizePaymentRequest(value))?.request ?? value
-  );
+  const { request, methods } = splitForSdk(value);
+  return methods ? request : value;
+}
+
+/**
+ * A request in the spelling the SDK accepts, with its supported methods
+ * split off. The methods are split from the request as it came and the rest
+ * is respelled after: in the other order, the respelling's dropped nulls
+ * would be gone before a repeated `mn` or `mf` could be seen.
+ */
+function splitForSdk(value: string): {
+  request: string;
+  methods?: PaymentRequestSupportedMethod[];
+} {
+  const raw = value.trim();
+  const split = splitSupportedMethods(raw);
+  return {
+    request: canonicalizePaymentRequest(split?.request ?? raw),
+    ...(split ? { methods: split.methods } : {}),
+  };
 }
 
 /**

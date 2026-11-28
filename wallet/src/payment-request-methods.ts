@@ -51,9 +51,19 @@ function cborText(bytes: Uint8Array, at: number): { text: string; end: number } 
   return { text: utf8.decode(bytes.subarray(at + size, end)), end };
 }
 
+/** CBOR null or undefined: how some encoders write a field they leave out. */
+function isCborNothing(bytes: Uint8Array, at: number): boolean {
+  return bytes[at] === 0xf6 || bytes[at] === 0xf7;
+}
+
 /**
  * `sm`: an array of `{ mn: text, mf?: uint }`. Unknown keys are skipped; a
  * repeated `mn` or `mf` makes the entry unreadable.
+ *
+ * This reads the entry as it came, before the request is respelled for the
+ * SDK. That respelling drops null-valued fields, so a repeat has to be
+ * counted here: a null `mf` states no fee, but it is still an `mf`, and a
+ * second one after it is a repeat.
  */
 function cborMethods(
   bytes: Uint8Array,
@@ -69,21 +79,26 @@ function cborMethods(
     next += entry.size;
     let method: string | undefined;
     let fee: number | undefined;
+    const stated = new Set<string>();
     for (let k = 0; k < entry.arg; k++) {
       const key = cborText(bytes, next);
-      if (key.text === "mn") {
-        if (method !== undefined) throw new Unreadable("name twice");
+      if (key.text !== "mn" && key.text !== "mf") {
+        next = cborItemEnd(bytes, key.end);
+        continue;
+      }
+      if (stated.has(key.text)) throw new Unreadable(`${key.text} twice`);
+      stated.add(key.text);
+      if (isCborNothing(bytes, key.end)) {
+        next = key.end + 1;
+      } else if (key.text === "mn") {
         const name = cborText(bytes, key.end);
         method = name.text;
         next = name.end;
-      } else if (key.text === "mf") {
-        if (fee !== undefined) throw new Unreadable("fee twice");
+      } else {
         const value = cborHeader(bytes, key.end);
         if (value.major !== 0) throw new Unreadable("fee is not a uint");
         fee = uint(value.arg);
         next = key.end + value.size;
-      } else {
-        next = cborItemEnd(bytes, key.end);
       }
     }
     if (!method) throw new Unreadable("method without a name");
@@ -202,7 +217,9 @@ function splitCreqB(value: string): SplitRequest | null {
 }
 
 /**
- * Splits the supported methods off a canonical `creqA` or a `creqB` request.
+ * Splits the supported methods off a `creqA` or a `creqB` request, read as it
+ * came: any spelling of the prefix and the base64, and before null-valued
+ * fields are dropped (`canonicalizePaymentRequest` is for what this returns).
  * Null when it carries no `sm`, or when it cannot be read. `methods` is empty
  * for a `creqA` whose `sm` is an empty list.
  */

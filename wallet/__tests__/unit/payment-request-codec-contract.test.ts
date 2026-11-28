@@ -276,6 +276,54 @@ describe("NUT-18 supported methods that cannot be enforced", () => {
       ]);
     });
 
+    // A null-valued field is dropped when a request is respelled for the SDK.
+    // A repeat must be seen on the entry as it came: dropped first, a null
+    // `mf` would hide the second `mf` behind it.
+    const NULL = 0xf6;
+    const UNDEFINED = 0xf7;
+    it.each([
+      ["a null `mf`, then a free one", [0xa3, ...mn("bolt11"), ...text("mf"), NULL, ...mf(0)]],
+      ["a fee, then a null `mf`", [0xa3, ...mn("bolt11"), ...mf(5), ...text("mf"), NULL]],
+      ["an undefined `mf`, then a free one", [0xa3, ...mn("bolt11"), ...text("mf"), UNDEFINED, ...mf(0)]],
+      ["two null `mf`", [0xa3, ...mn("bolt11"), ...text("mf"), NULL, ...text("mf"), NULL]],
+      ["a null `mn`, then a name", [0xa3, ...text("mn"), NULL, ...mn("bolt11"), ...mf(0)]],
+      ["a name, then a null `mn`", [0xa3, ...mn("bolt11"), ...text("mn"), NULL, ...mf(0)]],
+    ])("is refused as a creqA that repeats a field behind a null: %s", (_name, entry) => {
+      const encoded = request(entry);
+      expect(decodePaymentRequestInfo(encoded)).toBeNull();
+      expect(defaultDetectors.isPaymentRequest(encoded)).toBe(false);
+      expect(sdkPaymentRequest(encoded)).toBe(encoded);
+    });
+
+    it("refuses the same repeat however the request is spelled", () => {
+      const encoded = request([0xa3, ...mn("bolt11"), ...text("mf"), NULL, ...mf(0)]);
+      const body = encoded.slice(5);
+      const padded = body + "=".repeat((4 - (body.length % 4)) % 4);
+      for (const spelling of [
+        `CREQA${body}`,
+        `creqA${padded}`,
+        `creqA${padded.replace(/-/g, "+").replace(/_/g, "/")}`,
+      ]) {
+        expect(decodePaymentRequestInfo(spelling), spelling).toBeNull();
+      }
+    });
+
+    // Peers that write absent fields as null: a field stated once as null
+    // states nothing, as before.
+    it("still reads a fee stated once as null as no fee", () => {
+      const encoded = request([0xa2, ...mn("bolt11"), ...text("mf"), NULL]);
+      expect(decodePaymentRequestInfo(encoded)?.supportedMethods).toEqual([
+        { method: "bolt11", fee: 0 },
+      ]);
+      // The SDK copy carries neither the methods nor the null.
+      expect(decodePaymentRequestInfo(sdkPaymentRequest(encoded))?.supportedMethods).toBeUndefined();
+    });
+
+    it("refuses an entry whose only name is null", () => {
+      const encoded = request([0xa2, ...text("mn"), NULL, ...mf(0)]);
+      expect(decodePaymentRequestInfo(encoded)).toBeNull();
+    });
+
     // NUT-26: each 0x0a entry holds sub-TLVs, 0x01 the name and 0x02 the fee.
     // cashu-ts test/wallet/paymentRequests.test.ts:247, lower-cased: bolt11
     // free, bolt12 with a fee of 5.
@@ -304,7 +352,11 @@ describe("NUT-18 supported methods that cannot be enforced", () => {
         { method: "bolt11", fee: 0 },
         { method: "bolt12", fee: 5 },
       ]);
-      for (const extra of [freeFee, otherName]) {
+      // NUT-26 has no null. The nearest thing, an empty fee before a real
+      // one, is a repeat like any other.
+      const emptyFee = tlv(0x02, []);
+      const emptyName = tlv(0x01, []);
+      for (const extra of [freeFee, otherName, emptyFee, emptyName]) {
         const encoded = withBolt12Fields(extra);
         expect(decodePaymentRequestInfo(encoded)).toBeNull();
         expect(defaultDetectors.isPaymentRequest(encoded)).toBe(false);
