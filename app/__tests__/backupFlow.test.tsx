@@ -275,7 +275,9 @@ it('each answer fires one haptic: what it turned out to be, never a press tap as
         typeof node.props.onPressIn === 'function' &&
         typeof node.type !== 'string'
     );
-    act(() => target.props.onPressIn({}));
+    act(() => {
+      target.props.onPressIn({});
+    });
     press(`backup-choice-${index}`);
     act(() => jest.advanceTimersByTime(250));
   };

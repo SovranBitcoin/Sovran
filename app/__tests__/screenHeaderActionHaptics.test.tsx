@@ -7,6 +7,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ScreenHeaderAction } from '@/shared/ui/composed/ScreenHeaderAction';
 
 const mockImpact = jest.fn(async (_style?: string) => {});
+// eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
+const mockHex = '#000000';
 jest.mock('expo-haptics', () => ({
   impactAsync: (style?: string) => mockImpact(style),
   selectionAsync: jest.fn(async () => {}),
@@ -15,9 +17,9 @@ jest.mock('expo-haptics', () => ({
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
 }));
 jest.mock('@/shared/lib/version', () => ({ supportsLiquidGlass: () => false }));
-jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => '#000000' }));
+jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => mockHex }));
 jest.mock('@/shared/styles/appStyle', () => ({
-  useControlChrome: () => ({ background: '#000000', border: '#000000' }),
+  useControlChrome: () => ({ background: mockHex, border: mockHex }),
 }));
 jest.mock('assets/icons', () => ({ __esModule: true, default: () => null }), { virtual: true });
 

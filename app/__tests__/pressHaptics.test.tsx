@@ -33,6 +33,8 @@ const mockImpact = jest.fn(async (_style?: string) => {});
 const mockSelection = jest.fn(async () => {});
 const mockNotification = jest.fn(async (_type?: string) => {});
 
+// eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
+const mockHex = '#000000';
 jest.mock('expo-haptics', () => ({
   impactAsync: (style?: string) => mockImpact(style),
   selectionAsync: () => mockSelection(),
@@ -64,7 +66,7 @@ jest.mock('@/shared/lib/color', () => ({
 }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({
   useThemeColor: (tokens: string | string[]) =>
-    Array.isArray(tokens) ? tokens.map(() => '#000000') : '#000000',
+    Array.isArray(tokens) ? tokens.map(() => mockHex) : mockHex,
 }));
 jest.mock('@/shared/ui/primitives/PressScale', () => ({
   PressScale: ({ children }: { children: React.ReactNode }) => children,
@@ -206,15 +208,18 @@ describe('Button variant haptics', () => {
     ['dangerous', ['notification:warning']],
     ['secondary', ['impact:light']],
     ['underline', ['impact:light']],
-  ] as const)('a %s Button fires %j on press-in and nothing on release', async (variant, expected) => {
-    const onPress = jest.fn();
-    renderScreen(<Button text="Go" variant={variant} onPress={onPress} />);
-    touchDown('Go');
-    expect(haptics()).toEqual(expected);
-    await tap('Go');
-    expect(onPress).toHaveBeenCalledTimes(1);
-    expect(haptics()).toEqual(expected);
-  });
+  ] as const)(
+    'a %s Button fires %j on press-in and nothing on release',
+    async (variant, expected) => {
+      const onPress = jest.fn();
+      renderScreen(<Button text="Go" variant={variant} onPress={onPress} />);
+      touchDown('Go');
+      expect(haptics()).toEqual(expected);
+      await tap('Go');
+      expect(onPress).toHaveBeenCalledTimes(1);
+      expect(haptics()).toEqual(expected);
+    }
+  );
 
   it('a Button with haptics={false} fires nothing', async () => {
     renderScreen(<Button text="Go" variant="primary" haptics={false} onPress={jest.fn()} />);

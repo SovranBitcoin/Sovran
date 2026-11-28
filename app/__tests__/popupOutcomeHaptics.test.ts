@@ -9,9 +9,15 @@ jest.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
 }));
-jest.mock('@/shared/lib/popup/popups/bridge', () => ({ showToast: jest.fn(), showSheet: jest.fn() }));
+jest.mock('@/shared/lib/popup/popups/bridge', () => ({
+  showToast: jest.fn(),
+  showSheet: jest.fn(),
+}));
 jest.mock('@/shared/lib/popup/format', () => ({ flattenSegments: jest.fn() }));
-jest.mock('@/shared/lib/logger', () => ({ popupLog: { info: jest.fn() }, log: { warn: jest.fn() } }));
+jest.mock('@/shared/lib/logger', () => ({
+  popupLog: { info: jest.fn() },
+  log: { warn: jest.fn() },
+}));
 
 let now = 1_000_000;
 beforeEach(() => {
@@ -21,7 +27,11 @@ beforeEach(() => {
 });
 
 const unsupported = () =>
-  popup({ message: 'Unsupported input', text: 'This input format is not supported.', type: 'error' });
+  popup({
+    message: 'Unsupported input',
+    text: 'This input format is not supported.',
+    type: 'error',
+  });
 
 describe('popup outcome haptics', () => {
   it('a QR held in view re-reporting "Unsupported input" buzzes once', () => {

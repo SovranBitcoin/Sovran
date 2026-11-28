@@ -13,6 +13,8 @@ import { DetailsSheetContent, DetailsTable } from '@/shared/ui/composed/DetailsS
 const mockImpact = jest.fn(async (_style?: string) => {});
 const mockSelection = jest.fn(async () => {});
 const mockNotification = jest.fn(async (_type?: string) => {});
+// eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
+const mockHex = '#000000';
 jest.mock('expo-haptics', () => ({
   impactAsync: (style?: string) => mockImpact(style),
   selectionAsync: () => mockSelection(),
@@ -90,7 +92,7 @@ jest.mock('react-native-reanimated', () => {
     },
     createAnimatedComponent: <T,>(component: T) => component,
     interpolate: () => 0,
-    interpolateColor: () => '#000000',
+    interpolateColor: () => mockHex,
     withSpring: (value: number) => value,
     withSequence: (...values: number[]) => values[values.length - 1],
     ReduceMotion: { System: 'system' },
@@ -109,8 +111,7 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { navigate: jest.fn(), push: jest.fn() },
 }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({
-  useThemeColor: (token: unknown) =>
-    Array.isArray(token) ? token.map(() => '#000000') : '#000000',
+  useThemeColor: (token: unknown) => (Array.isArray(token) ? token.map(() => mockHex) : mockHex),
 }));
 const mockCachedMetadata: Record<string, { name?: string; picture?: string; nip05?: string }> = {};
 jest.mock('@/shared/lib/nostr/useEntityCache', () => ({
@@ -174,8 +175,14 @@ jest.mock('@/shared/ui/primitives/View/View', () => {
 
 function haptics(): string[] {
   return [
-    ...mockImpact.mock.calls.map((c, i) => [mockImpact.mock.invocationCallOrder[i]!, `impact:${c[0]}`]),
-    ...mockSelection.mock.calls.map((_c, i) => [mockSelection.mock.invocationCallOrder[i]!, 'selection']),
+    ...mockImpact.mock.calls.map((c, i) => [
+      mockImpact.mock.invocationCallOrder[i]!,
+      `impact:${c[0]}`,
+    ]),
+    ...mockSelection.mock.calls.map((_c, i) => [
+      mockSelection.mock.invocationCallOrder[i]!,
+      'selection',
+    ]),
     ...mockNotification.mock.calls.map((c, i) => [
       mockNotification.mock.invocationCallOrder[i]!,
       `notification:${c[0]}`,

@@ -14,7 +14,7 @@ import { outcomeHaptic } from '@/shared/ui/primitives/Haptics';
  * cold start begins with nothing recorded, so nothing it recovers buzzes.
  */
 
-export type Outcome = 'success' | 'warning' | 'error';
+type Outcome = 'success' | 'warning' | 'error';
 type ObservedStatus = 'pending' | 'delivered' | 'confirmed' | 'failed' | 'warning';
 
 const LIMIT = 200;
