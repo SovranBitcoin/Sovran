@@ -251,6 +251,7 @@ function buildProviderMachine(
     unitRef: React.MutableRefObject<string | undefined>;
     getUnitRef: React.MutableRefObject<(() => string) | undefined>;
     getOfflineRef: React.MutableRefObject<(() => boolean) | undefined>;
+    recheckOfflineRef: React.MutableRefObject<(() => void) | undefined>;
     getSatsPerUnitMinorRef: React.MutableRefObject<
       ((unit: string) => number | null) | undefined
     >;
@@ -274,6 +275,7 @@ function buildProviderMachine(
     unitRef,
     getUnitRef,
     getOfflineRef,
+    recheckOfflineRef,
     getSatsPerUnitMinorRef,
     getLocaleRef,
     optionDismissRef,
@@ -300,6 +302,7 @@ function buildProviderMachine(
     getContext: () => instance.tracker.getContext(),
     getUnit: () => unitRef.current ?? getUnitRef.current?.() ?? "sat",
     getOffline: () => getOfflineRef.current?.() ?? false,
+    recheckOffline: () => recheckOfflineRef.current?.(),
     getSatsPerUnitMinor: (unit) =>
       getSatsPerUnitMinorRef.current?.(unit) ?? null,
     enableEcashSendMemo,
@@ -418,6 +421,7 @@ export function ColadaProvider({
   const shareContentRef = useLatestRef(shareContent);
 
   const getOfflineRef = useLatestRef(config.getOffline);
+  const recheckOfflineRef = useLatestRef(config.recheckOffline);
   const getBtcPriceRef = useLatestRef(config.getBtcPrice);
   const getDisplayCurrencyRef = useLatestRef(config.getDisplayCurrency);
   const getSatsPerUnitMinorRef = useLatestRef(config.getSatsPerUnitMinor);
@@ -511,6 +515,7 @@ export function ColadaProvider({
         unitRef,
         getUnitRef,
         getOfflineRef,
+        recheckOfflineRef,
         getSatsPerUnitMinorRef,
         getLocaleRef,
         optionDismissRef,

@@ -73,6 +73,8 @@ export interface ColadaConfig {
    */
   getActiveUnit?: () => string;
   getOffline?: () => boolean;
+  /** Re-check connectivity as each payment action starts; must not block. */
+  recheckOffline?: () => void;
   getLocale?: () => string;
   getBtcPrice?: () => number;
   getDisplayCurrency?: () => { code: string; symbol: string } | null;

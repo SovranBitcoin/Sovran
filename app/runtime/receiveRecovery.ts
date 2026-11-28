@@ -21,9 +21,9 @@ import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleS
 import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
 
 /** How often a pass reads Coco while there is receive work (main's pump). */
-export const RECEIVE_RECOVERY_TICK_MS = 5_000;
+const RECEIVE_RECOVERY_TICK_MS = 5_000;
 /** The least time between two recovery runs (main's cooldown). */
-export const RECEIVE_RECOVERY_COOLDOWN_MS = 30_000;
+const RECEIVE_RECOVERY_COOLDOWN_MS = 30_000;
 /** How long a receive seen being prepared is watched for silent execution. */
 const PREPARED_WATCH_MS = 120_000;
 
