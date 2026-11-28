@@ -7,7 +7,10 @@ import {
   summarizeMempoolAddress,
   type MempoolAddressSummary,
 } from 'wallet';
-import { useMempoolAddressCache } from '@/shared/stores/global/mempoolAddressCache';
+import {
+  joinMempoolAddressRead,
+  useMempoolAddressCache,
+} from '@/shared/stores/global/mempoolAddressCache';
 import { log } from '@/shared/lib/logger';
 
 const MEMPOOL_ADDRESS_POLL_MS = 70_000;
@@ -98,7 +101,7 @@ export function useMempoolAddressSummary(
     }
 
     let mounted = true;
-    const controllers = new Set<AbortController>();
+    const leaves = new Set<() => void>();
     log.info('mempool.address.summary.subscribe', {
       ...summarizeAddress(normalizedAddress),
       pollMs: MEMPOOL_ADDRESS_POLL_MS,
@@ -108,22 +111,22 @@ export function useMempoolAddressSummary(
     // that arrived while the address was hidden or the app was in the
     // background must show the moment it is shown again, since the standing
     // address only rotates once it sees one. The cache only keeps the last
-    // summary on screen meanwhile.
+    // summary on screen meanwhile. Consumers of one address share a read,
+    // and one that finished a few seconds ago is not repeated.
     const refresh = (reason: 'shown' | 'poll') => {
-      const controller = new AbortController();
-      controllers.add(controller);
+      const read = joinMempoolAddressRead(normalizedAddress, fetchMempoolAddressStats);
+      if (!read) return;
+      leaves.add(read.leave);
       setIsRefreshing(true);
       setError(null);
       const startedAt = Date.now();
       log.info('mempool.address.summary.refresh.start', {
         ...summarizeAddress(normalizedAddress),
         reason,
-        activeRequests: controllers.size,
       });
 
-      fetchMempoolAddressStats(normalizedAddress, { signal: controller.signal })
+      read.done
         .then((stats) => {
-          useMempoolAddressCache.getState().setAddressStats(normalizedAddress, stats);
           log.info('mempool.address.summary.refresh.done', {
             ...summarizeAddress(normalizedAddress),
             reason,
@@ -133,7 +136,7 @@ export function useMempoolAddressSummary(
           });
         })
         .catch((err) => {
-          if (!controller.signal.aborted && mounted) {
+          if (mounted) {
             setError(err instanceof Error ? err : new Error(String(err)));
             log.warn('mempool.address.summary.refresh.failed', {
               ...summarizeAddress(normalizedAddress),
@@ -146,14 +149,13 @@ export function useMempoolAddressSummary(
           log.debug('mempool.address.summary.refresh.ignored', {
             ...summarizeAddress(normalizedAddress),
             reason,
-            aborted: controller.signal.aborted,
-            mounted,
             durationMs: Date.now() - startedAt,
           });
         })
         .finally(() => {
-          controllers.delete(controller);
-          if (mounted && controllers.size === 0) setIsRefreshing(false);
+          read.leave();
+          leaves.delete(read.leave);
+          if (mounted && leaves.size === 0) setIsRefreshing(false);
         });
     };
 
@@ -163,11 +165,11 @@ export function useMempoolAddressSummary(
     return () => {
       mounted = false;
       clearInterval(interval);
-      controllers.forEach((controller) => controller.abort());
       log.info('mempool.address.summary.unsubscribe', {
         ...summarizeAddress(normalizedAddress),
-        activeRequests: controllers.size,
+        activeRequests: leaves.size,
       });
+      leaves.forEach((leave) => leave());
     };
   }, [normalizedAddress, watching]);
 

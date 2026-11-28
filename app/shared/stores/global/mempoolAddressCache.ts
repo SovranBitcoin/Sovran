@@ -4,7 +4,7 @@
  * Address stats are public chain data, not profile-scoped wallet state. Kept
  * global so receive/history screens show the latest seen funding status at
  * once; `useMempoolAddressSummary` still asks afresh whenever an address is
- * shown.
+ * shown, through `joinMempoolAddressRead` so every consumer shares one read.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
@@ -17,6 +17,8 @@ import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import type { MempoolAddressStats } from 'wallet';
 
 const MAX_ENTRIES = 100;
+// A read that finished this recently is not repeated: its answer is current.
+const MIN_READ_SPACING_MS = 5_000;
 
 interface MempoolAddressCacheEntry {
   stats: MempoolAddressStats;
@@ -101,6 +103,7 @@ export const useMempoolAddressCache = create<MempoolAddressCacheState>({
         storeLog.info('store.mempool_address.clear', {
           totalCached: Object.keys(useMempoolAddressCache.getState().byAddress).length,
         });
+        abandonAllReads();
         set({ byAddress: {} });
       },
     }),
@@ -113,3 +116,83 @@ export const useMempoolAddressCache = create<MempoolAddressCacheState>({
     })
   )
 );
+
+interface SharedRead {
+  seq: number;
+  users: number;
+  controller: AbortController;
+  done: Promise<MempoolAddressStats>;
+}
+
+const inflightReads = new Map<string, SharedRead>();
+// Bumped by every read started and every read abandoned: only the read whose
+// number is still current may write its answer.
+const readSeq = new Map<string, number>();
+const lastReadFinishedAt = new Map<string, number>();
+
+function abandonRead(key: string, read: SharedRead): void {
+  if (inflightReads.get(key) !== read) return;
+  inflightReads.delete(key);
+  readSeq.set(key, read.seq + 1);
+  read.controller.abort();
+}
+
+function abandonAllReads(): void {
+  inflightReads.forEach((read, key) => abandonRead(key, read));
+  lastReadFinishedAt.clear();
+}
+
+/**
+ * Join the one read of `address` in flight, or start it. Every consumer of an
+ * address shares that read; the last to `leave` abandons it. Returns null when
+ * a read finished less than a few seconds ago, whose answer is already cached.
+ * A read abandoned or replaced meanwhile never writes the cache.
+ */
+export function joinMempoolAddressRead(
+  address: string,
+  fetcher: (address: string, controls: { signal: AbortSignal }) => Promise<MempoolAddressStats>
+): { done: Promise<MempoolAddressStats>; leave: () => void } | null {
+  const key = normalizeAddressKey(address);
+  let read = inflightReads.get(key);
+  if (!read) {
+    const finishedAt = lastReadFinishedAt.get(key);
+    if (finishedAt != null && Date.now() - finishedAt < MIN_READ_SPACING_MS) {
+      storeLog.debug('store.mempool_address.read.spaced', summarizeAddress(address));
+      return null;
+    }
+    const seq = (readSeq.get(key) ?? 0) + 1;
+    readSeq.set(key, seq);
+    const controller = new AbortController();
+    const done = fetcher(key, { signal: controller.signal })
+      .then((stats) => {
+        if (readSeq.get(key) !== seq) {
+          storeLog.debug('store.mempool_address.read.stale', summarizeAddress(address));
+          throw new Error('mempool address read abandoned');
+        }
+        useMempoolAddressCache.getState().setAddressStats(key, stats);
+        return stats;
+      })
+      .finally(() => {
+        if (inflightReads.get(key) !== started) return;
+        inflightReads.delete(key);
+        lastReadFinishedAt.set(key, Date.now());
+      });
+    // Consumers that left no longer listen; the failure is theirs to report.
+    done.catch(() => undefined);
+    const started: SharedRead = { seq, users: 0, controller, done };
+    inflightReads.set(key, started);
+    read = started;
+  }
+  const joined = read;
+  joined.users += 1;
+  let left = false;
+  return {
+    done: joined.done,
+    leave: () => {
+      if (left) return;
+      left = true;
+      joined.users -= 1;
+      if (joined.users === 0) abandonRead(key, joined);
+    },
+  };
+}
