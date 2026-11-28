@@ -74,3 +74,70 @@ Built on 2026-11-28 with 2,512 Coco unit tests passing.
 `wallet/__tests__/integration/offline-send-stale-mint.test.ts` runs the app's
 send against the installed bundle with a dead network, and
 `app/__tests__/cocoCoreUnmodified.test.ts` checks the patch reaches no further.
+
+## Before proposing upstream
+
+cashubtc/coco#533 is a draft. An independent review of this patch (2026-11-28)
+asks for the following before it leaves draft. None is in `0001`, which stays
+identical to the pull request; each is a change to make there, with the test
+that would cover it. Nothing here has been sent upstream.
+
+1. **A selected proof's keyset must be of the requested unit.** Selection reads
+   proofs by the stored row's `unit`. A row whose `unit` contradicts its
+   keyset's unit is selected, and the token says the requested unit while
+   carrying another unit's proof. Check each selected proof against
+   `keyChain.getKeyset(proof.id)` before reserving, and refuse otherwise
+   (a third `OfflineSendReason`, say `keyset_unit_mismatch`), online exact
+   sends included.
+   *Test:* in `OfflineSend.test.ts`, save a `ready` row with `unit: 'sat'` and
+   the id of a `usd` keyset, prepare `{ amount, unit: 'sat', offline: true }`,
+   and expect the refusal with nothing reserved; the same row beside a real
+   sat proof of the same amount sends the real one.
+
+   Not carried as a second source commit, because Sovran cannot be shown to
+   store such a row. A row's unit comes from the operation that created the
+   proof, whose outputs are made with that unit's keys (mint, the swap of a
+   receive or a send's change, melt change), from a restore, which passes the
+   keyset's own unit (`restoreKeysetForMint`, and Coco's `WalletApi.restore`),
+   or from migration `025_proof_unit`, which copies the keyset's unit. A token
+   whose unit contradicts its proofs' keysets is refused at receive
+   (`Token proof keysets: Unit mismatch`). The migration falls back to `sat`
+   only when the keyset row is missing, which is the case for a database
+   upgraded from before `015_reset_keysets_for_string_denoms` (Sovran 0.0.61
+   and earlier), and those builds held only sats
+   (`app/__tests__/cocoDatabaseUpgrade.test.ts`). The wallet now names the
+   unit on every send, so a send in cents never reads sat rows at all
+   (`wallet/__tests__/integration/send-unit.test.ts`).
+
+2. **Say what happens to proofs whose keyset is not stored, or is past its
+   final expiry.** `0001` sends a proof whose keyset is not stored, as an
+   online exact send does, treating its fee as unknown, and it does not read
+   the keyset's `final_expiry` (NUT-02), so a proof the mint will no longer
+   redeem can be handed over offline. Decide whether such proofs are left out
+   of selection or refuse the send, and say so in `send-operations.md`.
+   *Tests:* a proof of an unstored keyset beside a stored one of the same
+   amount (the stored one is sent); alone (the policy's outcome, nothing
+   reserved on a refusal); a keyset whose `finalExpiry` is in the past, with
+   the clock fixed, and one whose expiry is still ahead.
+
+3. **Specify the selection contract for denominations that do not divide one
+   another.** Largest-first misses sums that exist (a 4 and two 3s hold 6).
+   Either state that as the contract ("exact when the largest-first walk lands
+   on the amount") or search completely within a stated bound; and among exact
+   compositions prefer the one with the lowest total redemption fee (see "What
+   the recipient receives").
+   *Tests:* `[4, 3, 3]` for 6 pinned to whichever contract is chosen; a
+   property test against brute-force subset enumeration for up to twelve
+   proofs of arbitrary denominations; a 4 from a keyset charging 100 ppk beside
+   two free 2s, for 4, selecting the two 2s.
+   Sovran's screen mirrors the current rule, and the property test in
+   `wallet/__tests__/integration/offline-send-stale-mint.test.ts` fails when
+   the two stop agreeing: change `wallet/src/offline.ts` with the contract.
+
+4. **Document the watcher.** `offline` covers prepare and the token's
+   creation. Once the send is pending, the proof-state watcher may call
+   `/v1/checkstate`; a host that must stay silent has to disable or pause it.
+   *Test:* with the watcher enabled and a request spy, no request through
+   `prepare`, none but `/v1/checkstate` after `execute`, and the operation
+   `pending` while every request fails (the app-side copy of this is in
+   `offline-send-stale-mint.test.ts`).
