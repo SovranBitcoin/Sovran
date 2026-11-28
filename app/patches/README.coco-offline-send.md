@@ -16,7 +16,27 @@ exact one. Why the app needs it: [ADR 0019](../docs/adr/0019-an-exact-send-needs
 
 Selection takes the largest proof that still fits. For power-of-two
 denominations that finds an exact sum whenever one exists; for other
-denominations it can miss one and the send is refused.
+denominations it can miss one and the send is refused. The amount screen
+decides "exact" by the same walk (`wallet/src/offline.ts`), so it offers the
+nearest amounts Coco will send instead of promising one it will not.
+
+## What the recipient receives
+
+"Exact" is face value on both sides. Redeeming is a swap, and the mint charges
+each input its keyset's NUT-02 `input_fee_ppk`, so the recipient of proofs from
+a fee-charging keyset receives less than the token says. The sender's token
+screen states it (`Mint fee to redeem: -1 sat · Recipient receives 3 sats`),
+read from the keyset fees Coco stored; nothing is shown when the fee is zero or
+a keyset is not stored.
+
+Selection does not weigh that fee. Holding a 4 from a keyset charging 100 ppk
+and two free 2s, it sends the 4 and the recipient receives 3, where the two 2s
+would have delivered all 4. Among equal amounts it already prefers the cheaper
+keyset; it does not compare compositions. Preferring, among the exact
+compositions, the one with the lowest total redemption fee is a change to
+selection in the source commit, so it is listed for the upstream pull request
+below and not carried here. `app/__tests__/sendTokenRecipientFee.test.ts` pins
+today's choice and the figure shown for it.
 
 ## Source
 

@@ -58,6 +58,10 @@ import { resolveIdentityName } from '@/shared/lib/identity';
 import { useSpendingConditions } from '../hooks/useSpendingConditions';
 import { spendingConditionDetailItems } from '../components/SpendingConditionsCard';
 import { hasFeature } from '@/shared/config/features';
+import { useTokenReceiveFee } from '@/features/receive/hooks/useTokenReceiveFee';
+import { amountAfterReceiveFee } from '@/features/receive/lib/tokenReceiveFee';
+import { formatTokenAmount } from '@/shared/lib/currency';
+import { amountToNumber } from 'wallet/amount';
 
 interface SendTokenScreenProps {
   sendHistoryEntry?: SendHistoryEntry | string;
@@ -93,6 +97,15 @@ export function SendTokenScreen({
   // still has them, and from what we recorded once it does not. Above the
   // error/loading returns below, because hook order cannot depend on them.
   const spendingConditions = useSpendingConditions(entry);
+  // What the mint keeps when this token is redeemed (NUT-02 input fees), read
+  // from the keysets saved for the mint. A send of proofs as they are has the
+  // same face value on both sides, so this fee comes out of what the recipient
+  // gets. Asked only while the token is still theirs to redeem.
+  const outstanding = !!entry && !isSendTokenComplete(entry) && !isSendTokenCancelled(entry);
+  const redeemFee = useTokenReceiveFee(
+    outstanding ? entry?.mintUrl : undefined,
+    entry?.tokenString != null ? String(entry.tokenString) : undefined
+  );
 
   useEffect(() => {
     const shouldTrackReachability = createdOffline === true || !!reachability;
@@ -195,6 +208,9 @@ export function SendTokenScreen({
   });
   const isComplete = isSendTokenComplete(entry);
   const isCancelled = isSendTokenCancelled(entry);
+  const afterFee = outstanding
+    ? amountAfterReceiveFee(amountToNumber(entry.amount), redeemFee)
+    : undefined;
   const tokenMemo =
     typeof entry.token?.memo === 'string' && entry.token.memo.trim().length > 0
       ? entry.token.memo.trim()
@@ -338,6 +354,15 @@ export function SendTokenScreen({
               animated={(entry.tokenString?.length ?? 0) >= 500}
             />
           )}
+
+          {afterFee ? (
+            <Text size={13} className="text-muted text-center" testID="send-token-recipient-fee">
+              {`Mint fee to redeem: -${formatTokenAmount(afterFee.fee, entry.unit)} · Recipient receives ${formatTokenAmount(
+                afterFee.receives,
+                entry.unit
+              )}`}
+            </Text>
+          ) : null}
 
           {tokenMemo ? (
             <Surface

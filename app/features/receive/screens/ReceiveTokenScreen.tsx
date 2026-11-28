@@ -29,17 +29,10 @@ import { ScreenErrorState, ScreenLoadingState } from '@/shared/ui/composed/Scree
 import { hasFeature } from '@/shared/config/features';
 import { useMintInfo } from '@/shared/hooks/useMintInfo';
 import { Text } from '@/shared/ui/primitives/Text';
-import { formatAmount } from '@/shared/lib/currency';
+import { formatTokenAmount } from '@/shared/lib/currency';
 import { amountToNumber } from 'wallet/amount';
 import { useTokenReceiveFee } from '@/features/receive/hooks/useTokenReceiveFee';
-
-/** `21 sats` for sats, the unit's own format (`$0.21`) otherwise. */
-function formatTokenAmount(amount: number, unit: string): string {
-  return formatAmount(
-    { amount, unit },
-    unit.toLowerCase() === 'sat' ? { currencyDisplay: 'name' } : {}
-  );
-}
+import { amountAfterReceiveFee } from '@/features/receive/lib/tokenReceiveFee';
 
 interface ReceiveTokenScreenProps {
   receiveHistoryEntry?: ReceiveHistoryEntry | string;
@@ -110,16 +103,17 @@ export function ReceiveTokenScreen({ receiveHistoryEntry }: ReceiveTokenScreenPr
     return <ScreenLoadingState message="Loading transaction..." />;
   }
 
-  const amount = amountToNumber(entry.amount);
-  const feePreview =
-    actions.redeem.available && redeemFee !== undefined && redeemFee > 0 && redeemFee < amount ? (
-      <Text size={13} className="text-muted text-center" testID="receive-token-fee">
-        {`Fee: -${formatTokenAmount(redeemFee, entry.unit)} · You receive ${formatTokenAmount(
-          amount - redeemFee,
-          entry.unit
-        )}`}
-      </Text>
-    ) : null;
+  const afterFee = actions.redeem.available
+    ? amountAfterReceiveFee(amountToNumber(entry.amount), redeemFee)
+    : undefined;
+  const feePreview = afterFee ? (
+    <Text size={13} className="text-muted text-center" testID="receive-token-fee">
+      {`Fee: -${formatTokenAmount(afterFee.fee, entry.unit)} · You receive ${formatTokenAmount(
+        afterFee.receives,
+        entry.unit
+      )}`}
+    </Text>
+  ) : null;
 
   const railEnabled = hasFeature('ecash');
   const bottomButtons = (

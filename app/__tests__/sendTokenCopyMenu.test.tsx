@@ -13,11 +13,14 @@ const mockCopy = jest.fn(async () => undefined);
 const mockActionMenuPopup = jest.fn();
 const mockActionMenuSheet = jest.fn();
 let mockCancelLoading = false;
+let mockRedeemFee: number | undefined;
+let mockComplete = false;
+const mockFeeArgs: unknown[][] = [];
 
 jest.mock('wallet', () => ({
   getSendTokenReachabilityWarning: jest.fn(() => null),
   isSendTokenCancelled: jest.fn(() => false),
-  isSendTokenComplete: jest.fn(() => false),
+  isSendTokenComplete: jest.fn(() => mockComplete),
   // This suite's token is unlocked, so the conditions card renders nothing.
   describeSendLock: jest.fn(() => null),
 }));
@@ -129,7 +132,16 @@ jest.mock('@/shared/lib/logger', () => ({
   redactError: (error: unknown) => error,
   useLifecycleLogger: jest.fn(),
 }));
-jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn(() => '63 sats') }));
+jest.mock('@/shared/lib/currency', () => ({
+  formatAmount: jest.fn(() => '63 sats'),
+  formatTokenAmount: jest.fn((amount: number, unit: string) => `${amount} ${unit}`),
+}));
+jest.mock('@/features/receive/hooks/useTokenReceiveFee', () => ({
+  useTokenReceiveFee: (...args: unknown[]) => {
+    mockFeeArgs.push(args);
+    return mockRedeemFee;
+  },
+}));
 jest.mock('@/shared/lib/strings', () => ({ truncateMiddle: (value: string) => value }));
 jest.mock('@/shared/lib/apiClient', () => ({ fetchMintInfo: jest.fn() }));
 jest.mock('@/runtime/connectivity', () => ({
@@ -190,11 +202,15 @@ jest.mock('@/shared/ui/primitives/Spinner', () => ({ Spinner: () => null }));
 jest.mock('@/shared/ui/primitives/View/HStack', () => ({
   HStack: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));
-jest.mock('@/shared/ui/primitives/Text', () => ({ Text: () => null }));
+jest.mock('@/shared/ui/primitives/Text', () => ({
+  Text: (props: object) => jest.requireActual('react').createElement('MockText', props),
+}));
 
 describe('SendTokenScreen Copy menu', () => {
   beforeEach(() => {
     mockCancelLoading = false;
+    mockRedeemFee = undefined;
+    mockComplete = false;
     mockActionMenuPopup.mockReset();
     mockActionMenuSheet.mockReset();
     mockCopy.mockClear();
@@ -251,5 +267,58 @@ describe('SendTokenScreen Copy menu', () => {
         expect.objectContaining({ text: 'as Emoji', testID: 'send-token-copy-menu-emoji' }),
       ],
     });
+  });
+});
+
+/**
+ * A token of proofs sent as they are has the same face value for both sides,
+ * so the mint's redemption fee comes out of what the recipient gets. The
+ * sender is told before handing it over.
+ */
+describe('SendTokenScreen recipient fee', () => {
+  beforeEach(() => {
+    mockCancelLoading = false;
+    mockRedeemFee = undefined;
+    mockComplete = false;
+    mockFeeArgs.length = 0;
+  });
+
+  async function render() {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+      );
+    });
+    return renderer;
+  }
+
+  it('says what the recipient receives after the mint fee, from the token and its mint', async () => {
+    mockRedeemFee = 1;
+    const renderer = await render();
+
+    expect(mockFeeArgs.at(-1)).toEqual(['https://mint.sovran.money', 'cashuA-token']);
+    expect(renderer.root.findByProps({ testID: 'send-token-recipient-fee' }).props.children).toBe(
+      'Mint fee to redeem: -1 sat · Recipient receives 62 sat'
+    );
+  });
+
+  it.each([
+    ['the mint charges nothing', 0],
+    ['the fee cannot be read', undefined],
+    ['the fee would leave nothing', 63],
+  ])('says nothing when %s', async (_name, fee) => {
+    mockRedeemFee = fee;
+    const renderer = await render();
+    expect(renderer.root.findAllByProps({ testID: 'send-token-recipient-fee' })).toHaveLength(0);
+  });
+
+  it('does not look the fee up once the token has been redeemed', async () => {
+    mockRedeemFee = 1;
+    mockComplete = true;
+    const renderer = await render();
+
+    expect(mockFeeArgs.at(-1)?.[0]).toBeUndefined();
+    expect(renderer.root.findAllByProps({ testID: 'send-token-recipient-fee' })).toHaveLength(0);
   });
 });

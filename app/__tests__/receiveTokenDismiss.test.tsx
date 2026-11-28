@@ -95,9 +95,7 @@ jest.mock('@/shared/lib/logger', () => ({
   useLifecycleLogger: jest.fn(),
 }));
 jest.mock('@/shared/lib/currency', () => ({
-  formatAmount: jest.fn(
-    ({ amount, unit }: { amount: number; unit: string }) => `${amount} ${unit}`
-  ),
+  formatTokenAmount: jest.fn((amount: number, unit: string) => `${amount} ${unit}`),
 }));
 jest.mock('@/shared/ui/primitives/Text', () => ({
   Text: (props: object) => jest.requireActual('react').createElement('MockText', props),

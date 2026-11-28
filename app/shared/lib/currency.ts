@@ -111,6 +111,14 @@ export function formatAmount(input: AmountWithUnit, options: FormatAmountOptions
   return formatted;
 }
 
+/** `21 sats` for sats, the unit's own format (`$0.21`) otherwise. */
+export function formatTokenAmount(amount: AmountValue, unit: string): string {
+  return formatAmount(
+    { amount, unit },
+    unit.toLowerCase() === 'sat' ? { currencyDisplay: 'name' } : {}
+  );
+}
+
 /**
  * A mint's balances in every unit it holds, e.g. `1,500 sats · $3.25`. Empty
  * units are left out; a mint holding nothing reads `0 sats`.
@@ -120,12 +128,7 @@ export function formatUnitBalances(
 ): string {
   const parts = Object.entries(byUnit ?? {})
     .filter(([, snapshot]) => snapshot && amountToNumber(snapshot.total) > 0)
-    .map(([unit, snapshot]) =>
-      formatAmount(
-        { amount: snapshot!.total, unit },
-        unit.toLowerCase() === 'sat' ? { currencyDisplay: 'name' } : {}
-      )
-    );
+    .map(([unit, snapshot]) => formatTokenAmount(snapshot!.total, unit));
   return parts.length > 0 ? parts.join(' · ') : '0 sats';
 }
 
