@@ -11,6 +11,7 @@
 // every frame. It is fixture data, imported only through `wallet/timeline-space`.
 
 import type { PaymentCopyResolver } from '../../copy';
+import { getAvailableActions, meltQuotePayAvailability } from '../../screen-actions/availability';
 import { transactionHeaderPhase, transactionHeaderTitle } from '../header-title';
 import { getCardLabel, getStatusColorType, getStatusHeader } from './classify';
 import { DEFAULT_PAYMENT_COPY } from './context';
@@ -102,13 +103,19 @@ interface TimelineSurfaces {
   disagreement: string | null;
   /**
    * The same check for the title read off the entry alone: what a caller
-   * without the timeline shows, and what the screen shows until the timeline
-   * has reported. The entry cannot know the quote's expiry, our explorer's
-   * count or a cancel tap.
+   * without the timeline would show. No detail screen does: they build the
+   * timeline before the title. The entry cannot know the quote's expiry, our
+   * explorer's count or a cancel tap.
    */
   entryOnlyDisagreement: string | null;
   /** Set when the card's label and the timeline under it disagree. */
   cardDisagreement: string | null;
+  /**
+   * Set when the screen offers Pay or Cancel on a payment the timeline says
+   * has ended or is being reversed, as "offers X, timeline says Y". Read for
+   * the detail screen a history entry opens (no live payment flow behind it).
+   */
+  actionDisagreement: string | null;
 }
 
 // The title's phases for each way a timeline can end. An open timeline is
@@ -174,6 +181,42 @@ function cardDisagreement(cardLabel: string, model: TimelineModel): string | nul
   return null;
 }
 
+/**
+ * The primary actions a detail screen offers for this node, from the same
+ * availability rules the screen uses. Payment-request sends have a screen of
+ * their own and are not read here.
+ */
+function offeredActions(node: TimelineSpaceNode, model: TimelineModel): string[] {
+  const { historyEntry, currentTime, tokenCreated, nostrSent } = node.input;
+  const entry = historyEntry as unknown as Record<string, unknown>;
+  if (historyEntry.type === 'melt') {
+    const actions = getAvailableActions('meltQuote', entry, currentTime);
+    const pay = meltQuotePayAvailability(actions.pay, model, { canRequote: false });
+    return [...(pay.available ? ['pay'] : []), ...(actions.cancel.available ? ['cancel'] : [])];
+  }
+  if (historyEntry.type === 'send' && tokenCreated === undefined && nostrSent === undefined) {
+    return getAvailableActions('sendToken', entry, currentTime).cancel.available ? ['cancel'] : [];
+  }
+  return [];
+}
+
+function actionDisagreement(node: TimelineSpaceNode, model: TimelineModel): string | null {
+  // A cancel tap in flight shows as the button's own loading state.
+  if (node.input.cancelling) return null;
+  const { outcome, steps } = model;
+  const reversing = steps.some((step) => step.id === 'cancelling');
+  const ended = outcome.kind !== 'pending' && outcome.kind !== 'empty';
+  const wrong = offeredActions(node, model).filter((action) =>
+    reversing
+      ? true
+      : // Cancelling an expired quote is how its reserved ecash comes back.
+        ended && !(action === 'cancel' && outcome.kind === 'expired')
+  );
+  return wrong.length > 0
+    ? `offers ${wrong.join(' and ')}, timeline says ${reversing ? 'reversing' : outcome.kind}`
+    : null;
+}
+
 export function describeTimelineSurfaces(
   frame: Pick<TimelineFrame, 'node' | 'model'>,
   paymentCopy?: PaymentCopyResolver
@@ -200,6 +243,7 @@ export function describeTimelineSurfaces(
     entryOnlyDisagreement: clockArtefact ? null : titleDisagreement(entryPhase, model),
     // Only with the default wording: the check matches the label's words.
     cardDisagreement: paymentCopy ? null : cardDisagreement(cardLabel, model),
+    actionDisagreement: actionDisagreement(frame.node, model),
   };
 }
 

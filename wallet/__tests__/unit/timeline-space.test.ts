@@ -72,9 +72,9 @@ describe('timeline state space', () => {
     expect([...lines]).toMatchInlineSnapshot(`[]`);
   });
 
-  // The same check for the title read off the entry alone (a caller with no
-  // timeline, or the first frame before the timeline reports). Each line is
-  // a fact only the timeline's other inputs carry.
+  // The same check for the title read off the entry alone: what a caller with
+  // no timeline would show. No detail screen renders it (they build the
+  // timeline first). Each line is a fact only the timeline's other inputs carry.
   it('lists what the entry alone cannot tell the title', () => {
     const lines = new Set<string>();
     for (const space of TIMELINE_SPACES) {
@@ -100,6 +100,26 @@ describe('timeline state space', () => {
         "locked-send(timed-public): "Sending ecash" over "Cancelling"",
         "locked-send(timed-refund-theirs): "Send ecash" over "Cancelling"",
         "locked-send(timed-refund-theirs): "Sending ecash" over "Cancelling"",
+      ]
+    `);
+  });
+
+  // Pay or Cancel offered on a payment the timeline says is over or being
+  // reversed: a button that promises what the rows above it rule out.
+  it('lists every state whose offered actions and timeline disagree', () => {
+    const lines = new Set<string>();
+    for (const space of TIMELINE_SPACES) {
+      for (const frame of walkTimelineSpace(space)) {
+        const { actionDisagreement } = describeTimelineSurfaces(frame);
+        if (!actionDisagreement) continue;
+        const state = String(frame.node.input.historyEntry.state);
+        lines.add(`${space.flow}: ${state} ${actionDisagreement}`);
+      }
+    }
+    expect([...lines]).toMatchInlineSnapshot(`
+      [
+        "send: rolling_back offers cancel, timeline says reversing",
+        "send: rolled_back offers cancel, timeline says rolled-back",
       ]
     `);
   });
