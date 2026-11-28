@@ -62,6 +62,7 @@ jest.mock('@/shared/lib/logger', () => {
     deferWork: jest.fn(),
   };
 });
+jest.mock('@/runtime/receiveRecovery', () => ({ startReceiveRecovery: () => () => undefined }));
 jest.mock('@/shared/lib/cashu/legacyEcashClaim', () => ({ startLegacyEcashClaim: jest.fn() }));
 jest.mock('@/shared/lib/routstr/reclaim', () => ({
   reclaimRoutstrBalances: jest.fn(),
