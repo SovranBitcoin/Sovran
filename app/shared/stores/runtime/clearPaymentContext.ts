@@ -11,8 +11,8 @@ import { useSendLockStore } from './sendLockStore';
  * an ecash Send is routed.
  *
  * MUST be called at the ROOT of every payment/scan entry point (wallet Send,
- * Receive, Scan-QR, NFC, Nut-Drop, and the wallet mint selector). Mid-flow
- * state is fine; the danger is context surviving ACROSS flows: a contact left
+ * Receive, Scan-QR, NFC, Nut-Drop, and the wallet mint selector); Scan-QR
+ * clears in the camera screen, once access is granted. Mid-flow state is fine; the danger is context surviving ACROSS flows: a contact left
  * from an abandoned contact send would have a later ordinary Send's token
  * messaged to that contact, and a leftover Nut Drop session would steer the
  * next amount entry to the mesh. Clearing at every root closes those and

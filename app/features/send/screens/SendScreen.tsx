@@ -256,10 +256,10 @@ export function SendScreen({ unit }: { unit: string }) {
   }, [runDestinationScan, trimmed]);
 
   // ── Method handlers ──────────────────────────────────────────────────────
-  // The camera screen asks for permission itself, so the tap opens it at once.
+  // The camera screen asks for permission itself, so the tap opens it at once;
+  // as a payment root (`root`) it clears the context once it can scan.
   const handleQrScan = useCallback(() => {
-    clearPaymentContext('send.scan_qr');
-    router.navigate({ pathname: '/camera', params: { to: 'sendToken', unit } });
+    router.navigate({ pathname: '/camera', params: { root: 'send.scan_qr', unit } });
   }, [unit]);
 
   const handleCreateEcash = useCallback(() => {

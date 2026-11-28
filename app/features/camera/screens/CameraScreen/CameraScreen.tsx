@@ -12,6 +12,7 @@ import { usePaymentFlowMachine } from 'wallet/react';
 import { useCameraPermissionGate } from '../../hooks/useHandleCameraPermission';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useWalletContextWithOverride } from '@/runtime/WalletProjection';
+import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log, log, useLifecycleLogger } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
@@ -32,6 +33,8 @@ export const cameraRouteParamsSchema = z.object({
     .string()
     .regex(/^[a-z]{2,8}$/, 'unit must be a short lowercase token')
     .optional(),
+  /** The payment root that opened the camera; absent when opened mid-flow. */
+  root: z.enum(['wallet.scan_qr', 'send.scan_qr']).optional(),
 });
 
 interface ScanOutcome {
@@ -85,7 +88,7 @@ export function CameraScreen({ askOnOpen = true }: { askOnOpen?: boolean } = {})
 
 function LiveCameraScreen() {
   const params = useRouteParams(cameraRouteParamsSchema, { where: 'camera' });
-  const unit = params?.unit;
+  const { unit, root } = params ?? {};
   const selectedMint = useMintStore((state) => state.selectedMint);
   const walletContext = useWalletContextWithOverride(selectedMint);
   const foreground = useThemeColor('foreground');
@@ -111,6 +114,11 @@ function LiveCameraScreen() {
     ...(unit ? { unit } : {}),
     onOptionDismiss,
   });
+
+  // Once per open: what a scan then sets up must survive a return here.
+  useEffect(() => {
+    if (root) clearPaymentContext(root);
+  }, [root]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {

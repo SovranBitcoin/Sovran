@@ -97,14 +97,14 @@ export function WalletScreen() {
     void machine.startReceive({ reset: true });
   };
 
-  // The camera screen asks for permission itself, so the tap opens it at once.
+  // The camera screen asks for permission itself, so the tap opens it at once;
+  // as a payment root (`root`) it clears the context once it can scan.
   const handleScanQR = () => {
     walletLog.info('wallet.action.scan_qr', { unit: account.unit });
-    clearPaymentContext('wallet.scan_qr');
     router.navigate({
       pathname: '/camera',
       // Payment routes carry the mint's REAL unit, never the account unit.
-      params: { to: 'sendToken', unit: toRealUnit(account.unit) },
+      params: { root: 'wallet.scan_qr', unit: toRealUnit(account.unit) },
     });
   };
 
