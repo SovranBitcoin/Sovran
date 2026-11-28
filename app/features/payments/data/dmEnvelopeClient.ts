@@ -37,27 +37,36 @@ function toDmEnvelopePage(resolved: facade.ResolvedDmEnvelopes): DmEnvelopePage 
     envelopes,
     hasNextPage: envelopes.length > 0 && resolved.cursor !== null,
     ...(resolved.received === undefined ? {} : { received: resolved.received }),
+    ...(resolved.incompleteRelays?.length ? { incompleteRelays: resolved.incompleteRelays } : {}),
   };
 }
 
 /**
  * DM envelopes addressed to the viewer (kind 1059/4 by `#p`), from the relays.
  *
- * Without `since` this is the whole inbox: gift-wrap `created_at` is
- * randomised, so no limit is sent. A caller that has already read the inbox
- * passes `since` (event `created_at`, with an overlap covering the two days
- * NIP-59 backdates a wrap by) to read only what may be new. The envelopes stay
- * opaque; decryption happens above in `dmDecryptPipeline`.
+ * Always the whole inbox, from each relay to the end of what it holds: no
+ * `since` and no limit. A gift wrap's `created_at` is not when a relay got it
+ * (it is backdated, may be published days late, and relays copy events to each
+ * other late), so no date bound can be shown to cover what a relay holds.
+ * Reading it all again is cheap: a wrap already seen costs no signature check
+ * and no decryption. The envelopes stay opaque; decryption happens above in
+ * `dmDecryptPipeline`.
+ *
+ * The page is what a majority of relays returned. A slower relay keeps being
+ * read to its end and its envelopes come through `onLate`; one that did not
+ * answer is named in `incompleteRelays` and can be read again alone (`relays`).
  */
 export async function fetchDmEnvelopes(args: {
   viewer: string;
   until?: number;
-  /** Inclusive `created_at` lower bound; the caller owns the backdating overlap. */
-  since?: number;
   limit?: number;
   refresh?: boolean;
   signal?: AbortSignal;
   readId?: string;
+  /** Read only these relays. */
+  relays?: readonly string[];
+  /** A relay finished after the page was handed over: its new envelopes, and whether it reached its end. */
+  onLate?: (page: DmEnvelopePage, relay: { url: string; complete: boolean }) => void;
 }): Promise<DmEnvelopePage> {
   const layer = getPaymentInbox();
   if (!layer) {
@@ -65,11 +74,20 @@ export async function fetchDmEnvelopes(args: {
     return EMPTY_PAGE;
   }
   // The app's `until` (wrap arrival seconds) becomes the cursor; a relay does
-  // not honour it and returns everything at or after `since`.
+  // not honour it and returns its whole inbox.
+  const { onLate } = args;
   const result = await layer.getDmEnvelopes({
     viewerPubkey: args.viewer,
     ...(typeof args.until === 'number' ? { cursor: { createdAt: args.until, id: '' } } : {}),
-    ...(typeof args.since === 'number' ? { since: args.since } : {}),
+    ...(args.relays ? { relays: args.relays } : {}),
+    ...(onLate
+      ? {
+          onLateEnvelopes: (
+            envelopes: facade.DmEnvelope[],
+            relay: { url: string; complete: boolean }
+          ) => onLate(toDmEnvelopePage({ tier: 'relay', envelopes, cursor: null }), relay),
+        }
+      : {}),
     ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
     ...(args.refresh ? { refresh: true } : {}),
     ...(args.signal ? { signal: args.signal } : {}),
@@ -96,8 +114,10 @@ export async function fetchDmEnvelopes(args: {
  * Live push of envelopes addressed to the viewer. Each arrival is delivered as
  * a one-envelope page so the consumer's existing decrypt path handles it;
  * dedupe is the consumer's (seen-id set). A dropped relay socket is
- * re-attached with backoff and resumes from what that relay last sent, so a
- * reconnect does not replay the whole inbox. Returns an unsubscribe.
+ * re-attached with backoff and asks that relay for the whole inbox again: a
+ * wrap stored while the socket was down can carry any date. Wraps already
+ * delivered are dropped by id before any signature check. Returns an
+ * unsubscribe.
  */
 export function subscribeDmEnvelopesLive(
   viewer: string,

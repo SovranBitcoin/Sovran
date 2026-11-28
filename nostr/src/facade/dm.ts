@@ -11,9 +11,10 @@ import type { RequestControls } from '../timeout';
 // sender inside the seal, so no tier can build a sender-keyed conversation list
 // or per-peer unread. Tiers are pure transport for opaque envelopes.
 //
-// nagg paginates by event created_at; gift-wrap timestamps are randomized into
-// the past, so the relay floor fetches without a limit. Incremental inbox callers
-// may explicitly bound event created_at with since, allowing for randomization.
+// Gift-wrap timestamps are randomized into the past, so the relay floor reads
+// each relay without a limit and to the end of that relay's own answer. A
+// caller may pass `since`, but a relay takes it only once it has itself been
+// read in full: until then nothing is known about what it holds.
 // ---------------------------------------------------------------------------
 
 export type DmEnvelope = {
@@ -31,10 +32,22 @@ export type DmEnvelopesRequest = RequestControls & {
   viewerPubkey: string;
   /** Event-time pagination cursor (nagg); ignored by the relay floor. */
   cursor?: NostrCursor;
-  /** Inclusive event created_at lower bound; gift-wrap callers need an overlap. */
+  /**
+   * Inclusive event `created_at` lower bound, for a caller that polls. Applied
+   * only to a relay this inbox has already read to its end without one; any
+   * other relay is asked for everything. Gift-wrap callers need an overlap.
+   */
   since?: number;
   limit?: number;
   refresh?: boolean;
+  /** Read only these relays (a retry of the ones a read left incomplete). */
+  relays?: readonly string[];
+  /**
+   * Envelopes from a relay that finished after the read resolved. With it the
+   * read hands over what a majority of relays returned and keeps reading the
+   * slower ones to their end; without it the read waits for every relay.
+   */
+  onLateEnvelopes?: (envelopes: DmEnvelope[], relay: { url: string; complete: boolean }) => void;
 };
 
 export type DmEnvelopesBundle = {
@@ -46,6 +59,12 @@ export type DmEnvelopesBundle = {
    * would stop at the first page that lost one. Absent: `envelopes.length`.
    */
   received?: number;
+  /**
+   * Relays that had not reached the end of their answer when the read
+   * resolved: offline, slow, or cut by the page cap. Absent from a tier that
+   * does not read per relay.
+   */
+  incompleteRelays?: string[];
 };
 
 export type ResolvedDmEnvelopes = {
@@ -53,6 +72,7 @@ export type ResolvedDmEnvelopes = {
   envelopes: DmEnvelope[];
   cursor: NostrCursor;
   received?: number;
+  incompleteRelays?: string[];
 };
 
 /** The wrap kinds the index serves: NIP-17 gift wrap + NIP-04 legacy. */

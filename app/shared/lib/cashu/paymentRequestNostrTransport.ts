@@ -61,7 +61,21 @@ const POLL_TIER_TIMEOUT_MS = 6_000;
  *  slow tick has always settled before the next one is due. */
 const POLL_DEADLINE_MS = 13_000;
 const POLL_LIMIT = 50;
-const GIFT_WRAP_OVERLAP_SEC = 2 * 24 * 60 * 60;
+/**
+ * How far behind the newest wrap seen a windowed poll reads: the two days
+ * NIP-59 backdates a wrap by, plus a day for the payer's clock and the relay's
+ * being wrong. `main` used two days exactly, with no allowance.
+ *
+ * The window is a saving, not a proof: a wrap's date is not when a relay got
+ * it. What a windowed poll may miss is covered three ways. A relay takes the
+ * window only once it has been read to its end without one (the inbox decides
+ * that per relay); the whole inbox is read again on every return to the
+ * foreground and every `FULL_POLL_INTERVAL_MS`; and the live subscription
+ * asks each relay for the whole inbox on every (re)connect. Every poll asks
+ * each relay for at least what `main`'s poll asked it (see
+ * paymentRequestPollSuperset.test.ts).
+ */
+const GIFT_WRAP_OVERLAP_SEC = 3 * 24 * 60 * 60;
 /**
  * How long windowed polls may stand in for a read of the whole inbox. A wrap
  * built offline and published days later is dated before the window; only a
@@ -385,6 +399,10 @@ export function createPaymentRequestNostrTransportPlugin(
               refresh: true,
               timeoutMs: POLL_TIER_TIMEOUT_MS,
               signal: deadline.signal,
+              // A relay slower than the rest is read to its end all the same.
+              onLateEnvelopes: (late) => {
+                for (const envelope of late) void handleEnvelope(envelope, 'poll', viewerPubkey);
+              },
             })
             .finally(() => clearTimeout(deadlineTimer));
           const envelopes = outcome.match(
@@ -518,9 +536,8 @@ export function createPaymentRequestNostrTransportPlugin(
       // Live push: a persistent relay REQ for the viewer's gift wraps, so a paid
       // request is claimed the instant the wrap arrives instead of on the next
       // 15s poll tick. A dropped relay socket is re-attached with backoff and
-      // resumes from what that relay last sent (less the backdating overlap)
-      // rather than replaying the inbox; the poll above stays as the offline
-      // backstop — never remove it. Same unwrap→ingest path as the poll.
+      // asks that relay for the whole inbox again; the poll above stays as the
+      // offline backstop — never remove it. Same unwrap→ingest path as the poll.
       const startLive = () => {
         if (liveUnsub || liveStarting || disposed) return;
         liveStarting = true;
@@ -621,6 +638,9 @@ export function createPaymentRequestNostrTransportPlugin(
           stopPolling();
         } else if (state === 'active' && backgrounded) {
           backgrounded = false;
+          // What reached the relays while nothing was listening can carry any
+          // date: the first poll back reads the whole inbox.
+          inboxSession.lastFullPollAt = undefined;
           if (activeOps.size > 0) startPolling();
         }
       });

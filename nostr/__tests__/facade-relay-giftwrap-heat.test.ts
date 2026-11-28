@@ -58,7 +58,6 @@ function countingVerify() {
 }
 
 const NOW_SEC = 1_800_000_000;
-const TWO_DAYS = 2 * 24 * 60 * 60;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -166,22 +165,18 @@ describe('live gift-wrap subscription', () => {
     stopSecond();
   });
 
-  test('a reconnect asks only for wraps newer than the last one that relay sent, less the overlap', async () => {
+  test('a reconnect sends the same filters again: nothing is narrowed by what the relay sent before', async () => {
     const verify = countingVerify();
     const connection = createRelayPoolConnection({
       relays: ['wss://a.test'],
       WebSocketImpl: Impl,
       verify,
     });
-    const newest = NOW_SEC - 500;
-    const inbox = wraps(3, (i) => newest - i * 1000);
+    const inbox = wraps(3, (i) => NOW_SEC - 500 - i * 1000);
     const received: RawRelayEvent[] = [];
-    const stop = connection.subscribe!([{ kinds: [1059] }], (ev) => received.push(ev), {
-      resumeOverlapSec: TWO_DAYS,
-    });
+    const stop = connection.subscribe!([{ kinds: [1059] }], (ev) => received.push(ev));
     await flush();
     const first = InboxSocket.instances[0]!;
-    // The first attach is unbounded: nothing is known about this relay yet.
     expect(first.req()[2]).toEqual({ kinds: [1059] });
     for (const wrap of inbox) first.emit(['EVENT', first.req()[1], wrap]);
     expect(verify).toHaveBeenCalledTimes(3);
@@ -190,62 +185,15 @@ describe('live gift-wrap subscription', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     await flush();
     const second = InboxSocket.instances[1]!;
-    expect(second.req().slice(2)).toEqual([
-      // Stored wraps: only the window this relay may not have delivered.
-      { kinds: [1059], since: newest - TWO_DAYS },
-      // Arrivals from now on: any date, as the unbounded subscription had.
-      { kinds: [1059], limit: 0 },
-    ]);
-    // The relay replays the window; nothing is verified or delivered twice.
+    expect(second.req().slice(2)).toEqual([{ kinds: [1059] }]);
+    // The relay replays everything; nothing is verified or delivered twice.
     for (const wrap of inbox) second.emit(['EVENT', second.req()[1], wrap]);
     expect(verify).toHaveBeenCalledTimes(3);
     expect(received).toHaveLength(3);
     stop();
   });
 
-  test('a wrap dated in the future cannot push the resume point past the clock', async () => {
-    const connection = createRelayPoolConnection({ relays: ['wss://a.test'], WebSocketImpl: Impl });
-    const [future] = wraps(1, () => NOW_SEC + 10 * 365 * 24 * 60 * 60);
-    const stop = connection.subscribe!([{ kinds: [1059] }], () => {}, {
-      resumeOverlapSec: TWO_DAYS,
-    });
-    await flush();
-    const first = InboxSocket.instances[0]!;
-    first.emit(['EVENT', first.req()[1], future]);
-    first.drop();
-    await vi.advanceTimersByTimeAsync(2_000);
-    await flush();
-    expect(InboxSocket.instances[1]!.req()[2]).toEqual({
-      kinds: [1059],
-      since: NOW_SEC - TWO_DAYS,
-    });
-    expect(InboxSocket.instances[1]!.req()[3]).toEqual({ kinds: [1059], limit: 0 });
-    stop();
-  });
-
-  test('the resume point is per relay: one relay being ahead does not narrow another', async () => {
-    const connection = createRelayPoolConnection({
-      relays: ['wss://a.test', 'wss://b.test'],
-      WebSocketImpl: Impl,
-    });
-    const [old, recent] = wraps(2, (i) => (i === 0 ? NOW_SEC - 90_000 : NOW_SEC - 10));
-    const stop = connection.subscribe!([{ kinds: [1059] }], () => {}, {
-      resumeOverlapSec: TWO_DAYS,
-    });
-    await flush();
-    const [a, b] = InboxSocket.instances;
-    a!.emit(['EVENT', a!.req()[1], old]);
-    b!.emit(['EVENT', b!.req()[1], recent]);
-    a!.drop();
-    await vi.advanceTimersByTimeAsync(2_000);
-    await flush();
-    const reattached = InboxSocket.instances[2]!;
-    expect(reattached.url).toBe('wss://a.test');
-    expect(reattached.req()[2]).toEqual({ kinds: [1059], since: NOW_SEC - 90_000 - TWO_DAYS });
-    stop();
-  });
-
-  test('without an overlap a reconnect replays unbounded, as before', async () => {
+  test('a reconnect replays unbounded, verifying nothing it has delivered', async () => {
     const connection = createRelayPoolConnection({ relays: ['wss://a.test'], WebSocketImpl: Impl });
     const [wrap] = wraps(1, () => NOW_SEC - 10);
     const stop = connection.subscribe!([{ kinds: [1059] }], () => {});
@@ -258,32 +206,12 @@ describe('live gift-wrap subscription', () => {
     expect(InboxSocket.instances[1]!.req().slice(2)).toEqual([{ kinds: [1059] }]);
     stop();
   });
-
-  test('a caller’s own lower bound is kept on both filters of a resumed subscription', async () => {
-    const connection = createRelayPoolConnection({ relays: ['wss://a.test'], WebSocketImpl: Impl });
-    const floor = NOW_SEC - 1000;
-    const [wrap] = wraps(1, () => NOW_SEC - 10);
-    const stop = connection.subscribe!([{ kinds: [1059], since: floor }], () => {}, {
-      resumeOverlapSec: TWO_DAYS,
-    });
-    await flush();
-    const first = InboxSocket.instances[0]!;
-    first.emit(['EVENT', first.req()[1], wrap]);
-    first.drop();
-    await vi.advanceTimersByTimeAsync(2_000);
-    await flush();
-    expect(InboxSocket.instances[1]!.req().slice(2)).toEqual([
-      { kinds: [1059], since: floor },
-      { kinds: [1059], since: floor, limit: 0 },
-    ]);
-    stop();
-  });
 });
 
 describe('counted: an inbox of 40 wraps on 5 relays, one read and two live subscriptions', () => {
   const RELAYS = ['wss://r1.test', 'wss://r2.test', 'wss://r3.test', 'wss://r4.test', 'wss://r5.test'];
 
-  test('cold start verifies each wrap once; a relay reconnecting verifies none and asks for the window only', async () => {
+  test('cold start verifies each wrap once; a relay reconnecting replays the inbox and verifies none', async () => {
     const verify = countingVerify();
     const connection = createRelayPoolConnection({
       relays: RELAYS,
@@ -294,9 +222,7 @@ describe('counted: an inbox of 40 wraps on 5 relays, one read and two live subsc
     const inbox = wraps(40, (i) => NOW_SEC - 100 - i);
     const delivered: string[][] = [[], []];
     const stops = delivered.map((sink) =>
-      connection.subscribe!([{ kinds: [1059] }], (ev) => sink.push(ev.id!), {
-        resumeOverlapSec: TWO_DAYS,
-      }),
+      connection.subscribe!([{ kinds: [1059] }], (ev) => sink.push(ev.id!)),
     );
     const read = connection.request([{ kinds: [1059] }]);
     await flush();
@@ -324,10 +250,7 @@ describe('counted: an inbox of 40 wraps on 5 relays, one read and two live subsc
     const reqs = back.sent.filter((f) => f[0] === 'REQ');
     expect(reqs).toHaveLength(2);
     for (const req of reqs) {
-      expect(req.slice(2)).toEqual([
-        { kinds: [1059], since: NOW_SEC - 100 - TWO_DAYS },
-        { kinds: [1059], limit: 0 },
-      ]);
+      expect(req.slice(2)).toEqual([{ kinds: [1059] }]);
       for (const wrap of inbox) back.emit(['EVENT', req[1], wrap]);
     }
     expect(verify).toHaveBeenCalledTimes(40);

@@ -12,12 +12,16 @@
  *
  * Live arrivals between passes go through step 3 for their one envelope.
  *
- * How much of the inbox step 3 reads: the WHOLE inbox on mount and at least
- * every `FULL_WALK_INTERVAL_MS` after; in between, only wraps dated after the
- * newest one already read, less the NIP-59 backdating window. A foreground
- * used to make every relay send the whole inbox again each time. The inbox is
- * the payment inbox (`paymentInbox.ts`): it does not depend on which tiers
- * Settings → Network has switched on.
+ * How much of the inbox step 3 reads: the WHOLE inbox, every pass, from every
+ * relay. A gift wrap's date is not when a relay received it (NIP-59 backdates
+ * it, a sender may publish it days late, relays copy events to each other
+ * late), so no "only what is newer than the last one read" window can be
+ * shown to cover a wrap a relay stored since. What keeps the reread cheap is
+ * that a wrap already seen costs no signature check and no decryption. A relay
+ * that had not finished when a read was handed over keeps being read to its
+ * end; one that did not answer is read again by itself until it does. The
+ * inbox is the payment inbox (`paymentInbox.ts`): it does not depend on which
+ * tiers Settings → Network has switched on.
  *
  * Nothing here decides how a token is redeemed. Mint trust, retry and the
  * receive itself belong to the queue's orchestrator, shared with Nut Drop: a
@@ -44,7 +48,7 @@ import { useNutDropRedeemQueueStore } from '@/shared/stores/profile/nutDropRedee
 
 import { decryptDmEnvelopes, hydrateDmDecryptCaches } from '../data/dmDecryptPipeline';
 import { fetchDmEnvelopes, subscribeDmEnvelopesLive } from '../data/dmEnvelopeClient';
-import { envelopeUnixSeconds, type DmEnvelopePage } from '../data/dmEnvelopeTypes';
+import type { DmEnvelopePage } from '../data/dmEnvelopeTypes';
 import { createDmEnvelopeCursor, type DmEnvelopeCursor } from '../data/dmPagination';
 import { intakeDmEcash, type DmEcashQueuePort } from '../lib/dmEcashIntake';
 import { reconcileParkedMessageEcash } from '../lib/dmEcashRecovery';
@@ -73,13 +77,9 @@ const SLOW_FOLLOW_UP_MS = 30_000;
  * window before a page of known messages is allowed to end it.
  */
 const BACKDATING_WINDOW_SEC = 2 * 24 * 60 * 60 + 60 * 60;
-/**
- * How long incremental passes may stand in for a full read. The window above
- * holds for a wrap published when it was made. One built offline and sent days
- * later is dated before it, and only a read of the whole inbox finds that one
- * if it arrived while no relay socket was open.
- */
-const FULL_WALK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** A relay a read left unanswered is read again alone after this long, doubling to the ceiling. */
+const OWED_RELAY_RETRY_MS = 30_000;
+const OWED_RELAY_RETRY_MAX_MS = 10 * 60_000;
 
 const queuePort: DmEcashQueuePort = {
   has: (tokenHash) => tokenHash in useNutDropRedeemQueueStore.getState().byTokenHash,
@@ -142,11 +142,12 @@ function useDmEcashAutoRedeem(): void {
     const examined = new Set<string>();
     let walkedToEnd = false;
     let walking = false;
-    // The newest wrap date a finished walk has read, never past the clock: a
-    // wrap dated in the future must not move the next read beyond wraps still
-    // to come. Unset until one walk has read the whole inbox.
-    let newestReadSec: number | undefined;
-    let lastFullWalkAt: number | undefined;
+    // Relays a read left without having reached the end of their answer. Read
+    // per relay, never by quorum: the others answering says nothing about a
+    // wrap only this one holds.
+    const owedRelays = new Set<string>();
+    let owedRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let owedRetryMs = OWED_RELAY_RETRY_MS;
     // One unit of work at a time, and a unit is at most one page: a live
     // arrival waits for the page in hand, never for the rest of the history.
     let chain: Promise<void> = Promise.resolve();
@@ -225,61 +226,67 @@ function useDmEcashAutoRedeem(): void {
       });
     };
 
-    /** What one walk reads from, and the newest wrap date it has seen so far. */
-    type Walk = { cursor: DmEnvelopeCursor; since: number | undefined; newestSec: number };
+    /** One walk: its paging cursor, and the relays it reads (all of them when unset). */
+    type Walk = { cursor: DmEnvelopeCursor; relays?: readonly string[] };
 
-    /**
-     * A walk that may read only what can be new: the whole inbox has been read
-     * this session, recently enough, and the newest date read is known.
-     */
-    const startWalk = (): Walk => {
-      const incremental =
-        walkedToEnd &&
-        newestReadSec !== undefined &&
-        lastFullWalkAt !== undefined &&
-        Date.now() - lastFullWalkAt < FULL_WALK_INTERVAL_MS;
-      return {
-        cursor: createDmEnvelopeCursor(),
-        since: incremental ? newestReadSec! - BACKDATING_WINDOW_SEC : undefined,
-        newestSec: -Infinity,
-      };
+    const startWalk = (relays?: readonly string[]): Walk => ({
+      cursor: createDmEnvelopeCursor(),
+      ...(relays ? { relays } : {}),
+    });
+
+    /** Read the owed relays again, alone, once the wait is over. */
+    const armOwedRetry = () => {
+      if (disposed || owedRetryTimer || owedRelays.size === 0) return;
+      owedRetryTimer = setTimeout(() => {
+        owedRetryTimer = undefined;
+        owedRetryMs = Math.min(owedRetryMs * 2, OWED_RELAY_RETRY_MAX_MS);
+        if (disposed || owedRelays.size === 0) return;
+        if (walking) armOwedRetry();
+        else walk(startWalk([...owedRelays]), 0);
+      }, owedRetryMs);
     };
 
-    /** The walk read to its end: later ones may start from what it saw. */
-    const finishWalk = (walk: Walk) => {
-      walkedToEnd = true;
-      if (walk.since === undefined) lastFullWalkAt = Date.now();
-      if (walk.newestSec > (newestReadSec ?? -Infinity)) newestReadSec = walk.newestSec;
+    /** A relay finished after its page was handed over. */
+    const onLate = (page: DmEnvelopePage, relay: { url: string; complete: boolean }) => {
+      if (disposed) return;
+      if (relay.complete) owedRelays.delete(relay.url);
+      else owedRelays.add(relay.url);
+      armOwedRetry();
+      if (page.envelopes.length === 0) return;
+      run('late', async () => {
+        await ingestAndDrain(page);
+        if (!disposed) for (const envelope of page.envelopes) examined.add(envelope.id);
+      });
     };
 
     /** One page of the walk. Resolves true when another page should follow. */
-    const readPage = async (walk: Walk, pageIndex: number): Promise<boolean> => {
-      const { cursor } = walk;
+    const readPage = async (state: Walk, pageIndex: number): Promise<boolean> => {
+      const { cursor } = state;
       const page = await fetchDmEnvelopes({
         viewer: pubkey,
         limit: PAGE_LIMIT,
         refresh: pageIndex === 0,
         ...(pageIndex > 0 ? { until: cursor.nextUntil() } : {}),
-        ...(walk.since !== undefined ? { since: walk.since } : {}),
+        ...(state.relays ? { relays: state.relays } : {}),
+        onLate,
       });
+      // What this read asked is settled by its answer: a relay it names is
+      // owed, every other relay it asked reached its end.
+      for (const url of state.relays ?? [...owedRelays]) owedRelays.delete(url);
+      for (const url of page.incompleteRelays ?? []) owedRelays.add(url);
+      armOwedRetry();
       const unexamined = page.envelopes.filter((envelope) => !examined.has(envelope.id));
       // Redeem what this page brought before asking for the next one: a
       // later page failing must not hold back money already in hand.
       await ingestAndDrain(page);
       if (disposed) return false;
-      const nowSec = Math.floor(Date.now() / 1000);
-      for (const envelope of page.envelopes) {
-        examined.add(envelope.id);
-        const wrapSec = Math.floor(envelopeUnixSeconds(envelope.createdAt));
-        if (Number.isFinite(wrapSec))
-          walk.newestSec = Math.max(walk.newestSec, Math.min(wrapSec, nowSec));
-      }
+      for (const envelope of page.envelopes) examined.add(envelope.id);
       // A page that repeats the walk so far is a transport that ignores the
       // cursor (the relay tier returns the whole inbox every time).
       const advanced = cursor.track(page) > 0;
 
       if (!page.hasNextPage || !advanced || cursor.nextUntil() === undefined) {
-        finishWalk(walk);
+        walkedToEnd = true;
         return false;
       }
       const pastBackdating = (cursor.nextUntil() ?? 0) < Date.now() / 1000 - BACKDATING_WINDOW_SEC;
@@ -287,7 +294,7 @@ function useDmEcashAutoRedeem(): void {
       if (pageIndex + 1 >= MAX_PAGES_PER_PASS) {
         // Treated as a full walk so later ones can stop early; the tail past
         // the cap is not read by this build.
-        finishWalk(walk);
+        walkedToEnd = true;
         paymentLog.warn('payment.dm_ecash.backfill_capped', { pages: MAX_PAGES_PER_PASS });
         return false;
       }
@@ -328,7 +335,12 @@ function useDmEcashAutoRedeem(): void {
       });
       // A walk in flight already starts from the newest message; the paging
       // boundary belongs to one walk, so each new walk gets its own cursor.
+      // Every pass reads every relay, so the retry of owed ones starts over.
+      clearTimeout(owedRetryTimer);
+      owedRetryTimer = undefined;
+      owedRetryMs = OWED_RELAY_RETRY_MS;
       if (!walking) walk(startWalk(), 0);
+      else armOwedRetry();
     };
 
     pass();
@@ -347,11 +359,17 @@ function useDmEcashAutoRedeem(): void {
     });
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') pass();
+      else if (state === 'background') {
+        // Nothing is read in the background; the pass on return reads it all.
+        clearTimeout(owedRetryTimer);
+        owedRetryTimer = undefined;
+      }
     });
 
     return () => {
       disposed = true;
       clearTimeout(retryTimer);
+      clearTimeout(owedRetryTimer);
       unsubscribe();
       unsubscribeRestore();
       appState.remove();

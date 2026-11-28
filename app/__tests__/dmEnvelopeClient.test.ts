@@ -90,9 +90,34 @@ describe('fetchDmEnvelopes', () => {
     expect(mockGet.mock.calls).toStrictEqual([[{ viewerPubkey: 'viewer' }]]);
   });
 
-  it('passes a since bound through, for a caller that has already read the inbox', async () => {
-    await fetchDmEnvelopes({ viewer: 'viewer', since: 1_699_000_000 });
-    expect(mockGet.mock.calls).toStrictEqual([[{ viewerPubkey: 'viewer', since: 1_699_000_000 }]]);
+  it('never asks for less than the whole inbox: there is no since to pass', async () => {
+    const withSince: Parameters<typeof fetchDmEnvelopes>[0] & { since: number } = {
+      viewer: 'viewer',
+      since: 1_699_000_000,
+    };
+    await fetchDmEnvelopes(withSince);
+    expect(mockGet.mock.calls).toStrictEqual([[{ viewerPubkey: 'viewer' }]]);
+  });
+
+  it('names the relays a retry is for, and hands on a late relay’s envelopes as a page', async () => {
+    const onLate = jest.fn();
+    await fetchDmEnvelopes({ viewer: 'viewer', relays: ['wss://down'], onLate });
+    const request = mockGet.mock.calls[0]![0] as {
+      relays: string[];
+      onLateEnvelopes: (envelopes: unknown[], relay: { url: string; complete: boolean }) => void;
+    };
+    expect(request.relays).toEqual(['wss://down']);
+    request.onLateEnvelopes(
+      [{ id: 'late', pubkey: 'p', kind: 1059, content: 'c', tags: [], createdAtSec: 5 }],
+      { url: 'wss://down', complete: true }
+    );
+    expect(onLate).toHaveBeenCalledWith(
+      {
+        envelopes: [{ id: 'late', pubkey: 'p', kind: 1059, createdAt: 5, content: 'c', tags: [] }],
+        hasNextPage: false,
+      },
+      { url: 'wss://down', complete: true }
+    );
   });
 
   it('never reads through the social data layer, which Settings → Network can switch off', async () => {

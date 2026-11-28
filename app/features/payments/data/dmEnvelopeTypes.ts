@@ -44,6 +44,11 @@ export interface DmEnvelopePage {
   hasNextPage: boolean;
   /** Wraps the backend sent, counting any that did not parse. Absent: `envelopes.length`. */
   received?: number;
+  /**
+   * Relays that had not been read to the end of their answer when this page
+   * was handed over: offline, slow (still being read), or cut by the page cap.
+   */
+  incompleteRelays?: string[];
 }
 
 /** Which NIP a decrypted DM arrived over. NIP-04 is legacy read-only;

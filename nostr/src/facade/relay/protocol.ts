@@ -108,15 +108,47 @@ function readRelayEvent(
   return { ...payload, id, kind };
 }
 
-/** What a live subscription may be told about how to come back after a drop. */
-export type RelaySubscribeOptions = {
+/** How one relay fared in a per-relay read. */
+export type RelayReadReport = {
+  url: string;
+  /** The relay reached EOSE on every page it was asked for. */
+  complete: boolean;
+};
+
+/** A relay that finished after `readEachRelay` had resolved. */
+export type RelayStraggler = RelayReadReport & {
+  /** Events it sent that nothing before it had. */
+  events: RawRelayEvent[];
+};
+
+export type RelayReadOptions = RequestControls & {
+  /** Read only these relays; the connection's own when absent. */
+  relays?: readonly string[];
+  /** Filters for one relay; `filters` for a relay it returns nothing for. */
+  filtersFor?: (url: string) => NostrFilter[] | undefined;
   /**
-   * Re-attach to a relay with `since` = the newest `created_at` that relay has
-   * sent here, less this many seconds, instead of replaying everything. The
-   * first attach is never narrowed. The mark is per relay and capped at the
-   * local clock. For NIP-59 gift wraps the overlap must cover two days.
+   * A relay caps what it returns for a filter without `limit` and does not say
+   * so. A page holding at least this many events is taken as possibly cut, and
+   * the next one is asked for (`until` = the oldest date on the page) until a
+   * page is short or brings nothing new. Unset: one page.
    */
-  resumeOverlapSec?: number;
+  pageFullAt?: number;
+  /** Most pages read from one relay. Default 20. */
+  maxPages?: number;
+  /**
+   * Called for each relay that finishes after the read resolved. With it the
+   * read resolves once a majority of relays are done (plus the settle window)
+   * and the rest keep being read; without it, only when every relay is done.
+   */
+  onStraggler?: (straggler: RelayStraggler) => void;
+};
+
+export type RelayReads = {
+  events: RawRelayEvent[];
+  /** Every relay asked. One still being read is `complete: false` here and reported again through `onStraggler`. */
+  relays: RelayReadReport[];
+  /** False when no relay said anything at all. */
+  answered: boolean;
 };
 
 export interface RelayConnection {
@@ -130,11 +162,14 @@ export interface RelayConnection {
    * is the one explicit relay seam — the live listener behind a surface session's
    * "Load new". Optional: a connection that can't stream omits it.
    */
-  subscribe?(
-    filters: NostrFilter[],
-    onEvent: (event: RawRelayEvent) => void,
-    options?: RelaySubscribeOptions,
-  ): () => void;
+  subscribe?(filters: NostrFilter[], onEvent: (event: RawRelayEvent) => void): () => void;
+  /**
+   * Read EACH relay to the end of its own answer. Nothing is decided by
+   * quorum: a relay is `complete` only when it itself reached EOSE, so the one
+   * relay holding an event is not dropped because the others answered first.
+   * Never rejects.
+   */
+  readEachRelay?(filters: NostrFilter[], options?: RelayReadOptions): Promise<RelayReads>;
 }
 
 export type RelayPoolConfig = {
@@ -287,7 +322,171 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
       });
     },
 
-    subscribe(filters, onEvent, options) {
+    readEachRelay(filters, options = {}) {
+      const relays = [...new Set((options.relays ?? config.relays).filter((r) => r.length > 0))];
+      const none: RelayReads = {
+        events: [],
+        relays: relays.map((url) => ({ url, complete: false })),
+        answered: false,
+      };
+      if (!pool || relays.length === 0 || options.signal?.aborted) return Promise.resolve(none);
+
+      const readId = ++counter;
+      const maxPages = Math.max(1, options.maxPages ?? 20);
+      const { pageFullAt, onStraggler } = options;
+      // Stragglers are only left running when someone will be told about them.
+      const quorum = onStraggler ? Math.ceil(relays.length / 2) : relays.length;
+      nostrLog.debug('nostr.relay.read_each', { relays: relays.length, filters: filters.length });
+
+      return new Promise<RelayReads>((resolve) => {
+        const byId = new Map<string, RawRelayEvent & { id: string }>();
+        type RelayState = {
+          url: string;
+          done: boolean;
+          complete: boolean;
+          heard: boolean;
+          pages: number;
+          /** Ids this relay has sent, to tell a page that brought nothing new. */
+          sent: Set<string>;
+          /** Events first seen from this relay after the read resolved. */
+          late: RawRelayEvent[];
+          subId: string;
+          end: () => void;
+        };
+        const states: RelayState[] = relays.map((url) => ({
+          url,
+          done: false,
+          complete: false,
+          heard: false,
+          pages: 0,
+          sent: new Set(),
+          late: [],
+          subId: '',
+          end: () => {},
+        }));
+        const startedAt = Date.now();
+        let resolved = false;
+        let settleTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const hardTimer = setTimeout(() => stopAll(true), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+        const onAbort = () => stopAll(false);
+        options.signal?.addEventListener('abort', onAbort, { once: true });
+
+        function resolveNow() {
+          if (resolved) return;
+          resolved = true;
+          if (settleTimer) clearTimeout(settleTimer);
+          nostrLog.debug('nostr.relay.read_each.resolved', {
+            events: byId.size,
+            complete: states.filter((state) => state.complete).length,
+            pending: states.filter((state) => !state.done).length,
+            durationMs: Date.now() - startedAt,
+          });
+          resolve({
+            events: [...byId.values()],
+            relays: states.map(({ url, complete }) => ({ url, complete })),
+            answered: states.some((state) => state.heard),
+          });
+        }
+
+        function relayDone(state: RelayState, complete: boolean) {
+          if (state.done) return;
+          state.done = true;
+          state.complete = complete;
+          state.end();
+          if (resolved) onStraggler?.({ url: state.url, complete, events: state.late });
+          if (states.every((each) => each.done)) {
+            clearTimeout(hardTimer);
+            options.signal?.removeEventListener('abort', onAbort);
+            resolveNow();
+            return;
+          }
+          if (resolved || settleTimer) return;
+          if (states.filter((each) => each.complete).length >= quorum) {
+            settleTimer = setTimeout(resolveNow, settleMs);
+          }
+        }
+
+        /** The deadline passed, or the caller left: every relay still being read ends as it stands. */
+        function stopAll(timedOut: boolean) {
+          for (const state of states) {
+            if (state.done) continue;
+            // Asked and silent for the whole timeout: the socket may be dead
+            // without knowing it, so it is not reused.
+            if (timedOut && !state.heard) pool?.discard(state.url, state.subId);
+            relayDone(state, false);
+          }
+        }
+
+        function readPage(state: RelayState, pageFilters: NostrFilter[]) {
+          state.pages += 1;
+          const subId = `sov-each-${readId}-${states.indexOf(state)}-${state.pages}`;
+          state.subId = subId;
+          let count = 0;
+          let fresh = 0;
+          let oldest = Infinity;
+          // A socket may answer before `subscribe` has returned the way to end
+          // the subscription: remember that it is over, and end it then.
+          let stop: (() => void) | null = null;
+          let over = false;
+          const endPage = () => {
+            over = true;
+            stop?.();
+          };
+          state.end = endPage;
+          stop = pool!.subscribe(state.url, subId, pageFilters, {
+            onFrame(message) {
+              if (state.done || state.subId !== subId) return;
+              state.heard = true;
+              if (message[0] === 'EVENT') {
+                const payload: { id?: unknown } | null =
+                  message[2] && typeof message[2] === 'object' ? message[2] : null;
+                // One another relay already sent: counted towards this page
+                // from the verified copy, without checking it again.
+                const known = typeof payload?.id === 'string' ? byId.get(payload.id) : undefined;
+                const event = known ?? readRelayEvent(message[2], () => false, verifyGiftWrap);
+                if (!event) return;
+                count += 1;
+                if (typeof event.created_at === 'number') oldest = Math.min(oldest, event.created_at);
+                if (!state.sent.has(event.id)) {
+                  state.sent.add(event.id);
+                  fresh += 1;
+                }
+                if (known) return;
+                byId.set(event.id, event);
+                if (resolved) state.late.push(event);
+                return;
+              }
+              if (message[0] !== 'EOSE') return;
+              const full = pageFullAt !== undefined && count >= pageFullAt;
+              // A full page that brought nothing new is a relay repeating
+              // itself (it ignores `until`, or every event shares one second).
+              if (!full || fresh === 0 || !Number.isFinite(oldest)) {
+                relayDone(state, true);
+                return;
+              }
+              if (state.pages >= maxPages) {
+                nostrLog.warn('nostr.relay.read_each.page_cap', { pages: state.pages });
+                relayDone(state, false);
+                return;
+              }
+              endPage();
+              readPage(
+                state,
+                (options.filtersFor?.(state.url) ?? filters).map((filter) => ({ ...filter, until: oldest })),
+              );
+            },
+            onClosed: () => relayDone(state, false),
+          });
+          if (!stop) relayDone(state, false);
+          else if (over) stop();
+        }
+
+        for (const state of states) readPage(state, options.filtersFor?.(state.url) ?? filters);
+      });
+    },
+
+    subscribe(filters, onEvent) {
       const relays = config.relays.filter((r) => r.length > 0);
       if (!pool || relays.length === 0) return () => {};
 
@@ -295,9 +494,6 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
       const activeEnds = new Map<string, () => void>();
       const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const reconnectDelays = new Map<string, number>();
-      /** Per relay: the newest `created_at` it has sent here, capped at the clock. */
-      const newestFrom = new Map<string, number>();
-      const resumeOverlapSec = options?.resumeOverlapSec;
       let closed = false;
       nostrLog.debug('nostr.relay.listen', { relays: relays.length, filters: filters.length });
 
@@ -316,30 +512,24 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
         reconnectTimers.set(url, timer);
       };
 
-      const filtersFor = (url: string): NostrFilter[] => {
-        const newest = newestFrom.get(url);
-        if (resumeOverlapSec === undefined || newest === undefined) return filters;
-        const since = newest - resumeOverlapSec;
-        // Two filters, OR-ed by the relay: the stored events of the window,
-        // and (`limit: 0`, no stored events) everything that ARRIVES from now
-        // on whatever its date, as the unbounded subscription received.
-        return filters.flatMap((filter) => [
-          { ...filter, since: Math.max(filter.since ?? 0, since) },
-          { ...filter, limit: 0 },
-        ]);
-      };
-
+      // Every attach, the first and each one after a drop, sends the caller's
+      // filters unchanged. A re-attach is NOT narrowed to "what is newer than
+      // this relay last sent": an event's `created_at` is when its author
+      // dated it, not when the relay stored it, so an event stored while the
+      // socket was down can carry any date (a gift wrap is backdated, may be
+      // published days late, and relays copy events to each other late). The
+      // replay is cheap instead: ids already delivered are dropped before any
+      // signature check.
       const attach = (url: string) => {
         if (closed) return;
         const subId = `sov-live-${++counter}`;
-        const end = pool.subscribe(url, subId, filtersFor(url), {
+        const end = pool.subscribe(url, subId, filters, {
           onFrame(message) {
             if (closed) return;
             // Healthy traffic resets the reconnect backoff for this relay.
             reconnectDelays.delete(url);
             // Stay open past EOSE — a live listener only cares about EVENTs.
             if (message[0] !== 'EVENT') return;
-            noteCreatedAt(url, message[2]);
             const candidate = readRelayEvent(message[2], (id) => seen.has(id), verifyGiftWrap);
             if (!candidate) return;
             seen.add(candidate.id);
@@ -352,15 +542,6 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
         });
         if (end) activeEnds.set(url, end);
         else scheduleReattach(url);
-      };
-
-      /** Advance this relay's resume point, duplicates included: it is how far THIS relay has been heard. */
-      const noteCreatedAt = (url: string, payload: unknown) => {
-        if (resumeOverlapSec === undefined || !payload || typeof payload !== 'object') return;
-        const { created_at: createdAt }: { created_at?: unknown } = payload;
-        if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return;
-        const capped = Math.min(createdAt, Math.floor(Date.now() / 1000));
-        if (capped > (newestFrom.get(url) ?? -Infinity)) newestFrom.set(url, capped);
       };
 
       for (const url of relays) attach(url);

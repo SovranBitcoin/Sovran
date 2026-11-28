@@ -114,20 +114,19 @@ describe('incremental DM envelopes', () => {
   });
 });
 
-describe('subscribeDmEnvelopes — resuming after a dropped socket', () => {
-  test('asks the relay connection to resume with an overlap covering NIP-59 backdating, and passes the caller’s since', () => {
-    let captured: { filters: NostrFilter[]; options: unknown } | undefined;
+describe('subscribeDmEnvelopes — every attach asks for the whole inbox', () => {
+  test('no resume window and no date bound is handed to the relay connection, even when the caller names one', () => {
+    let captured: { filters: NostrFilter[]; extra: unknown[] } | undefined;
     const connection: RelayConnection = {
       request: (): Promise<Result<RawRelayEvent[], NaggError>> => Promise.resolve(ok([])),
-      subscribe: (filters, _onEvent, options) => {
-        captured = { filters, options };
+      subscribe: (filters, _onEvent, ...extra: unknown[]) => {
+        captured = { filters, extra };
         return () => {};
       },
     };
     const layer = createNostrDataLayer({ tiers: [createRelayTier({ connection })] });
     layer.subscribeDmEnvelopes({ viewerPubkey: ME, since: 1_700_000_000 }, () => {});
-    expect(captured?.filters[0]?.since).toBe(1_700_000_000);
-    const overlap = (captured?.options as { resumeOverlapSec: number }).resumeOverlapSec;
-    expect(overlap).toBeGreaterThanOrEqual(2 * 24 * 60 * 60);
+    expect(captured?.filters).toEqual([{ kinds: [4, 1059], '#p': [ME] }]);
+    expect(captured?.extra).toEqual([]);
   });
 });
