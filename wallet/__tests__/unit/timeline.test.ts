@@ -195,6 +195,17 @@ describe('history timeline — lightning SEND (melt)', () => {
     );
   });
 
+  it('a reversal with no date of its own is measured from the payment, not left claiming progress', () => {
+    const undated = melt('rolling_back', { updatedAt: undefined });
+    const early = buildTimelineModel({ historyEntry: undated as never, currentTime: CREATED_AT + 5_000 });
+    expect(early.steps.at(-1)).toMatchObject({ stepType: 'current', displayLabel: 'Returning ecash' });
+    expect(early.recheckAt).toBe(CREATED_AT + 60_000);
+    const late = buildTimelineModel({ historyEntry: undated as never, currentTime: early.recheckAt! });
+    expect(late.steps.at(-1)).toMatchObject({ stepType: 'waiting', displayLabel: 'Returning ecash' });
+    expect(late.steps.at(-1)!.info).toContain('has not finished');
+    expect(late.recheckAt).toBeUndefined();
+  });
+
   it('with no record of when the payment was sent, it is never called slow', () => {
     // An entry built from a live operation event may carry only createdAt,
     // which is when the QUOTE was made — possibly long before the tap.

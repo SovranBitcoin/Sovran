@@ -435,6 +435,8 @@ const MELT_STATES: StateValue[] = [
   { state: 'rolled_back', rank: 9, terminal: true, extra: { error: 'Recovered: payment failed' } },
   { state: 'rolled_back', rank: 9, terminal: true, extra: { error: 'User cancelled' } },
   { state: 'rolled_back', rank: 9, terminal: true, extra: { error: 'Rollback requested by handler' } },
+  // A legacy record with no date of its own.
+  { state: 'rolling_back', rank: 8, reversing: true, extra: { updatedAt: undefined } },
 ];
 
 function meltNodes(onchain: boolean): TimelineSpaceNode[] {

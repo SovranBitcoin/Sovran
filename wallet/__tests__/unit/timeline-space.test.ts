@@ -30,8 +30,8 @@ describe('timeline state space', () => {
       [
         "lightning-mint: 36 frames, 11 appearances",
         "onchain-mint: 126 frames, 18 appearances",
-        "lightning-melt: 92 frames, 14 appearances",
-        "onchain-melt: 247 frames, 25 appearances",
+        "lightning-melt: 100 frames, 14 appearances",
+        "onchain-melt: 262 frames, 25 appearances",
         "send: 13 frames, 7 appearances",
         "locked-send(permanent): 10 frames, 4 appearances",
         "locked-send(timed-refund): 20 frames, 9 appearances",
