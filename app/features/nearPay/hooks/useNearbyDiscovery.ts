@@ -52,16 +52,14 @@ import {
  * restart the mesh. Going to the background ends it at once.
  */
 const RELEASE_GRACE_MS = 400;
+/** The wait before a failed start is tried again: 1, 2, 4, then every 10 s. */
+const retryMs = (failures: number) => (failures < 3 ? 1_000 * 2 ** failures : 10_000);
 
 // The one place that commands native Bluetooth. A start is issued only when
-// nothing is in flight, so it always follows from the holds of that moment; a
-// stop is issued at once (the module drops a stopped account's messages from
-// then on, and runs commands in order).
-const radio = {
-  inFlight: 0,
-  /** The mounted owner's reconciliation, run after every command. */
-  settle: null as (() => void) | null,
-};
+// nothing is in flight, so it follows from the holds of that moment; a stop is
+// issued at once (the module drops a stopped account's messages from then on).
+// `settle` is the mounted owner's, run after every command.
+const radio = { inFlight: 0, settle: null as (() => void) | null };
 
 function reportRadio(error: unknown): void {
   bitchatLog.debug('bitchat.discovery.retry', {
@@ -231,16 +229,22 @@ export function useNearbyDiscovery(): void {
     let appState: AppStateStatus = AppState.currentState;
     const wanted = () =>
       isNearbyRadioHeld() && appState === 'active' && getBitchatProfileScope() === profileScope;
-    /** The last native start, until it is stopped; `published` while the app may use it. */
-    let native: { publicMesh: boolean; published: boolean; failed: boolean } | null = null;
+    /** The last native start, until it fails or is stopped; `published` while the app may use it. */
+    let native: { publicMesh: boolean; published: boolean } | null = null;
     /** Bluetooth powered on, so native is asked to start again. */
     let startAgain = false;
     /** Ends what runs alongside the mesh: its listeners and the poll. */
     let closeRun: (() => void) | null = null;
     let grace: ReturnType<typeof setTimeout> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
     const cancelGrace = () => {
       if (grace) clearTimeout(grace);
       grace = null;
+    };
+    const cancelRetry = () => {
+      if (retry) clearTimeout(retry);
+      retry = null;
     };
 
     // Everything learned from one mesh. It proves nothing about a device on another.
@@ -248,13 +252,13 @@ export function useNearbyDiscovery(): void {
     const sent = new Map<string, { at: number; creq: string | null; fingerprint: string }>();
     const handshakes = new Map<string, number>();
     let peerCursor = 0;
-    const forgetMesh = () => {
+    const forgetMesh = (failed?: { startFailed: boolean }) => {
       if (native) native.published = false;
       capabilities.clear();
       sent.clear();
       handshakes.clear();
       peerCursor = 0;
-      useBLEPeerDirectory.setState({ peers: [], session: null });
+      useBLEPeerDirectory.setState({ peers: [], session: null, ...failed });
     };
     /** The capability that makes this device, as authenticated now, a verified wallet. */
     const verifiedWallet = (peer: BLEPeer, now: number) => {
@@ -263,8 +267,9 @@ export function useNearbyDiscovery(): void {
         ? cap
         : null;
     };
+    const usable = () => wanted() && !!native?.published;
     const refresh = () => {
-      if (!native?.published || !wanted()) return;
+      if (!usable()) return;
       const now = Date.now();
       const raw = filterFreshBLEPeers(getBLEPeers(), now);
       const next: BLEPeer[] = raw.map((peer) => {
@@ -285,7 +290,7 @@ export function useNearbyDiscovery(): void {
       peerCursor = raw.length ? (peerCursor + page.length) % raw.length : 0;
       for (const peer of page) {
         // Unknown stock clients must never receive wallet control messages.
-        if (native.publicMesh && !verifiedWallet(peer, now)) continue;
+        if (native?.publicMesh && !verifiedWallet(peer, now)) continue;
         const fingerprint = peer.authenticatedNoiseFingerprint;
         if (!fingerprint) {
           if (
@@ -335,13 +340,7 @@ export function useNearbyDiscovery(): void {
     };
     const openRun = () => {
       const messages = addBLEPrivateMessageListener((event) => {
-        if (
-          !native?.published ||
-          !wanted() ||
-          event.isOwn ||
-          !event.content.startsWith(CAPABILITY_PREFIX)
-        )
-          return;
+        if (!usable() || event.isOwn || !event.content.startsWith(CAPABILITY_PREFIX)) return;
         const peer = getBLEPeers().find((candidate) => candidate.peerID === event.peerID);
         const cap = verifyNearbyCapability(event.content, peer?.authenticatedNoiseFingerprint);
         if (
@@ -356,23 +355,24 @@ export function useNearbyDiscovery(): void {
       const state = addBLEStateListener((event) => {
         if (event.state !== 'poweredOn' || !wanted()) return;
         startAgain = true;
+        cancelRetry();
         settle();
       });
       const updates = addBLEPeerListener(refresh);
       const interval = setInterval(refresh, 3_000);
       closeRun = () => {
         closeRun = null;
-        messages.remove();
-        updates.remove();
-        state.remove();
+        for (const listener of [messages, updates, state]) listener.remove();
         clearInterval(interval);
       };
     };
     const stop = () => {
       cancelGrace();
+      cancelRetry();
       closeRun?.();
       startAgain = false;
-      forgetMesh();
+      failures = 0;
+      forgetMesh({ startFailed: false });
       if (!native) return;
       native = null;
       command(stopBLE());
@@ -380,7 +380,7 @@ export function useNearbyDiscovery(): void {
     const start = (publicMesh: boolean) => {
       startAgain = false;
       // A power-on restart finds the mesh already up and keeps its session.
-      const issued = { publicMesh, published: native?.published ?? false, failed: false };
+      const issued = { publicMesh, published: native?.published ?? false };
       native = issued;
       command(
         startBLE({
@@ -390,13 +390,24 @@ export function useNearbyDiscovery(): void {
           creq: null,
           publicMesh: () => (issued.publicMesh = wanted() && isPublicMeshHeld()),
         }),
-        () => (issued.failed = true)
+        () => {
+          if (native !== issued) return;
+          // Not running, whatever a failed start or the mesh before it left up.
+          native = null;
+          forgetMesh({ startFailed: true });
+          command(stopBLE());
+          retry = setTimeout(() => {
+            cancelRetry();
+            settle();
+          }, retryMs(failures));
+          failures += 1;
+        }
       );
     };
     const settle = () => {
       if (!wanted()) {
-        // Only leaving the radio altogether waits out the grace period, and
-        // nothing is started in it.
+        cancelRetry();
+        // Only leaving the radio altogether waits; nothing is started meanwhile.
         if (!closeRun) return;
         if (appState === 'background') stop();
         else if (!grace) grace = setTimeout(stop, RELEASE_GRACE_MS);
@@ -407,12 +418,13 @@ export function useNearbyDiscovery(): void {
       const publicMesh = isPublicMeshHeld();
       // Native restarts the mesh to change its service.
       if (native && native.publicMesh !== publicMesh) forgetMesh();
-      if (radio.inFlight > 0) return;
+      if (radio.inFlight > 0 || retry) return;
       if (startAgain || native?.publicMesh !== publicMesh) {
         start(publicMesh);
-      } else if (!native.published && !native.failed) {
+      } else if (!native.published) {
         native.published = true;
-        useBLEPeerDirectory.setState({ session: { publicMesh } });
+        failures = 0;
+        useBLEPeerDirectory.setState({ session: { publicMesh }, startFailed: false });
         refresh();
       }
     };

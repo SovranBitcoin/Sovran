@@ -103,6 +103,11 @@ const PEER_KEY = new Uint8Array(32).fill(2);
 // The wrapper picks the native module at load time, on iOS and Android only, so the
 // platform is set before the hook and the wrapper are loaded.
 const osBefore = Platform.OS;
+Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+// Loaded as iOS: this environment has no PermissionsAndroid.
+const bluetoothState = require('@/features/bitchat/hooks/useBluetoothState') as {
+  useBluetoothState: () => { status: string };
+};
 Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
 const mod = {
   ...(require('@/features/nearPay/hooks/useNearbyDiscovery') as {
@@ -119,9 +124,14 @@ const mod = {
   }),
   ...(require('@/features/bitchat/hooks/useBLEPeers') as {
     useBLEPeerDirectory: {
-      getState: () => { peers: { peerID: string; nostrPubkeyHex?: string }[] };
+      getState: () => {
+        peers: { peerID: string; nostrPubkeyHex?: string }[];
+        session: { publicMesh: boolean } | null;
+        startFailed: boolean;
+      };
     };
   }),
+  ...bluetoothState,
   ...(require('@/features/nearPay/lib/nearbyCapability') as {
     nearbyNoiseIdentity: (hex: string) => { peerID: string; fingerprint: string };
     createNearbyCapability: (
@@ -243,6 +253,7 @@ beforeEach(() => {
     jest.spyOn(console, level).mockImplementation(() => undefined);
   }
   jest.clearAllMocks();
+  mockNative.startBLE.mockReset().mockResolvedValue(undefined);
   mockScope = 'scope-a';
   mockNickname = 'alice';
   mockCocoReady = true;
@@ -455,18 +466,130 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
-  it('a start that failed is stopped again, and the next one still runs', async () => {
-    mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
+  it('stops what a failed start left and tries again, backing off to every 10 s', async () => {
+    mockNative.startBLE.mockRejectedValue(new Error('bluetooth off'));
     const view = await mount();
+    const failed = () => mod.useBLEPeerDirectory.getState().startFailed;
+    const bluetooth = mod.renderHook(() => mod.useBluetoothState());
+    expect(bluetooth.result.current.status).toBe('startFailed');
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(failed()).toBe(true);
+
+    let attempts = 1;
+    for (const seconds of [1, 2, 4, 10, 10]) {
+      await flush(seconds * 1_000 - 1);
+      expect(mockNative.startBLE).toHaveBeenCalledTimes(attempts);
+      await flush(1);
+      expect(mockNative.startBLE).toHaveBeenCalledTimes(++attempts);
+    }
+
+    mockNative.getBLEPeers.mockReturnValue([peer('f'.repeat(16))]);
+    mockNative.startBLE.mockReset().mockResolvedValue(undefined);
     await flush(10_000);
+    expect(failed()).toBe(false);
+    expect(bluetooth.result.current.status).toBe('ready');
+    bluetooth.unmount();
+    expect(mod.useBLEPeerDirectory.getState().session).toEqual({ publicMesh: false });
+    expect(mod.useBLEPeerDirectory.getState().peers).toHaveLength(1);
+    await flush(60_000);
     expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
 
+    // Having worked, the next failure starts again from one second.
+    mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
+    emit('onBLEStateChanged', { state: 'poweredOn' });
+    await flush(999);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    expect(mod.useBLEPeerDirectory.getState().session).toBeNull();
+    await flush(1);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(3);
+    view.unmount();
+  });
+
+  it.each(['closing the view', 'the background', 'an unmount'])(
+    'stops trying at once on %s',
+    async (how) => {
+      mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
+      const view = await mount();
+      const timers = jest.getTimerCount();
+
+      if (how === 'closing the view') releaseRadio!();
+      else if (how === 'the background') moveApp('background');
+      else view.unmount();
+      // Closing swaps the retry for the grace period; the others leave neither.
+      if (how === 'closing the view') expect(jest.getTimerCount()).toBe(timers);
+      else expect(jest.getTimerCount()).toBeLessThan(timers);
+      await flush(60_000);
+
+      expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+      expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(false);
+      view.unmount();
+    }
+  );
+
+  it('does not try again in the grace period', async () => {
+    mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
+    const view = await mount();
+    await flush(700);
+
+    releaseRadio!();
+    await flush(GRACE - 1);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('tries again at once when Bluetooth powers on, and for a view that comes back', async () => {
+    mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
+    const view = await mount();
+    emit('onBLEStateChanged', { state: 'poweredOn' });
+    await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    await flush(60_000);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+
+    moveApp('background');
+    mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
     mockNative.stopBLE.mockRejectedValueOnce(new Error('not running'));
+    moveApp('active');
+    await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(3);
     moveApp('background');
     moveApp('active');
     await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(4);
+    view.unmount();
+  });
+
+  it('a power-on that arrives with a failing start does not skip the back-off', async () => {
+    mockNative.startBLE.mockImplementation(async () => {
+      mockNativeListeners.get('onBLEStateChanged')?.forEach((fn) => fn({ state: 'poweredOn' }));
+      throw new Error('start failed');
+    });
+    const view = await mount();
+    await flush(999);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('a switch to the wallet mesh that failed does not leave the public one running', async () => {
+    const view = await mount();
+    const release = mod.holdPublicMesh();
+    await flush();
+    mockNative.startBLE.mockRejectedValueOnce(new Error('permission revoked'));
+    release();
+    await flush();
+
     expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
-    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(true);
+    await flush(1_000);
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(false);
     view.unmount();
   });
 
