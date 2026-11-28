@@ -18,6 +18,7 @@ import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 
 import { CameraActionButtons } from './CameraActionButtons';
 import { CameraLayout } from './CameraLayout';
+import { CameraPermissionState } from './CameraPermissionState';
 import type { ScanningData } from './types';
 
 /**
@@ -58,8 +59,31 @@ async function attemptScan(
   }
 }
 
-export function CameraScreen() {
+/**
+ * The payment flow is not bound, reset or scanned into until camera access is
+ * granted: a refused or blocked camera, opened from the amount screen, must
+ * leave that flow exactly as it was. `askOnOpen` false (an NFC-only open)
+ * never prompts for the camera.
+ */
+export function CameraScreen({ askOnOpen = true }: { askOnOpen?: boolean } = {}) {
   useLifecycleLogger('CameraScreen');
+  const { view, requestPermission, refresh } = useCameraPermissionGate({ askOnOpen });
+  // Settings may have changed while another screen was on top.
+  useFocusEffect(refresh);
+  if (view !== 'camera')
+    return (
+      <Log name="CameraScreen">
+        <CameraPermissionState
+          view={view}
+          requestPermission={requestPermission}
+          refresh={refresh}
+        />
+      </Log>
+    );
+  return <LiveCameraScreen />;
+}
+
+function LiveCameraScreen() {
   const params = useRouteParams(cameraRouteParamsSchema, { where: 'camera' });
   const unit = params?.unit;
   const selectedMint = useMintStore((state) => state.selectedMint);
@@ -70,7 +94,6 @@ export function CameraScreen() {
   const [flashlightOn, setFlashlightOn] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const { view: permissionView, requestPermission } = useCameraPermissionGate();
   const [isFocused, setIsFocused] = useState(true);
   const appStateRef = useRef(AppState.currentState);
   const isProcessingRef = useRef(false);
@@ -195,8 +218,6 @@ export function CameraScreen() {
     progress,
     flashlightOn,
     loading,
-    permissionView,
-    requestPermission,
     handleScan: handleBarcodeScanned,
     handleCameraReady,
     handleClipboardPress,

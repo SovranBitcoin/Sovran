@@ -55,7 +55,8 @@ jest.mock('expo-router', () => {
     useFocusEffect: (effect: () => void | (() => void)) => {
       ReactActual.useEffect(() => {
         const cleanup = effect();
-        mockFocus.blur = () => cleanup?.();
+        // The permission gate's focus refresh has no blur; keep the scanner's.
+        if (cleanup) mockFocus.blur = () => cleanup();
         return cleanup ?? undefined;
       }, [effect]);
     },
@@ -90,7 +91,14 @@ jest.mock('@/runtime/WalletProjection', () => ({
   useWalletContextWithOverride: () => mockWallet,
 }));
 jest.mock('@/features/camera/hooks/useHandleCameraPermission', () => ({
-  useCameraPermissionGate: () => ({ view: 'camera', requestPermission: jest.fn() }),
+  useCameraPermissionGate: () => ({
+    view: 'camera',
+    requestPermission: jest.fn(),
+    refresh: jest.fn(),
+  }),
+}));
+jest.mock('@/features/camera/screens/CameraScreen/CameraPermissionState', () => ({
+  CameraPermissionState: () => null,
 }));
 jest.mock('@/features/camera/screens/CameraScreen/CameraLayout', () => ({
   CameraLayout: ({ children, ...props }: { children: React.ReactNode }) => {
