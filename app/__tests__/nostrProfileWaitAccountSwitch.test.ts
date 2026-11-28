@@ -9,6 +9,9 @@
  */
 import type { facade } from 'nostr';
 
+import type { NostrClient } from 'nostr/client';
+
+import { resolveRecipientProfileFromRelays } from '@/features/send/lib/resolveRecipientProfile';
 import { accountHolders } from '@/shared/lib/account/accountRegistry';
 import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
 import { ensureProfilesViaFacade, fetchProfilesViaFacade } from '@/shared/lib/nostr/fetchProfiles';
@@ -28,6 +31,7 @@ let mockHoldReads = false;
 let mockOwnProfile: Record<string, unknown> | null = { pubkey: ACCOUNT_A };
 
 jest.mock('@/shared/lib/logger', () => ({
+  paymentLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   log: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   redactError: (error: unknown) => error,
@@ -163,5 +167,54 @@ describe('events the app read itself, verified across an account switch', () => 
     // The caller still gets what it read: a name to show for this one send.
     expect(standing.profiles[contact.pubkey]).toMatchObject({ name: 'dana' });
     expect(layerB.cache.profiles.peek(contact.pubkey)).toBeUndefined();
+  });
+});
+
+describe('the recipient lookup on Send, read from relays across an account switch', () => {
+  const contact = person(12);
+  const event = kind0(contact, { name: 'erin', lud16: 'erin@pay.example' }, 1_700_000_000);
+  /** One relay whose answer is released by the test, as a slow relay's is. */
+  function slowRelay() {
+    let answer!: () => void;
+    const client = {
+      relayUrls: () => ['wss://relay.example/'],
+      queryRelay: () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ events: [event], eose: true });
+        }),
+    } as unknown as NostrClient;
+    return { client, answer: () => answer() };
+  }
+
+  it('is shown and cached for the account that started it', async () => {
+    const layerA = layer();
+    const relay = slowRelay();
+    const looking = resolveRecipientProfileFromRelays(relay.client, contact.pubkey);
+    relay.answer();
+    await expect(looking).resolves.toMatchObject({ displayName: 'erin' });
+    expect(layerA.cache.profiles.peek(contact.pubkey)).toMatchObject({ name: 'erin' });
+  });
+
+  it('started under one account and answered under the next: nothing is returned or cached', async () => {
+    layer();
+    const relay = slowRelay();
+    const looking = resolveRecipientProfileFromRelays(relay.client, contact.pubkey);
+    const layerB = switchToAccountB();
+    relay.answer();
+    await expect(looking).resolves.toBeNull();
+    // Later still, with account B's layer the current one throughout the checks.
+    await settle();
+    expect(layerB.cache.profiles.peek(contact.pubkey)).toBeUndefined();
+  });
+
+  it('aborted while the relays were being read: events already collected are not used', async () => {
+    const layerA = layer();
+    const relay = slowRelay();
+    const abort = new AbortController();
+    const looking = resolveRecipientProfileFromRelays(relay.client, contact.pubkey, abort.signal);
+    abort.abort();
+    relay.answer();
+    await expect(looking).resolves.toBeNull();
+    expect(layerA.cache.profiles.peek(contact.pubkey)).toBeUndefined();
   });
 });

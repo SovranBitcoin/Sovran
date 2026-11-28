@@ -16,6 +16,7 @@ import type { RecipientProfile } from 'wallet';
 
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { paymentLog } from '@/shared/lib/logger';
+import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
 import { ingestProfileEvents } from '@/shared/lib/nostr/useEntityCache';
 
 const RECIPIENT_PROFILE_TIMEOUT_MS = 5_000;
@@ -41,24 +42,23 @@ export async function resolveRecipientProfileFromRelays(
     return null;
   }
   try {
+    // The account this lookup belongs to, taken before the relays are read.
+    const layer = buildNostrDataLayer();
     const filter = { kinds: [Metadata as number], authors: [pubkey], limit: 1 };
     const reads = await Promise.all(
       client
         .relayUrls()
         .map((url) => client.queryRelay(url, [filter], RECIPIENT_PROFILE_TIMEOUT_MS, signal))
     );
-    // Every event from every relay goes through the shared verifier, and the
-    // profile that stands is chosen only from those that passed: one dated
-    // ahead, or not this person's, can neither be shown here nor hide the
-    // real one. The same call warms the single owner (entity cache) at the
-    // event's own time, so other surfaces (ContactRow, DmChatHeader, profile
-    // screens, HistoryEntryHeader) read it without fetching again and a newer
-    // kind-0 fetched later replaces it.
-    const standing = await ingestProfileEvents(
-      reads.flatMap((read) => read.events),
-      [pubkey]
-    );
-    const parsed = standing.profiles[pubkey];
+    // Aborted, or the account changed, while the relays or the checks ran:
+    // what was collected is not this flow's any more, shown or cached.
+    const stale = () => !!signal?.aborted || buildNostrDataLayer() !== layer;
+    // Every event goes through the shared verifier and the profile that
+    // stands is chosen only from those that passed. The same call writes it
+    // to the entity cache at the event's own time, for every other surface.
+    const events = reads.flatMap((read) => read.events);
+    const standing = stale() ? null : await ingestProfileEvents(events, [pubkey], layer);
+    const parsed = standing && !stale() ? standing.profiles[pubkey] : undefined;
     if (!parsed) {
       paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {
         reason: 'not_found',

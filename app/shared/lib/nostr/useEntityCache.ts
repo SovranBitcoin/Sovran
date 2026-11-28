@@ -259,9 +259,9 @@ export function isProfileMissed(pubkey: string): boolean {
  */
 export async function ingestProfileEvents(
   events: readonly facade.RawWireEvent[],
-  authors: readonly string[]
+  authors: readonly string[],
+  layer = buildNostrDataLayer() // or the one current when the caller's own read began
 ): Promise<Required<facade.ProfilesBundle>> {
-  const layer = buildNostrDataLayer();
   const verified = await facade.sharedEventVerifier.authentic(events, { authors, kinds: [0] });
   const standing = facade.latestKind0(verified);
   // Written only to the layer that was current when the read began: after an
