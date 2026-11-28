@@ -15,7 +15,7 @@
  *     a `CircleActionButton` circle as its leading icon — liquid glass on
  *     supported devices, flat otherwise. On focus they collapse into a compact
  *     row of the SAME buttons, clearing room for contact search results — nearby
- *     Nut Drop peers, then nagg/primal. The icon never changes type across the
+ *     Nut Drop peers still in the directory, then nagg/primal. The icon never changes type across the
  *     fade.
  *
  * Tapping a searched contact seeds `recipientPubkey` (+ `meltTarget` when they
@@ -134,7 +134,9 @@ export function SendScreen({ unit }: { unit: string }) {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
 
-  // ── Nearby Nut Drop peers (passive BLE discovery) ────────────────────────
+  // ── Nearby Nut Drop peers ─────────────────────────────────────────────────
+  // Send never turns the radio on (ADR 0023): the Nut Drop method opens the
+  // screen that does, and its peers show here only until discovery stops.
   const freshPeers = useFreshNearbyPeers();
   useRememberPeers(freshPeers);
   const startNearbySend = useStartNearbySend(unit);
@@ -531,8 +533,8 @@ export function SendScreen({ unit }: { unit: string }) {
           />
         ) : null}
 
-        {/* Nearby: live Nut Drop peers, pinned above. Shown whenever peers are in
-          range — at rest, focused, or searching. */}
+        {/* Nearby: live Nut Drop peers, pinned above. Shown while the nearby
+          directory holds any — at rest, focused, or searching. */}
         {freshPeers.length > 0 ? (
           <VStack gap={0}>
             <SectionLabel text="Nearby" color={withAlpha(foreground, 0.5)} />
