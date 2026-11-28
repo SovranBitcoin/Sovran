@@ -660,11 +660,33 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     seenAgain();
   }
 
-  /** What is known about the payment `key`, on screen or not; undefined when it has no toast. */
-  function get(key: string): { key: string; phase: ToastPhase; content: C } | undefined {
+  /**
+   * What is known about the payment `key`, on screen or not; undefined when it
+   * has no toast. `onScreen`: that is what is drawn, where it can be seen.
+   */
+  function get(
+    key: string
+  ): { key: string; phase: ToastPhase; content: C; onScreen: boolean } | undefined {
     claim();
     const rec = recs.get(resolve(key));
-    return rec ? { key: rec.key, phase: rec.phase, content: rec.content } : undefined;
+    if (!rec) return undefined;
+    const onScreen = active && rec.shown?.phase === rec.phase;
+    return { key: rec.key, phase: rec.phase, content: rec.content, onScreen };
+  }
+
+  /**
+   * The failure of the payment `told` was told to the person some other way:
+   * its toast, wherever it is, is finished with, and a later report of the
+   * same failure shows none.
+   */
+  function toldElsewhere(told: string): void {
+    claim();
+    const key = resolve(told);
+    const rec = recs.get(key);
+    if (rec) remove(rec);
+    remember(key, 'failed');
+    releaseHeld();
+    emit();
   }
 
   /** Every payment with a toast, on screen or not, oldest first. */
@@ -683,6 +705,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     bind,
     dismiss,
     dismissAll,
+    toldElsewhere,
     userDismissed,
     setFocus,
     setActive,

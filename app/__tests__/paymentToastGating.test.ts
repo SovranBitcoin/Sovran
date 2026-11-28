@@ -298,7 +298,7 @@ describe('a payment flow changes only the toast it started', () => {
       authored: true,
     });
     expect(toasts()).toHaveLength(2);
-    expect(paymentToasts.get(before.key)).toEqual(before);
+    expect(paymentToasts.get(before.key)).toMatchObject(before);
     expect(toasts().find((t) => t.key !== before.key)).toMatchObject({
       phase: 'failed',
       content: { subtitle: 'This melt failed' },

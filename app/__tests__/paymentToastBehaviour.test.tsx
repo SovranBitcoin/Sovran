@@ -18,7 +18,7 @@ import { useManagerContext } from '@cashu/coco-react';
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
 import { usePaymentStatusListener } from '@/shared/hooks/usePaymentStatusListener';
-import { staticPopup } from '@/shared/lib/popup';
+import { paramPopup, staticPopup } from '@/shared/lib/popup';
 import { showToast } from '@/shared/lib/popup/popups/bridge';
 // The module that puts the payment toasts on the stack; the app's popup index loads it.
 import { followAppState } from '@/shared/lib/popup/popups/payment';
@@ -1478,6 +1478,89 @@ describe('a payment that fails (round two)', () => {
     );
     expect(stages()).toEqual([]);
     expect(jest.mocked(staticPopup)).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a prepared send whose failed toast is not on screen', () => {
+    const key = toastKey.send(MINT, 'send-op-3');
+    const rolledBack = () =>
+      emit('send:rolled-back', {
+        mintUrl: MINT,
+        operationId: 'send-op-3',
+        operation: { id: 'send-op-3', amount: 200, unit: 'sat' },
+      });
+    const sendFailed = () =>
+      act(
+        () =>
+          void notifications.SEND_FAILED!({
+            code: 'SEND_FAILED',
+            message: 'The mint is not reachable right now.',
+            data: { authored: true, mintUrl: MINT, operationId: 'send-op-3' },
+          })
+      );
+    /** The flow's notice was shown, and the failure is not told again as a toast. */
+    const toldOnceByTheNotice = () => {
+      expect(jest.mocked(staticPopup)).toHaveBeenCalledTimes(1);
+      for (let waited = 0; waited < 8000; waited += 500) {
+        expect(stages()).not.toContain('send-failed');
+        advance(500);
+      }
+      expect(paymentToasts.get(key)).toBeUndefined();
+    };
+
+    it('shows the notice when the toast is behind its own transaction screen', () => {
+      act(() => void focusTransaction('screen-1', [key]));
+      rolledBack();
+      sendFailed();
+      expect(stages()).toEqual([]);
+      act(() => paymentToasts.setFocus(null));
+      toldOnceByTheNotice();
+    });
+
+    it('shows the notice when the toast is waiting for room', () => {
+      for (const quoteId of ['mq-a', 'mq-b', 'mq-c']) {
+        emit('melt-op:rolled-back', {
+          mintUrl: MINT,
+          operationId: `op-${quoteId}`,
+          operation: { id: `op-${quoteId}`, quoteId, amount: 200, unit: 'sat', error: 'x' },
+        });
+      }
+      rolledBack();
+      sendFailed();
+      toldOnceByTheNotice();
+    });
+
+    it('shows the notice when no toast stack is mounted', () => {
+      mountStack(false);
+      rolledBack();
+      sendFailed();
+      mountStack(true);
+      toldOnceByTheNotice();
+    });
+
+    it('shows the notice when the flow reports before the wallet’s rollback event', () => {
+      sendFailed();
+      rolledBack();
+      toldOnceByTheNotice();
+    });
+
+    it('shows the NFC notice for a tap whose failed toast is not on screen', () => {
+      act(() => void focusTransaction('screen-1', [key]));
+      rolledBack();
+      act(
+        () =>
+          void notifications.onNfcWriteFailed!({
+            message: 'Tag lost',
+            rolledBack: true,
+            stage: 'write',
+            mintUrl: MINT,
+            operationId: 'send-op-3',
+          })
+      );
+      expect(jest.mocked(paramPopup)).toHaveBeenCalledTimes(1);
+      act(() => paymentToasts.setFocus(null));
+      advance(100);
+      expect(stages()).toEqual([]);
+    });
   });
 
   // Scenario 7, end to end: never "failed" and then "received" for one payment.

@@ -118,10 +118,12 @@ import { useTransactionDistributionStore } from '@/shared/stores/profile/transac
 // =============================================================================
 
 /**
- * The wallet's own event already told this failure, in the failed toast of
- * that payment (a send Coco had prepared is rolled back, and the rollback is
- * told): the toast takes this flow's reason and no second notice is shown.
- * False when that payment has no failed toast.
+ * Whether this failure is told by the failed toast of that payment (a send
+ * Coco had prepared is rolled back, and the rollback is told). Only a toast
+ * on screen now tells it: it takes this flow's reason and no second notice is
+ * shown. Otherwise (behind its transaction's screen, waiting for room, no
+ * stack, or no toast yet) the flow's notice tells it, and the toast does not
+ * tell it again later.
  */
 function toldByItsToast(
   failed: { mintUrl?: unknown; operationId?: unknown } | undefined,
@@ -130,9 +132,12 @@ function toldByItsToast(
   if (typeof failed?.mintUrl !== 'string' || typeof failed.operationId !== 'string') return false;
   const key = toastKey.send(failed.mintUrl, failed.operationId);
   const toast = paymentToasts.get(key);
-  if (toast?.phase !== 'failed' || toast.content.kind !== 'payment') return false;
-  paymentToasts.report(key, 'failed', { ...toast.content, subtitle: reason });
-  return true;
+  if (toast?.phase === 'failed' && toast.onScreen && toast.content.kind === 'payment') {
+    paymentToasts.report(key, 'failed', { ...toast.content, subtitle: reason });
+    return true;
+  }
+  paymentToasts.toldElsewhere(key);
+  return false;
 }
 
 /** What `nfcConnectionLostPopup` says, for the toast that tells it instead. */

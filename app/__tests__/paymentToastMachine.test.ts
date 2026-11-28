@@ -149,9 +149,19 @@ describe('one payment', () => {
     expect(machine.get('melt:q1')).toBeUndefined();
     machine.start('melt:q1', 'pay');
     expect(machine.views()).toEqual([]);
-    expect(machine.get('melt:q1')).toEqual({ key: 'melt:q1', phase: 'working', content: 'pay' });
+    expect(machine.get('melt:q1')).toEqual({
+      key: 'melt:q1',
+      phase: 'working',
+      content: 'pay',
+      onScreen: false,
+    });
     expect(machine.tracked()).toEqual([{ key: 'melt:q1', phase: 'working', content: 'pay' }]);
     machine.report('melt:q1', 'done', 'paid');
+    expect(machine.get('melt:q1')?.onScreen).toBe(true);
+    // Drawn, but not where it can be seen: not on screen.
+    machine.setActive(false);
+    expect(machine.get('melt:q1')?.onScreen).toBe(false);
+    machine.setActive(true);
     advance(resultMs);
     expect(machine.get('melt:q1')).toBeUndefined();
     expect(machine.tracked()).toEqual([]);
