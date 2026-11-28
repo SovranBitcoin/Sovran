@@ -22,7 +22,7 @@ const mockCommits: {
   pay: { text: string; description?: string } | null;
 }[] = [];
 let mockButtons: { testID: string; text: string; description?: string }[] = [];
-const mockShell = ({
+const MockShell = ({
   footer,
   timeline,
 }: {
@@ -54,7 +54,7 @@ jest.mock('@/features/transactions', () => ({
   TransactionDetailShell: (props: {
     footer: React.ReactNode;
     timeline?: { model: { outcome: { kind: string } } } | null;
-  }) => mockShell(props),
+  }) => MockShell(props),
   useTimelineModel: jest.requireActual(
     '@/features/transactions/components/detail/timeline/useTimelineModel'
   ).useTimelineModel,
