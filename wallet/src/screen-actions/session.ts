@@ -70,6 +70,7 @@ interface CreateScreenActionSessionConfig<S extends ScreenType> {
     updatedEntry: Record<string, unknown>,
   ) => Record<string, unknown>;
   amountConfig?: CreateAmountActionManagerConfig;
+  recheckOffline?: () => void;
   subscriptionBus?: ColadaSubscriptionBus;
   bridge?: ScreenActionsBridge;
   getLocale?: () => string;
@@ -202,6 +203,7 @@ export function createScreenActionSession<S extends ScreenType>(
     shouldApplyEntryUpdate,
     mergeEntryUpdate,
     amountConfig,
+    recheckOffline,
     subscriptionBus,
     bridge,
     getLocale,
@@ -243,6 +245,7 @@ export function createScreenActionSession<S extends ScreenType>(
       ...bridge?.getExtraContext?.(),
     }),
     amountConfig: screenType === 'amountEntry' ? amountConfig : undefined,
+    recheckOffline,
   });
 
   function notify(): void {

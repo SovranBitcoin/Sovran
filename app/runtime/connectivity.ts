@@ -46,8 +46,6 @@ function setNetwork(next: NetworkVerdict): void {
 // recheck) pushes the next poll a full interval back, so a tick never repeats
 // a fresh verdict.
 const CONNECTIVITY_POLL_MS = 60_000;
-/** A recheck within this long of the last verdict reuses it. */
-const RECHECK_FRESH_MS = 5_000;
 const OFFLINE_RETRY_MS = 3000;
 // Offline hysteresis: going offline must be CONFIRMED (consecutive failed
 // evaluations spanning a minimum window) while coming back online is instant.
@@ -88,9 +86,9 @@ let recheck: (() => void) | null = null;
 
 /**
  * Check reachability now instead of at the next poll: the payment machine
- * calls it as each payment action starts. Does not wait for the answer. A
- * no-op in the background, while the engine is stopped, or within a few
- * seconds of the last verdict.
+ * and the screen-action manager call it as each payment action starts. Does
+ * not wait for the answer. A no-op in the background or while the engine is
+ * stopped.
  */
 export function recheckConnectivity(): void {
   recheck?.();
@@ -113,7 +111,6 @@ function startConnectivityEngine(): () => void {
   let offlineEvals = 0;
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let lastEvalAt = 0;
-  let lastVerdictAt = 0;
 
   const commit = (
     nowOffline: boolean,
@@ -135,7 +132,6 @@ function startConnectivityEngine(): () => void {
     try {
       const reachability = await resolveOfflineReachability(state);
       if (!mounted || !active || checkId !== lastCheckId) return;
-      lastVerdictAt = Date.now();
       const nowOffline = reachability.isOffline;
       const reachabilityLog = summarizeReachability(reachability);
       // Only log when state actually changes to reduce noise.
@@ -256,9 +252,10 @@ function startConnectivityEngine(): () => void {
 
   recheck = () => {
     if (!mounted || !active) return;
-    if (Date.now() - lastVerdictAt < RECHECK_FRESH_MS) return;
     if (checking) {
-      refreshOnResume = true;
+      // One action asks twice (the screen's, then the machine's turn): a check
+      // that has only just begun answers both.
+      if (Date.now() - lastEvalAt >= MIN_EVAL_INTERVAL_MS) refreshOnResume = true;
       return;
     }
     lastEvalAt = 0;

@@ -350,6 +350,7 @@ function buildScreenSession(
     sessionBridge: ScreenActionsBridge;
   },
   subscriptionBusRef: ColadaRefs['subscriptionBusRef'],
+  recheckOfflineRef: ColadaRefs['recheckOfflineRef'],
 ): ScreenActionSession<ScreenType> {
   const subscriptionBus = subscriptionBusRef.current;
   logger.info('react.useScreenActions.session.create', {
@@ -371,6 +372,7 @@ function buildScreenSession(
     entrySeed: args.entryParam,
     getExtraContext: args.getExtraContext,
     amountConfig: args.amountConfig,
+    recheckOffline: () => recheckOfflineRef.current?.(),
     subscriptionBus,
     bridge: args.sessionBridge,
   });
@@ -403,6 +405,7 @@ export function useScreenActions(
     screenActionsBridge,
     getLocaleRef,
     getOfflineRef,
+    recheckOfflineRef,
     getBtcPriceRef,
     getDisplayCurrencyRef,
     adaptersRef,
@@ -517,6 +520,7 @@ export function useScreenActions(
         sessionBridge,
       },
       subscriptionBusRef,
+      recheckOfflineRef,
     ),
   );
   const snapshotKeyRef = useRef<string | null>(null);

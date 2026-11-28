@@ -180,6 +180,7 @@ interface ColadaContextValue {
   screenActionsBridge: ScreenActionsBridge | undefined;
   getLocaleRef: React.MutableRefObject<(() => string) | undefined>;
   getOfflineRef: React.MutableRefObject<(() => boolean) | undefined>;
+  recheckOfflineRef: React.MutableRefObject<(() => void) | undefined>;
   getBtcPriceRef: React.MutableRefObject<(() => number) | undefined>;
   getDisplayCurrencyRef: React.MutableRefObject<
     (() => { code: string; symbol: string } | null) | undefined
@@ -647,6 +648,7 @@ export function ColadaProvider({
       screenActionsBridge,
       getLocaleRef,
       getOfflineRef,
+      recheckOfflineRef,
       getBtcPriceRef,
       getDisplayCurrencyRef,
       adaptersRef,
@@ -679,6 +681,7 @@ export function ColadaProvider({
       notificationsRef,
       operationsRef,
       optionDismissRef,
+      recheckOfflineRef,
       screenActionHandlers,
       screenActionsBridge,
       shareContentRef,
