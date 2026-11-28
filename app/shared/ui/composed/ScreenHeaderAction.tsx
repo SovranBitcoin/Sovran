@@ -25,6 +25,13 @@ import { alpha, headerButtonSize, hitSlop } from '@/shared/styles/tokens';
  * headerButtonSize — header buttons and the mint selector share one glass
  * geometry.
  */
+/** Back and close glyphs: navigation chrome, silent like the system's own
+ *  back button. Every other header action taps lightly. */
+const NAVIGATION_GLYPHS = new Set([
+  'material-symbols:arrow-back-rounded',
+  'material-symbols:close-rounded',
+]);
+
 interface ScreenHeaderActionProps {
   icon?: string;
   /** Optional custom center content, used for loading indicators. */
@@ -39,7 +46,8 @@ interface ScreenHeaderActionProps {
   /** Optional accessory rendered over the glyph (e.g. an absolutely
    *  positioned count badge) — positioning is the accessory's concern. */
   accessory?: React.ReactNode;
-  /** Press haptic, as on `Pressable`: light impact on press-in by default. */
+  /** Press haptic, as on `Pressable`: light impact on press-in by default,
+   *  none for a back or close glyph. */
   haptics?: PressHaptics;
 }
 
@@ -53,8 +61,9 @@ export function ScreenHeaderAction({
   size = 24,
   disabled,
   accessory,
-  haptics,
+  haptics: hapticsProp,
 }: ScreenHeaderActionProps) {
+  const haptics = hapticsProp ?? (icon && NAVIGATION_GLYPHS.has(icon) ? false : undefined);
   const chrome = useControlChrome();
   const foreground = useThemeColor('foreground');
 

@@ -212,6 +212,6 @@ reports) keep their evidence, and link here for anything still open.
 | [F256](F256.md) | medium | device | Design System UI kit and frame scrubber pages have no native scenario and were not seen on a phone |
 | [F257](F257.md) | low | fix | Edit Profile's npub.cash and previously-used capsule buttons are 32pt, under the 44pt target |
 | [F258](F258.md) | high | device | Verify the house sheets, toasts, menu popover, slider and tier ring on iPhone and Android |
-| [F259](F259.md) | low | device | Feel the haptics defaults on device; decide pull-to-refresh, sheet/toast swipe thresholds and nav back/close |
+| [F259](F259.md) | low | device | Feel the haptics defaults on device; decide pull-to-refresh, sheet/toast swipe thresholds and copy buttons |
 
 <!-- list:end -->
