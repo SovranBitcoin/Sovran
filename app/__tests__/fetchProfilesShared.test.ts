@@ -5,6 +5,15 @@ import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata'
 import { ok } from 'neverthrow';
 import { fetchProfilesViaFacade } from '@/shared/lib/nostr/fetchProfiles';
 
+import { trustingVerifier } from '../../nostr/__tests__/signedEvents';
+// The answers scripted here are unsigned: these tests are about sharing and
+// batching requests, not about authenticity, so events are taken at their word.
+beforeEach(() => {
+  jest
+    .spyOn(facade.sharedEventVerifier, 'authentic')
+    .mockImplementation(trustingVerifier.authentic);
+});
+
 let mockLayer: facade.NostrDataLayer;
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => mockLayer,
@@ -208,7 +217,7 @@ it('a mounted row joins a fetch already in flight, and a miss is not retried ins
 
 it('retains seeded display data without treating a failed refresh as resolution', async () => {
   mockLayer = facade.createNostrDataLayer({ tiers: [] });
-  mockLayer.cache.ingestProfileMetadata({ [alice]: { name: 'Seeded Alice' } }, 0, 'relay');
+  mockLayer.cache.ingestProfileHints({ [alice]: { name: 'Seeded Alice' } }, 'relay');
   expect(await fetchProfilesViaFacade([alice])).toEqual({});
   expect(mockLayer.cache.getProfile(alice)?.name).toBe('Seeded Alice');
 });

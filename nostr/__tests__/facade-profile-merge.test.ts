@@ -4,6 +4,7 @@ import { createNostrDataLayer, createNostrEntityCache, ingestSearchHits } from '
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { trustingVerifier } from './signedEvents';
 
 // ---------------------------------------------------------------------------
 // D5 / D6: a kind-0 is a replaceable event. Whatever source it came from and
@@ -38,7 +39,7 @@ async function fetchWith(order: 'primal-first' | 'relay-first', primalHas: RawRe
   const primal: PrimalConnection = { request: () => primalAnswer.promise };
   const relay: RelayConnection = { request: () => relayAnswer.promise };
   const layer = createNostrDataLayer({
-    tiers: [createPrimalTier({ connection: primal }), createRelayTier({ connection: relay })],
+    tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier }), createRelayTier({ connection: relay, verifier: trustingVerifier })],
   });
   let complete = false;
   layer.cache.pendingProfiles.subscribeKey(PK, () => {
@@ -92,7 +93,7 @@ describe('newest created_at wins across sources', () => {
     const primal: PrimalConnection = { request: () => Promise.resolve(ok([OLD])) };
     const relay: RelayConnection = { request: () => Promise.resolve(ok([NEW])) };
     const layer = createNostrDataLayer({
-      tiers: [createPrimalTier({ connection: primal }), createRelayTier({ connection: relay })],
+      tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier }), createRelayTier({ connection: relay, verifier: trustingVerifier })],
     });
     let last: Record<string, unknown> | undefined;
     layer.cache.profiles.subscribeKey(PK, () => {
@@ -107,16 +108,9 @@ describe('newest created_at wins across sources', () => {
 describe('entity cache: a newer profile replaces fields, including removals', () => {
   test('a lightning address the person removed is no longer in the cache (lud16)', () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata(
-      { [PK]: { name: 'alice', lud16: 'alice@old.example', lud06: 'lnurl1old' } },
-      1,
-      'relay',
-      { createdAt: { [PK]: 1_700_000_000 } },
-    );
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice', lud16: 'alice@old.example', lud06: 'lnurl1old' } }, { [PK]: 1_700_000_000 }, 'relay');
     expect(cache.getProfile(PK)?.lud16).toBe('alice@old.example');
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice' } }, 1, 'relay', {
-      createdAt: { [PK]: 1_700_000_500 },
-    });
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice' } }, { [PK]: 1_700_000_500 }, 'relay');
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
     expect(cache.getProfile(PK)?.lud06).toBeUndefined();
   });
@@ -124,28 +118,17 @@ describe('entity cache: a newer profile replaces fields, including removals', ()
   test('an event time in seconds is the merge order: a later fetch of a newer event wins over an earlier authoritative write', () => {
     const cache = createNostrEntityCache();
     // What `ingestResolvedProfiles` writes for a profile resolved on Send.
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice', lud16: 'alice@old.example' } }, 1, 'relay', {
-      createdAt: { [PK]: 1_700_000_000 },
-    });
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice', lud16: 'alice@old.example' } }, { [PK]: 1_700_000_000 }, 'relay');
     // A later fetch from a better-ranked tier, of the event that removed it.
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice' } }, 1, 'primal', {
-      createdAt: { [PK]: 1_700_000_500 },
-    });
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice' } }, { [PK]: 1_700_000_500 }, 'primal');
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
     expect(cache.getProfile(PK)?.seenAt).toBe(1_700_000_500);
   });
 
   test('an older event that arrives later fills nothing, not even a blank', () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice' } }, 1, 'relay', {
-      createdAt: { [PK]: 1_700_000_500 },
-    });
-    cache.ingestProfileMetadata(
-      { [PK]: { name: 'old alice', lud16: 'alice@old.example', picture: 'old.png' } },
-      1,
-      'primal',
-      { createdAt: { [PK]: 1_700_000_000 } },
-    );
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice' } }, { [PK]: 1_700_000_500 }, 'relay');
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'old alice', lud16: 'alice@old.example', picture: 'old.png' } }, { [PK]: 1_700_000_000 }, 'primal');
     expect(cache.getProfile(PK)).toMatchObject({ name: 'alice', seenAt: 1_700_000_500 });
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
     expect(cache.getProfile(PK)?.picture).toBeUndefined();
@@ -153,35 +136,44 @@ describe('entity cache: a newer profile replaces fields, including removals', ()
 
   test('an answer with no event time loses to one that has it', () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice' } }, 1, 'relay', {
-      createdAt: { [PK]: 1_700_000_500 },
-    });
-    cache.ingestProfileMetadata({ [PK]: { name: 'untimed', lud16: 'x@y.example' } }, 1, 'primal');
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice' } }, { [PK]: 1_700_000_500 }, 'relay');
+    cache.ingestProfileHints({ [PK]: { name: 'untimed', lud16: 'x@y.example' } }, 'primal');
     expect(cache.getProfile(PK)).toMatchObject({ name: 'alice' });
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
   });
 
-  test('a seed fills a blank picture on a real profile but never a payment address', () => {
+  test('a hint changes nothing on a verified profile: not a blank picture, not a payment address', () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice' } }, 1, 'relay', {
-      createdAt: { [PK]: 1_700_000_500 },
-    });
-    cache.ingestProfileMetadata(
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice' } }, { [PK]: 1_700_000_500 }, 'relay');
+    cache.ingestProfileHints(
       { [PK]: { name: 'index name', picture: 'index.png', lud16: 'alice@index.example', lud06: 'lnurl1index' } },
-      0,
       'nagg',
     );
-    expect(cache.getProfile(PK)).toMatchObject({ name: 'alice', picture: 'index.png' });
+    expect(cache.getProfile(PK)).toMatchObject({ name: 'alice' });
+    // The verified event carries no picture and no address: both are absent.
+    expect(cache.getProfile(PK)?.picture).toBeUndefined();
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
     expect(cache.getProfile(PK)?.lud06).toBeUndefined();
   });
 
+  test('a hint with nothing verified behind it shows a name and a picture, and no address or NIP-05', () => {
+    const cache = createNostrEntityCache();
+    cache.ingestProfileHints(
+      { [PK]: { name: 'index name', picture: 'index.png', lud16: 'a@index.example', lud06: 'lnurl1', nip05: 'a@index.example' } },
+      'nagg',
+    );
+    expect(cache.getProfile(PK)).toMatchObject({ name: 'index name', picture: 'index.png' });
+    expect(cache.getProfile(PK)?.lud16).toBeUndefined();
+    expect(cache.getProfile(PK)?.lud06).toBeUndefined();
+    expect(cache.getProfile(PK)?.nip05).toBeUndefined();
+    expect(cache.getProfile(PK)?.verified).toBeUndefined();
+    expect(cache.getProfile(PK)?.fetchedAt).toBeUndefined();
+  });
+
   test('a real profile replaces a seed outright', () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ [PK]: { name: 'seed', lud16: 'seed@index.example', about: 'seed bio' } }, 0, 'nagg');
-    cache.ingestProfileMetadata({ [PK]: { name: 'alice' } }, 1, 'relay', {
-      createdAt: { [PK]: 1_700_000_500 },
-    });
+    cache.ingestProfileHints({ [PK]: { name: 'seed', lud16: 'seed@index.example', about: 'seed bio' } }, 'nagg');
+    cache.ingestVerifiedProfiles({ [PK]: { name: 'alice' } }, { [PK]: 1_700_000_500 }, 'relay');
     expect(cache.getProfile(PK)?.name).toBe('alice');
     expect(cache.getProfile(PK)?.lud16).toBeUndefined();
     expect(cache.getProfile(PK)?.about).toBeUndefined();
@@ -206,9 +198,7 @@ describe('entity cache: a newer profile replaces fields, including removals', ()
     vi.setSystemTime(1_800_000_000_000);
     const cache = createNostrEntityCache();
     const ingest = (source: 'primal' | 'relay') =>
-      cache.ingestProfileMetadata({ [PK]: { name: 'alice', picture: 'a.png' } }, 1, source, {
-        createdAt: { [PK]: 1_700_000_500 },
-      });
+      cache.ingestVerifiedProfiles({ [PK]: { name: 'alice', picture: 'a.png' } }, { [PK]: 1_700_000_500 }, source);
     ingest('primal');
     const first = cache.profiles.peek(PK);
     let notified = 0;

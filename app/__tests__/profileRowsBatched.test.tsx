@@ -11,6 +11,15 @@ import { facade } from 'nostr';
 
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 
+import { trustingVerifier } from '../../nostr/__tests__/signedEvents';
+// The answers scripted here are unsigned: these tests are about sharing and
+// batching requests, not about authenticity, so events are taken at their word.
+beforeEach(() => {
+  jest
+    .spyOn(facade.sharedEventVerifier, 'authentic')
+    .mockImplementation(trustingVerifier.authentic);
+});
+
 let mockLayer: facade.NostrDataLayer;
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => mockLayer,
@@ -102,9 +111,11 @@ it('a profile that changes re-renders its own row and no other', async () => {
   const before = new Map(renders);
   const identities = rows.map((row) => row.result.current.metadata);
   act(() => {
-    mockLayer.cache.ingestProfileMetadata({ [PUBKEYS[2]!]: { name: 'renamed' } }, 1, 'relay', {
-      createdAt: { [PUBKEYS[2]!]: 1_700_000_999 },
-    });
+    mockLayer.cache.ingestVerifiedProfiles(
+      { [PUBKEYS[2]!]: { name: 'renamed' } },
+      { [PUBKEYS[2]!]: 1_700_000_999 },
+      'relay'
+    );
   });
   expect(rows[2]!.result.current.metadata?.name).toBe('renamed');
   for (const [index, pubkey] of PUBKEYS.slice(0, 5).entries()) {

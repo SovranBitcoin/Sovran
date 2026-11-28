@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createNostrDataLayer } from '../src/facade';
 import { createRelayPoolConnection, createRelayTier } from '../src/facade/relay';
 import { createPrimalTier, createPrimalWebSocketConnection } from '../src/facade/primal';
+import { kind0, person } from './signedEvents';
 
 // ---------------------------------------------------------------------------
 // Counted, end to end over fake sockets: a cold list of 50 people, each row
@@ -14,7 +15,10 @@ import { createPrimalTier, createPrimalWebSocketConnection } from '../src/facade
 
 const PRIMAL = 'wss://cache.test';
 const RELAYS = ['wss://r1.test', 'wss://r2.test', 'wss://r3.test', 'wss://r4.test', 'wss://r5.test'];
-const PUBKEYS = Array.from({ length: 50 }, (_, index) => index.toString(16).padStart(64, '0'));
+const PEOPLE = Array.from({ length: 50 }, (_, index) => person(index));
+const PUBKEYS = PEOPLE.map((each) => each.pubkey);
+// Each person's own signed kind-0: a profile is only used once it verifies.
+const PROFILE_OF = new Map(PEOPLE.map((each) => [each.pubkey, kind0(each, { name: 'n' }, 1_700_000_000)]));
 
 class CountedSocket {
   static instances: CountedSocket[] = [];
@@ -34,13 +38,7 @@ class CountedSocket {
     const asked = frame[2].authors ?? frame[2].cache?.[1].pubkeys ?? [];
     queueMicrotask(() => {
       for (const pubkey of asked) {
-        this.onmessage?.({
-          data: JSON.stringify([
-            'EVENT',
-            frame[1],
-            { id: `${pubkey.slice(2)}ee`, pubkey, kind: 0, content: '{"name":"n"}', created_at: 1_700_000_000 },
-          ]),
-        });
+        this.onmessage?.({ data: JSON.stringify(['EVENT', frame[1], PROFILE_OF.get(pubkey)]) });
       }
       this.onmessage?.({ data: JSON.stringify(['EOSE', frame[1]]) });
     });

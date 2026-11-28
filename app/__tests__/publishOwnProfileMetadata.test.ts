@@ -52,7 +52,7 @@ jest.mock('@/shared/stores/global/profileStore', () => {
 const mockUpdate = jest.fn();
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => ({
-    cache: { profiles: { delete: mockDelete }, ingestProfileMetadata: mockIngest },
+    cache: { profiles: { delete: mockDelete }, ingestVerifiedProfiles: mockIngest },
   }),
 }));
 const mockIngest = jest.fn();
@@ -165,10 +165,9 @@ it('acceptance updates profile and cache, removes the old avatar, and clears the
   expect(mockDelete).toHaveBeenCalledWith(pubkey);
   expect(mockIngest).toHaveBeenCalledWith(
     { [pubkey]: expect.objectContaining({ displayName: 'New' }) },
-    1,
-    'relay',
     // The merge order is the event's own time, in seconds.
-    { createdAt: { [pubkey]: expect.any(Number) } }
+    { [pubkey]: expect.any(Number) },
+    'relay'
   );
   expect(useOwnProfileMetadataStore.getState().optimistic).toBeNull();
   expect(useOwnProfileMetadataStore.getState().latest?.content).toEqual({

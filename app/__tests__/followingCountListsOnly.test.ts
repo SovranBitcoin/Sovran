@@ -4,6 +4,8 @@ import { facade } from 'nostr';
 
 import { fetchFollowingCountViaFacade } from '@/shared/lib/nostr/fetchProfiles';
 
+import { person, signed } from '../../nostr/__tests__/signedEvents';
+
 // Audit D12: the profile header's following count read a whole contact list
 // with every followee's profile bundled, to show one number.
 
@@ -12,7 +14,9 @@ jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => mockLayer,
 }));
 
-const SUBJECT = 'a'.repeat(64);
+// The contact list is the subject's own signed event: no other list is theirs.
+const subject = person(5);
+const SUBJECT = subject.pubkey;
 const FOLLOWED = Array.from({ length: 300 }, (_, index) => index.toString(16).padStart(64, '0'));
 
 it('counts follows from the contact list alone and caches none of the people followed', async () => {
@@ -25,14 +29,13 @@ it('counts follows from the contact list alone and caches none of the people fol
             asked.push(request);
             const extended = (request.params as { extended_response?: boolean }).extended_response;
             return ok([
-              {
-                id: '1'.repeat(64),
-                pubkey: SUBJECT,
-                kind: 3,
-                content: '',
-                tags: FOLLOWED.map((pubkey) => ['p', pubkey]),
-                created_at: 1_700_000_000,
-              },
+              signed(
+                subject,
+                3,
+                '',
+                1_700_000_000,
+                FOLLOWED.map((pubkey) => ['p', pubkey])
+              ),
               // What the cache sends when asked for the extended response.
               ...(extended
                 ? FOLLOWED.map((pubkey) => ({

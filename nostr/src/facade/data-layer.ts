@@ -731,9 +731,9 @@ function short(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
 
-/** Strip a cached profile down to the contract `ProfileMetadata` (drop pubkey/seenAt/srcRank). */
+/** Strip a cached profile down to the contract `ProfileMetadata` (drop the bookkeeping fields). */
 function metadataOf(cached: CachedProfile): ProfileMetadata {
-  const { pubkey: _pubkey, seenAt: _seenAt, srcRank: _srcRank, fetchedAt: _fetchedAt, ...metadata } = cached;
+  const { pubkey: _pubkey, seenAt: _seenAt, srcRank: _srcRank, fetchedAt: _fetchedAt, verified: _verified, ...metadata } = cached;
   return metadata;
 }
 

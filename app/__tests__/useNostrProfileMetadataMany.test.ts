@@ -111,7 +111,11 @@ it('holds seeded and missing contact avatars only until the first attempt settle
 it('does not refetch a tier-fetched profile inside its freshness TTL', () => {
   const cache = facade.createNostrEntityCache();
   mockStore = cache.profiles;
-  cache.ingestProfileMetadata({ contact: { name: 'Fresh contact' } }, 1, 'primal');
+  cache.ingestVerifiedProfiles(
+    { contact: { name: 'Fresh contact' } },
+    { contact: 1_700_000_000 },
+    'primal'
+  );
   const { result } = renderHook(() => useNostrProfileMetadataMany(['contact']));
   expect(result.current.metadata.get('contact')?.fetchedAt).toBeGreaterThan(Date.now() - 1000);
   expect(result.current.isLoading).toBe(false);

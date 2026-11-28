@@ -16,11 +16,25 @@ import type { NostrEntityCache } from "./entity-cache";
 // ---------------------------------------------------------------------------
 
 /**
- * Merge order for a kind-0 a tier fetched without saying when the event was
- * created: above a seed (`seenAt: 0`), below any real `created_at` (unix
- * seconds), so an answer that does carry its event time always wins.
+ * Split an answer into what a tier verified and what it did not. A tier puts
+ * a `created_at` beside a profile only for a kind-0 it VERIFIED (id, signature,
+ * author); a profile without one is a display hint.
  */
-const DIRECT_METADATA_SEEN_AT = 1;
+function ingestByEvidence(
+  cache: NostrEntityCache,
+  metadata: Readonly<Record<string, ProfileMetadata>>,
+  createdAt: Readonly<Record<string, number | undefined>> | undefined,
+  source: CacheSource,
+): void {
+  const verified: Record<string, ProfileMetadata> = {};
+  const hints: Record<string, ProfileMetadata> = {};
+  for (const [pubkey, profile] of Object.entries(metadata)) {
+    if ((createdAt?.[pubkey] ?? 0) > 0) verified[pubkey] = profile;
+    else hints[pubkey] = profile;
+  }
+  if (Object.keys(verified).length > 0) cache.ingestVerifiedProfiles(verified, createdAt ?? {}, source);
+  if (Object.keys(hints).length > 0) cache.ingestProfileHints(hints, source);
+}
 
 export function ingestSocialGraph(
   cache: NostrEntityCache,
@@ -33,12 +47,7 @@ export function ingestProfiles(
   cache: NostrEntityCache,
   resolved: ResolvedProfiles,
 ): void {
-  cache.ingestProfileMetadata(
-    resolved.profiles,
-    DIRECT_METADATA_SEEN_AT,
-    resolved.tier,
-    { createdAt: resolved.createdAt },
-  );
+  ingestByEvidence(cache, resolved.profiles, resolved.createdAt, resolved.tier);
 }
 
 export function ingestProfileStats(
@@ -46,11 +55,11 @@ export function ingestProfileStats(
   resolved: ResolvedProfileStats,
 ): void {
   if (resolved.metadata) {
-    cache.ingestProfileMetadata(
+    ingestByEvidence(
+      cache,
       { [resolved.pubkey]: resolved.metadata },
-      DIRECT_METADATA_SEEN_AT,
+      { [resolved.pubkey]: resolved.metadataCreatedAt },
       resolved.tier,
-      { createdAt: { [resolved.pubkey]: resolved.metadataCreatedAt } },
     );
   }
   cache.ingestProfileStats({
@@ -118,23 +127,23 @@ export function ingestSearchHits(
     cache.ingestProfileStats(stats);
   }
   if (Object.keys(events).length > 0) {
-    // The tier returned the kind-0 itself (Primal, relays). That IS the
-    // profile fetch: ingested as one, with its event time, so the result rows
-    // do not ask every tier for the same event again.
-    cache.ingestProfileMetadata(events, DIRECT_METADATA_SEEN_AT, source, { createdAt });
+    // The tier returned the kind-0 itself and verified it (Primal, relays).
+    // That IS the profile fetch: ingested as one, with its event time, so the
+    // result rows do not ask every tier for the same event again.
+    cache.ingestVerifiedProfiles(events, createdAt, source);
   }
   if (Object.keys(seeds).length > 0) {
-    // An index entry with no event behind it: seeded at zero confidence, so
-    // it fills gaps and never outranks a fetch.
-    cache.ingestProfileMetadata(seeds, 0, source);
+    // An index entry with no verified event behind it: a display hint. It
+    // carries no payment address and never changes a verified record.
+    cache.ingestProfileHints(seeds, source);
   }
 }
 
 /**
  * nagg's `identities` map, from whichever route carried it (profile, search,
  * discovery, reviews, mint info, the AI provider directory): each entry's
- * figures go to the profile stats and its kind-0 fields seed the profile
- * record at low confidence. One writer for every route, so the six shapes
+ * figures go to the profile stats and its kind-0 fields go in as a display
+ * hint (name, picture; never a payment address). One writer for every route, so the six shapes
  * those routes used to spell an operator in collapse into one cache entry.
  */
 export function ingestIdentities(
@@ -172,8 +181,9 @@ export function ingestIdentities(
     }
   }
   if (Object.keys(metadata).length > 0) {
-    // No kind-0 `created_at` travels with it: zero confidence, fills gaps only.
-    cache.ingestProfileMetadata(metadata, 0, source);
+    // No verified kind-0 travels with it: a display hint. The cache drops the
+    // payment and identity fields.
+    cache.ingestProfileHints(metadata, source);
   }
 }
 

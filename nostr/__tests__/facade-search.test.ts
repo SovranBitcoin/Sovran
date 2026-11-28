@@ -10,6 +10,8 @@ import { emptyTier } from './emptyTier';
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { createEventVerifier } from '../src/facade/verify';
+import { kind0, person, trustingVerifier } from './signedEvents';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -63,7 +65,7 @@ describe('searchProfiles through the facade', () => {
         );
       },
     };
-    const layer = createNostrDataLayer({ tiers: [createPrimalTier({ connection: primal })] });
+    const layer = createNostrDataLayer({ tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier })] });
 
     const result = await layer.searchProfiles({ query: 'ari', limit: 5 });
     expect(verb).toBe('user_search');
@@ -84,7 +86,7 @@ describe('searchProfiles through the facade', () => {
       },
     };
     const layer = createNostrDataLayer({
-      tiers: [emptyTier('primal'), createRelayTier({ connection: relay })],
+      tiers: [emptyTier('primal'), createRelayTier({ connection: relay, verifier: trustingVerifier })],
     });
 
     const result = await layer.searchProfiles({ query: 'bob' });
@@ -138,18 +140,17 @@ describe('search results are not fetched again (audit D11)', () => {
   test('ten hits that came with their kind-0 leave nothing for the result rows to fetch', async () => {
     vi.useFakeTimers();
     try {
-      const pubkeys = Array.from({ length: 10 }, (_, index) => index.toString(16).padStart(64, '0'));
-      const events = pubkeys.map((pubkey, index) => ({
-        id: `${pubkey.slice(2)}aa`,
-        pubkey,
-        kind: 0,
-        content: JSON.stringify({ name: `hit-${index}`, lud16: `hit${index}@example.com` }),
-        created_at: 1_700_000_000 + index,
-      }));
+      const people = Array.from({ length: 10 }, (_, index) => person(index));
+      const pubkeys = people.map((each) => each.pubkey);
+      const events = people.map((each, index) =>
+        kind0(each, { name: `hit-${index}`, lud16: `hit${index}@example.com` }, 1_700_000_000 + index),
+      );
       const profileRequests: unknown[] = [];
       const layer = createNostrDataLayer({
         tiers: [
           createPrimalTier({
+            // The real signature check; only its pause is taken off the faked clock.
+            verifier: createEventVerifier({ pause: () => Promise.resolve() }),
             connection: {
               request: (request) => {
                 if (request.verb === 'user_infos') profileRequests.push(request.params);

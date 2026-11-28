@@ -4,15 +4,19 @@ import { createNostrDataLayer, socialGraphFromEvents, type SocialGraph } from '.
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import { createPrimalTier } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { person, signed } from './signedEvents';
 
-const ME = 'a'.repeat(64);
+// The lists are the viewer's own signed events: a tier uses a contact list
+// only when its author signed it.
+const me = person(1);
+const ME = me.pubkey;
 const F1 = 'b'.repeat(64);
 const F2 = 'e'.repeat(64);
 const M1 = 'f'.repeat(64);
 
-const CONTACTS = { id: '1'.repeat(64), pubkey: ME, kind: 3, content: '', tags: [['p', F1], ['p', F2]] as string[][], created_at: 200 };
-const RELAYS = { id: '2'.repeat(64), pubkey: ME, kind: 10_002, content: '', tags: [['r', 'wss://a'], ['r', 'wss://b', 'write']] as string[][], created_at: 200 };
-const MUTES = { id: '3'.repeat(64), pubkey: ME, kind: 10_000, content: '', tags: [['p', M1]] as string[][], created_at: 200 };
+const CONTACTS = signed(me, 3, '', 200, [['p', F1], ['p', F2]]);
+const RELAYS = signed(me, 10_002, '', 200, [['r', 'wss://a'], ['r', 'wss://b', 'write']]);
+const MUTES = signed(me, 10_000, '', 200, [['p', M1]]);
 
 describe('socialGraphFromEvents — relay floor parse', () => {
   test('parses follows, relay list (NIP-65 markers), and mutes from the latest events', () => {
@@ -92,7 +96,6 @@ describe('getSocialGraph through the facade', () => {
 
 describe('getSocialGraph without profiles (D12)', () => {
   test('asks Primal for the contact list alone and caches nobody', async () => {
-    const me = 'a'.repeat(64);
     const followed = 'b'.repeat(64);
     const params: unknown[] = [];
     const layer = createNostrDataLayer({
@@ -103,7 +106,7 @@ describe('getSocialGraph without profiles (D12)', () => {
               params.push(request.params);
               return Promise.resolve(
                 ok([
-                  { id: '1'.repeat(64), pubkey: me, kind: 3, content: '', tags: [['p', followed]], created_at: 100 },
+                  signed(me, 3, '', 100, [['p', followed]]),
                   // A cache that bundles profiles anyway must still not reach the entity cache.
                   { id: '2'.repeat(64), pubkey: followed, kind: 0, content: '{"name":"bob"}', created_at: 100 },
                 ]),
@@ -113,14 +116,14 @@ describe('getSocialGraph without profiles (D12)', () => {
         }),
       ],
     });
-    const graph = (await layer.getSocialGraph({ pubkey: me, withProfiles: false }))._unsafeUnwrap();
+    const graph = (await layer.getSocialGraph({ pubkey: ME, withProfiles: false }))._unsafeUnwrap();
     expect(graph.follows).toEqual([followed]);
-    expect(params).toEqual([{ pubkey: me, extended_response: false }]);
+    expect(params).toEqual([{ pubkey: ME, extended_response: false }]);
     expect(layer.cache.getProfile(followed)).toBeUndefined();
 
     // The default still bundles and caches, as the own-graph seed needs.
-    await layer.getSocialGraph({ pubkey: me });
-    expect(params[1]).toEqual({ pubkey: me, extended_response: true });
+    await layer.getSocialGraph({ pubkey: ME });
+    expect(params[1]).toEqual({ pubkey: ME, extended_response: true });
     expect(layer.cache.getProfile(followed)?.name).toBe('bob');
   });
 });

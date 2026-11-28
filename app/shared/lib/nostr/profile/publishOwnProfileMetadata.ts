@@ -83,9 +83,9 @@ export function ingestOwnProfileMetadata(
   // own ordering above has already decided this snapshot is the one to keep.
   // Ingested at the event's time (seconds), so a later edit still replaces it.
   cache?.profiles.delete(pubkey);
-  cache?.ingestProfileMetadata({ [pubkey]: metadata }, 1, 'relay', {
-    createdAt: { [pubkey]: snapshot.createdAt },
-  });
+  // The snapshot is the account's own kind-0: one this app signed, or one
+  // read back through `NostrClient`, which verifies.
+  cache?.ingestVerifiedProfiles({ [pubkey]: metadata }, { [pubkey]: snapshot.createdAt }, 'relay');
   store.setLatest(snapshot);
   store.clearOptimistic(snapshot.eventId);
 }

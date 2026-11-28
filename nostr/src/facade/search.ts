@@ -31,8 +31,9 @@ export type ProfileSearchHit = {
   metadata: ProfileMetadata;
   /**
    * `created_at` (unix seconds) of the kind-0 `metadata` was parsed from.
-   * Present when the tier returned the event itself (Primal, relays): the hit
-   * is then a real profile answer, not a seed to be fetched again.
+   * Present only when the tier returned the event itself AND verified it
+   * (Primal, relays): the hit is then a real profile answer. Without it the
+   * hit is a display hint and its `lud16` is never a payment destination.
    */
   metadataCreatedAt?: number;
   /** Vertex / app-view ranking; null on the relay floor (no global rank). */
@@ -120,7 +121,7 @@ function rankedPubkeysFromOrder(envelope: NaggProfilesEnvelope): string[] {
   return out;
 }
 
-/** Relay floor (NIP-50): latest kind-0 per author → unranked hits. */
+/** Latest kind-0 per author → unranked hits. The events must already be verified. */
 export function profileSearchHitsFromKind0(
   events: ReadonlyArray<{ pubkey?: string; kind: number; content?: string; created_at?: number }>,
 ): ProfileSearchHit[] {

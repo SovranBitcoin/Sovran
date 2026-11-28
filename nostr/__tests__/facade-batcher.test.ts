@@ -5,6 +5,7 @@ import { createNostrDataLayer } from '../src/facade';
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { trustingVerifier } from './signedEvents';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -96,7 +97,7 @@ function countingLayer(known: readonly string[] = PUBKEYS) {
     },
   };
   const layer = createNostrDataLayer({
-    tiers: [createPrimalTier({ connection: primal }), createRelayTier({ connection: relay })],
+    tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier }), createRelayTier({ connection: relay, verifier: trustingVerifier })],
   });
   return { layer, primalRequests, relayRequests };
 }
@@ -170,10 +171,7 @@ describe('profile loads are batched per source', () => {
   test('a cached profile older than maxAge is revalidated; a fresh one is not', async () => {
     const { layer, primalRequests } = countingLayer();
     const [fresh, stale] = PUBKEYS;
-    layer.cache.ingestProfileMetadata({ [fresh!]: { name: 'f' }, [stale!]: { name: 's' } }, 1, 'cache', {
-      createdAt: { [fresh!]: 1_700_000_000, [stale!]: 1_700_000_000 },
-      fetchedAt: { [fresh!]: Date.now() - 60_000, [stale!]: Date.now() - 25 * 60 * 60 * 1000 },
-    });
+    layer.cache.ingestVerifiedProfiles({ [fresh!]: { name: 'f' }, [stale!]: { name: 's' } }, { [fresh!]: 1_700_000_000, [stale!]: 1_700_000_000 }, 'cache', { [fresh!]: Date.now() - 60_000, [stale!]: Date.now() - 25 * 60 * 60 * 1000 });
     expect(layer.ensureProfiles([fresh!, stale!], { maxAgeMs: 24 * 60 * 60 * 1000 })).toEqual([stale]);
     await vi.advanceTimersByTimeAsync(16);
     expect(primalRequests).toEqual([[stale]]);
@@ -182,10 +180,7 @@ describe('profile loads are batched per source', () => {
   test('a stale profile no source returns this time is kept and not refetched in a loop', async () => {
     const { layer, primalRequests } = countingLayer([]);
     const stale = PUBKEYS[0]!;
-    layer.cache.ingestProfileMetadata({ [stale]: { name: 's', lud16: 's@x.example' } }, 1, 'cache', {
-      createdAt: { [stale]: 1_700_000_000 },
-      fetchedAt: { [stale]: Date.now() - 25 * 60 * 60 * 1000 },
-    });
+    layer.cache.ingestVerifiedProfiles({ [stale]: { name: 's', lud16: 's@x.example' } }, { [stale]: 1_700_000_000 }, 'cache', { [stale]: Date.now() - 25 * 60 * 60 * 1000 });
     expect(layer.ensureProfiles([stale])).toEqual([stale]);
     await vi.advanceTimersByTimeAsync(16);
     await vi.advanceTimersByTimeAsync(0);

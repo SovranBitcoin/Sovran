@@ -61,7 +61,7 @@ const holder = () => {
 
 function seeContact(layer: facade.NostrDataLayer | null, name: string): void {
   if (!layer) throw new Error('No layer was built');
-  layer.cache.ingestProfileMetadata({ [CONTACT]: { name } }, 1, 'cache');
+  layer.cache.ingestProfileHints({ [CONTACT]: { name } }, 'cache');
 }
 
 beforeEach(async () => {

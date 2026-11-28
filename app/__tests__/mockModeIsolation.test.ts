@@ -27,7 +27,7 @@ jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
 }));
 const mockIngest = jest.fn();
 jest.mock('@/shared/lib/nostr/useEntityCache', () => ({
-  ingestResolvedProfiles: (...args: unknown[]) => mockIngest(...args),
+  ingestProfileHints: (...args: unknown[]) => mockIngest(...args),
 }));
 
 function mockStore(initial: Record<string, unknown>) {

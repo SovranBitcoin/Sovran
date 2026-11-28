@@ -24,7 +24,13 @@ export type ProfilesRequest = RequestControls & {
 export type ProfilesBundle = {
   /** pubkey → metadata (only pubkeys a tier actually resolved). */
   profiles: Record<string, ProfileMetadata>;
-  /** pubkey → `created_at` (unix seconds) of the kind-0 the metadata came from, where the tier knows it. */
+  /**
+   * pubkey → `created_at` (unix seconds) of the kind-0 the metadata came from.
+   * A tier sets it ONLY for an event it verified (id recomputed, signature
+   * checked, author one that was asked for): the facade takes its presence as
+   * that evidence. A profile without one is cached as a display hint, which
+   * can carry no payment address.
+   */
   createdAt?: Record<string, number>;
 };
 
@@ -39,8 +45,10 @@ export type ResolvedProfiles = {
 type Kind0Like = { pubkey?: string; kind: number; content?: string; created_at?: number };
 
 /**
- * Reduce raw kind-0 events to the newest per pubkey, keeping its `created_at`
- * so a merge across sources can let the newest event win.
+ * Reduce kind-0 events to the newest per pubkey, keeping its `created_at` so a
+ * merge across sources can let the newest event win. The events must already
+ * be verified (`EventVerifier.authentic`): the `created_at` this returns is
+ * what marks a profile as backed by a checked event.
  *
  * A newest event whose content is an empty JSON object is kept as empty
  * metadata: the person cleared their profile, and that has to reach the cache

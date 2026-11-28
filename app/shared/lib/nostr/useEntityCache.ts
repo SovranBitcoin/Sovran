@@ -246,30 +246,34 @@ export function isProfileMissed(pubkey: string): boolean {
 }
 
 /**
- * Write kind-0 metadata the app resolved itself (recipient resolution on Send,
- * the own-account refresh) into the single owner.
+ * Write kind-0 events the app read ITSELF through a client that verifies them
+ * (`NostrClient` checks each event's id and signature) into the single owner.
+ * The caller must also have checked that each event's pubkey is the one it is
+ * filed under.
  *
- * `createdAt` is each profile's kind-0 `created_at` in unix SECONDS, and is
- * the merge order: the entry replaces an older cached profile, removals
- * included, and is replaced by any newer one fetched later. That ordering is
- * what stops Send paying a Lightning address the person has since removed.
- *
- * An entry without an event time (the app-view refresh carries none) ranks
- * above a seed and below every real event, and is not stamped as fetched, so
- * the real kind-0 is still fetched and then replaces it.
+ * `createdAt` is each event's `created_at` in unix SECONDS, and is the merge
+ * order: the entry replaces an older cached profile, removals included, and is
+ * replaced by any newer one fetched later. That ordering is what stops Send
+ * paying a Lightning address the person has since removed. An entry without a
+ * time is not an event and is dropped.
  */
-export function ingestResolvedProfiles(
+export function ingestVerifiedProfileEvents(
   metadata: Record<string, facade.ProfileMetadata>,
-  createdAt: Readonly<Record<string, number | undefined>> = {}
+  createdAt: Readonly<Record<string, number | undefined>>
 ): void {
-  const pubkeys = Object.keys(metadata);
-  if (pubkeys.length === 0) return;
-  const fetchedAt: Record<string, number> = {};
-  for (const pubkey of pubkeys) if (!createdAt[pubkey]) fetchedAt[pubkey] = 0;
-  buildNostrDataLayer()?.cache.ingestProfileMetadata(metadata, 1, 'relay', {
-    createdAt,
-    fetchedAt,
-  });
+  if (Object.keys(metadata).length === 0) return;
+  buildNostrDataLayer()?.cache.ingestVerifiedProfiles(metadata, createdAt, 'relay');
+}
+
+/**
+ * Write profile fields the app got from somewhere that hands over no signed
+ * event (the app-view refresh of the own accounts) as display hints: shown
+ * until a verified kind-0 arrives, never a payment address, and not counted as
+ * fetched, so the real kind-0 is still asked for.
+ */
+export function ingestProfileHints(metadata: Record<string, facade.ProfileMetadata>): void {
+  if (Object.keys(metadata).length === 0) return;
+  buildNostrDataLayer()?.cache.ingestProfileHints(metadata, 'relay');
 }
 
 /**

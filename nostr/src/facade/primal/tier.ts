@@ -13,7 +13,8 @@ import {
 } from '../search';
 import type { NostrTierStrategy } from '../strategy';
 import { demuxPrimalProfileStats, demuxPrimalSocialGraph } from './demux';
-import type { PrimalConnection } from './protocol';
+import { PRIMAL_KIND, type PrimalConnection, type RawPrimalEvent } from './protocol';
+import { sharedEventVerifier, type EventVerifier } from '../verify';
 
 // ---------------------------------------------------------------------------
 // Primal tier (tier 2, "almost as good")
@@ -25,9 +26,17 @@ import type { PrimalConnection } from './protocol';
 
 export type PrimalTierConfig = {
   connection: PrimalConnection;
+  /** Checks the events behind profiles and lists. Defaults to the shared verifier. */
+  verifier?: EventVerifier;
 };
 
+// Primal's cache is one company's server. It returns the signed kind-0 and
+// kind-3 events themselves beside its own unsigned synthetic kinds (counts,
+// ranks), so every profile and contact list is verified here exactly as one
+// from a relay is; only the counts are taken on Primal's word.
+
 export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
+  const verifier = config.verifier ?? sharedEventVerifier;
   return {
     tier: 'primal',
     async getProfileStats(request: ProfileStatsRequest): Promise<TierOutcome<ProfileStatsBundle>> {
@@ -43,14 +52,11 @@ export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
         },
         { signal: request.signal, timeoutMs: request.timeoutMs },
       );
-      return result.match<TierOutcome<ProfileStatsBundle>>(
-        (events) => {
-          const bundle = demuxPrimalProfileStats(events, request.pubkey);
-          // Nothing useful (Primal doesn't hold this profile) → fall to the floor.
-          return profileStatsIsEmpty(bundle) ? unsupported() : answered(bundle);
-        },
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      const events = await withVerifiedSigned(verifier, result.value, [request.pubkey]);
+      const bundle = demuxPrimalProfileStats(events, request.pubkey);
+      // Nothing useful (Primal doesn't hold this profile) → fall to the floor.
+      return profileStatsIsEmpty(bundle) ? unsupported() : answered(bundle);
     },
 
     async getSocialGraph(request: SocialGraphRequest): Promise<TierOutcome<SocialGraph>> {
@@ -63,10 +69,16 @@ export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
         },
         { signal: request.signal, timeoutMs: request.timeoutMs },
       );
-      return result.match<TierOutcome<SocialGraph>>(
-        (events) => answered(demuxPrimalSocialGraph(events, request.pubkey)),
-        (error) => failed(error),
+      if (result.isErr()) return failed(result.error);
+      // The contact list must be the person's own. The bundled kind-0s of the
+      // people followed are NOT verified here: there can be thousands, and
+      // the graph takes only a name and a picture from each, as display hints.
+      const lists = await verifier.authentic(
+        result.value.filter((event) => event.kind !== PRIMAL_KIND.metadata),
+        { authors: [request.pubkey] },
       );
+      const hints = result.value.filter((event) => event.kind === PRIMAL_KIND.metadata);
+      return answered(demuxPrimalSocialGraph([...lists, ...hints], request.pubkey));
     },
 
     async getProfiles(request: ProfilesRequest): Promise<TierOutcome<ProfilesBundle>> {
@@ -75,10 +87,9 @@ export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
         { verb: 'user_infos', params: { pubkeys: request.pubkeys } },
         { signal: request.signal, timeoutMs: request.timeoutMs },
       );
-      return result.match<TierOutcome<ProfilesBundle>>(
-        (events) => answered(latestKind0(events)),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      const events = await verifier.authentic(result.value, { authors: request.pubkeys, kinds: [0] });
+      return answered(latestKind0(events));
     },
 
     // NOTE: the Primal tier deliberately does NOT implement getMintReviews /
@@ -97,10 +108,24 @@ export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
         { verb: 'user_search', params: { query: request.query, limit: request.limit ?? 20 } },
         { signal: request.signal, timeoutMs: request.timeoutMs },
       );
-      return result.match<TierOutcome<ProfileSearchBundle>>(
-        (events) => answered({ hits: profileSearchHitsFromKind0(events) }),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      const events = await verifier.authentic(result.value, { kinds: [0] });
+      return answered({ hits: profileSearchHitsFromKind0(events) });
     },
   };
+}
+
+/**
+ * A `user_profile` batch with its signed events checked: the kind-0 must be
+ * the requested person's own and verify. Primal's synthetic kinds (unsigned
+ * counts) pass through.
+ */
+async function withVerifiedSigned(
+  verifier: EventVerifier,
+  events: ReadonlyArray<RawPrimalEvent>,
+  authors: readonly string[],
+): Promise<RawPrimalEvent[]> {
+  const signed = events.filter((event) => event.kind === PRIMAL_KIND.metadata);
+  const verified = new Set(await verifier.authentic(signed, { authors }));
+  return events.filter((event) => event.kind !== PRIMAL_KIND.metadata || verified.has(event));
 }

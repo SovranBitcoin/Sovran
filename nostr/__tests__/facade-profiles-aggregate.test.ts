@@ -4,6 +4,7 @@ import { createNostrDataLayer } from '../src/facade';
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import { createPrimalTier, type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { trustingVerifier } from './signedEvents';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -45,7 +46,7 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
       },
     };
     const layer = createNostrDataLayer({
-      tiers: [createPrimalTier({ connection: primal }), createRelayTier({ connection: relay })],
+      tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier }), createRelayTier({ connection: relay, verifier: trustingVerifier })],
     });
 
     const pending = layer.getProfiles({ pubkeys: [A, B, C, D, E] });
@@ -78,7 +79,7 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
       request: () => Promise.resolve(ok([kind0(A, 'relay-alice', '1')])),
     };
     const layer = createNostrDataLayer({
-      tiers: [createPrimalTier({ connection: primal }), createRelayTier({ connection: relay })],
+      tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier }), createRelayTier({ connection: relay, verifier: trustingVerifier })],
     });
     const first = (await layer.getProfiles({ pubkeys: [A] }))._unsafeUnwrap();
     expect(first.tier).toBe('relay');
@@ -96,7 +97,7 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
     };
     const relay: RelayConnection = { request: () => relayAnswer.promise };
     const layer = createNostrDataLayer({
-      tiers: [createPrimalTier({ connection: primal }), createRelayTier({ connection: relay })],
+      tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier }), createRelayTier({ connection: relay, verifier: trustingVerifier })],
     });
 
     // Two keys asked, Primal knows one: the read waits for more before it paints.
@@ -114,7 +115,7 @@ describe('getProfiles fans out and gap-fills across tiers', () => {
     const boom = (): Promise<Result<never[], NaggError>> =>
       Promise.resolve({ isOk: () => false, isErr: () => true } as never);
     const relay: RelayConnection = { request: () => Promise.reject(new Error('offline')) };
-    const layer = createNostrDataLayer({ tiers: [createRelayTier({ connection: relay })] });
+    const layer = createNostrDataLayer({ tiers: [createRelayTier({ connection: relay, verifier: trustingVerifier })] });
     void boom;
     const result = await layer.getProfiles({ pubkeys: [A] });
     expect(result.isErr()).toBe(true);

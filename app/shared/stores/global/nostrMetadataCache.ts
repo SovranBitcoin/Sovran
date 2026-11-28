@@ -42,6 +42,13 @@ export interface NostrProfileMetadata {
    * before it was kept, and on seeds.
    */
   createdAt?: number;
+  /**
+   * The fields are those of a kind-0 whose id, signature and author were
+   * checked before it was cached. Absent on an entry saved before records
+   * were marked, and on a hint: such an entry is restored as display fields
+   * only, with no payment address, and its real kind-0 is fetched again.
+   */
+  verified?: boolean;
 }
 
 export const NOSTR_METADATA_STALE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -120,6 +127,7 @@ const PersistedNostrMetadataEntry = z.looseObject({
   ...NOSTR_PROFILE_FIELDS,
   fetchedAt: z.number().int().nonnegative(),
   createdAt: z.number().int().positive().optional().catch(undefined),
+  verified: z.boolean().optional().catch(undefined),
 });
 
 const PersistedNostrMetadataCache = z.object({
@@ -168,8 +176,8 @@ export function cachedProfileToMetadata(
     website: record.website,
     about: record.about,
     fetchedAt: record.fetchedAt ?? 0,
-    // 0 is a seed and 1 a fetch whose event time is unknown: neither is a time.
-    ...(record.seenAt > 1 ? { createdAt: record.seenAt } : {}),
+    // Only a verified kind-0 has an event time; a hint has none (`seenAt` 0).
+    ...(record.verified && record.seenAt > 0 ? { createdAt: record.seenAt, verified: true } : {}),
   };
 }
 

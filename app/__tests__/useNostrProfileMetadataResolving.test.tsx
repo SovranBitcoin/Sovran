@@ -18,12 +18,15 @@ import { facade } from 'nostr';
 
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 
+import { kind0 as signedKind0, person } from '../../nostr/__tests__/signedEvents';
+
 let mockLayer: facade.NostrDataLayer | null;
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => mockLayer,
 }));
 
-const PUBKEY = 'a'.repeat(64);
+const subject = person(4);
+const PUBKEY = subject.pubkey;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -42,13 +45,9 @@ function layerAnswering() {
   return { answer, request, layer: mockLayer };
 }
 
-const kind0 = (content: Record<string, string>, createdAt = 1_700_000_000) => ({
-  id: 'e'.repeat(64),
-  pubkey: PUBKEY,
-  kind: 0,
-  created_at: createdAt,
-  content: JSON.stringify(content),
-});
+// The person's own signed kind-0: a profile is only used once it verifies.
+const kind0 = (content: Record<string, string>, createdAt = 1_700_000_000) =>
+  signedKind0(subject, content, createdAt);
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -149,9 +148,11 @@ describe('useNostrProfileMetadata isResolving', () => {
 
   it('does not refetch a profile fetched inside the staleness window', async () => {
     const { layer, request } = layerAnswering();
-    layer.cache.ingestProfileMetadata({ [PUBKEY]: { name: 'fresh' } }, 1, 'relay', {
-      createdAt: { [PUBKEY]: 1_700_000_000 },
-    });
+    layer.cache.ingestVerifiedProfiles(
+      { [PUBKEY]: { name: 'fresh' } },
+      { [PUBKEY]: 1_700_000_000 },
+      'relay'
+    );
     const { result } = renderHook(() => useNostrProfileMetadata(PUBKEY));
     await act(async () => {
       await jest.advanceTimersByTimeAsync(1_000);

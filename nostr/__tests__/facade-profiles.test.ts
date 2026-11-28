@@ -17,6 +17,7 @@ import {
   type RawPrimalEvent,
 } from "../src/facade/primal";
 import type { NaggError } from "../src/errors";
+import { trustingVerifier } from './signedEvents';
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
@@ -98,7 +99,7 @@ describe("getProfiles through the facade", () => {
       },
     };
     const layer = createNostrDataLayer({
-      tiers: [emptyTier("nagg"), createRelayTier({ connection })],
+      tiers: [emptyTier("nagg"), createRelayTier({ connection, verifier: trustingVerifier })],
     });
     const result = await layer.getProfiles({ pubkeys: [A] });
     expect(result.isOk()).toBe(true);
@@ -126,7 +127,7 @@ describe("getProfiles through the facade", () => {
       },
     };
     const layer = createNostrDataLayer({
-      tiers: [createPrimalTier({ connection: primal })],
+      tiers: [createPrimalTier({ connection: primal, verifier: trustingVerifier })],
     });
     const result = await layer.getProfiles({ pubkeys: [A] });
     expect(verb).toBe("user_infos");
@@ -168,7 +169,7 @@ describe("getProfiles is cache-first", () => {
       },
     };
     return {
-      layer: createNostrDataLayer({ tiers: [createRelayTier({ connection })] }),
+      layer: createNostrDataLayer({ tiers: [createRelayTier({ connection, verifier: trustingVerifier })] }),
       captured,
     };
   }

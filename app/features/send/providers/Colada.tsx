@@ -59,7 +59,7 @@ import { getOwnWriteRelays } from '@/shared/lib/nostr/outbox/relayListStore';
 import { buildSignedZapRequestJson, lnurlBech32 } from '@/shared/lib/nostr/zap/buildZapRequest';
 import { markPendingZapReceipt, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { publishGiftWrappedDM } from '@/shared/lib/nostr/publishGiftWrappedDM';
-import { ingestResolvedProfiles } from '@/shared/lib/nostr/useEntityCache';
+import { ingestVerifiedProfileEvents } from '@/shared/lib/nostr/useEntityCache';
 import {
   createSovranHandlers,
   createSovranNotifications,
@@ -160,7 +160,8 @@ async function resolveRecipientProfileFromRelays(
     // DmChatHeader, profile screens, HistoryEntryHeader) hit warm cache
     // for this pubkey on next render without re-fetching.
     // With the event's own time, so a newer kind-0 fetched later replaces it.
-    ingestResolvedProfiles({ [pubkey]: parsed }, { [pubkey]: event.created_at });
+    // `queryRelay` verified the event, and the filter above kept this pubkey's.
+    ingestVerifiedProfileEvents({ [pubkey]: parsed }, { [pubkey]: event.created_at });
     const displayName = resolveIdentityName({ pubkey, nostrProfile: parsed });
     if (!displayName) {
       paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {

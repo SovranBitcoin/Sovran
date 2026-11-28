@@ -90,29 +90,57 @@ let memo: LayerMemo | null = null;
  * so non-feed surfaces (DMs, contacts, signer) render saved names and avatars
  * on cold start before any fetch.
  *
- * Each entry keeps the time it was fetched, so a profile saved an hour ago is
- * still fresh and is NOT refetched (only entries past the 24 h window are),
- * and the `created_at` of its kind-0 where one was saved, so it merges at its
- * real order. An entry saved without an event time is a seed: any fetched
- * kind-0 replaces it.
+ * What is restored depends on what the saved entry can show for itself:
+ *
+ * - Saved from a verified kind-0 (`verified`, with the event's `created_at`):
+ *   restored whole at its real merge order and with the time it was fetched,
+ *   so a profile saved an hour ago is still fresh and is NOT refetched (only
+ *   entries past the 24 h window are).
+ * - Dated in the future: dropped. The newest date wins a merge, so such an
+ *   entry would beat every real update to come; no honest event has one.
+ * - Anything else (saved before entries were marked, or never an event):
+ *   restored as a display hint. Names and avatars still paint, but it carries
+ *   no Lightning address or NIP-05, counts as never fetched, and the verified
+ *   kind-0 that is then fetched replaces it whole. That is how a mirror
+ *   written by a build that did not check signatures heals.
  */
 function seedPersistedProfiles(layer: facade.NostrDataLayer): void {
   const byPubkey = useNostrMetadataCache.getState().byPubkey;
-  const metadata: Record<string, facade.ProfileMetadata> = {};
+  const verified: Record<string, facade.ProfileMetadata> = {};
+  const hints: Record<string, facade.ProfileMetadata> = {};
   const createdAt: Record<string, number> = {};
   const fetchedAt: Record<string, number> = {};
-  let count = 0;
+  const latest = Math.floor(Date.now() / 1000) + facade.MAX_FUTURE_SKEW_SEC;
+  let dropped = 0;
   for (const [pubkey, entry] of Object.entries(byPubkey)) {
     if (isLegacyMockProfile(pubkey, entry)) continue;
-    const { fetchedAt: savedFetchedAt, createdAt: savedCreatedAt, ...rest } = entry;
-    metadata[pubkey] = rest;
-    fetchedAt[pubkey] = savedFetchedAt;
-    if (savedCreatedAt !== undefined) createdAt[pubkey] = savedCreatedAt;
-    count += 1;
+    const {
+      fetchedAt: savedFetchedAt,
+      createdAt: savedCreatedAt,
+      verified: savedVerified,
+      ...rest
+    } = entry;
+    if (savedCreatedAt !== undefined && savedCreatedAt > latest) {
+      dropped += 1;
+      continue;
+    }
+    if (savedVerified === true && savedCreatedAt !== undefined) {
+      verified[pubkey] = rest;
+      createdAt[pubkey] = savedCreatedAt;
+      fetchedAt[pubkey] = savedFetchedAt;
+    } else {
+      hints[pubkey] = rest;
+    }
   }
-  if (count === 0) return;
-  layer.cache.ingestProfileMetadata(metadata, 0, 'cache', { createdAt, fetchedAt });
-  log.debug('nostr.facade.profiles_boot_seeded', { count });
+  const counts = {
+    verified: Object.keys(verified).length,
+    hints: Object.keys(hints).length,
+    dropped,
+  };
+  if (counts.verified + counts.hints + dropped === 0) return;
+  layer.cache.ingestVerifiedProfiles(verified, createdAt, 'cache', fetchedAt);
+  layer.cache.ingestProfileHints(hints, 'cache');
+  log.debug('nostr.facade.profiles_boot_seeded', counts);
 }
 
 /**
@@ -156,7 +184,10 @@ function startProfilePersistence(
     }
     dirty = false;
     const records: Record<string, NostrProfileMetadata> = {};
+    const latest = Math.floor(Date.now() / 1000) + facade.MAX_FUTURE_SKEW_SEC;
     for (const [pubkey, saved] of Object.entries(useNostrMetadataCache.getState().byPubkey)) {
+      // A future-dated entry was not restored (see the seed): it leaves the disk too.
+      if (saved.createdAt !== undefined && saved.createdAt > latest) continue;
       if (!isLegacyMockProfile(pubkey, saved)) records[pubkey] = saved;
     }
     for (const record of layer.cache.profiles.values()) {

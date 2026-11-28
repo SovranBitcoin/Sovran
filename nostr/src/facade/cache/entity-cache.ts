@@ -9,6 +9,7 @@ import {
   type NormalizingStore,
 } from "./store";
 import { createPendingSet, type PendingSet } from "./pending";
+import { MAX_FUTURE_SKEW_SEC } from "../verify";
 
 // ---------------------------------------------------------------------------
 // Source ranking — when the SAME datum arrives from more than one transport,
@@ -49,11 +50,23 @@ export function sourceRank(source: CacheSource | undefined): number {
 // `clear()` it so one account never renders another's cached data.
 // ---------------------------------------------------------------------------
 
-/** A profile's kind-0, merged across sources; `seenAt` is the merge order. */
+/**
+ * A profile, merged across sources. It is one of two things:
+ *
+ * - `verified`: the fields of a kind-0 whose id, signature and author were
+ *   checked. `seenAt` is that event's `created_at`. This is the only kind of
+ *   record that can carry `lud16`, `lud06` or `nip05`.
+ * - a hint (`seenAt: 0`): display fields from somewhere that did not hand over
+ *   a checked event (an index row, a saved copy from before records were
+ *   marked, the account's own cached name). Shown until a verified event
+ *   arrives; never a payment destination.
+ */
 export type CachedProfile = ProfileMetadata & {
   pubkey: string;
-  /** Kind-0 `created_at` in unix seconds; 1 when unknown; 0 for a seed. */
+  /** Verified kind-0 `created_at` in unix seconds; 0 for a hint. */
   seenAt: number;
+  /** The fields are those of a kind-0 whose id, signature and author were checked. */
+  verified?: true;
   /** Epoch milliseconds of the latest settled metadata answer; seeds omit it. */
   fetchedAt?: number;
   /** Source rank of the dominant fields (nagg>primal>relay); breaks freshness ties. */
@@ -91,7 +104,12 @@ const DEFAULT_LIMITS = {
 
 export type EntityCacheLimits = Partial<typeof DEFAULT_LIMITS>;
 
-const PROFILE_BOOKKEEPING = new Set(['pubkey', 'seenAt', 'srcRank', 'fetchedAt']);
+const PROFILE_BOOKKEEPING = new Set(['pubkey', 'seenAt', 'srcRank', 'fetchedAt', 'verified']);
+/**
+ * Fields that say where money goes or who someone is. Only a verified kind-0
+ * may set them: an index row or a saved copy of unknown origin cannot.
+ */
+const VERIFIED_ONLY_FIELDS = ['lud16', 'lud06', 'nip05'] as const;
 
 function laterFetchedAt(existing: number | undefined, incoming: number | undefined): number | undefined {
   if (incoming === undefined) return existing;
@@ -100,15 +118,20 @@ function laterFetchedAt(existing: number | undefined, incoming: number | undefin
 }
 
 /**
- * Profile merge: a kind-0 is replaceable, so the newest `created_at` wins the
- * WHOLE value.
+ * Profile merge. A kind-0 is replaceable, so among verified events the newest
+ * `created_at` wins the WHOLE value, and nothing else may add to it.
  *
- * - Newer event: replaces every field; one it no longer carries is removed.
- *   That is what stops Send paying a Lightning address the person took down.
- * - Same `seenAt`: the higher-ranked source wins a conflict (nagg>primal>relay)
- *   and the other fills what it left blank.
- * - Older event: ignored. It may not fill a blank: that blank is a removal.
- * - Seed onto a real event: fills blank display fields, never `lud16`/`lud06`.
+ * - Verified over anything older or unverified: replaces every field; one it
+ *   does not carry is ABSENT. That is what stops Send paying a Lightning
+ *   address the person took down, and what heals a record a forged or stale
+ *   source wrote.
+ * - Verified at the same `created_at`: the higher-ranked source's copy stands
+ *   whole (nagg>primal>relay). Two sources agreeing on the event is the
+ *   ordinary case.
+ * - Older verified event: ignored. It may not fill a blank: that blank is a
+ *   removal.
+ * - Hint onto a verified record: ignored, for the same reason.
+ * - Hint onto a hint: fills blanks; a higher-ranked hint wins a conflict.
  */
 const mergeProfile: Merge<CachedProfile> = (existing, patch) => {
   if (!existing) return fieldLevelMerge(undefined, patch);
@@ -116,8 +139,17 @@ const mergeProfile: Merge<CachedProfile> = (existing, patch) => {
   const incomingRank = patch.srcRank ?? 0;
   const fetchedAt = laterFetchedAt(existing.fetchedAt, patch.fetchedAt);
 
-  if (incomingAt > existing.seenAt) {
-    const replaced: CachedProfile = { pubkey: existing.pubkey, seenAt: incomingAt, srcRank: incomingRank };
+  const replaces =
+    patch.verified === true &&
+    (incomingAt > existing.seenAt ||
+      (incomingAt === existing.seenAt && incomingRank >= existing.srcRank));
+  if (replaces) {
+    const replaced: CachedProfile = {
+      pubkey: existing.pubkey,
+      seenAt: incomingAt,
+      srcRank: incomingRank,
+      verified: true,
+    };
     for (const key in patch) {
       if (PROFILE_BOOKKEEPING.has(key)) continue;
       const value = patch[key as keyof CachedProfile];
@@ -129,18 +161,8 @@ const mergeProfile: Merge<CachedProfile> = (existing, patch) => {
 
   const base: CachedProfile = { ...existing };
   if (fetchedAt !== undefined) base.fetchedAt = fetchedAt;
-
-  if (incomingAt < existing.seenAt) {
-    if (incomingAt > 0) return base;
-    for (const key in patch) {
-      if (PROFILE_BOOKKEEPING.has(key) || key === 'lud16' || key === 'lud06') continue;
-      const value = patch[key as keyof CachedProfile];
-      if (value !== undefined && base[key as keyof CachedProfile] === undefined) {
-        base[key as keyof CachedProfile] = value as never;
-      }
-    }
-    return base;
-  }
+  // An older or equal verified event, or a hint over a verified record.
+  if (patch.verified === true || existing.verified === true) return base;
 
   const incomingWins = incomingRank >= existing.srcRank;
   if (incomingWins) base.srcRank = incomingRank;
@@ -152,24 +174,7 @@ const mergeProfile: Merge<CachedProfile> = (existing, patch) => {
       base[key as keyof CachedProfile] = value as never;
     }
   }
-  // Two real answers at the same order: the winning one is authoritative for
-  // payment addresses, so an address it lacks is cleared. Seeds never clear.
-  if (incomingWins && incomingAt > 0) {
-    if (patch.lud16 === undefined) delete base.lud16;
-    if (patch.lud06 === undefined) delete base.lud06;
-  }
   return base;
-};
-
-/** Per-pubkey overrides for an ingest whose entries do not share one time. */
-export type ProfileIngestTimes = {
-  /** Kind-0 `created_at` (unix seconds) per pubkey; replaces the call's `seenAt` where present. */
-  createdAt?: Readonly<Record<string, number | undefined>>;
-  /**
-   * When each entry was fetched (epoch ms); 0 for "never". Without it a real
-   * event is stamped now and a seed gets no stamp.
-   */
-  fetchedAt?: Readonly<Record<string, number | undefined>>;
 };
 
 export interface NostrEntityCache {
@@ -183,22 +188,31 @@ export interface NostrEntityCache {
   /** Profiles a fetch did not find, with when to ask again (memory-only). */
   readonly profileMisses: NormalizingStore<ProfileMiss>;
 
-  /** Seed minimal name+picture (feed/notification profiles) at low confidence, tagged by source. */
+  /** Seed minimal name+picture (feed/notification profiles) as a hint, tagged by source. */
   ingestProfileInfos(
     infos: Record<string, NaggProfileInfo>,
     source: CacheSource,
   ): void;
   /**
-   * Ingest full kind-0 metadata, tagged by source. `seenAt` is the merge order
-   * for every entry (0 = seed, 1 = event time unknown); `times` carries each
-   * entry's own kind-0 `created_at`.
+   * Ingest the metadata of kind-0 events the CALLER HAS VERIFIED: id recomputed,
+   * signature checked, author the one asked for (`EventVerifier.authentic`).
+   * `createdAt` is each event's `created_at` (unix seconds); an entry without
+   * one, or dated more than `MAX_FUTURE_SKEW_SEC` ahead, is dropped.
+   * `fetchedAt` (epoch ms) restores when an entry was fetched; absent means now.
    */
-  ingestProfileMetadata(
+  ingestVerifiedProfiles(
     metadata: Record<string, ProfileMetadata>,
-    seenAt: number,
+    createdAt: Readonly<Record<string, number | undefined>>,
     source: CacheSource,
-    times?: ProfileIngestTimes,
+    fetchedAt?: Readonly<Record<string, number | undefined>>,
   ): void;
+  /**
+   * Ingest display hints: profile fields from anything that is not a verified
+   * event. `lud16`, `lud06` and `nip05` are dropped, a hint never changes a
+   * verified record, and it is not stamped as fetched, so the real kind-0 is
+   * still asked for.
+   */
+  ingestProfileHints(metadata: Record<string, ProfileMetadata>, source: CacheSource): void;
   /**
    * A settled fetch did not return these pubkeys. `answered`: a source replied
    * and none had them (1 min → 10 min → 1 h). `failed`: no source replied (30 s).
@@ -278,21 +292,38 @@ export function createNostrEntityCache(
         ]),
       );
     },
-    ingestProfileMetadata(metadata, seenAt, source, times) {
+    ingestVerifiedProfiles(metadata, createdAt, source, fetchedAt) {
       const srcRank = sourceRank(source);
       const now = Date.now();
+      const latest = Math.floor(now / 1000) + MAX_FUTURE_SKEW_SEC;
+      const entries: [string, Partial<CachedProfile>][] = [];
+      for (const [pubkey, m] of Object.entries(metadata)) {
+        const at = createdAt[pubkey];
+        // No event time means no event; a future one would win every merge to come.
+        if (typeof at !== 'number' || !(at > 0) || at > latest) continue;
+        const given = fetchedAt?.[pubkey];
+        const stamp = given !== undefined ? (given > 0 ? given : undefined) : now;
+        entries.push([
+          pubkey,
+          {
+            ...m,
+            pubkey,
+            seenAt: at,
+            srcRank,
+            verified: true,
+            ...(stamp !== undefined ? { fetchedAt: stamp } : {}),
+          },
+        ]);
+      }
+      profiles.setMany(entries);
+    },
+    ingestProfileHints(metadata, source) {
+      const srcRank = sourceRank(source);
       profiles.setMany(
         Object.entries(metadata).map(([pubkey, m]) => {
-          const createdAt = times?.createdAt?.[pubkey];
-          const at = typeof createdAt === 'number' && createdAt > 0 ? createdAt : seenAt;
-          // A given stamp is used as is; 0 means "never fetched" and leaves none.
-          const given = times?.fetchedAt?.[pubkey];
-          const fetchedAt =
-            given !== undefined ? (given > 0 ? given : undefined) : at > 0 ? now : undefined;
-          return [
-            pubkey,
-            { ...m, pubkey, seenAt: at, srcRank, ...(fetchedAt !== undefined ? { fetchedAt } : {}) },
-          ];
+          const hint: Partial<CachedProfile> = { ...m, pubkey, seenAt: 0, srcRank };
+          for (const field of VERIFIED_ONLY_FIELDS) delete hint[field];
+          return [pubkey, hint];
         }),
       );
     },
