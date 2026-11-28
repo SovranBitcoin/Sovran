@@ -1,8 +1,8 @@
 /** @jest-environment node */
-import { Amount, Manager, MemoryRepositories } from '@cashu/coco-core';
+import { Amount, type Manager, MemoryRepositories } from '@cashu/coco-core';
 
 import { startReceiveRecovery } from '@/runtime/receiveRecovery';
-import { hasPendingReceiveAttempts } from '@/shared/lib/cashu/managerInternals';
+import { hasPendingReceiveAttempts, openLocalCocoManager } from '@/shared/lib/cashu/managerInternals';
 import { AppState } from 'react-native';
 
 let mockAppState = 'active';
@@ -19,6 +19,7 @@ jest.mock('@/runtime/connectivity', () => ({
 jest.mock('@/shared/lib/logger', () => ({
   log: { warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
   redactError: (error: unknown) => error,
+  initPhase: (_name: string, work: () => unknown) => work(),
 }));
 jest.mock('@/shared/stores/global/walletLifecycleStore', () => ({
   useWalletLifecycleStore: { getState: () => ({ restoreStatus: 'complete' }) },
@@ -154,7 +155,7 @@ it('keeps a forced pass that lands while another pass is running', async () => {
 it("reads the pending attempts from a real Coco manager's repository", async () => {
   jest.useRealTimers();
   const repo = new MemoryRepositories();
-  const real = new Manager({ repo, seedGetter: async () => new Uint8Array(64) } as never);
+  const real = await openLocalCocoManager({ repo, seedGetter: async () => new Uint8Array(64) });
   expect(await hasPendingReceiveAttempts(real)).toBe(false);
   await repo.paymentRequestReceiveAttemptRepository.create({
     id: 'attempt-a',
