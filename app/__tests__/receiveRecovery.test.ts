@@ -1,7 +1,8 @@
 /** @jest-environment node */
-import type { Manager } from '@cashu/coco-core';
+import { Amount, Manager, MemoryRepositories } from '@cashu/coco-core';
 
 import { startReceiveRecovery } from '@/runtime/receiveRecovery';
+import { hasPendingReceiveAttempts } from '@/shared/lib/cashu/managerInternals';
 import { AppState } from 'react-native';
 
 let mockAppState = 'active';
@@ -23,14 +24,26 @@ jest.mock('@/shared/stores/global/walletLifecycleStore', () => ({
   useWalletLifecycleStore: { getState: () => ({ restoreStatus: 'complete' }) },
 }));
 
+jest.mock('@/shared/lib/cashu/cocoFeedback', () => ({ reportCocoApiFailure: jest.fn() }));
+jest.mock('@/shared/stores/global/walletRestorePhase', () => ({
+  isSafeToMint: (status: string) => status === 'complete',
+}));
+
 type Op = { id: string; state: string };
 let operations: Op[];
-let onPrepared: ((payload: { operationId: string }) => void) | undefined;
+let attempts: string[];
+let onPrepared: (() => void) | undefined;
 const recover = jest.fn(async () => undefined);
-const listInFlight = jest.fn(async () => operations.filter((op) => op.state === 'executing'));
-const get = jest.fn(async (id: string) => operations.find((op) => op.id === id) ?? null);
+const inState = (state: string) => async () => operations.filter((op) => op.state === state);
+const listInFlight = jest.fn(inState('executing'));
+const listPrepared = jest.fn(inState('prepared'));
 const manager = {
-  ops: { receive: { listInFlight, get } },
+  ops: { receive: { listInFlight, listPrepared } },
+  paymentRequestReceiveService: {
+    attemptRepository: {
+      getByState: async (state: string) => attempts.filter((attempt) => attempt === state),
+    },
+  },
   recoverPendingPaymentRequestReceiveAttempts: recover,
   on: (_event: string, handler: typeof onPrepared) => {
     onPrepared = handler;
@@ -54,11 +67,12 @@ beforeEach(() => {
     return { remove: () => mockAppListeners.delete(listener) };
   }) as never);
   operations = [];
+  attempts = [];
   mockAppState = 'active';
   mockOffline = false;
   recover.mockClear();
   listInFlight.mockClear();
-  get.mockClear();
+  listPrepared.mockClear();
 });
 afterEach(() => {
   stop?.();
@@ -94,14 +108,68 @@ it('with no receive in flight reads once and then schedules nothing', async () =
   expect(recover).not.toHaveBeenCalled();
 });
 
-it('watches a prepared receive that goes executing without an event', async () => {
+it('finds a receive that goes executing without an event, however long it sat prepared', async () => {
   stop = startReceiveRecovery(manager, () => true);
   await advance(0);
   operations = [{ id: 'receive-b', state: 'prepared' }];
-  onPrepared!({ operationId: 'receive-b' });
+  onPrepared!();
+  await advance(10 * 60_000);
+  expect(recover).not.toHaveBeenCalled();
   operations[0].state = 'executing'; // execute() lost its mint response
-  await advance(35_000);
+  await advance(30_000);
   expect(recover).toHaveBeenCalledTimes(1);
+});
+
+it('looks again within 5 s of a receive being prepared', async () => {
+  stop = startReceiveRecovery(manager, () => true);
+  await advance(60_000);
+  operations = [{ id: 'receive-b', state: 'prepared' }];
+  onPrepared!();
+  operations[0].state = 'executing';
+  await advance(5_000);
+  expect(recover).toHaveBeenCalledTimes(1);
+});
+
+it.each(['received', 'validating', 'receiving'])(
+  'recovers a payment-request attempt left %s with no receive executing',
+  async (state) => {
+    attempts = [state];
+    stop = startReceiveRecovery(manager, () => true);
+    await advance(30_000);
+    expect(recover).toHaveBeenCalledTimes(1);
+    attempts = ['finalized'];
+    await advance(10 * 60_000);
+    expect(recover).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('keeps a forced pass that lands while another pass is running', async () => {
+  operations = [{ id: 'receive-a', state: 'executing' }];
+  stop = startReceiveRecovery(manager, () => true); // its first read is under way
+  for (const listener of mockAppListeners) listener('active');
+  await advance(0);
+  expect(recover).toHaveBeenCalledTimes(1);
+});
+
+it("reads the pending attempts from a real Coco manager's repository", async () => {
+  jest.useRealTimers();
+  const repo = new MemoryRepositories();
+  const real = new Manager({ repo, seedGetter: async () => new Uint8Array(64) } as never);
+  expect(await hasPendingReceiveAttempts(real)).toBe(false);
+  await repo.paymentRequestReceiveAttemptRepository.create({
+    id: 'attempt-a',
+    requestOperationId: 'request-a',
+    transport: 'inband',
+    payloadHash: 'hash',
+    mintUrl: 'https://mint.example',
+    unit: 'sat',
+    grossAmount: Amount.from(1),
+    state: 'validating',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  expect(await hasPendingReceiveAttempts(real)).toBe(true);
+  await real.dispose();
 });
 
 it('recovers at once on return to the foreground or to the network', async () => {
