@@ -11,7 +11,7 @@ import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect'
  * by the time it arrived, never by when the clock last looked.
  */
 export function useBoundaryClock(boundaryMs: number | null | undefined, scope?: string): number {
-  const boundary = boundaryMs ?? null;
+  const boundary = boundaryMs != null && Number.isFinite(boundaryMs) ? boundaryMs : null;
   const [clock, setClock] = useState(() => ({ scope, boundary, now: Date.now() }));
   let now = clock.now;
   if (clock.scope !== scope || clock.boundary !== boundary) {
