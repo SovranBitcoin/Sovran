@@ -234,12 +234,38 @@ describe('Pay on another payment than the one being confirmed', () => {
     const other = screen(tm.machine, history({ quoteId: '', ...(fields as Fields) }));
     expect(other.offered()).toBe(false);
     expect(other.reason()).toBe('not-current-payment');
+    const refusals = () => tm.notificationCalls.filter((c) => c.key === 'onPaymentNotCurrent').length;
     await other.pay();
     expect(paid()).toBe(0);
+    // Never silently: the tap is told why nothing happened.
+    expect(refusals()).toBe(1);
     // The preview the machine is on is untouched, and still pays.
     tm.assertStep('navigateToMeltPreview');
     await screen(tm.machine, shown(tm)).pay();
     expect(paid()).toBe(1);
+    expect(refusals()).toBe(1);
+  });
+
+  it('says so while another payment is being sent, and once it was', async () => {
+    let finish!: (value: { historyEntry: string }) => void;
+    const { tm } = await onPreview({
+      executeMelt: () => new Promise((resolve) => (finish = resolve)),
+    });
+    const refusals = () => tm.notificationCalls.filter((c) => c.key === 'onPaymentNotCurrent').length;
+    const own = screen(tm.machine, shown(tm));
+    const other = screen(tm.machine, history({ id: 'melt-preview-0', quoteId: '' }));
+    const paying = own.pay();
+    await other.pay();
+    expect(refusals()).toBe(1);
+    // A second tap on the payment being sent is not a stale one.
+    await screen(tm.machine, shown(tm)).pay();
+    expect(refusals()).toBe(1);
+    finish({ historyEntry: JSON.stringify({ id: 'melt-1', type: 'melt', state: 'PAID' }) });
+    await paying;
+    await other.pay();
+    expect(refusals()).toBe(2);
+    await screen(tm.machine, shown(tm)).pay();
+    expect(refusals()).toBe(2);
   });
 
   it('refuses through a mint list opened over the other payment', async () => {

@@ -1116,6 +1116,7 @@ export function createPaymentMachine(
         currentStep: step,
         reason: "notCurrentPayment",
       });
+      tell("onPaymentNotCurrent", () => notifications?.onPaymentNotCurrent?.());
       return;
     }
 

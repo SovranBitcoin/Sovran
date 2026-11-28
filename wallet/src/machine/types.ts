@@ -694,6 +694,11 @@ export type NotificationHandlerMap = {
    */
   onMissingMintForAmount?: () => MaybeAsync;
   /**
+   * Called when Pay was tapped on a payment the machine is not on: a screen
+   * left behind by another payment. Nothing was paid.
+   */
+  onPaymentNotCurrent?: () => MaybeAsync;
+  /**
    * Called when a built-in copy action succeeds. The wallet decides how to
    * present the feedback (toast, haptic, etc.).
    *

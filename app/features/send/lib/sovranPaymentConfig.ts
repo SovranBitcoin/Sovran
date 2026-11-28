@@ -492,6 +492,9 @@ export function createSovranNotifications(
     onMissingMintForAmount: () => {
       staticPopup('no-mint-selected');
     },
+    onPaymentNotCurrent: () => {
+      staticPopup('payment-not-current');
+    },
     onCopied: (target) => {
       copyPopup(target as Parameters<typeof copyPopup>[0]);
     },

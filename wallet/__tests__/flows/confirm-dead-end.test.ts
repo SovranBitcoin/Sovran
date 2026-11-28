@@ -156,14 +156,13 @@ describe('a Pay tap on a mint-less selectMint step (BTC-09)', () => {
 describe('Pay on a still-mounted preview after the machine moved to error', () => {
   const RECIPIENT = 'cd'.repeat(32);
 
-  // QUIRK: BTC-09 says a confirm tap must never be dropped silently, but here
-  // it is. A Lightning-address melt failed, the person dismissed the
-  // npub.cash fallback (step `error`, MELT_FAILED), then tapped Pay on the
-  // preview that is still on screen. The machine is not on the preview, so
-  // the tap runs nothing and shows nothing; the error keeps its code and
-  // message. Whether that tap should retry the payment, reopen the preview or
-  // show the error again is a product choice, not settled here.
-  it('runs nothing and keeps the error as it was', async () => {
+  // A Lightning-address melt failed, the person dismissed the npub.cash
+  // fallback (step `error`, MELT_FAILED), then tapped Pay on the preview that
+  // is still on screen. The machine is not on the preview, so the tap runs
+  // nothing and says the payment is no longer open; the error keeps its code
+  // and message. Whether that tap should retry the payment, reopen the preview
+  // or show the error again is a product choice, not settled here.
+  it('runs nothing, says so, and keeps the error as it was', async () => {
     let attempts = 0;
     const tm = createTestMachine({
       operations: {
@@ -187,6 +186,7 @@ describe('Pay on a still-mounted preview after the machine moved to error', () =
     await tm.confirmMelt();
 
     expect(attempts).toBe(1);
+    expect(tm.notificationCalls.filter((c) => c.key === 'onPaymentNotCurrent')).toHaveLength(1);
     tm.assertStep('error');
     expect(tm.handlerCalls).toHaveLength(handlerCalls);
     tm.assertError({

@@ -15,6 +15,7 @@ import {
   nfcSendFailedPopup,
   paramPopup,
   sendMemoPopup,
+  staticPopup,
 } from '@/shared/lib/popup';
 import * as Clipboard from 'expo-clipboard';
 import { writeTokenToNFC } from '@/shared/lib/nfc';
@@ -962,6 +963,11 @@ it('shows the NFC unfunded-unit explanation from the wallet', () => {
     title: 'Currency unavailable',
     message,
   });
+});
+
+it('tells a refused Pay that its payment is no longer open', () => {
+  void createSovranNotifications().onPaymentNotCurrent?.();
+  expect(staticPopup).toHaveBeenCalledWith('payment-not-current');
 });
 
 describe('createSovranNotifications scan history', () => {
