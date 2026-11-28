@@ -133,8 +133,8 @@ interface StartBLERequest {
   identityMaterial: BitchatBLEIdentityMaterial;
   /** Our standing NUT-18 payment request; null or absent until mints load. */
   creq?: string | null;
-  /** Join the public Bitchat mesh; otherwise only the wallet discovery service. */
-  publicMesh: boolean;
+  /** Join the public mesh, or only wallet discovery; asked as native is called. */
+  publicMesh: () => boolean;
 }
 
 function startNativeBLE({
@@ -161,7 +161,7 @@ function startNativeBLE({
         // Our standing NUT-18 payment request (accepted mints + P2PK lock key),
         // built in JS from the user's trusted mints. null until mints load.
         creq ?? null,
-        !publicMesh
+        !publicMesh()
       )
     : unavailable();
 }

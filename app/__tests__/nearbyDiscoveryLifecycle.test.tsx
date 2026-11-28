@@ -594,7 +594,7 @@ describe('starting and stopping Bluetooth', () => {
     expect(mockNative.startBLE.mock.calls.at(-1)!.at(-1)).toBe(false);
 
     release();
-    await flush(GRACE);
+    await flush();
     expect(mockNative.startBLE.mock.calls.at(-1)!.at(-1)).toBe(true);
     expect(mockNative.startBLE).toHaveBeenCalledTimes(3);
     view.unmount();
@@ -710,7 +710,7 @@ describe('a Bluetooth chat', () => {
     view.unmount();
   });
 
-  it('closing over a wallet view leaves the public mesh after the grace period, with one restart', async () => {
+  it('closing over a wallet view leaves the public mesh at once, with one restart', async () => {
     const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
     const view = await mount({ viewOpen: false });
     const chat = openChat();
@@ -719,15 +719,18 @@ describe('a Bluetooth chat', () => {
       peer('abcdefabcdefabcd', { authenticatedNoiseFingerprint: fingerprint }),
     ]);
 
+    const restarting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(restarting.promise);
     chat.unmount();
     const wallet = openScreen();
     emit('onBLEPeerUpdate', { type: 'list', peers: [] });
-    await flush(GRACE - 1);
-    // Still on the public mesh: a stock client must get no wallet message.
+    await flush();
+    // Not known to have left the public mesh: a stock client must get no wallet message.
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([false, true]);
     expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
-    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
 
-    await flush(1);
+    restarting.resolve();
+    await flush();
     expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([false, true]);
     expect(mockNative.stopBLE).not.toHaveBeenCalled();
     expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
@@ -827,6 +830,58 @@ describe('a Bluetooth chat', () => {
     expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
     chat.unmount();
     wallet.unmount();
+    view.unmount();
+  });
+
+  it('one that closed while another start was pending never joins the public mesh', async () => {
+    const view = await mount({ viewOpen: false });
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const wallet = openScreen();
+    await flush();
+
+    const chat = openChat('ble');
+    await flush();
+    chat.unmount();
+    await flush(GRACE / 2);
+    starting.resolve();
+    await flush(GRACE * 5);
+
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([true]);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    wallet.unmount();
+    view.unmount();
+  });
+
+  it('one opened and closed in the same tick never joins the public mesh', async () => {
+    const view = await mount();
+
+    mod.holdPublicMesh()();
+    await flush(GRACE);
+
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).not.toContain(false);
+    expect(mockNative.startBLE.mock.calls.at(-1)![6]).toBe(true);
+    view.unmount();
+  });
+
+  it('a start held back until the last view closed is not issued in the grace period', async () => {
+    const view = await mount({ viewOpen: false });
+    const stopping = deferred();
+    mockNative.stopBLE.mockReturnValueOnce(stopping.promise);
+    const first = openChat('ble');
+    await flush();
+    first.unmount();
+    await flush(GRACE);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+
+    const second = openChat('ble');
+    await flush();
+    second.unmount();
+    stopping.resolve();
+    await flush(GRACE * 5);
+
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 

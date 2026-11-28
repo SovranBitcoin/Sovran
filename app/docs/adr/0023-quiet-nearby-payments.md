@@ -9,8 +9,11 @@ list, the BitChat network sheet or a Bluetooth chat) is in front and the app is
 active, because the always-on mesh was the app's largest constant battery cost.
 Views hold the radio; the discovery owner alone commands it. It stops at once
 in the background, and 400 ms after the last hold otherwise, so moving between
-two nearby views does not restart the mesh. Leaving the public mesh waits the
-same 400 ms. A receiver must therefore have a nearby view in front to be found.
+two nearby views does not restart the mesh. That grace only delays the final
+stop: whether a start is issued, and on which mesh, follows from the holds that
+exist as native is called, so a closed chat never causes a public join, and its
+last hold's release returns a held wallet view to the wallet mesh at once. A
+mesh switch forgets every verified capability. A receiver must therefore have a nearby view in front to be found.
 Send does not hold the radio: its Nut Drop entry opens the view that does. The
 paragraph below describes the earlier behaviour. Payment identity, the journal
 and delivery over Nostr are unchanged.

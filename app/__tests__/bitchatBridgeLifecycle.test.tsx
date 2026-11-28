@@ -91,7 +91,7 @@ const REQUEST = {
   nickname: 'Tester',
   profileScope: 'profile-0',
   identityMaterial: IDENTITY,
-  publicMesh: false,
+  publicMesh: () => false,
 };
 const PEER = '0123456789abcdef';
 
@@ -212,9 +212,18 @@ describe('starting and stopping the mesh', () => {
 
 describe('the public mesh', () => {
   it('starts with wallet discovery off when asked to join the public mesh', async () => {
-    await startBLE({ ...REQUEST, publicMesh: true });
+    await startBLE({ ...REQUEST, publicMesh: () => true });
 
     expect(walletDiscoveryArgs()).toEqual([false]);
+  });
+
+  it('asks when native is called, not when the start is queued', async () => {
+    let publicMesh = true;
+    const started = startBLE({ ...REQUEST, publicMesh: () => publicMesh });
+    publicMesh = false;
+    await started;
+
+    expect(walletDiscoveryArgs()).toEqual([true]);
   });
 });
 
