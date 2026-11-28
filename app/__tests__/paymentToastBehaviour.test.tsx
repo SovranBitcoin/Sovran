@@ -9,6 +9,7 @@
  * Each case is a way the toasts used to go wrong (T1–T11 of the toast audit).
  */
 
+import type { AppStateStatus } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import { useManagerContext } from '@cashu/coco-react';
@@ -19,7 +20,7 @@ import { usePaymentStatusListener } from '@/shared/hooks/usePaymentStatusListene
 import { staticPopup } from '@/shared/lib/popup';
 import { showToast } from '@/shared/lib/popup/popups/bridge';
 // The module that puts the payment toasts on the stack; the app's popup index loads it.
-import '@/shared/lib/popup/popups/payment';
+import { followAppState } from '@/shared/lib/popup/popups/payment';
 import { focusTransaction, paymentToasts } from '@/shared/stores/runtime/paymentStatusStore';
 import { useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
 import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
@@ -190,6 +191,17 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
   },
 }));
 
+/** The phone's app state, as the payment toasts follow it. */
+let appStateChange: ((state: AppStateStatus) => void) | undefined;
+followAppState({
+  currentState: 'active',
+  addEventListener: (_event, listener) => {
+    appStateChange = listener;
+    return { remove: () => undefined };
+  },
+});
+const appState = (state: AppStateStatus) => act(() => appStateChange!(state));
+
 const MINT = 'https://mint.example';
 const BASE = { mintUrl: MINT, amount: 200, unit: 'sat' };
 const navigate = jest.mocked(guardedRouter.navigate);
@@ -324,6 +336,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  appState('active');
   act(() => paymentToasts.setFocus(null));
   act(() => renderer.unmount());
   // Toasts in flight hold timers: none may outlive its test.
@@ -1025,5 +1038,74 @@ describe('a payment that is not the swap’s, while a swap runs (R6)', () => {
     mintFinalized('q1');
     advance(1000);
     expect(stages()).toEqual(['receive-confirmed']);
+  });
+});
+
+describe('a result is on screen only while it can be seen (R7)', () => {
+  const deposit = (operationId: string) =>
+    emit('mint-op:finalized', {
+      mintUrl: MINT,
+      operationId,
+      operation: { quoteId: 'q-address', method: 'onchain', unit: 'sat', amount: 500 },
+    });
+  const failOwnMelt = () =>
+    act(() => void notifications.onPaymentFailed!({ variant: 'melt', ...BASE, message: 'No route' }));
+
+  it('follows the app going to the background and coming back', () => {
+    expect(appStateChange).toEqual(expect.any(Function));
+  });
+
+  it('shows a failure that happened behind its own transaction screen once that screen is left, for its full time', () => {
+    let leave = () => {};
+    act(() => void (leave = focusTransaction('screen-1', ['mq1'])));
+    startMelt('mq1');
+    advance(1000);
+    failOwnMelt();
+    advance(60_000);
+    expect(stages()).toEqual([]);
+
+    act(() => leave());
+    expect(stages()).toEqual(['melt-failed']);
+    advance(2900);
+    expect(stages()).toEqual(['melt-failed']);
+    advance(200);
+    expect(stages()).toEqual([]);
+  });
+
+  it('does not replay a success its own transaction screen already showed', () => {
+    let leave = () => {};
+    act(() => void (leave = focusTransaction('screen-1', ['mq1'])));
+    startMelt('mq1');
+    advance(1000);
+    emit('melt-op:finalized', meltFinalized('mq1'));
+    advance(60_000);
+    act(() => leave());
+    expect(stages()).toEqual([]);
+  });
+
+  it('keeps a result that arrived while the app was in the background until it has been seen', () => {
+    appState('background');
+    deposit('op-1');
+    failOwnMelt();
+    advance(60_000);
+
+    appState('active');
+    expect(stages().sort()).toEqual(['melt-failed', 'receive-confirmed']);
+    advance(2900);
+    expect(stages().sort()).toEqual(['melt-failed', 'receive-confirmed']);
+    advance(200);
+    expect(stages()).toEqual([]);
+  });
+
+  it('gives a result the time it had left when the app comes back', () => {
+    deposit('op-1');
+    advance(1000);
+    appState('inactive');
+    advance(60_000);
+    appState('active');
+    advance(1900);
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(200);
+    expect(stages()).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { onToastStackConnected, showCustomToast } from './bridge';
 import { PaymentStatusToast } from '../PaymentStatusToast';
 import { popupLog } from '@/shared/lib/logger';
@@ -84,6 +85,27 @@ function syncPaymentToasts(): void {
 // Installed once, when the popup module loads (the app's root imports it).
 usePaymentStatusStore.subscribe(syncPaymentToasts);
 onToastStackConnected(syncPaymentToasts);
+
+/**
+ * A result's time on screen runs only while the app is in front: the toasts
+ * follow the phone's app state. Installed once with the real `AppState`.
+ */
+export function followAppState(
+  appState: {
+    currentState: AppStateStatus;
+    addEventListener: (
+      event: 'change',
+      listener: (state: AppStateStatus) => void
+    ) => { remove: () => void };
+  } = AppState
+): void {
+  // Anything but a known "not in front" state counts as in front (the state
+  // is briefly unknown at launch).
+  const inFront = (state: AppStateStatus) => state !== 'background' && state !== 'inactive';
+  paymentToasts.setActive(inFront(appState.currentState));
+  appState.addEventListener('change', (state) => paymentToasts.setActive(inFront(state)));
+}
+followAppState();
 
 export const paymentCancelledPopup = makeStaticPopup({
   message: 'Payment cancelled',

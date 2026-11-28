@@ -702,3 +702,74 @@ describe('more toasts than fit on screen', () => {
     ]);
   });
 });
+
+describe('a result’s time runs only while it can be seen', () => {
+  it('holds a failure hidden by its transaction screen, and shows it for its full time once the screen is left', () => {
+    const { machine, screen } = setup();
+    machine.setFocus({ token: 's1', ids: ['q1'] });
+    machine.start('melt:q1', 'pay', { ids: ['q1'] });
+    machine.report('melt:q1', 'failed', 'no');
+    advance(resultMs * 10);
+    expect(screen()).toEqual([]);
+    expect(machine.get('melt:q1')?.phase).toBe('failed');
+
+    machine.setFocus(null);
+    expect(screen()).toEqual(['melt:q1:failed:no']);
+    advance(resultMs - 1);
+    expect(screen()).toEqual(['melt:q1:failed:no']);
+    advance(1);
+    expect(screen()).toEqual([]);
+  });
+
+  it('counts only the time a failure was actually in view, across screens coming and going', () => {
+    const { machine, screen } = setup();
+    machine.report('melt:q1', 'failed', 'no', { ids: ['q1'] });
+    advance(1000);
+    machine.setFocus({ token: 's1', ids: ['q1'] });
+    advance(resultMs * 10);
+    machine.setFocus(null);
+    advance(resultMs - 1000 - 1);
+    expect(screen()).toEqual(['melt:q1:failed:no']);
+    advance(1);
+    expect(screen()).toEqual([]);
+  });
+
+  it('lets a success run out behind the screen that is showing it', () => {
+    const { machine, screen, finished } = setup();
+    machine.setFocus({ token: 's1', ids: ['q1'] });
+    machine.report('melt:q1', 'done', 'paid', { ids: ['q1'] });
+    advance(resultMs);
+    expect(finished).toEqual(['melt:q1:done']);
+    machine.setFocus(null);
+    expect(screen()).toEqual([]);
+  });
+
+  it('stops every result’s clock while the app is not active, and resumes it after', () => {
+    const { machine, screen } = setup();
+    machine.report('mint:q1', 'done', 'received');
+    advance(1000);
+    machine.setActive(false);
+    machine.report('melt:q2', 'failed', 'no');
+    advance(resultMs * 10);
+    expect(screen()).toEqual(['mint:q1:done:received', 'melt:q2:failed:no']);
+
+    machine.setActive(true);
+    advance(resultMs - 1000 - 1);
+    expect(screen()).toEqual(['mint:q1:done:received', 'melt:q2:failed:no']);
+    advance(1);
+    expect(screen()).toEqual(['melt:q2:failed:no']);
+    advance(1000);
+    expect(screen()).toEqual([]);
+  });
+
+  it('keeps to the limit on screen when a hidden failure comes into view', () => {
+    const { machine, screen } = setup();
+    machine.setFocus({ token: 's1', ids: ['q0'] });
+    machine.report('melt:q0', 'failed', 'no', { ids: ['q0'] });
+    for (const key of ['a', 'b', 'c']) machine.report(key, 'done', 'ok');
+    expect(screen()).toEqual(['a:done:ok', 'b:done:ok', 'c:done:ok']);
+    machine.setFocus(null);
+    // The failure is seen now; the oldest success gave up its place.
+    expect(screen()).toEqual(['melt:q0:failed:no', 'b:done:ok', 'c:done:ok']);
+  });
+});
