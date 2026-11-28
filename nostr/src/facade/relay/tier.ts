@@ -44,17 +44,11 @@ export type RelayTierConfig = {
   connection: RelayConnection;
 };
 
-/** The tier the app builds: every profile and list is checked by the shared verifier. */
 export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
   return relayTierVerifiedBy(config, sharedEventVerifier);
 }
 
-/**
- * The tier over a verifier the caller supplies. For tests only (counting
- * checks, scripting a tier's answer by hand): `relay/index.ts` does not
- * export it, so nothing outside this package can build a tier that skips the
- * signature check.
- */
+/** Tests only (their own verifier). Not exported by `relay/index.ts`, nor used by the app (hence the knip exemption). */
 export function relayTierVerifiedBy(config: RelayTierConfig, verifier: EventVerifier): NostrTierStrategy {
   return {
     tier: 'relay',

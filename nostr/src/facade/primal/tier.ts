@@ -33,17 +33,11 @@ export type PrimalTierConfig = {
 // ranks), so every profile and contact list is verified here exactly as one
 // from a relay is; only the counts are taken on Primal's word.
 
-/** The tier the app builds: every profile and list is checked by the shared verifier. */
 export function createPrimalTier(config: PrimalTierConfig): NostrTierStrategy {
   return primalTierVerifiedBy(config, sharedEventVerifier);
 }
 
-/**
- * The tier over a verifier the caller supplies. For tests only (counting
- * checks, scripting a tier's answer by hand): `primal/index.ts` does not
- * export it, so nothing outside this package can build a tier that skips the
- * signature check.
- */
+/** Tests only (their own verifier). Not exported by `primal/index.ts`, nor used by the app (hence the knip exemption). */
 export function primalTierVerifiedBy(config: PrimalTierConfig, verifier: EventVerifier): NostrTierStrategy {
   return {
     tier: 'primal',

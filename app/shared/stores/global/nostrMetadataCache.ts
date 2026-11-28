@@ -49,12 +49,7 @@ export interface NostrProfileMetadata {
    * only, with no payment address, and its real kind-0 is fetched again.
    */
   verified?: boolean;
-  /**
-   * Id of that kind-0. Saved so the NIP-01 tie-break between two events of one
-   * second (the lowest id stands) holds across a restart. Absent on an entry
-   * saved before it was kept: such an entry is not replaced by any event of
-   * its own second, only by a newer one.
-   */
+  /** Id of that kind-0: keeps the same-second tie-break (lowest id) across a restart. Absent on entries saved before it was kept. */
   eventId?: string;
 }
 

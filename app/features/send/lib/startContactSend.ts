@@ -81,7 +81,6 @@ export function startContactSend(
   prefetchNutzapProfile(pubkey);
   // Their profile too (batched; nothing is sent when it is verified and
   // fresh): a saved copy's address is withheld until its kind-0 is verified.
-  // Peeked, not built: this module stays clear of the data layer's graph.
   peekNostrDataLayer()?.ensureProfiles([pubkey]);
   // A row from local search may not carry their address; the entity cache
   // often does. Only when neither has one fall back to npub.cash, which can

@@ -30,12 +30,7 @@ type ProfileMetadata = facade.ProfileMetadata;
 const MIRROR_WAIT_MS = 1_500;
 const MIRROR_WAIT = { orFailed: true, timeoutMs: MIRROR_WAIT_MS } as const;
 
-/**
- * Pubkeys rows asked for before the saved mirror was known, with the data
- * layer that was current when they asked. A layer belongs to one account: if
- * another is current when the wait ends, the keys are dropped, not asked for
- * on the next account's layer.
- */
+/** Pubkeys asked for before the saved mirror was known, and the layer (one account's) that was current: dropped if another is by then. */
 let heldForMirror: { layer: facade.NostrDataLayer; pubkeys: Set<string> } | null = null;
 
 /**
