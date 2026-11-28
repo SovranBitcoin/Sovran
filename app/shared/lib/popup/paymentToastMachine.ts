@@ -17,6 +17,12 @@
  *                           │  failed ─► done (a late success corrects it)
  *                           └─ resultMs ─► finished (remembered, never replayed)
  *
+ * At most `maxVisible` toasts are on screen. One more makes room by closing the
+ * oldest success; with none, a result puts the oldest spinner aside (parked:
+ * its own result is still told) and a new spinner starts aside itself. A
+ * failure is never taken off for room: a result that finds the screen full of
+ * failures waits for the first of them to close.
+ *
  * A visible state stays at least `minVisibleMs`; reports that arrive sooner are
  * coalesced to the latest. New wording for the same spinner (the next step of
  * a swap) waits `spinnerDelayMs` like a start does, so a step that ends at
@@ -54,6 +60,8 @@ export const TOAST_TIMING: ToastTiming = {
 
 /** Results remembered after their toast closed, so a repeat is not shown again. */
 const MAX_FINISHED = 50;
+/** Payment toasts on screen at once. */
+const MAX_VISIBLE = 3;
 /** Toasts tracked off screen, waiting for their payment's result. */
 const MAX_PARKED = 30;
 /** Starter keys remembered after `bind`, so the starter still reaches its toast. */
@@ -100,6 +108,8 @@ interface StartOptions {
 
 interface MachineOptions<C> {
   timing?: Partial<ToastTiming>;
+  /** How many toasts may be on screen at once; defaults to three. */
+  maxVisible?: number;
   /**
    * The account whose payments these are, now. Every toast, and everything
    * remembered, belongs to the account it was created under: once this answers
@@ -142,6 +152,8 @@ interface Rec<C> {
   shown: Shown<C> | null;
   /** Off screen but tracked; only a result brings it back. */
   parked: boolean;
+  /** A result with no room on screen yet: drawn as soon as a toast leaves. */
+  waiting: boolean;
   unboundGroup: string | null;
   focusToken: string | null;
   slowAt: number | null;
@@ -170,6 +182,7 @@ function accepts(from: ToastPhase, to: ToastPhase): boolean {
 
 export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   const timing: ToastTiming = { ...TOAST_TIMING, ...options.timing };
+  const maxVisible = options.maxVisible ?? MAX_VISIBLE;
   const sameContent =
     options.sameContent ?? ((a: C, b: C) => JSON.stringify(a) === JSON.stringify(b));
   const recs = new Map<string, Rec<C>>();
@@ -214,7 +227,22 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     return list;
   }
 
+  let admitting = false;
+  /** A toast left the screen: results that were waiting for room are drawn. */
+  function admit(): void {
+    if (admitting) return;
+    admitting = true;
+    try {
+      for (const rec of [...recs.values()]) {
+        if (rec.waiting && recs.get(rec.key) === rec) settle(rec);
+      }
+    } finally {
+      admitting = false;
+    }
+  }
+
   function emit(): void {
+    admit();
     const next = views();
     const signature = JSON.stringify(next);
     if (signature === lastEmitted) return;
@@ -275,9 +303,33 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     clearTimer(rec);
     rec.shown = null;
     rec.parked = true;
+    rec.waiting = false;
     const parked = [...recs.values()].filter((r) => r.parked);
     for (const stale of parked.slice(0, -MAX_PARKED)) remove(stale);
     releaseHeld();
+  }
+
+  /**
+   * Make room on screen for `rec`, which is about to be drawn. Returns false
+   * when the screen is full of toasts that may not be taken off for it.
+   */
+  function makeRoom(rec: Rec<C>): boolean {
+    // Its own transaction's screen is in front: it takes no room.
+    if (suppressed(rec)) return true;
+    const onScreen = () => [...recs.values()].filter((r) => r !== rec && r.shown && !suppressed(r));
+    for (let others = onScreen(); others.length >= maxVisible; others = onScreen()) {
+      const success = others.find((r) => r.shown!.phase === 'done' && r.phase === 'done');
+      if (success) {
+        finish(success);
+        continue;
+      }
+      const spinner = isResult(rec.phase)
+        ? others.find((r) => !isResult(r.shown!.phase) && !isResult(r.phase))
+        : undefined;
+      if (!spinner) return false;
+      park(spinner);
+    }
+    return true;
   }
 
   function draw(rec: Rec<C>): void {
@@ -303,6 +355,14 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
         const spinnerAt = rec.createdAt + timing.spinnerDelayMs;
         if (now < spinnerAt) return at(rec, spinnerAt, () => settle(rec));
       }
+      if (!makeRoom(rec)) {
+        // A result waits for a toast to leave; a payment still in flight
+        // stays off screen, and its result is told when it comes.
+        if (isResult(rec.phase)) rec.waiting = true;
+        else rec.parked = true;
+        return;
+      }
+      rec.waiting = false;
       draw(rec);
     } else if (rec.shown.phase !== rec.phase || !sameContent(rec.shown.content, rec.content)) {
       const nextStep = rec.shown.phase === 'working' && rec.phase === 'working';
@@ -362,6 +422,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
       knownSince: Date.now(),
       shown: null,
       parked: false,
+      waiting: false,
       unboundGroup: opts.unbound?.group ?? null,
       focusToken: opts.fromFocus ? (focus?.token ?? null) : null,
       slowAt: opts.slowAt ?? null,
@@ -510,6 +571,15 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     emit();
   }
 
+  /**
+   * Whether the toast `id` must not be taken off the screen to make room for
+   * another: a payment still in flight, or a failure. A success may be.
+   */
+  function kept(id: string): boolean {
+    const rec = [...recs.values()].find((r) => r.id === id);
+    return !!rec?.shown && rec.shown.phase !== 'done';
+  }
+
   /** Which transaction screen is in front; null when none is. */
   function setFocus(next: ToastFocus | null): void {
     claim();
@@ -541,6 +611,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     dismiss,
     dismissAll,
     userDismissed,
+    kept,
     setFocus,
     views,
     get,

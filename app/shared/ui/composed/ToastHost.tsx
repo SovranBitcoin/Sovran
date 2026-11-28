@@ -21,6 +21,8 @@ type ToastRequest = {
   duration?: number | 'persistent';
   onShow?: () => void;
   onHide?: () => void;
+  /** Answers true while this toast must not be taken down to make room for another. */
+  keep?: () => boolean;
 };
 type Entry = ToastRequest & {
   id: string;
@@ -51,7 +53,8 @@ let sequence = 0;
 
 /**
  * The app's toasts: stacked at the top of the screen above everything (route
- * modals and sheets included), newest in front, the last three kept. Each
+ * modals and sheets included), newest in front, the last three kept (more
+ * only while older ones ask to be kept: `keep`). Each
  * hides after its duration (4 s unless `persistent`), on a swipe up, when its
  * own component calls `hide()`, or when whoever showed it hides it by id.
  * Every toast is drawn once — there is no measuring copy for a screen reader
@@ -81,8 +84,17 @@ export function ToastHost() {
       const timer =
         duration === 'persistent' ? undefined : setTimeout(() => remove(entry.id), duration);
       live.current.set(entry.id, { entry, timer });
-      for (const stale of [...live.current.keys()].slice(0, -MAX_VISIBLE)) remove(stale);
       setToasts((list) => [...list.filter((item) => live.current.has(item.id)), entry]);
+      // Make room only once this toast is registered: taking one down runs its
+      // `onHide`, which may show or hide other toasts. The oldest go first; one
+      // that asks to be kept stays, even if the stack is then one deeper.
+      let over = live.current.size - MAX_VISIBLE;
+      for (const [staleId, stale] of [...live.current]) {
+        if (over <= 0) break;
+        if (staleId === entry.id || stale.entry.keep?.()) continue;
+        remove(staleId);
+        over -= 1;
+      }
       entry.onShow?.();
       return entry.id;
     };

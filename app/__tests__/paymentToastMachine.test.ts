@@ -633,3 +633,72 @@ describe('the transaction screen in front', () => {
     expect(screen()).toEqual([]);
   });
 });
+
+describe('more toasts than fit on screen', () => {
+  it('closes the oldest success to show one more', () => {
+    const { machine, screen, finished } = setup();
+    for (const key of ['a', 'b', 'c', 'd']) {
+      machine.report(key, 'done', 'ok');
+      advance(100);
+    }
+    expect(screen()).toEqual(['b:done:ok', 'c:done:ok', 'd:done:ok']);
+    expect(finished).toEqual(['a:done']);
+    // Closed for room, it is still a result already told.
+    machine.report('a', 'done', 'ok');
+    expect(screen()).toEqual(['b:done:ok', 'c:done:ok', 'd:done:ok']);
+  });
+
+  it('holds a result back while the screen is full of failures, then gives it its full time', () => {
+    const { machine, screen } = setup();
+    for (const key of ['a', 'b', 'c']) {
+      machine.report(key, 'failed', 'no');
+      advance(1000);
+    }
+    machine.report('d', 'failed', 'no');
+    expect(screen()).toEqual(['b:failed:no', 'c:failed:no', 'd:failed:no']);
+    machine.report('e', 'done', 'ok');
+    expect(screen()).toEqual(['b:failed:no', 'c:failed:no', 'd:failed:no']);
+    expect(machine.get('e')?.phase).toBe('done');
+    advance(1000);
+    expect(screen()).toEqual(['c:failed:no', 'd:failed:no', 'e:done:ok']);
+    advance(resultMs - 1);
+    expect(screen()).toEqual(['e:done:ok']);
+    advance(1);
+    expect(screen()).toEqual([]);
+  });
+
+  it('puts the oldest spinner aside for a result, and brings it back with its own result', () => {
+    const { machine, screen } = setup();
+    for (const key of ['a', 'b', 'c']) machine.start(key, 'pay');
+    advance(spinnerDelayMs);
+    machine.report('d', 'failed', 'no');
+    expect(screen()).toEqual(['b:working:pay', 'c:working:pay', 'd:failed:no']);
+    expect(machine.get('a')?.phase).toBe('working');
+    advance(resultMs);
+    machine.report('a', 'done', 'paid');
+    expect(screen()).toEqual(['a:done:paid', 'b:working:pay', 'c:working:pay']);
+  });
+
+  it('starts a fourth payment off screen when three are in flight, and tells its result', () => {
+    const { machine, screen } = setup();
+    for (const key of ['a', 'b', 'c', 'd']) machine.start(key, 'pay');
+    advance(spinnerDelayMs);
+    expect(screen()).toEqual(['a:working:pay', 'b:working:pay', 'c:working:pay']);
+    machine.report('d', 'failed', 'no');
+    expect(screen()).toEqual(['b:working:pay', 'c:working:pay', 'd:failed:no']);
+  });
+
+  it('says a payment in flight and a failure are kept, and a success is not', () => {
+    const { machine } = setup();
+    machine.start('a', 'pay');
+    machine.report('b', 'failed', 'no');
+    machine.report('c', 'done', 'ok');
+    advance(spinnerDelayMs);
+    const id = (key: string) => machine.views().find((view) => view.key === key)!.id;
+    expect([machine.kept(id('a')), machine.kept(id('b')), machine.kept(id('c'))]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+});

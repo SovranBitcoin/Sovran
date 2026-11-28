@@ -872,3 +872,126 @@ describe('a failure after the wait was told (R4)', () => {
     expect(jest.mocked(staticPopup)).not.toHaveBeenCalled();
   });
 });
+
+describe('more payments than the stack holds (R5)', () => {
+  const deposit = (operationId: string, amount = 500) =>
+    emit('mint-op:finalized', {
+      mintUrl: MINT,
+      operationId,
+      operation: { quoteId: 'q-address', method: 'onchain', unit: 'sat', amount },
+    });
+  /** How many payment toasts the stack is drawing. */
+  const drawnToasts = () =>
+    renderer.root.findAll((node) => testIdOf(node) === 'payment-status-toast').length;
+  const onScreen = () => paymentToasts.views().map((view) => view.key);
+  const failMelt = () =>
+    act(
+      () =>
+        void createSovranNotifications().onPaymentFailed!({
+          variant: 'melt',
+          ...BASE,
+          message: 'No route',
+        })
+    );
+
+  it.each([4, 5, 7])(
+    'keeps the three newest of %i results, each drawn once, and closes them all on time',
+    (count) => {
+      for (let i = 1; i <= count; i += 1) {
+        deposit(`op-${i}`);
+        advance(100);
+      }
+      const newest = [count - 2, count - 1, count].map((i) => `mint:q-address:op-${i}`);
+      expect(onScreen()).toEqual(newest);
+      expect(stages()).toEqual(['receive-confirmed', 'receive-confirmed', 'receive-confirmed']);
+      expect(drawnToasts()).toBe(3);
+
+      advance(10_000);
+      // Nothing outlives the machine's records: no copy is left on the stack.
+      expect(paymentToasts.tracked()).toEqual([]);
+      expect(stages()).toEqual([]);
+      expect(drawnToasts()).toBe(0);
+    }
+  );
+
+  it('never takes a failure off the screen to make room: the next result waits its turn', () => {
+    failMelt();
+    advance(1000);
+    failMelt();
+    advance(1000);
+    failMelt();
+    advance(500);
+    expect(stages()).toEqual(['melt-failed', 'melt-failed', 'melt-failed']);
+
+    deposit('op-1');
+    advance(100);
+    // The three failures are still up, each for its full time.
+    expect(stages()).toEqual(['melt-failed', 'melt-failed', 'melt-failed']);
+    expect(paymentToasts.get('mint:q-address:op-1')?.phase).toBe('done');
+
+    advance(500);
+    // The oldest failure has had its three seconds: the deposit takes its place.
+    expect(stages().sort()).toEqual(['melt-failed', 'melt-failed', 'receive-confirmed']);
+    advance(2800);
+    // And the deposit, which waited, still gets its own full time on screen.
+    expect(stages()).toEqual(['receive-confirmed']);
+    advance(200);
+    expect(stages()).toEqual([]);
+  });
+
+  it('puts the oldest spinner aside for a result, and still tells that payment’s own result', () => {
+    startMelt('mq1');
+    startMelt('mq2');
+    startMelt('mq3');
+    advance(1000);
+    expect(stages()).toEqual(['melt-processing', 'melt-processing', 'melt-processing']);
+
+    deposit('op-1');
+    advance(100);
+    expect(stages().sort()).toEqual(['melt-processing', 'melt-processing', 'receive-confirmed']);
+    expect(paymentToasts.get('melt:mq1')?.phase).toBe('working');
+
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'op-mq1',
+      operation: { id: 'op-mq1', quoteId: 'mq1', amount: 200, unit: 'sat', error: 'No route' },
+    });
+    advance(100);
+    expect(stages()).toContain('melt-failed');
+    expect(stages()).toHaveLength(3);
+  });
+
+  it('draws a result once when showing it makes the stack take an older result down', () => {
+    deposit('op-1');
+    advance(100);
+    deposit('op-2');
+    advance(100);
+    act(() => showToast({ variant: 'success', label: 'Copied' }));
+    advance(100);
+    expect(drawnToasts()).toBe(2);
+
+    // The stack is full: showing this one takes the oldest result down, which
+    // reports back to the machine while this one is still being put up.
+    deposit('op-3');
+    advance(100);
+    expect(onScreen()).toEqual(['mint:q-address:op-2', 'mint:q-address:op-3']);
+    expect(drawnToasts()).toBe(2);
+
+    advance(10_000);
+    expect(paymentToasts.tracked()).toEqual([]);
+    expect(drawnToasts()).toBe(0);
+  });
+
+  it('does not let a passing notice push a failure or a payment in flight off the stack', () => {
+    failMelt();
+    startMelt('mq2');
+    startMelt('mq3');
+    advance(1000);
+    expect(stages().sort()).toEqual(['melt-failed', 'melt-processing', 'melt-processing']);
+
+    act(() => showToast({ variant: 'success', label: 'Copied' }));
+    advance(100);
+    expect(stages().sort()).toEqual(['melt-failed', 'melt-processing', 'melt-processing']);
+    expect(renderer.root.findAll((node) => testIdOf(node) === 'toast-Copied')).toHaveLength(1);
+  });
+});

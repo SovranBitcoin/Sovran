@@ -7,7 +7,8 @@
  * app uses (`showToast` / `showCustomToast`). Every toast is drawn once (no
  * measuring copy a screen reader could find twice); a toast's own `hide()`
  * removes only that toast; a toast hides itself after 4 s unless it is
- * persistent; at most three are kept, the oldest dropped first.
+ * persistent; at most three are kept, the oldest dropped first, except one
+ * that asks to be kept.
  */
 
 import React from 'react';
@@ -193,6 +194,42 @@ describe('ToastHost', () => {
     expect(drawn(r, 'one')).toBe(0);
     expect(['two', 'three', 'four'].map((name) => drawn(r, name))).toEqual([1, 1, 1]);
     expect(hidden.map((onHide) => onHide.mock.calls.length)).toEqual([1, 0, 0, 0]);
+  });
+
+  it('makes room by taking down the oldest toast that does not ask to be kept', () => {
+    const r = mountHost();
+    let keepFirst = true;
+    act(() => {
+      showCustomToast({
+        durationMs: 'persistent',
+        keep: () => keepFirst,
+        component: () => React.createElement('Toast', { testID: 'toast-kept' }),
+      });
+    });
+    showNamed('b', { durationMs: 'persistent' });
+    showNamed('c', { durationMs: 'persistent' });
+    showNamed('d', { durationMs: 'persistent' });
+    // The oldest asked to stay: the next oldest went instead.
+    expect(['kept', 'b', 'c', 'd'].map((name) => drawn(r, name))).toEqual([1, 0, 1, 1]);
+
+    keepFirst = false;
+    showNamed('e', { durationMs: 'persistent' });
+    expect(['kept', 'c', 'd', 'e'].map((name) => drawn(r, name))).toEqual([0, 1, 1, 1]);
+  });
+
+  it('holds one more than three rather than take down a toast that asks to be kept', () => {
+    const r = mountHost();
+    for (const name of ['a', 'b', 'c']) {
+      act(() => {
+        showCustomToast({
+          durationMs: 'persistent',
+          keep: () => true,
+          component: () => React.createElement('Toast', { testID: `toast-${name}` }),
+        });
+      });
+    }
+    showNamed('d', { durationMs: 'persistent' });
+    expect(['a', 'b', 'c', 'd'].map((name) => drawn(r, name))).toEqual([1, 1, 1, 1]);
   });
 
   it('lets the overlay outlive its last toast just long enough to animate it out', () => {

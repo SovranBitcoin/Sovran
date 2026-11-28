@@ -20,7 +20,7 @@ const mounted = new Map<string, () => void>();
  * A toast the person swipes away (or the stack evicts) is reported back, so
  * the machine knows it is no longer on screen.
  */
-function syncPaymentToasts(toasts: readonly PaymentToastView[]): void {
+function syncOnce(toasts: readonly PaymentToastView[]): void {
   const listed = new Set(toasts.map((toast) => toast.id));
   for (const [id, takeDown] of [...mounted]) {
     if (listed.has(id)) continue;
@@ -31,11 +31,17 @@ function syncPaymentToasts(toasts: readonly PaymentToastView[]): void {
     if (mounted.has(toast.id)) continue;
     const { id } = toast;
     popupLog.info('popup.payment_status.show', { paymentToastId: id, phase: toast.phase });
+    // Recorded before the stack is asked: showing it can take another toast
+    // down, and that toast's report must find this one already accounted for.
+    mounted.set(id, () => undefined);
     const takeDown = showCustomToast({
       component: (toastProps) =>
         React.createElement(PaymentStatusToast, { ...toastProps, paymentToastId: id }),
       // The machine owns every timer: the stack only holds the toast.
       durationMs: 'persistent',
+      // The stack makes room by taking down a success, never a payment still
+      // in flight or a failure.
+      keep: () => paymentToasts.kept(id),
       debugLabel: 'payment-status',
       debugFields: { paymentToastId: id },
       onHide: () => {
@@ -47,12 +53,37 @@ function syncPaymentToasts(toasts: readonly PaymentToastView[]): void {
     });
     // With no stack mounted the toast was dropped; the next change retries.
     if (takeDown) mounted.set(id, takeDown);
+    else mounted.delete(id);
+  }
+}
+
+let syncing = false;
+let syncAgain = false;
+
+/**
+ * One sync at a time. Putting a toast up or taking one down can change the
+ * machine's list from inside the stack (an eviction, a hide): that change is
+ * applied as its own step once this one is done, never in the middle of it.
+ */
+function syncPaymentToasts(): void {
+  if (syncing) {
+    syncAgain = true;
+    return;
+  }
+  syncing = true;
+  try {
+    do {
+      syncAgain = false;
+      syncOnce(usePaymentStatusStore.getState().toasts);
+    } while (syncAgain);
+  } finally {
+    syncing = false;
   }
 }
 
 // Installed once, when the popup module loads (the app's root imports it).
-usePaymentStatusStore.subscribe((state) => syncPaymentToasts(state.toasts));
-onToastStackConnected(() => syncPaymentToasts(usePaymentStatusStore.getState().toasts));
+usePaymentStatusStore.subscribe(syncPaymentToasts);
+onToastStackConnected(syncPaymentToasts);
 
 export const paymentCancelledPopup = makeStaticPopup({
   message: 'Payment cancelled',

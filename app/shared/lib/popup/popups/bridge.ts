@@ -86,6 +86,8 @@ type CustomToastConfig = {
   durationMs?: number | 'persistent';
   onShow?: () => void;
   onHide?: () => void;
+  /** Answers true while the stack must not take this toast down to make room. */
+  keep?: () => boolean;
   debugLabel?: string;
   debugFields?: Record<string, unknown>;
 };
@@ -111,7 +113,7 @@ export type SheetConfig = {
  * null when it was dropped.
  */
 function submitToast(
-  config: Pick<CustomToastConfig, 'durationMs' | 'onShow' | 'onHide' | 'debugFields'>,
+  config: Pick<CustomToastConfig, 'durationMs' | 'onShow' | 'onHide' | 'keep' | 'debugFields'>,
   toastId: string,
   component: (props: Record<string, unknown>) => React.ReactElement,
   [shown, hidden]: [string, string],
@@ -134,6 +136,7 @@ function submitToast(
     duration: config.durationMs,
     onShow: lifecycle(shown, config.onShow),
     onHide: lifecycle(hidden, config.onHide),
+    ...(config.keep ? { keep: config.keep } : {}),
   });
   const shownId = managerToastId;
   return () => manager.hide(shownId);
