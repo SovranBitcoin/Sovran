@@ -28,6 +28,7 @@ export type FlowStep =
   | "receiveToken"
   | "confirmSend"
   | "sendComplete"
+  | "paymentRequestHandOver"
   | "navigateToMeltPreview"
   | "navigateToPaymentRequest"
   | "createMintQuote"
@@ -285,6 +286,14 @@ export interface StepDataMap {
     /** See `FlowContext.p2pkLock` — the terms, for the record we persist. */
     p2pkLock?: P2pkLockSpec;
   };
+  /**
+   * A payment request that names no transport was paid into a token that
+   * nothing carried to the payee: the send holding it is shown for the payer
+   * to hand over. Deliberately not `sendComplete`, whose handler routes a
+   * finished send to whoever it was addressed to: this token is addressed to
+   * nobody, so its handler may only show it.
+   */
+  paymentRequestHandOver: { historyEntry: string };
   navigateToMeltPreview: {
     mintUrl: string;
     meltTarget: string;

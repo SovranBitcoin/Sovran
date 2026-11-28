@@ -144,7 +144,8 @@ const INTENT_EVENTS = new Set<FlowEvent["type"]>([
 /**
  * Whether an event may leave a settled payment: a preview paid, delivered, or
  * sent and not taken back, or an ecash send that made its token
- * (`sendComplete`). Those that start another flow may. Any other event would
+ * (`sendComplete`, or `paymentRequestHandOver` for a request with no
+ * transport). Those that start another flow may. Any other event would
  * carry on the settled flow: re-resolve its amount or mint, re-choose its
  * option, reopen its mint list or Pay again, each rebuilding a preview that
  * Pay sends a second time, or a send that makes a second token. On a settled
@@ -1113,6 +1114,7 @@ export function createPaymentMachine(
     // A settled payment is final for its flow: only another flow leaves it.
     if (
       (step === "sendComplete" ||
+        step === "paymentRequestHandOver" ||
         ((step === "navigateToMeltPreview" ||
           step === "navigateToPaymentRequest") &&
           !awaitsPay((stepData as StepDataMap[typeof step]).phase))) &&

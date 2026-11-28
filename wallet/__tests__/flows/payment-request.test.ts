@@ -420,16 +420,25 @@ describe('payment request — no transport', () => {
     const outcome = await tm.machine.confirmPaymentRequest();
 
     expect(outcome).toEqual({ kind: 'handOver' });
-    tm.assertStep('sendComplete');
-    expect(tm.handlerCalls.at(-1)).toMatchObject({
-      step: 'sendComplete',
+    // Its own completion, never the generic `sendComplete`: that step's
+    // handler routes a finished send to whoever it was addressed to (a
+    // contact's DM), and this token is addressed to nobody.
+    tm.assertStep('paymentRequestHandOver');
+    expect(tm.handlerCalls.at(-1)).toEqual({
+      step: 'paymentRequestHandOver',
       data: { historyEntry },
     });
+    expect(tm.handlerCalls.some((c) => c.step === 'sendComplete')).toBe(false);
     const confirmed = tm.notificationCalls.filter((c) => c.key === 'onPaymentConfirmed');
     expect(confirmed).toHaveLength(1);
     expect(confirmed[0].data).toMatchObject({ variant: 'send', historyEntry });
     // The token is out: a second Pay does nothing.
     expect(await tm.machine.confirmPaymentRequest()).toEqual({ kind: 'ignored' });
     expect(tm.operationCalls.filter((c) => c.name === 'executePaymentRequest')).toHaveLength(1);
+    // Nor does an amount entered on a screen left underneath carry this
+    // flow on: the token is made, and only another flow leaves it.
+    await tm.machine.enterAmount({ value: 5, unit: 'sat' }, MINT1);
+    tm.assertStep('paymentRequestHandOver');
+    expect(tm.handlerCalls.at(-1)?.step).toBe('paymentRequestHandOver');
   });
 });

@@ -171,8 +171,8 @@ type ConfirmPaymentRequestEffectSuccess =
   | {
       /** No transport took the ecash: its token is shown to hand over. */
       kind: 'handOver';
-      step: 'sendComplete';
-      data: StepDataMap['sendComplete'];
+      step: 'paymentRequestHandOver';
+      data: StepDataMap['paymentRequestHandOver'];
       links: MachineEffectLink[];
       notifications: MachineEffectNotification[];
     }
@@ -701,12 +701,8 @@ function buildConfirmPaymentRequestResult(
   if (result.handOver) {
     return {
       kind: 'handOver',
-      step: 'sendComplete',
-      data: {
-        historyEntry: result.historyEntry,
-        recipientPubkey: context.recipientPubkey,
-        recipientProfile: context.recipientProfile,
-      },
+      step: 'paymentRequestHandOver',
+      data: { historyEntry: result.historyEntry },
       links,
       notifications,
     };

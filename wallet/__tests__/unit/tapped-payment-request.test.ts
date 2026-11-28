@@ -300,7 +300,7 @@ describe("a tapped payment request without an amount", () => {
     await w.tm.machine.enterAmount({ value: 21, unit: "sat" }, MINT);
     expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "handOver" });
 
-    w.tm.assertStep("sendComplete");
+    w.tm.assertStep("paymentRequestHandOver");
     expect(w.coco.tokensCreated()).toBe(1);
     const shown = JSON.parse((w.tm.handlerCalls.at(-1)!.data as { historyEntry: string }).historyEntry);
     expect(shown.token.proofs[0].secret).toBe("secret-of-op-1");

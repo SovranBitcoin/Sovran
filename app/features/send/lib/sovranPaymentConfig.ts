@@ -1187,6 +1187,20 @@ export function createSovranHandlers({
       );
     },
 
+    // A payment request that names no transport: its token is addressed to
+    // nobody, so this step only shows it. It reads no routing context (an
+    // armed contact, a nearby session): whatever is left armed, the token
+    // goes to the screen and nowhere else.
+    paymentRequestHandOver: ({ historyEntry }) => {
+      paymentLog.info('payment.step.payment_request_hand_over');
+      leaveMintPicker('(send-flow)', () =>
+        router.navigate({
+          pathname: '/(send-flow)/sendToken',
+          params: { sendHistoryEntry: historyEntry },
+        })
+      );
+    },
+
     navigateToPaymentRequest: ({ mintUrl, paymentRequest, amount, unit, recipientPubkey }) => {
       paymentLog.info('payment.step.navigate_payment_request', {
         ...mintUrlLogFields(mintUrl),
