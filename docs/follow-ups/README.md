@@ -211,6 +211,6 @@ reports) keep their evidence, and link here for anything still open.
 | [F256](F256.md) | medium | device | Design System UI kit and frame scrubber pages have no native scenario and were not seen on a phone |
 | [F257](F257.md) | low | fix | Edit Profile's npub.cash and previously-used capsule buttons are 32pt, under the 44pt target |
 | [F258](F258.md) | high | device | Verify the house sheets, toasts, menu popover, slider and tier ring on iPhone and Android |
-| [F259](F259.md) | medium | decision | Payment status listener: batch mints skip address rotation; melt rollbacks matched by amount |
+| [F259](F259.md) | medium | decision | A deposit minted in a Coco batch does not rotate the standing on-chain address |
 
 <!-- list:end -->
