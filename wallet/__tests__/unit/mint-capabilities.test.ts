@@ -10,6 +10,7 @@ import {
   getCapabilityUnavailableReason,
   getMintMethodCapability,
   getUnitAmountEnvelope,
+  meltMethodOffersFromInfo,
   pickMintForUnit,
 } from '../../src/mint-capabilities';
 import type { MintMethodRequirement, WalletContext } from '../../src/types';
@@ -490,5 +491,71 @@ describe('getUnitAmountEnvelope', () => {
     expect(
       getUnitAmountEnvelope(ctxFor([{ mintUrl: MINT1, mintInfo: usdInfo }], 'sat'), 'sat', 'meltQuote')
     ).toEqual({ unit: 'sat', minAmount: 1, maxAmount: null });
+  });
+});
+
+// NUT-05 (nuts/05.md:266): `min_amount` / `max_amount` are `<int|null>`.
+describe('meltMethodOffersFromInfo: the limits a mint states', () => {
+  const offers = (entry: Record<string, unknown>) =>
+    meltMethodOffersFromInfo(
+      { nuts: { '5': { methods: [{ method: 'bolt11', unit: 'sat', ...entry }] } } },
+      'sat'
+    );
+
+  it('reads an absent or null limit as none stated', () => {
+    expect(offers({})).toEqual([{ method: 'bolt11', minAmount: null, maxAmount: null }]);
+    expect(offers({ min_amount: null, max_amount: null })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: null },
+    ]);
+  });
+
+  it('reads zero as zero, never as no limit', () => {
+    expect(offers({ min_amount: 0, max_amount: 0 })).toEqual([
+      { method: 'bolt11', minAmount: 0, maxAmount: 0 },
+    ]);
+    expect(offers({ max_amount: '0' })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: 0 },
+    ]);
+    expect(offers({ max_amount: 0n })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: 0 },
+    ]);
+  });
+
+  it('reads every form cashu-ts types a limit as', () => {
+    expect(offers({ min_amount: '10', max_amount: 500n })).toEqual([
+      { method: 'bolt11', minAmount: 10, maxAmount: 500 },
+    ]);
+    expect(offers({ max_amount: { toNumber: () => 70 } })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: 70 },
+    ]);
+  });
+
+  // A limit that is stated but cannot be read is not "no limit": the method
+  // is left out, so a request that needs it is refused.
+  it.each([-1, 12.5, '0x10', 'lots', Number.MAX_SAFE_INTEGER + 2, {}, true])(
+    'leaves out a method whose limit is %p',
+    (limit) => {
+      expect(offers({ max_amount: limit })).toEqual([]);
+      expect(offers({ min_amount: limit })).toEqual([]);
+    }
+  );
+
+  it('keeps the other methods of the unit', () => {
+    expect(
+      meltMethodOffersFromInfo(
+        {
+          nuts: {
+            '5': {
+              methods: [
+                { method: 'bolt11', unit: 'sat', max_amount: 'lots' },
+                { method: 'bolt12', unit: 'SAT', max_amount: 0 },
+                { method: 'onchain', unit: 'usd' },
+              ],
+            },
+          },
+        },
+        'sat'
+      )
+    ).toEqual([{ method: 'bolt12', minAmount: null, maxAmount: 0 }]);
   });
 });

@@ -125,16 +125,28 @@ export function meltMethodOffersFromInfo(
     const method = methodToString(entry.method);
     const entryUnit =
       typeof entry.unit === "string" ? normalizeUnit(entry.unit) : null;
-    return method && entryUnit === normalizedUnit
-      ? [
-          {
-            method,
-            minAmount: readAmountBound(entry.min_amount),
-            maxAmount: readAmountBound(entry.max_amount),
-          },
-        ]
-      : [];
+    if (!method || entryUnit !== normalizedUnit) return [];
+    const minAmount = readStatedLimit(entry.min_amount);
+    const maxAmount = readStatedLimit(entry.max_amount);
+    // A limit that is stated but unreadable is not "no limit": the method is
+    // left out, so nothing is paid on the strength of it.
+    return minAmount === undefined || maxAmount === undefined
+      ? []
+      : [{ method, minAmount, maxAmount }];
   });
+}
+
+/**
+ * A NUT-05 `min_amount` / `max_amount` exactly as the mint states it
+ * (`<int|null>`, `nuts/05.md:266`): null when it states none (null or
+ * absent), the number when it states one, zero included (a maximum of zero
+ * melts nothing), and undefined when what it states is not a safe
+ * non-negative integer.
+ */
+function readStatedLimit(value: unknown): number | null | undefined {
+  if (value == null) return null;
+  const amount = amountLikeToNumber(value);
+  return Number.isSafeInteger(amount) && amount >= 0 ? amount : undefined;
 }
 
 /**
@@ -150,18 +162,22 @@ export function meltMethodOffersFromInfo(
  * longer compare correctly.
  */
 function readAmountBound(value: unknown): number | null {
-  const amount =
-    typeof value === "number" || typeof value === "bigint"
-      ? Number(value)
-      : typeof value === "string"
-        ? // Digits only: no hex, exponent, sign, separator or fraction.
-          /^\d+$/.test(value.trim())
-          ? Number(value.trim())
-          : Number.NaN
-        : isRecord(value) && typeof value.toNumber === "function"
-          ? Number((value.toNumber as () => unknown).call(value))
-          : Number.NaN;
+  const amount = amountLikeToNumber(value);
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
+/** An `AmountLike` as a number; NaN for anything that is not one. */
+function amountLikeToNumber(value: unknown): number {
+  return typeof value === "number" || typeof value === "bigint"
+    ? Number(value)
+    : typeof value === "string"
+      ? // Digits only: no hex, exponent, sign, separator or fraction.
+        /^\d+$/.test(value.trim())
+        ? Number(value.trim())
+        : Number.NaN
+      : isRecord(value) && typeof value.toNumber === "function"
+        ? Number((value.toNumber as () => unknown).call(value))
+        : Number.NaN;
 }
 
 /** NUT-17 websocket support — tri-state: undefined when info is absent. */

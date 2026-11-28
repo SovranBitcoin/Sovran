@@ -2473,6 +2473,38 @@ describe("payment request supported methods", () => {
     expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
   });
 
+  // NUT-05 (nuts/05.md:266): the limits are `<int|null>`. Null or absent is
+  // "none stated"; zero is a number, and a maximum of zero melts nothing.
+  it.each([
+    ["zero", 0],
+    ["zero as a string", "0"],
+    ["zero as a bigint", 0n],
+  ])("refuses a mint whose maximum for the listed method is %s", async (_name, max) => {
+    const manager = createMockManager({
+      mint: {
+        getMintInfo: vi.fn().mockResolvedValue({
+          nuts: { "5": { methods: [{ method: "bolt11", unit: "sat", max_amount: max }] } },
+        }),
+      },
+    });
+    mockGetPRInfo.mockReturnValue(info([MINT1]));
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    expect(
+      await ops.paymentRequestPayabilityFrom!({
+        mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST, amount: 100,
+      }),
+    ).toEqual({ payable: false, reason: expect.stringMatching(/cannot pay out this amount/) });
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/cannot pay out this amount/);
+    await expect(
+      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: SM_REQUEST }),
+    ).rejects.toThrow(/cannot pay out this amount/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["an empty list", { supportedMethods: [], supportedMethodsInvalid: "This request accepts no payout method, so no mint can pay it." }],
     ["a list that cannot be enforced", { supportedMethodsInvalid: "This request names payout methods without a unit, so it cannot be paid safely." }],
