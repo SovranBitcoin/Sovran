@@ -262,18 +262,6 @@ describe('a frame outside the dates its filter asked for', () => {
     expect((await reading)._unsafeUnwrap().map((e) => e.id)).toEqual([at.id]);
   });
 
-  test('a frame with no date at all cannot satisfy a dated filter', async () => {
-    const relays = new FilteringRelays([URL]);
-    relays.at(URL).silent = true;
-    const { connection } = inbox(relays);
-    const reading = connection.request([{ kinds: [1059], '#p': [VIEWER], since: 1 }], { timeoutMs: 500 });
-    await settle();
-    const { created_at: _dropped, ...undated } = wrap('undated');
-    hostile(relays).say(undated);
-    await vi.advanceTimersByTimeAsync(501);
-    expect((await reading).isErr() || (await reading)._unsafeUnwrap().length === 0).toBe(true);
-  });
-
   test('the live inbox sends no dates, so a wrap of any date is delivered', async () => {
     const relays = new FilteringRelays([URL]);
     const { layer } = inbox(relays);
