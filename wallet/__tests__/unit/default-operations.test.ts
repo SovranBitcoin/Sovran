@@ -28,6 +28,7 @@ import { PaymentRequestUndeliveredError } from "../../src/errors";
 import { defaultDetectors } from "../../src/detectors";
 
 const MINT1 = "https://mint1.example.com";
+const MINT2 = "https://mint2.example.com";
 
 interface MockManagerOverrides {
   history?: Record<string, unknown>;
@@ -1364,6 +1365,31 @@ describe("quoteMelt / executeMelt quote-first (BTC-05)", () => {
     await ops.executeMelt!({ mintUrl: MINT1, meltTarget: BOLT11_TARGET, amount: 200, unit: "sat", quoteId: preview.quoteId });
 
     expect(mgr.quotes.melt.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("two mints giving out the same quote id each execute their own quote", async () => {
+    const mgr = createMeltManager();
+    mgr.quotes.melt.create.mockImplementation(async ({ mintUrl }: { mintUrl: string }) => ({
+      ...mgr.quote,
+      mintUrl,
+    }));
+    const ops = createDefaultOperations({
+      getManager: () => mgr as unknown as Manager,
+    });
+    const pay = (mintUrl: string) =>
+      ops.executeMelt!({ mintUrl, meltTarget: BOLT11_TARGET, amount: 200, unit: "sat", quoteId: "q-1" });
+
+    for (const mintUrl of [MINT1, MINT2]) {
+      await ops.quoteMelt!({ mintUrl, meltTarget: BOLT11_TARGET, amount: 200, unit: "sat" });
+    }
+    await pay(MINT1);
+    await pay(MINT2);
+
+    expect(mgr.quotes.melt.create).toHaveBeenCalledTimes(2);
+    expect(mgr.ops.melt.prepare.mock.calls).toEqual([
+      [{ quote: { ...mgr.quote, mintUrl: MINT1 } }],
+      [{ quote: { ...mgr.quote, mintUrl: MINT2 } }],
+    ]);
   });
 });
 

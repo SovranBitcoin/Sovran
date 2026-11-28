@@ -740,8 +740,11 @@ export function createDefaultOperations(
   // Pre-created melt quotes (BTC-05 quote-first): the machine creates the
   // quote before the confirm screen renders so the user sees fee + total;
   // Pay then executes against THAT quote, so the displayed fee is the
-  // charged fee. Keyed by quoteId; consumed on use. An abandoned preview's
+  // charged fee. Keyed by mint and quoteId (a quote id is its own mint's:
+  // two mints can give out the same one); consumed on use. An abandoned preview's
   // quote is never prepared (no proofs reserved) and expires at the mint.
+  const precreatedKey = (mintUrl: string, quoteId: string) =>
+    JSON.stringify([mintUrl, quoteId]);
   const precreatedMeltQuotes = new Map<
     string,
     {
@@ -1444,7 +1447,7 @@ export function createDefaultOperations(
           },
           unit,
         });
-        precreatedMeltQuotes.set(quote.quoteId, { quote });
+        precreatedMeltQuotes.set(precreatedKey(mintUrl, quote.quoteId), { quote });
         logger.info("operations.quoteMelt.bolt12.created", {
           ...mintUrlFields(mintUrl),
           quoteId: quote.quoteId,
@@ -1481,7 +1484,7 @@ export function createDefaultOperations(
         methodData: { invoice: bolt11 },
         unit,
       });
-      precreatedMeltQuotes.set(quote.quoteId, { quote, bolt11 });
+      precreatedMeltQuotes.set(precreatedKey(mintUrl, quote.quoteId), { quote, bolt11 });
       logger.info("operations.quoteMelt.bolt11.created", {
         ...mintUrlFields(mintUrl),
         quoteId: quote.quoteId,
@@ -1525,10 +1528,10 @@ export function createDefaultOperations(
       // (quote creation failed at preview, or a legacy caller) a fresh quote
       // is created below as before.
       const precreated = quoteId
-        ? precreatedMeltQuotes.get(quoteId)
+        ? precreatedMeltQuotes.get(precreatedKey(mintUrl, quoteId))
         : undefined;
       if (quoteId) {
-        precreatedMeltQuotes.delete(quoteId);
+        precreatedMeltQuotes.delete(precreatedKey(mintUrl, quoteId));
       }
 
       // BOLT-12 offer (`lno1…` or bitcoin:?lno=) — quote-first via coco's
