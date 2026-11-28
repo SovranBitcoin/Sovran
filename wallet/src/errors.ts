@@ -129,13 +129,25 @@ export class PaymentRequestUndeliveredError extends Error {
 }
 
 /**
+ * A stopped tap left ecash it could not release: a reservation that would not
+ * cancel, or a token that could not be taken back. The send stays in history
+ * under Pending, where its Cancel releases the ecash.
+ */
+export const RESERVATION_HELD =
+  "This payment was stopped, but its ecash is still held. Cancel the pending send in your history to release it.";
+
+/**
  * The tap that asked for a send no longer owns the flow (a reset or a newer
- * scan took it): no token was made and nothing is left reserved.
+ * scan took it): no token was made. Nothing is left reserved, unless
+ * `heldOperationId` names the prepared send whose reservation could not be
+ * cancelled: that one still holds its ecash, and the payer has to be told.
  */
 export class PaymentSupersededError extends Error {
-  constructor() {
+  readonly heldOperationId?: string;
+  constructor(heldOperationId?: string) {
     super("Payment superseded before it was made");
     this.name = "PaymentSupersededError";
+    if (heldOperationId) this.heldOperationId = heldOperationId;
   }
 }
 

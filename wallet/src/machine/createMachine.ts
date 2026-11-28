@@ -2024,6 +2024,13 @@ export function createPaymentMachine(
 
               if (effect.isOk()) {
                 if (effect.value.kind === "stale") {
+                  // Ecash the overtaken tap could not release: said aloud,
+                  // though the machine is another flow's by now.
+                  if (effect.value.notifications) {
+                    announcePayment({
+                      notifications: effect.value.notifications,
+                    });
+                  }
                   // Overtaken: a token on the tag is paid, and keeps the unit.
                   end = effect.value.delivered
                     ? { kind: "paid" }

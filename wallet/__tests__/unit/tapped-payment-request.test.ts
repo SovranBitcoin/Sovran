@@ -10,11 +10,13 @@
  * kept or consulted.
  */
 import { Amount, PaymentRequest, PaymentRequestTransportType } from "@cashu/cashu-ts";
-import { operationHistoryId, type Manager } from "@cashu/coco-core";
+import { operationHistoryId, type HistoryEntry, type Manager } from "@cashu/coco-core";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestMachine } from "../_harness/createTestMachine";
+import { RESERVATION_HELD } from "../../src/errors";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
+import { isCancellablePendingEcash } from "../../src/history";
 import type { WalletContext } from "../../src/types";
 
 const MINT = "https://mint1.example.com";
@@ -56,6 +58,8 @@ interface FakeSend {
 function fakeCoco() {
   const sends = new Map<string, FakeSend>();
   let reclaimWorks = true;
+  let cancelWorks = true;
+  let heldPrepare: Promise<void> | null = null;
   let feeReads = 0;
   let heldFeeRead: { nth: number; until: Promise<void> } | null = null;
   const copy = (send: FakeSend | undefined) => (send ? { ...send } : null);
@@ -76,12 +80,16 @@ function fakeCoco() {
     return { operation: copy(operation)!, token: operation.token };
   };
   const send = {
-    prepare: vi.fn(async ({ mintUrl, amount, unit }: { mintUrl: string; amount: number; unit?: string }) =>
-      reserve(mintUrl, amount, unit),
-    ),
+    prepare: vi.fn(async ({ mintUrl, amount, unit }: { mintUrl: string; amount: number; unit?: string }) => {
+      // The reservation is saved, then the call takes its time to return.
+      const reserved = reserve(mintUrl, amount, unit);
+      if (heldPrepare) await heldPrepare;
+      return reserved;
+    }),
     execute: vi.fn(async (id: string) => createToken(id)),
     get: vi.fn(async (id: string) => copy(sends.get(id))),
     cancel: vi.fn(async (id: string) => {
+      if (!cancelWorks) throw new Error("database is locked");
       sends.get(id)!.state = "rolled_back";
     }),
     reclaim: vi.fn(async (id: string) => {
@@ -140,6 +148,18 @@ function fakeCoco() {
     reservations: () => send.prepare.mock.calls.length + paymentRequests.prepare.mock.calls.length,
     reclaimFails: () => {
       reclaimWorks = false;
+    },
+    cancelFails: () => {
+      cancelWorks = false;
+    },
+    cancelAttempts: () => send.cancel.mock.calls.length,
+    /** Holds the send after its reservation is saved and before it returns. */
+    holdSendAfterReserve: () => {
+      let open!: () => void;
+      heldPrepare = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { open, reached: () => send.prepare.mock.calls.length > 0 };
     },
     /**
      * Holds the send inside the operation, on the last read it makes before
@@ -271,6 +291,50 @@ describe("a tap that is overtaken", () => {
     expect(w.coco.tokensCreated()).toBe(0);
     expect(w.adapter.writeToken).not.toHaveBeenCalled();
     expect(w.publish).not.toHaveBeenCalled();
+  });
+
+  const overtakenWhileReserving = async (w: ReturnType<typeof wallet>) => {
+    const held = w.coco.holdSendAfterReserve();
+    const first = tap(w);
+    await vi.waitFor(() => expect(held.reached()).toBe(true));
+    w.tm.machine.reset();
+    held.open();
+    await first;
+  };
+  const heldNotices = (w: ReturnType<typeof wallet>) =>
+    w.tm.notificationCalls.filter((call) => call.key === "onNfcWriteFailed");
+
+  it("cancels the reservation and says nothing when it is overtaken while reserving", async () => {
+    const w = wallet();
+    await overtakenWhileReserving(w);
+
+    expect(w.coco.sends.get("op-1")!.state).toBe("rolled_back");
+    expect(w.coco.tokensCreated()).toBe(0);
+    expect(heldNotices(w)).toEqual([]);
+  });
+
+  // The reservation would not cancel: the ecash stays set aside under a
+  // `prepared` send, which history lists with its Cancel action. The payer
+  // is told, although the tap itself is long gone.
+  it("tells the payer when the reservation it left behind will not cancel", async () => {
+    const w = wallet();
+    w.coco.cancelFails();
+    await overtakenWhileReserving(w);
+
+    expect(w.coco.sends.get("op-1")!.state).toBe("prepared");
+    expect(w.coco.cancelAttempts()).toBe(3);
+    expect(w.coco.tokensCreated()).toBe(0);
+    expect(w.adapter.writeToken).not.toHaveBeenCalled();
+    expect(heldNotices(w)).toEqual([
+      {
+        key: "onNfcWriteFailed",
+        data: { message: RESERVATION_HELD, authored: true, rolledBack: false, stage: "prepare" },
+      },
+    ]);
+    // The history list puts a `prepared` send under Pending and offers its
+    // Cancel there (the row's swipe, and "Cancel pending"), which releases it.
+    const row = { id: "send:op-1", type: "send", state: "prepared", operationId: "op-1" };
+    expect(isCancellablePendingEcash(row as unknown as HistoryEntry)).toBe(true);
   });
 });
 

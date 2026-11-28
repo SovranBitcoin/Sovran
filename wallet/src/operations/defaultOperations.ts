@@ -574,6 +574,32 @@ async function attemptRollback(
   }
 }
 
+/** Waits before each try at cancelling a reservation nobody will use. */
+const RESERVATION_CANCEL_WAITS_MS = [0, 150, 400];
+
+/**
+ * Cancels the reservation of a send that will not be made, trying again a
+ * bounded number of times: what makes a cancel fail here (a busy database, a
+ * read that threw) usually passes. False when the ecash is still set aside.
+ */
+async function releaseReservation(
+  mgr: Manager,
+  operationId: string,
+): Promise<boolean> {
+  for (const wait of RESERVATION_CANCEL_WAITS_MS) {
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (await attemptRollback(mgr, operationId)) return true;
+    // A cancel whose call failed may still have been saved.
+    const state = await mgr.ops.send.get(operationId).then(
+      (operation) => operation?.state,
+      () => undefined,
+    );
+    if (state === "rolled_back") return true;
+  }
+  logger.warn("operations.releaseReservation.held", { operationId });
+  return false;
+}
+
 type RequestInfo = NonNullable<
   ReturnType<typeof defaultDetectors.getPaymentRequestInfo>
 >;
@@ -1331,13 +1357,15 @@ export function createDefaultOperations(
         needsSwap: !!prepared.needsSwap,
       });
       // Overtaken while reserving: the reservation is cancelled and no token
-      // is made.
+      // is made. A reservation that will not cancel is named on the error, so
+      // the ecash it holds is never left set aside without a word.
       if (isCurrent && !isCurrent()) {
+        const released = await releaseReservation(mgr, prepared.id);
         logger.info("operations.executeNfcSend.superseded", {
           operationId: prepared.id,
+          released,
         });
-        await attemptRollback(mgr, prepared.id);
-        throw new PaymentSupersededError();
+        throw new PaymentSupersededError(released ? undefined : prepared.id);
       }
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeNfcSend",

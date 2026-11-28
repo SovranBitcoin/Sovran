@@ -1,6 +1,11 @@
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 
-import { failureText, isMintOfflineError } from '../errors';
+import {
+  failureText,
+  isMintOfflineError,
+  PaymentSupersededError,
+  RESERVATION_HELD,
+} from '../errors';
 import { t } from '../formatting/locales';
 import { errField, logger, mintUrlFields } from '../logger';
 import { parseHistoryEntryOnce } from '../operations/historyEntry';
@@ -241,6 +246,13 @@ type NfcWriteBackEffectSuccess =
        * back either: the terminal may hold it.
        */
       delivered: boolean;
+      /**
+       * Set when the overtaken tap left ecash it could not release (a
+       * reservation that would not cancel, a token that could not be taken
+       * back). The machine belongs to another flow by now, so this is all
+       * that is left to do: tell the person.
+       */
+      notifications?: MachineEffectNotification[];
     };
 
 type NfcWriteBackEffectError = {
@@ -1731,6 +1743,29 @@ export function runNfcWriteBackEffect({
     }
   };
 
+  // How an overtaken tap ends. `released` is false when ecash it set aside is
+  // still held: the send is in history under Pending with its Cancel, and the
+  // person is told so, since nothing else on screen is about this tap now.
+  const staleEnd = (released: boolean) => {
+    if (released) return { kind: 'stale', delivered: false } as const;
+    logger.warn('effects.nfcWriteBack.stale.held');
+    return {
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: {
+            message: RESERVATION_HELD,
+            authored: true,
+            rolledBack: false,
+            stage: 'prepare',
+          },
+        },
+      ] satisfies MachineEffectNotification[],
+    } as const;
+  };
+
   return ResultAsync.fromPromise(
     (async () => {
       let nfcSendResult: NfcSendOperationResult | null = null;
@@ -1758,9 +1793,9 @@ export function runNfcWriteBackEffect({
         // failed write does, and leave the machine to whoever overtook it.
         if (isStale('executeNfcSend')) {
           logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend' });
-          await rollBack(nfcSendResult.operationId, true);
+          const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
-          return { kind: 'stale', delivered: false } as const;
+          return staleEnd(released);
         }
 
         logger.info('effects.nfcWriteBack.progress', { phase: 'writing' });
@@ -1769,9 +1804,9 @@ export function runNfcWriteBackEffect({
         // listener may have reset the flow before native write I/O begins.
         if (isStale('nfc.beforeWrite')) {
           logger.info('effects.nfcWriteBack.stale', { op: 'nfc.beforeWrite' });
-          await rollBack(nfcSendResult.operationId, true);
+          const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
-          return { kind: 'stale', delivered: false } as const;
+          return staleEnd(released);
         }
         // Check session ownership BEFORE marking writeStarted = true so a
         // refused pre-write never prevents rollback.
@@ -1791,13 +1826,17 @@ export function runNfcWriteBackEffect({
           // unknown, and taking the token back could undo a payment made.
           // The reset that overtook the tap already left nothing that could
           // rebuild it.
+          let released = true;
           if (nfcSendResult && !writeStarted) {
-            await rollBack(nfcSendResult.operationId, true);
+            released = await rollBack(nfcSendResult.operationId, true);
           } else if (writeStarted) {
             logger.warn('effects.nfcWriteBack.outcomeUnknown', { stale: true });
+          } else if (cause instanceof PaymentSupersededError) {
+            // The send stopped itself and could not cancel what it reserved.
+            released = !cause.heldOperationId;
           }
           await releaseSession(true);
-          return { kind: 'stale', delivered: false } as const;
+          return staleEnd(released);
         }
 
         logger.warn('effects.nfcWriteBack.failed', {

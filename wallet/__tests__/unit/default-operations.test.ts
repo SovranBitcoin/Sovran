@@ -23,7 +23,10 @@ import {
 } from "@cashu/cashu-ts";
 import type { Manager } from "@cashu/coco-core";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
-import { PaymentRequestUndeliveredError } from "../../src/errors";
+import {
+  PaymentRequestUndeliveredError,
+  PaymentSupersededError,
+} from "../../src/errors";
 
 import { defaultDetectors } from "../../src/detectors";
 
@@ -2230,6 +2233,72 @@ describe("executeNfcSend — a tap that was overtaken", () => {
     await expect(pay(() => current)).rejects.toThrow(/superseded/);
     expect(manager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
     expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  // A reservation that will not cancel leaves ecash set aside. That is never
+  // silent: the cancel is tried again, and when it still fails the error names
+  // the send that holds the ecash, for the caller to tell the payer.
+  const overtakenWhileReserving = () => {
+    const { manager, pay } = setup();
+    let current = true;
+    (manager.ops.send.prepare as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      current = false;
+      return { id: "prepared-send-1" };
+    });
+    return { manager, paid: pay(() => current).catch((error: unknown) => error) };
+  };
+
+  it("tries the cancel again when it fails, and holds nothing once it lands", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.cancel as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error("database is locked"))
+      .mockResolvedValueOnce(undefined);
+
+    const error = await paid;
+
+    expect(error).toBeInstanceOf(PaymentSupersededError);
+    expect((error as PaymentSupersededError).heldOperationId).toBeUndefined();
+    expect(manager.ops.send.cancel).toHaveBeenCalledTimes(2);
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("names the send that still holds the ecash when the cancel keeps failing", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.cancel as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("database is locked"));
+
+    const error = await paid;
+
+    expect(error).toBeInstanceOf(PaymentSupersededError);
+    expect((error as PaymentSupersededError).heldOperationId).toBe("prepared-send-1");
+    // Bounded: a few tries, not a loop.
+    expect(manager.ops.send.cancel).toHaveBeenCalledTimes(3);
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("names the send when the reservation cannot even be looked up", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.get as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("database is locked"));
+
+    const error = await paid;
+
+    expect((error as PaymentSupersededError).heldOperationId).toBe("prepared-send-1");
+    expect(manager.ops.send.cancel).not.toHaveBeenCalled();
+  });
+
+  it("holds nothing when a cancel that reported failure did land", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.cancel as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      (manager.ops.send.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: "prepared-send-1",
+        state: "rolled_back",
+      });
+      throw new Error("listener threw after the cancel was saved");
+    });
+
+    const error = await paid;
+
+    expect((error as PaymentSupersededError).heldOperationId).toBeUndefined();
+    expect(manager.ops.send.cancel).toHaveBeenCalledTimes(1);
   });
 
   it("makes one token for the tap that still owns the flow", async () => {

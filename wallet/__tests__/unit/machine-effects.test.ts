@@ -11,6 +11,7 @@ import {
   runRecipientProfileEffect,
   runRecipientPubkeyEffect,
 } from '../../src/machine/effects';
+import { PaymentSupersededError, RESERVATION_HELD } from '../../src/errors';
 import type { StepDataMap } from '../../src/machine/types';
 
 const mintQuoteData: StepDataMap['createMintQuote'] = {
@@ -749,6 +750,102 @@ describe('runNfcWriteBackEffect', () => {
     expect(releaseSession).toHaveBeenCalledTimes(1);
   });
 
+  // The send was overtaken after it reserved ecash and could not cancel the
+  // reservation. The tap ends stale, but not silently: the person is told the
+  // ecash is held and where to release it.
+  it('tells the person when an overtaken send left ecash it could not release', async () => {
+    let overtaken = false;
+    const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+    const writeToken = vi.fn(async () => {});
+    const releaseSession = vi.fn(async () => {});
+    const executeNfcSend = vi.fn(async () => {
+      overtaken = true;
+      throw new PaymentSupersededError('prepared-send-1');
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend,
+      nfcAdapter: { writeToken, releaseSession },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(result.isOk() && result.value).toEqual({
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: { message: RESERVATION_HELD, authored: true, rolledBack: false, stage: 'prepare' },
+        },
+      ],
+    });
+    expect(writeToken).not.toHaveBeenCalled();
+    expect(releaseSession).toHaveBeenCalledTimes(1);
+  });
+
+  // The same for a token that was made, overtaken before the write, and
+  // could not be taken back: on `main` this ended without a word.
+  it.each([
+    ['throws', async () => Promise.reject(new Error('mint unreachable'))],
+    ['cannot tell what happened', async () => ({ kind: 'unknown' as const, reason: 'lookupFailed' as const })],
+  ])('tells the person when an overtaken token’s take-back %s', async (_name, takeBack) => {
+    let overtaken = false;
+    const rollbackSend = vi.fn(takeBack);
+    const writeToken = vi.fn(async () => {});
+    const releaseSession = vi.fn(async () => {});
+    const executeNfcSend = vi.fn(async () => {
+      overtaken = true;
+      return {
+        token: 'cashuBnfc-token',
+        historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+        operationId: 'operation-1',
+      };
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend,
+      nfcAdapter: { writeToken, releaseSession },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(rollbackSend).toHaveBeenCalledWith('operation-1');
+    expect(result.isOk() && result.value).toMatchObject({
+      kind: 'stale',
+      delivered: false,
+      notifications: [{ type: 'onNfcWriteFailed', data: { message: RESERVATION_HELD } }],
+    });
+    expect(writeToken).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when an overtaken token was taken back', async () => {
+    let overtaken = false;
+    const executeNfcSend = vi.fn(async () => {
+      overtaken = true;
+      return {
+        token: 'cashuBnfc-token',
+        historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+        operationId: 'operation-1',
+      };
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend: vi.fn(async () => ({ kind: 'reclaimed' as const })),
+      nfcAdapter: { writeToken: vi.fn(async () => {}), releaseSession: vi.fn(async () => {}) },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(result.isOk() && result.value).toEqual({ kind: 'stale', delivered: false });
+  });
+
   it('rolls back and releases the NFC session when write-back fails', async () => {
     const writeFailure = new Error('Tag removed');
     const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
@@ -879,7 +976,8 @@ describe('runNfcWriteBackEffect', () => {
     expect(releaseSession).toHaveBeenCalledTimes(1);
   });
 
-  it('stays stale when taking back a token created after reset fails', async () => {
+  // On `main` this ended without a word, the token left pending.
+  it('stays stale, and says the ecash is held, when taking back a token created after reset fails', async () => {
     const releaseSession = vi.fn(async () => {});
     const rollbackSend = vi.fn(async () => {
       throw new Error('mint unreachable');
@@ -900,7 +998,16 @@ describe('runNfcWriteBackEffect', () => {
 
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
-    expect(result.value).toEqual({ kind: 'stale', delivered: false });
+    expect(result.value).toEqual({
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: { message: RESERVATION_HELD, authored: true, rolledBack: false, stage: 'prepare' },
+        },
+      ],
+    });
     expect(rollbackSend).toHaveBeenCalledTimes(1);
     expect(releaseSession).toHaveBeenCalledTimes(1);
   });
