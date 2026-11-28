@@ -1035,6 +1035,16 @@ export interface MachineOperations {
     unit: string;
     memo?: string;
   }) => Promise<{ historyEntry: string }>;
+  /**
+   * The notes of `unit` a send can use at this mint right now, smallest
+   * first, read from the wallet's store. The confirm step asks after a local
+   * send is refused: the screen's notes were out of date, so its suggestions
+   * would be too.
+   */
+  readHeldNotes?: (request: {
+    mintUrl: string;
+    unit: string;
+  }) => Promise<number[]>;
   executeMintQuote: (request: {
     mintUrl: string;
     amount: number;

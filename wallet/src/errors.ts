@@ -92,6 +92,26 @@ export function offlineSendRefusal(err: unknown): OfflineSendRefusal | null {
 }
 
 /**
+ * Why Coco would not make a send from the notes it holds, for an error the
+ * LOCAL send threw. Besides `OfflineSendError`, Coco stops with a
+ * `ProofValidationError` before its offline selection is reached when it holds
+ * less than the amount: the screen's notes were out of date. Either way no
+ * stored note matches the amount, and nothing was reserved.
+ */
+export function localSendRefusal(err: unknown): OfflineSendRefusal | null {
+  const refusal = offlineSendRefusal(err);
+  if (refusal) return refusal;
+  let current: unknown = err;
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current != null; depth += 1) {
+    if (current instanceof Error && current.name === "ProofValidationError") {
+      return "no_exact_match";
+    }
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return null;
+}
+
+/**
  * An error whose message this package wrote for the person using the app.
  * Everything else that can be thrown here (a mint's reply, a library's
  * exception) carries someone else's wording: the app shows its own copy for

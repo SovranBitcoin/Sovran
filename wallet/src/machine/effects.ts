@@ -5,6 +5,7 @@ import {
   AuthoredError,
   failureText,
   isMintOfflineError,
+  localSendRefusal,
   offlineSendRefusal,
   type OfflineSendRefusal,
 } from '../errors';
@@ -314,7 +315,10 @@ interface RunPaymentRequestReceiveEffectConfig {
 
 interface RunConfirmSendEffectConfig {
   data: StepDataMap['confirmSend'];
-  operations: Pick<MachineOperations, 'executeSend' | 'executeOfflineSend'>;
+  operations: Pick<
+    MachineOperations,
+    'executeSend' | 'executeOfflineSend' | 'readHeldNotes'
+  >;
   context: FlowContext;
   proofAmounts: number[];
   getOffline: () => boolean;
@@ -935,12 +939,19 @@ function toConfirmSendEffectError(args: {
   cause: unknown;
   locale: string;
   contextPatch?: ConfirmSendContextPatch;
+  /** What the local send threw, when it ran. */
+  localFailure?: unknown;
   fallbackFailure?: unknown;
 }): ConfirmSendEffectError {
   const mintUnreachable = isMintOfflineError(args.cause);
-  // The local send was the last thing tried, whether first or as the
-  // fallback for an unreachable mint: its refusal is what stopped the send.
-  const refusal = offlineSendRefusal(args.fallbackFailure ?? args.cause);
+  // Coco's refusal to make the amount from the notes it holds is why the send
+  // stopped, whether the local send ran first or as the fallback for an
+  // unreachable mint, and whatever the ordinary send ran into afterwards:
+  // "mint unreachable" alone leaves out that the amount is the problem.
+  const refusal =
+    args.localFailure === undefined
+      ? offlineSendRefusal(args.cause)
+      : localSendRefusal(args.localFailure);
   logger.warn('effects.confirmSend.error', {
     mintUnreachable,
     offlineSendRefusal: refusal,
@@ -1029,8 +1040,18 @@ function handleConfirmSendFailure(args: {
    * ordinary send was tried in its place: neither is tried again.
    */
   localRefused?: boolean;
+  /**
+   * What the local send threw, when it ran and failed. Kept through the
+   * online fallback: if that fails too, the refusal is still why the amount
+   * could not be sent, and what the person is told.
+   */
+  localFailure?: unknown;
+  /** The local send's error when it ran as the fallback for an unreachable mint. */
+  fallbackFailure?: unknown;
 }): ResultAsync<ConfirmSendEffectSuccess, ConfirmSendEffectError> {
   const { config } = args;
+  const localRefusal =
+    args.localFailure === undefined ? null : localSendRefusal(args.localFailure);
   logger.warn('effects.confirmSend.failure', {
     ...mintUrlFields(config.data.mintUrl),
     amount: config.data.amount,
@@ -1081,7 +1102,7 @@ function handleConfirmSendFailure(args: {
   if (
     !args.localRefused &&
     args.shouldCreateLocalTokenFirst &&
-    offlineSendRefusal(args.cause) === 'no_exact_match' &&
+    localRefusal === 'no_exact_match' &&
     !appOffline &&
     config.context.mintUnreachableConfirmed !== true
   ) {
@@ -1184,54 +1205,87 @@ function handleConfirmSendFailure(args: {
             return okAsync({ kind: 'stale' } as const);
           }
 
-          return errAsync(
-            toConfirmSendEffectError({
-              cause: args.cause,
-              locale: args.locale,
-              contextPatch,
-              fallbackFailure,
-            }),
-          );
+          // Refused: the tail below reads the notes again and says so.
+          return handleConfirmSendFailure({
+            ...args,
+            localRefused: true,
+            localFailure: fallbackFailure,
+            fallbackFailure,
+          });
         });
     }
   }
 
-  if (config.proofAmounts.length > 0) {
-    const built = buildProofSuggestions(
-      config.proofAmounts,
-      config.data.amount,
-    );
-    if (!built.exactMatch && built.hasSuggestion) {
-      logger.info('effects.confirmSend.chooseProofs', {
-        ...mintUrlFields(config.data.mintUrl),
-        amount: config.data.amount,
-        unit: effectiveContext.unit,
-        proofCount: config.proofAmounts.length,
-        contextPatched: !!contextPatch,
-      });
-      return okAsync({
-        kind: 'chooseProofs' as const,
-        step: 'chooseProofs' as const,
-        data: buildChooseProofsData({
-          mintUrl: config.data.mintUrl,
+  return notesAfterRefusal(config, localRefusal).andThen((notes) => {
+    if (notes === 'stale') return okAsync({ kind: 'stale' } as const);
+    if (notes.length > 0) {
+      const built = buildProofSuggestions(notes, config.data.amount);
+      if (!built.exactMatch && built.hasSuggestion) {
+        logger.info('effects.confirmSend.chooseProofs', {
+          ...mintUrlFields(config.data.mintUrl),
           amount: config.data.amount,
           unit: effectiveContext.unit,
-          proofAmounts: config.proofAmounts,
-          suggestions: built.suggestions,
-          ctx: effectiveContext,
-        }),
-        ...(contextPatch ? { context: contextPatch } : {}),
-      });
+          proofCount: notes.length,
+          contextPatched: !!contextPatch,
+          localRefusal,
+        });
+        return okAsync({
+          kind: 'chooseProofs' as const,
+          step: 'chooseProofs' as const,
+          data: buildChooseProofsData({
+            mintUrl: config.data.mintUrl,
+            amount: config.data.amount,
+            unit: effectiveContext.unit,
+            proofAmounts: notes,
+            suggestions: built.suggestions,
+            ctx: effectiveContext,
+          }),
+          ...(contextPatch ? { context: contextPatch } : {}),
+        });
+      }
     }
-  }
 
-  return errAsync(
-    toConfirmSendEffectError({
-      cause: args.cause,
-      locale: args.locale,
-      contextPatch,
-    }),
-  );
+    return errAsync(
+      toConfirmSendEffectError({
+        cause: args.cause,
+        locale: args.locale,
+        contextPatch,
+        localFailure: args.localFailure,
+        fallbackFailure: args.fallbackFailure,
+      }),
+    );
+  });
+}
+
+/**
+ * The notes to build suggestions from once a send has failed. After Coco
+ * refused the local send the screen's notes are known to be out of date, so
+ * they are read again from the wallet's store; a host with no such read, or a
+ * read that fails, leaves the screen's notes in place.
+ */
+function notesAfterRefusal(
+  config: RunConfirmSendEffectConfig,
+  localRefusal: OfflineSendRefusal | null,
+): ResultAsync<number[] | 'stale', never> {
+  const read = config.operations.readHeldNotes;
+  if (localRefusal !== 'no_exact_match' || !read) {
+    return okAsync(config.proofAmounts);
+  }
+  return ResultAsync.fromPromise(
+    read({ mintUrl: config.data.mintUrl, unit: config.context.unit }),
+    (cause) => cause,
+  )
+    .map((notes): number[] | 'stale' =>
+      config.isStale('readHeldNotes') ? 'stale' : notes,
+    )
+    .orElse((cause) => {
+      logger.error('effects.confirmSend.readHeldNotes.failed', {
+        ...mintUrlFields(config.data.mintUrl),
+        unit: config.context.unit,
+        error: errField(cause),
+      });
+      return okAsync<number[] | 'stale', never>(config.proofAmounts);
+    });
 }
 
 export function runMintQuoteEffect({
@@ -2171,6 +2225,7 @@ export function runConfirmSendEffect({
           locale,
           forceLocalSend,
           shouldCreateLocalTokenFirst,
+          localFailure: cause,
         }),
       );
   }

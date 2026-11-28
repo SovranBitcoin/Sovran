@@ -73,6 +73,7 @@ import {
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
 } from "../mint-capabilities";
+import { getAvailableProofs } from "../core/cocoInternals";
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
@@ -854,6 +855,14 @@ export function createDefaultOperations(
       });
 
       return sendEntryWithToken(mgr, operation, tokenWithMemo, "executeSend");
+    },
+
+    readHeldNotes: async ({ mintUrl, unit: requestedUnit }) => {
+      const unit = requireUnit(requestedUnit);
+      const proofs = await getAvailableProofs(requireManager(), mintUrl, { unit });
+      return proofs
+        .map((proof) => amountToNumber(proof.amount))
+        .sort((a, b) => a - b);
     },
 
     executeOfflineSend: async ({ mintUrl, amount, unit: requestedUnit, memo }) => {

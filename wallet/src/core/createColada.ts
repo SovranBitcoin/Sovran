@@ -229,6 +229,16 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     shouldMockFailSend: config.shouldMockFailSend,
     lightningTimeoutMs: config.lightningTimeoutMs,
   });
+  // A send asks for the notes again only after Coco refused what the
+  // published view called sendable, so that view is out of date: reload it
+  // for the amount screen while the fresh read answers the send.
+  const readHeldNotes = operations.readHeldNotes;
+  if (readHeldNotes) {
+    operations.readHeldNotes = (request) => {
+      void tracker.refresh();
+      return readHeldNotes(request);
+    };
+  }
   logger.info("core.createColada.operations.ready", {
     operationCount: Object.keys(operations).length,
     hasExecuteSend: !!operations.executeSend,

@@ -11,6 +11,7 @@ import type { CoreProof, Manager } from "@cashu/coco-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAmountActionManager } from "../../src/amount-actions/createManager";
+import { createColada } from "../../src/core/createColada";
 import {
   createWalletContextTracker,
   type WalletContextTracker,
@@ -19,6 +20,7 @@ import { heldNotes } from "../../src/heldNotes";
 import { runConfirmSendEffect } from "../../src/machine/effects";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
+  reservedCount,
   SEEDED_MINT_URL as MINT_URL,
   seedCoco,
   staleSec,
@@ -212,6 +214,185 @@ describe("offline send from the notes the tracker reads", () => {
       expect(heldNotes(tracker.getContext(), MINT_URL, "usd")).toEqual([8]);
     } finally {
       tracker.dispose();
+      await manager.dispose();
+    }
+  });
+});
+
+/**
+ * The screen's notes can be behind Coco's: a note is reserved or spent between
+ * the amount being typed and Send being pressed. Coco then refuses the local
+ * send, and nothing is reserved by the refusal. The person is told the amount
+ * is the problem, with the amounts that can be sent now, whichever way Coco
+ * worded its refusal and whatever the online fallback then ran into.
+ */
+describe("a local send Coco refuses because the screen's notes were stale", () => {
+  const fetchSpy = vi.fn(async () => {
+    throw new TypeError("Network request failed");
+  });
+
+  beforeEach(() => {
+    fetchSpy.mockClear();
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  type Operations = Parameters<typeof runConfirmSendEffect>[0]["operations"];
+
+  /** A wallet whose `reserve` note is taken after the screen read its notes. */
+  async function staleScreen(amounts: number[], reserve: number) {
+    const { manager, tracker } = await fundedWallet(amounts);
+    const screenNotes = [...(tracker.getContext().proofAmounts[MINT_URL] ?? [])];
+    await manager.ops.send.prepare({
+      mintUrl: MINT_URL,
+      amount: reserve,
+      unit: "sat",
+      offline: true,
+    });
+    const operations = createDefaultOperations({
+      getManager: () => manager,
+    }) as Operations;
+    const confirm = (amount: number, offline: boolean, ops: Operations = operations) =>
+      runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount },
+        operations: ops,
+        context: { unit: "sat", offline },
+        proofAmounts: screenNotes,
+        getOffline: () => offline,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+    return { manager, tracker, operations, confirm };
+  }
+
+  it("offline, with fewer notes than the screen held, offers what can be sent now", async () => {
+    // The screen holds [2, 4]; the 4 is reserved, so Coco holds 2 and stops at
+    // "Not enough proofs" before its offline selection is reached.
+    const { manager, tracker, confirm } = await staleScreen([4, 2], 4);
+    try {
+      const result = await confirm(4, true);
+
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: "chooseProofs",
+        data: {
+          amount: 4,
+          proofAmounts: [2],
+          suggestions: { roundDown: { amount: 2 }, roundUp: null },
+        },
+      });
+      // Only the earlier prepared send holds a note.
+      expect(await reservedCount(manager)).toBe(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("offline, with no notes left, says the amount cannot be sent offline", async () => {
+    const { manager, tracker, confirm } = await staleScreen([4], 4);
+    try {
+      const result = await confirm(4, true);
+
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: "SEND_FAILED",
+        message: expect.stringContaining("don't add up to this amount"),
+        data: {
+          offlineSendRefusal: "no_exact_match",
+          title: "Can't send this amount offline",
+        },
+      });
+      expect(await reservedCount(manager)).toBe(1);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("online with the mint unreachable, offers what can be sent now, not only \"Mint unreachable\"", async () => {
+    // The screen holds [2, 4, 8] and calls 6 exact; the 2 is reserved, so Coco
+    // holds [4, 8] and refuses with no_exact_match. The ordinary send that
+    // follows cannot reach the mint.
+    const { manager, tracker, confirm } = await staleScreen([8, 4, 2], 2);
+    try {
+      const result = await confirm(6, false);
+
+      expect(fetchSpy).toHaveBeenCalled();
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: "chooseProofs",
+        data: {
+          amount: 6,
+          proofAmounts: [4, 8],
+          suggestions: { roundDown: { amount: 4 }, roundUp: { amount: 8 } },
+        },
+        context: { mintUnreachableConfirmed: true },
+      });
+      expect(await reservedCount(manager)).toBe(1);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("keeps the refusal as the message when the fallback is unreachable and no fresh notes can be read", async () => {
+    const { manager, tracker, operations, confirm } = await staleScreen([8, 4, 2], 2);
+    try {
+      // A host that provides no fresh note read.
+      const result = await confirm(6, false, {
+        executeSend: operations.executeSend,
+        executeOfflineSend: operations.executeOfflineSend,
+      });
+
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: "SEND_FAILED",
+        message: expect.stringContaining("don't add up to this amount"),
+        data: {
+          mintUnreachable: true,
+          offlineSendRefusal: "no_exact_match",
+          title: "Can't send this amount offline",
+        },
+      });
+      expect(await reservedCount(manager)).toBe(1);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("reads the notes Coco's selection would be handed", async () => {
+    const { manager, tracker, operations } = await staleScreen([8, 4, 2], 2);
+    try {
+      expect(
+        await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" }),
+      ).toEqual([4, 8]);
+      expect(
+        await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "usd" }),
+      ).toEqual([]);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("reloads the published note view when a send asks for the notes again", async () => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: staleSec(),
+      keysets: { sat: { unit: "sat" } },
+      proofs: [{ amount: 4 }, { amount: 2 }],
+    });
+    const instance = createColada({ manager });
+    await published(instance.tracker);
+    const refresh = vi.spyOn(instance.tracker, "refresh");
+    try {
+      expect(
+        await instance.operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" }),
+      ).toEqual([2, 4]);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      instance.dispose();
       await manager.dispose();
     }
   });
