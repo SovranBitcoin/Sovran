@@ -248,8 +248,12 @@ describe('transaction detail title', () => {
         });
         // Every commit's title is the one its own card model names...
         for (const commit of commits) {
-          const own = describeTimelineSurfaces({ node: frame.node, model: commit.card! }).headerTitle;
-          if (commit.title !== own) shifted.push(`${key}: committed ${commit.title}, card says ${own}`);
+          const own = describeTimelineSurfaces({
+            node: frame.node,
+            model: commit.card!,
+          }).headerTitle;
+          if (commit.title !== own)
+            shifted.push(`${key}: committed ${commit.title}, card says ${own}`);
         }
         // ...and the screen settles on the model the frame itself resolves to.
         const expected = describeTimelineSurfaces(frame).headerTitle;
@@ -367,9 +371,7 @@ describe('transaction detail title', () => {
     const commits = titlesCommittedBy(() =>
       renderer.update(<PolledQuote expiry={Math.floor(at / 1000) + 3_600} />)
     );
-    expect(commits.map((commit) => commit.title)).toEqual(
-      commits.map(() => 'Quote expired')
-    );
+    expect(commits.map((commit) => commit.title)).toEqual(commits.map(() => 'Quote expired'));
     act(() => renderer.unmount());
   });
 
@@ -444,7 +446,11 @@ describe('timeline identity', () => {
       ...fields,
     }) as unknown as HistoryEntry;
   const shell = (entry: HistoryEntry) => (
-    <TransactionDetailShell screenName="LightningSendScreen" testID="reused" entry={entry} footer={null}>
+    <TransactionDetailShell
+      screenName="LightningSendScreen"
+      testID="reused"
+      entry={entry}
+      footer={null}>
       {null}
     </TransactionDetailShell>
   );
@@ -466,7 +472,13 @@ describe('timeline identity', () => {
   it.each([
     [
       'legacy quotes with one id at two mints',
-      melt({ id: 'legacy:1', source: 'legacy', legacyHistoryId: '1', quoteId: 'q', state: 'PENDING' }),
+      melt({
+        id: 'legacy:1',
+        source: 'legacy',
+        legacyHistoryId: '1',
+        quoteId: 'q',
+        state: 'PENDING',
+      }),
       melt({
         id: 'legacy:2',
         source: 'legacy',

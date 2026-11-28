@@ -14,7 +14,7 @@ import type { SendHistoryEntry } from '@cashu/coco-core';
 import { useScreenActions, useColadaTransactionAnnotation } from 'wallet/react';
 import {
   getSendTokenReachabilityWarning,
-  isSendTokenCancelled,
+  canHandOverSendToken,
   isSendTokenComplete,
   type ActionVariant,
 } from 'wallet';
@@ -194,7 +194,8 @@ export function SendTokenScreen({
     reachabilityStatus: reachability?.status,
   });
   const isComplete = isSendTokenComplete(entry);
-  const isCancelled = isSendTokenCancelled(entry);
+  // One answer for every way this screen presents the token.
+  const canHandOver = canHandOverSendToken(entry);
   const tokenMemo =
     typeof entry.token?.memo === 'string' && entry.token.memo.trim().length > 0
       ? entry.token.memo.trim()
@@ -329,7 +330,7 @@ export function SendTokenScreen({
             </View>
           )}
 
-          {!isComplete && !isCancelled && (
+          {canHandOver && (
             <PaymentInfo
               copyTarget="token"
               copyDisabled={actions.cancel.loading}
@@ -378,11 +379,14 @@ export function SendTokenScreen({
             value: <MiddleEllipsisValue value={entry.operationId} />,
           },
           mintDetailItem(mintUrl),
-          entry.tokenString && {
-            title: 'Token',
-            value: <MiddleEllipsisValue value={entry.tokenString.toString()} />,
-            bearer: true,
-          },
+          // A claimed token is only a record; one taken back, or being taken
+          // back, must not be copied to anyone.
+          (canHandOver || isComplete) &&
+            entry.tokenString && {
+              title: 'Token',
+              value: <MiddleEllipsisValue value={entry.tokenString.toString()} />,
+              bearer: true,
+            },
           ...entryDetailItems(entry),
         ]}
       />

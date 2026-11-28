@@ -13,6 +13,7 @@
 import type { PaymentCopyResolver } from '../../copy';
 import type { ActionAvailability } from '../../screen-actions/types';
 import { getAvailableActions, meltQuotePayAvailability } from '../../screen-actions/availability';
+import { canHandOverSendToken } from '../filters';
 import { transactionHeaderPhase, transactionHeaderTitle } from '../header-title';
 import { getCardLabel, getStatusColorType, getStatusHeader } from './classify';
 import { DEFAULT_PAYMENT_COPY } from './context';
@@ -112,8 +113,9 @@ interface TimelineSurfaces {
   /** Set when the card's label and the timeline under it disagree. */
   cardDisagreement: string | null;
   /**
-   * Set when the screen offers Pay or Cancel on a payment the timeline says
-   * has ended or is being reversed, as "offers X, timeline says Y". Read for
+   * Set when the screen offers Pay, Cancel or the token itself (QR, copy,
+   * share, NFC) on a payment the timeline says has ended or is being reversed,
+   * as "offers X, timeline says Y". Read for
    * the detail screen a history entry opens (no live payment flow behind it).
    */
   actionDisagreement: string | null;
@@ -183,7 +185,7 @@ function cardDisagreement(cardLabel: string, model: TimelineModel): string | nul
 }
 
 /**
- * The primary actions a detail screen offers for this node, from the same
+ * The primary actions and hand-over surfaces a detail screen offers for this node, from the same
  * availability rules the screen uses. Payment-request sends have a screen of
  * their own and are not read here.
  */
@@ -208,7 +210,12 @@ function offeredActions(node: TimelineSpaceNode, model: TimelineModel): string[]
     return [...(pay.available ? ['pay'] : []), ...(actions.cancel.available ? ['cancel'] : [])];
   }
   if (historyEntry.type === 'send' && tokenCreated === undefined && nostrSent === undefined) {
-    return getAvailableActions('sendToken', entry, currentTime).cancel.available ? ['cancel'] : [];
+    const actions = getAvailableActions('sendToken', entry, currentTime);
+    return [
+      ...(['copy', 'share', 'nfc', 'cancel'] as const).filter((name) => actions[name].available),
+      // The QR card above the timeline: scanned, or tapped to copy.
+      ...(canHandOverSendToken(historyEntry) ? ['the token QR'] : []),
+    ];
   }
   return [];
 }

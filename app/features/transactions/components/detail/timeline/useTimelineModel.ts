@@ -97,7 +97,8 @@ export function timelineIdentityNames(entry: HistoryEntry): string[] {
   const batchMember =
     !!presentId(record.batchMintOperationId) || !!localIds[0]?.startsWith('batch-mint:');
   const names: string[] = [];
-  if (operation) names.push(`op:${operation}${batchMember ? `/${quote ?? localIds[0] ?? ''}` : ''}`);
+  if (operation)
+    names.push(`op:${operation}${batchMember ? `/${quote ?? localIds[0] ?? ''}` : ''}`);
   if (quote) names.push(`quote:${quote}`);
   for (const local of localIds) if (local) names.push(`id:${local}`);
   if (names.length === 0) names.push('no-id');

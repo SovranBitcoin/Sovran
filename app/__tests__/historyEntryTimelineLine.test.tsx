@@ -33,7 +33,9 @@ jest.mock('@/shared/lib/color', () => ({
   withAlpha: jest.fn((color: string) => color),
 }));
 
-const mockMeltCountdown = jest.fn((_quote: { expiry: number }, _now: number): string | null => null);
+const mockMeltCountdown = jest.fn(
+  (_quote: { expiry: number }, _now: number): string | null => null
+);
 jest.mock('@/shared/lib/utils', () => ({
   meltQuoteExpired: () => false,
   getMeltQuoteTimeUntilExpiry: (quote: { expiry: number }, now: number) =>
