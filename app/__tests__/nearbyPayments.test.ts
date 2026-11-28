@@ -7,8 +7,6 @@ import {
   nearbyPayments,
   NEARBY_PAYMENT_PREFIX,
 } from '@/features/nearPay/lib/nearbyPayments';
-import { useProfileStore } from '@/shared/stores/global/profileStore';
-import { fenceDataReset } from '@/shared/lib/account/dataResetFence';
 
 const mockStorage = new Map<string, string>();
 let mockManager: Manager;
@@ -19,9 +17,6 @@ const mockNostr = jest.fn();
 const mockBle = jest.fn();
 const mockComplete = jest.fn();
 const mockAnnotations = new Map<string, unknown>();
-/** A partial fixture where only the read fields matter. */
-const loose = (value: unknown): never => value as never;
-
 jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
   setTransactionAnnotation: (id: string, annotation: unknown) =>
     mockAnnotations.set(id, annotation),
@@ -31,20 +26,14 @@ jest.mock('@/shared/lib/nostr/useEntityCache', () => ({
 }));
 let mockListener: ((event: { messageID: string; status: string }) => void) | undefined;
 let mockFailWrite = false;
-let mockVaultReads = 0;
-let mockWriteGate: Promise<void> | undefined;
 jest.mock('@/shared/lib/persist/secureVault', () => ({
   createSecureVault: (owner: string, name: string) => ({
-    read: async () => {
-      mockVaultReads += 1;
-      return mockStorage.get(`${owner}:${name}`) ?? null;
-    },
+    read: async () => mockStorage.get(`${owner}:${name}`) ?? null,
     write: async (value: string) => {
       if (mockFailWrite) {
         mockFailWrite = false;
         throw new Error('storage unavailable');
       }
-      await mockWriteGate;
       mockStorage.set(`${owner}:${name}`, value);
     },
   }),
@@ -140,7 +129,6 @@ beforeEach(() => {
   mockStorage.clear();
   mockAnnotations.clear();
   mockFailWrite = false;
-  mockVaultReads = 0;
   mockPrepareNostr.mockReset();
   mockPrepareNostr.mockImplementation(async ({ message }) => ({
     event: {
@@ -405,227 +393,3 @@ it.each(['inband', 'nostr'])(
     expect(journal.inbound).toEqual({});
   }
 );
-
-describe('idle cost', () => {
-  const drain = () =>
-    nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
-
-  it('reads the vault once, then serves a minute of idle 5 s drains from memory', async () => {
-    await drain();
-    const afterFirst = mockVaultReads;
-    expect(afterFirst).toBeLessThanOrEqual(2);
-    for (let tick = 0; tick < 12; tick++) await drain();
-    // Each drain used to read the vault twice (receive + deliver): 24 a minute.
-    expect(mockVaultReads - afterFirst).toBe(0);
-    expect(nearbyPayments(mockManager).hasPendingWork()).toBe(false);
-  });
-
-  it('reports work while a delivery is pending and retries it after the same 30 s back-off', async () => {
-    const service = nearbyPayments(mockManager);
-    const changes = jest.fn();
-    service.subscribe(changes);
-    await drain();
-    expect(service.hasPendingWork()).toBe(false);
-    await captureNearbyDelivery({
-      manager: mockManager,
-      mintUrl: mint,
-      lockPubkey: `02${pubkey}`,
-    })!('send-a');
-    expect(changes).toHaveBeenCalled();
-    expect(service.hasPendingWork()).toBe(true);
-    mockBle.mockRejectedValue(new Error('offline'));
-    mockNostr.mockRejectedValue(new Error('offline'));
-    const start = Date.now();
-    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
-    try {
-      await drain();
-      expect(mockNostr).toHaveBeenCalledTimes(1);
-      // The 5 s pump keeps running while the delivery is pending ...
-      for (let elapsed = 5_000; elapsed < 30_000; elapsed += 5_000) {
-        clock.mockReturnValue(start + elapsed);
-        expect(service.hasPendingWork()).toBe(true);
-        await drain();
-      }
-      expect(mockNostr).toHaveBeenCalledTimes(1);
-      // ... and the tick at 30 s retries.
-      clock.mockReturnValue(start + 30_000);
-      await drain();
-      expect(mockNostr).toHaveBeenCalledTimes(2);
-      // Settled by the recipient: the journal empties and the pump may stop.
-      jest
-        .mocked(mockManager.ops.send.get)
-        .mockResolvedValue(loose({ id: 'send-a', state: 'finalized', token }));
-      await drain();
-      expect(service.hasPendingWork()).toBe(false);
-      expect(JSON.parse(mockStorage.get('profile-a:nearby-payment-journal')!).outbound).toEqual({});
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it('counts an unclaimed payment as work, but not one Coco rejected', async () => {
-    const service = nearbyPayments(mockManager);
-    jest
-      .mocked(mockManager.paymentRequests.incoming.ingestPayload)
-      .mockRejectedValueOnce(new Error('mint offline'));
-    await service.ingest(incomingPayload(), pubkey);
-    await drain();
-    expect(service.hasPendingWork()).toBe(true);
-    jest
-      .mocked(mockManager.paymentRequests.incoming.ingestPayload)
-      .mockResolvedValue(loose({ attempt: { id: 'attempt-a', state: 'rejected' } }));
-    await drain();
-    expect(service.hasPendingWork()).toBe(false);
-  });
-
-  it('reads the vault again after a write fails', async () => {
-    await drain();
-    mockFailWrite = true;
-    await expect(nearbyPayments(mockManager).ingest(incomingPayload(), pubkey)).rejects.toThrow(
-      'storage unavailable'
-    );
-    const before = mockVaultReads;
-    await drain();
-    expect(mockVaultReads).toBeGreaterThan(before);
-    const reread = mockVaultReads;
-    await drain();
-    expect(mockVaultReads).toBe(reread);
-  });
-});
-
-it('reads an unreadable journal again on the next drain instead of caching the failure', async () => {
-  mockStorage.set('profile-a:nearby-payment-journal', '{not json');
-  await expect(
-    nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice')
-  ).rejects.toThrow();
-  expect(nearbyPayments(mockManager).hasPendingWork()).toBe(true);
-  mockStorage.delete('profile-a:nearby-payment-journal');
-  const before = mockVaultReads;
-  await nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
-  expect(mockVaultReads).toBeGreaterThan(before);
-  expect(nearbyPayments(mockManager).hasPendingWork()).toBe(false);
-});
-
-it('does not put cached payment bytes back after Delete All clears the vault', async () => {
-  let publishStarted!: () => void;
-  let finishPublish!: () => void;
-  const started = new Promise<void>((resolve) => {
-    publishStarted = resolve;
-  });
-  const publishing = new Promise<void>((resolve) => {
-    finishPublish = resolve;
-  });
-  mockNostr.mockImplementationOnce(() => {
-    publishStarted();
-    return publishing;
-  });
-  await captureNearbyDelivery({ manager: mockManager, mintUrl: mint, lockPubkey: `02${pubkey}` })!(
-    'send-a'
-  );
-  const oldService = nearbyPayments(mockManager);
-  const drain = oldService.drain(new Uint8Array(32).fill(1), identity, 'Alice');
-  await started;
-
-  // Delete All retires the manager, then erases SecureStore before restarting JS.
-  mockManager = manager();
-  const vaultKey = 'profile-a:nearby-payment-journal';
-  mockStorage.delete(vaultKey);
-  finishPublish();
-  await drain;
-
-  const raw = mockStorage.get(vaultKey);
-  expect(raw ? JSON.parse(raw).outbound : {}).toEqual({});
-});
-
-it('writes nothing for a service retired by the Delete All fence, even on the same manager', async () => {
-  let publishStarted!: () => void;
-  let finishPublish!: () => void;
-  const started = new Promise<void>((resolve) => {
-    publishStarted = resolve;
-  });
-  mockNostr.mockImplementationOnce(() => {
-    publishStarted();
-    return new Promise<void>((resolve) => {
-      finishPublish = resolve;
-    });
-  });
-  await captureNearbyDelivery({ manager: mockManager, mintUrl: mint, lockPubkey: `02${pubkey}` })!(
-    'send-a'
-  );
-  const drain = nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
-  await started;
-  void fenceDataReset();
-  const vaultKey = 'profile-a:nearby-payment-journal';
-  mockStorage.delete(vaultKey);
-  finishPublish();
-  await drain;
-  expect(mockStorage.has(vaultKey)).toBe(false);
-  // The same manager gets a fresh service that reads the (now empty) vault.
-  expect(nearbyPayments(mockManager).hasPendingWork()).toBe(true);
-});
-
-it('shares one vault read between the receive and delivery halves of a cold drain', async () => {
-  mockStorage.set(
-    'profile-a:nearby-payment-journal',
-    JSON.stringify({ version: 1, outbound: {}, inbound: {} })
-  );
-  await nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
-  expect(mockVaultReads).toBe(1);
-});
-
-it('Delete All can wait for a vault write that had already started', async () => {
-  let releaseWrite!: () => void;
-  mockWriteGate = new Promise<void>((resolve) => {
-    releaseWrite = resolve;
-  });
-  const bound = captureNearbyDelivery({
-    manager: mockManager,
-    mintUrl: mint,
-    lockPubkey: `02${pubkey}`,
-  })!('send-a');
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  let settled = false;
-  const fenced = fenceDataReset().then(() => {
-    settled = true;
-  });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(settled).toBe(false);
-  releaseWrite();
-  mockWriteGate = undefined;
-  await bound;
-  await fenced;
-  // The clear that follows the fence is the last word.
-  mockStorage.delete('profile-a:nearby-payment-journal');
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(mockStorage.has('profile-a:nearby-payment-journal')).toBe(false);
-});
-
-it('a profile switch drops the in-memory journal at once and retires its service', async () => {
-  const service = nearbyPayments(mockManager);
-  await service.drain(new Uint8Array(32).fill(1), identity, 'Alice');
-  expect(service.hasPendingWork()).toBe(false);
-  useProfileStore.setState({ activeAccountIndex: 7 });
-  expect(service.hasPendingWork()).toBe(true); // nothing is held in memory any more
-  // Same scope and manager objects again (A -> B -> A): still retired.
-  await expect(
-    service.bind('send-z', {
-      peerID: 'p',
-      pubkey,
-      creq,
-      sessionID: 's',
-      bleAccepted: false,
-      nostrAccepted: false,
-      nextAttemptAt: 0,
-    })
-  ).rejects.toThrow('Wallet profile changed');
-});
-
-it('removing another, inactive profile keeps the active service writing', async () => {
-  const entry = (accountIndex: number, owner: string) =>
-    loose({ accountIndex, pubkey: owner, source: 'derived' });
-  useProfileStore.setState({ activeAccountIndex: 0, profiles: [entry(0, 'a'), entry(1, 'b')] });
-  const service = nearbyPayments(mockManager);
-  useProfileStore.setState({ profiles: [entry(0, 'a')] });
-  await service.ingest(incomingPayload(), pubkey);
-  expect(mockStorage.get('profile-a:nearby-payment-journal')).toContain('request-a');
-});

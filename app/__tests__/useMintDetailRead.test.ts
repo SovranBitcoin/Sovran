@@ -122,7 +122,7 @@ it('does not ask nagg for the audit when Delete All ran while the saved stores l
       return () => {};
     });
   const { result } = renderHook(() => useMintDetailRead(MINT, { mintUrl: MINT }));
-  void fenceDataReset();
+  fenceDataReset();
   hydrated.mockReturnValue(true);
   await act(async () => {
     loadSettings();
@@ -304,7 +304,7 @@ it('drops auditor readings that land after Delete All', async () => {
   try {
     renderHook(() => useMintDetailRead(MINT, { mintUrl: MINT }));
     await waitFor(() => expect(readMintAuditDetail).toHaveBeenCalled());
-    void fenceDataReset();
+    fenceDataReset();
     await act(async () =>
       answer({ updates: [{ source: 'ucash', observedAt: 1 }], answered: true })
     );

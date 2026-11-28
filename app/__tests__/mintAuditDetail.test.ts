@@ -157,7 +157,7 @@ describe('Delete All', () => {
       deps: deps(),
     });
     expect(mintAuditDetailDue(MINT, Date.now())).toBe(false);
-    void fenceDataReset();
+    fenceDataReset();
     expect(mintAuditDetailDue(MINT, Date.now())).toBe(true);
   });
 });

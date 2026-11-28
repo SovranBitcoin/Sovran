@@ -14,7 +14,6 @@ import { classifyMeshToken, isEvenHex, normalizeMintUrl } from 'wallet';
 import { NEARBY_PAYMENT_JOURNAL_KEY } from './nearbyPaymentStorage';
 import { createSecureVault } from '@/shared/lib/persist/secureVault';
 import { bitchatLog } from '@/shared/lib/logger';
-import { countIdleWork } from '@/shared/lib/loggerIdleCounters';
 import { getBitchatProfileScope } from '@/features/bitchat/lib/profileScope';
 import { useNearPaySessionStore } from '@/shared/stores/runtime/nearPayStore';
 import { CocoManager } from '@/shared/lib/cashu/manager';
@@ -25,10 +24,8 @@ import {
 import { requireOfflineTokenDleq } from '@/shared/lib/cashu/offlineReceiveDleq';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { readProfileRecord } from '@/shared/lib/nostr/useEntityCache';
-import { selectActivePubkey, useProfileStore } from '@/shared/stores/global/profileStore';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
-import { onDataReset } from '@/shared/lib/account/dataResetFence';
 import { isPayableNearbyPeer } from './nearbyCapability';
 
 export const NEARBY_PAYMENT_PREFIX = 'sovran:payment:1:';
@@ -76,138 +73,41 @@ type Journal = z.infer<typeof journalSchema>;
 type Delivery = z.infer<typeof deliverySchema>;
 const services = new WeakMap<Manager, NearbyPayments>();
 
-// The journal as last read or written, per profile. Only this module writes
-// it, so the vault is read again only after a failed write or a new manager.
-// `generation` stops a slow read replacing a newer copy; `reading` shares one
-// vault read between the receive and delivery halves of a cold drain.
-type JournalCopy = {
-  journal: Journal | null;
-  reading: Promise<Journal> | null;
-  generation: number;
-  writes: Promise<void>;
-  listeners: Set<() => void>;
-};
-const journalCopies = new Map<string, JournalCopy>();
-// Bumped by Delete All and by a profile switch: every service made
-// before it is retired and writes nothing.
-let journalEpoch = 0;
-/** Retires every service now; resolves once a vault write already begun has landed. */
-function retireJournals(): Promise<void> {
-  journalEpoch += 1;
-  const landing = [...journalCopies.values()].map((copy) => {
-    copy.journal = null;
-    copy.reading = null;
-    copy.generation += 1;
-    for (const listener of copy.listeners) listener();
-    return copy.writes;
-  });
-  return Promise.allSettled(landing).then(() => undefined);
-}
-onDataReset(retireJournals);
-useProfileStore.subscribe((state, previous) => {
-  // Only an inactive profile can be removed, so leaving it already dropped its
-  // journal; the active profile's service must keep delivering.
-  if (
-    state.activeAccountIndex !== previous.activeAccountIndex ||
-    selectActivePubkey(state) !== selectActivePubkey(previous)
-  )
-    void retireJournals();
-});
-const emptyJournal = (): Journal => ({ version: 1, outbound: {}, inbound: {} });
-const parseJournal = (raw: string) => journalSchema.parse(JSON.parse(raw));
-
 /** A profile-bound delivery journal. Coco remains the owner of funds and settlement. */
 class NearbyPayments {
   private readonly storage;
-  private readonly copy: JournalCopy;
+  private writes: Promise<void> = Promise.resolve();
   private receiving: Promise<void> | null = null;
   private delivering: Promise<void> | null = null;
   private lastRecoveryAt = 0;
-  readonly epoch = journalEpoch;
   constructor(
     private readonly manager: Manager,
     private readonly owner: string
   ) {
     this.storage = createSecureVault(owner, NEARBY_PAYMENT_JOURNAL_KEY);
-    let copy = journalCopies.get(owner);
-    if (!copy) {
-      copy = {
-        journal: null,
-        reading: null,
-        generation: 0,
-        writes: Promise.resolve(),
-        listeners: new Set(),
-      };
-      journalCopies.set(owner, copy);
-    }
-    // A new manager (sign-in, Delete All, restore) reads the vault afresh.
-    copy.writes = copy.writes.catch(() => undefined).then(() => this.remember(null));
-    this.copy = copy;
   }
-  /** The owner is current: same profile, same open manager, no Delete All since. */
   private isCurrent() {
     return (
-      this.epoch === journalEpoch &&
       getBitchatProfileScope() === this.owner &&
       CocoManager.isInitialized() &&
       CocoManager.getInstance() === this.manager
     );
   }
-  private remember(journal: Journal | null) {
-    this.copy.journal = journal;
-    this.copy.reading = null;
-    this.copy.generation += 1;
-    for (const listener of this.copy.listeners) listener();
-  }
-  /** The current journal; callers only read it, `update` changes a copy. */
-  private read(): Promise<Journal> {
-    const copy = this.copy;
-    if (copy.journal) return Promise.resolve(copy.journal);
-    if (copy.reading) return copy.reading;
-    const generation = copy.generation;
-    const reading = (async () => {
-      const raw = await this.storage.read();
-      // A corrupt journal is an error, never permission to erase live delivery intent.
-      const journal = raw ? parseJournal(raw) : emptyJournal();
-      if (copy.generation === generation && this.isCurrent()) this.remember(journal);
-      return journal;
-    })().finally(() => {
-      if (copy.reading === reading) copy.reading = null;
-    });
-    copy.reading = reading;
-    return reading;
+  private async read(): Promise<Journal> {
+    const raw = await this.storage.read();
+    // A corrupt journal is an error, never permission to erase live delivery intent.
+    return raw ? journalSchema.parse(JSON.parse(raw)) : { version: 1, outbound: {}, inbound: {} };
   }
   private update(change: (journal: Journal) => void): Promise<void> {
-    const task = this.copy.writes
+    const task = this.writes
       .catch(() => undefined)
       .then(async () => {
-        const journal = parseJournal(JSON.stringify(await this.read()));
+        const journal = await this.read();
         change(journal);
-        const raw = JSON.stringify(journal);
-        // Checked after every await: a retired owner (Delete All, profile
-        // switch or removal) must never put its payloads back in the vault.
-        if (!this.isCurrent()) throw new Error('Wallet profile changed');
-        // After a failed write the vault may hold either generation: reread it.
-        await this.storage.write(raw).catch((error: unknown) => {
-          this.remember(null);
-          throw error;
-        });
-        if (this.isCurrent()) this.remember(parseJournal(raw));
+        await this.storage.write(JSON.stringify(journal));
       });
-    this.copy.writes = task;
+    this.writes = task;
     return task;
-  }
-  /** An unsettled delivery or unclaimed (not rejected) payment, or not read yet. */
-  hasPendingWork(): boolean {
-    const journal = this.copy.journal;
-    if (!journal) return true;
-    const inbound = Object.values(journal.inbound);
-    return Object.keys(journal.outbound).length > 0 || inbound.some((item) => !item.rejected);
-  }
-  /** Calls `listener` whenever the journal is read, written or dropped. */
-  subscribe(listener: () => void): () => void {
-    this.copy.listeners.add(listener);
-    return () => void this.copy.listeners.delete(listener);
   }
   bind(operationId: string, delivery: Delivery) {
     if (!this.isCurrent()) return Promise.reject(new Error('Wallet profile changed'));
@@ -260,13 +160,12 @@ class NearbyPayments {
     const delivering = (this.delivering ??= this.deliver(privateKey, nickname).finally(() => {
       this.delivering = null;
     }));
-    countIdleWork('nearby_payments.drain');
     return Promise.all([receiving, delivering]).then(() => undefined);
   }
   private async receive(identity: BitchatBLEIdentityMaterial): Promise<void> {
     // The failing caller receives its error; a later pass must still reconcile
     // the last durable generation after storage becomes available again.
-    await this.copy.writes.catch(() => undefined);
+    await this.writes.catch(() => undefined);
     if (!this.isCurrent()) return;
     const journal = await this.read();
     if (isSafeToMint(useWalletLifecycleStore.getState().restoreStatus)) {
@@ -346,7 +245,7 @@ class NearbyPayments {
     }
   }
   private async deliver(privateKey: Uint8Array, nickname: string): Promise<void> {
-    await this.copy.writes.catch(() => undefined);
+    await this.writes.catch(() => undefined);
     if (!this.isCurrent()) return;
     const journal = await this.read();
     for (const [operationId, delivery] of Object.entries(journal.outbound)) {
@@ -476,7 +375,7 @@ function sendWithBluetoothAck(
 
 export function nearbyPayments(manager: Manager): NearbyPayments {
   let service = services.get(manager);
-  if (!service || service.epoch !== journalEpoch) {
+  if (!service) {
     const owner = getBitchatProfileScope();
     if (!owner) throw new Error('Wallet profile unavailable');
     service = new NearbyPayments(manager, owner);

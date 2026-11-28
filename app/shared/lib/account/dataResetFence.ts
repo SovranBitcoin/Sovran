@@ -12,31 +12,23 @@
  * feature code into its module graph.
  */
 let generation = 0;
-type ResetListener = () => void | Promise<void>;
-const listeners = new Set<ResetListener>();
+const listeners = new Set<() => void>();
 
 /** Changes every time Delete All starts clearing storage. */
 export function dataResetGeneration(): number {
   return generation;
 }
 
-/**
- * Runs `listener` each time Delete All fences; returns its removal. A listener
- * with a write already under way returns a promise for its landing.
- */
-export function onDataReset(listener: ResetListener): () => void {
+/** Runs `listener` each time Delete All fences; returns its removal. */
+export function onDataReset(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-/**
- * Called by Delete All before it clears storage: every earlier writer is stale
- * on return, and the promise settles when writes already under way have landed.
- */
-export function fenceDataReset(): Promise<void> {
+/** Called by Delete All before it clears storage: every earlier writer is now stale. */
+export function fenceDataReset(): void {
   generation += 1;
-  const landing = [...listeners].map((listener) => listener());
-  return Promise.allSettled(landing).then(() => undefined);
+  for (const listener of [...listeners]) listener();
 }
