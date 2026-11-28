@@ -278,7 +278,7 @@ describe('session fence', () => {
     const began = mintHistoryGeneration();
     sweep()();
     expect(mintHistoryGeneration()).toBe(began + 1);
-    fenceDataReset();
+    void fenceDataReset();
     expect(mintHistoryGeneration()).toBe(began + 2);
     expect(await observeMintInfoResponse(MINT, raw(), { owner: A, generation: began })).toBe(
       'skipped'
@@ -290,7 +290,7 @@ describe('session fence', () => {
     const release = holdLoad();
     const pending = observeMintInfoResponse(MINT, raw());
     await Promise.resolve();
-    fenceDataReset();
+    void fenceDataReset();
     release();
     expect(await pending).toBe('skipped');
     expect(held()).toBeUndefined();

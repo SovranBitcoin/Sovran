@@ -2,7 +2,10 @@
 import { Amount, type Manager, MemoryRepositories } from '@cashu/coco-core';
 
 import { startReceiveRecovery } from '@/runtime/receiveRecovery';
-import { hasPendingReceiveAttempts, openLocalCocoManager } from '@/shared/lib/cashu/managerInternals';
+import {
+  hasPendingReceiveAttempts,
+  openLocalCocoManager,
+} from '@/shared/lib/cashu/managerInternals';
 import { AppState } from 'react-native';
 
 let mockAppState = 'active';

@@ -554,7 +554,7 @@ it('writes nothing for a service retired by the Delete All fence, even on the sa
   );
   const drain = nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
   await started;
-  fenceDataReset();
+  void fenceDataReset();
   const vaultKey = 'profile-a:nearby-payment-journal';
   mockStorage.delete(vaultKey);
   finishPublish();
@@ -608,7 +608,15 @@ it('a profile switch drops the in-memory journal at once and retires its service
   expect(service.hasPendingWork()).toBe(true); // nothing is held in memory any more
   // Same scope and manager objects again (A -> B -> A): still retired.
   await expect(
-    service.bind('send-z', { peerID: 'p', pubkey, creq, sessionID: 's', bleAccepted: false, nostrAccepted: false, nextAttemptAt: 0 })
+    service.bind('send-z', {
+      peerID: 'p',
+      pubkey,
+      creq,
+      sessionID: 's',
+      bleAccepted: false,
+      nostrAccepted: false,
+      nextAttemptAt: 0,
+    })
   ).rejects.toThrow('Wallet profile changed');
 });
 

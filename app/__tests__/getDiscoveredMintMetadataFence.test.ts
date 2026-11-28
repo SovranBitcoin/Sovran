@@ -42,7 +42,7 @@ it('writes a discovery answer once the stores have loaded', async () => {
 it('drops a discovery answer that lands after Delete All', async () => {
   jest.mocked(discoverMint).mockImplementation(async () => {
     // Delete All runs while the request is on its way.
-    fenceDataReset();
+    void fenceDataReset();
     return ok(row) as never;
   });
   await getDiscoveredMintMetadata(MINT);
