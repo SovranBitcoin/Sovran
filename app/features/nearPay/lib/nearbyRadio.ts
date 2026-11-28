@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 
 // Bluetooth is the largest constant radio cost the app owns, so nearby
@@ -39,4 +40,33 @@ export function subscribeNearbyRadio(listener: () => void): () => void {
 /** Keeps nearby discovery running while the calling screen is in front and the app is active. */
 export function useNearbyRadio(): void {
   useVisualActivityEffect(holdNearbyRadio);
+}
+
+/** One native mesh that has started. A restart, for any reason, is a new session. */
+export interface NearbyRadioSession {
+  readonly publicMesh: boolean;
+}
+
+let session: NearbyRadioSession | null = null;
+const sessionListeners = new Set<() => void>();
+
+/** Called only by the discovery owner: the mesh that is up, or null. */
+export function setNearbyRadioSession(next: NearbyRadioSession | null): void {
+  if (session === next) return;
+  session = next;
+  for (const listener of sessionListeners) listener();
+}
+
+function subscribeSession(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+/** The mesh that is up, for views that act once it is (a chat's handshake). */
+export function useNearbyRadioSession(): NearbyRadioSession | null {
+  return useSyncExternalStore(
+    subscribeSession,
+    () => session,
+    () => null
+  );
 }

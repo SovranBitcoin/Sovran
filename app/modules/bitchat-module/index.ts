@@ -4,6 +4,7 @@ export {
   stopBLE,
   acquirePublicBLEMesh,
   isPublicBLEMesh,
+  addPublicBLEMeshListener,
   sendBLEMessage,
   startBLEPrivateChat,
   sendBLEPrivateMessage,

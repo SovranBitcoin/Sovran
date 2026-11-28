@@ -24,6 +24,7 @@ const mockNative = {
   startBLE: jest.fn(async (..._args: unknown[]) => undefined),
   stopBLE: jest.fn(async () => undefined),
   getBLEPeers: jest.fn((): unknown[] => []),
+  getBLEState: jest.fn(() => 'poweredOn'),
   startBLEPrivateChat: jest.fn(async (_peerID: string) => undefined),
   sendBLEPrivateMessage: jest.fn(async (..._args: unknown[]) => 'sent'),
   addListener: jest.fn((name: string, listener: Listener) => {
@@ -36,6 +37,7 @@ const mockNative = {
 const mockPayments = { drain: jest.fn(async () => undefined), ingest: jest.fn(async () => true) };
 const mockAppStateListeners = new Set<(state: string) => void>();
 let mockScope = 'scope-a';
+let mockNickname = 'alice';
 let mockCocoReady = true;
 let mockIdentity: Record<string, string> | null = null;
 let mockKeys: { privateKey: Uint8Array } | null = null;
@@ -43,9 +45,13 @@ let mockKeys: { privateKey: Uint8Array } | null = null;
 jest.mock('expo-router/react-navigation', () => ({
   NavigationContext: jest.requireActual('react').createContext(undefined),
 }));
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const storage = { getItem: async () => null, setItem: async () => undefined };
+  return { __esModule: true, default: storage, ...storage };
+});
 jest.mock('expo-modules-core', () => ({ requireNativeModule: () => mockNative }));
 jest.mock('@/features/bitchat/hooks/useBitchatNickname', () => ({
-  useBitchatNickname: () => 'alice',
+  useBitchatNickname: () => mockNickname,
 }));
 jest.mock('@/features/bitchat/lib/profileScope', () => ({
   getBitchatProfileScope: () => mockScope,
@@ -101,6 +107,11 @@ Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
 const mod = {
   ...(require('@/features/nearPay/hooks/useNearbyDiscovery') as {
     useNearbyDiscovery: () => void;
+  }),
+  ...(require('@/features/bitchat/hooks/useBitChat') as {
+    useBitChat: (options: { transport: 'ble' | 'ble-dm'; peerID?: string }) => {
+      isConnected: boolean;
+    };
   }),
   ...(require('bitchat-module') as { acquirePublicBLEMesh: () => () => void }),
   ...(require('@/features/nearPay/lib/nearbyRadio') as {
@@ -232,6 +243,7 @@ beforeEach(() => {
   }
   jest.clearAllMocks();
   mockScope = 'scope-a';
+  mockNickname = 'alice';
   mockCocoReady = true;
   mockIdentity = IDENTITY;
   mockKeys = { privateKey: new Uint8Array(32).fill(1) };
@@ -585,7 +597,7 @@ describe('starting and stopping Bluetooth', () => {
     expect(mockNative.startBLE.mock.calls.at(-1)!.at(-1)).toBe(false);
 
     release();
-    await flush();
+    await flush(GRACE);
     expect(mockNative.startBLE.mock.calls.at(-1)!.at(-1)).toBe(true);
     expect(mockNative.startBLE).toHaveBeenCalledTimes(3);
     view.unmount();
@@ -602,6 +614,141 @@ describe('starting and stopping Bluetooth', () => {
     await flush();
 
     expect(mockNative.startBLE).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Bluetooth chat', () => {
+  const PEER = 'f'.repeat(16);
+  const openChat = (transport: 'ble' | 'ble-dm' = 'ble-dm') => {
+    let chat = { isConnected: false };
+    const screen = openScreen(() => {
+      chat = mod.useBitChat({ transport, peerID: transport === 'ble-dm' ? PEER : undefined });
+    });
+    return { ...screen, isConnected: () => chat.isConnected };
+  };
+
+  it('starts Bluetooth once, in public mode, through the discovery owner', async () => {
+    const view = await mount({ viewOpen: false });
+    const chat = openChat();
+    await flush();
+
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.startBLE).toHaveBeenCalledWith(
+      'alice',
+      'scope-a',
+      OUR_NOISE,
+      IDENTITY.signingPrivateKeyHex,
+      `02${NOSTR_PUB}`,
+      null,
+      false
+    );
+    expect(mockNative.startBLEPrivateChat.mock.calls).toEqual([[PEER]]);
+    expect(chat.isConnected()).toBe(true);
+    chat.unmount();
+    view.unmount();
+  });
+
+  it('without the discovery owner starts nothing', async () => {
+    const chat = openChat('ble');
+    await flush();
+
+    expect(mockNative.startBLE).not.toHaveBeenCalled();
+    expect(chat.isConnected()).toBe(false);
+    chat.unmount();
+  });
+
+  it.each(['ble', 'ble-dm'] as const)(
+    'a mounted %s chat whose nickname changes in the background starts nothing',
+    async (transport) => {
+      const view = await mount({ viewOpen: false });
+      const chat = openChat(transport);
+      await flush();
+      moveApp('background');
+      await flush();
+      expect(chat.isConnected()).toBe(false);
+      mockNative.startBLE.mockClear();
+      mockNative.startBLEPrivateChat.mockClear();
+
+      mockNickname = 'bob';
+      view.rerender({});
+      chat.rerender({});
+      await flush(30_000);
+
+      expect(mockNative.startBLE).not.toHaveBeenCalled();
+      expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+
+      moveApp('active');
+      await flush();
+      expect(mockNative.startBLE.mock.calls.map((args) => args[0])).toEqual(['bob']);
+      expect(chat.isConnected()).toBe(true);
+      chat.unmount();
+      view.unmount();
+    }
+  );
+
+  it('opens its handshake only once the public mesh is up, and not after it was covered', async () => {
+    const view = await mount({ viewOpen: false });
+    const wallet = openScreen();
+    await flush();
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const chat = openChat();
+    wallet.blur();
+    await flush();
+    // Running for the wallet, restarting for the chat: not the chat's mesh yet.
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([true, false]);
+    expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+    expect(chat.isConnected()).toBe(false);
+
+    chat.blur();
+    starting.resolve();
+    await flush();
+    expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+
+    chat.focus();
+    await flush();
+    expect(mockNative.startBLEPrivateChat.mock.calls).toEqual([[PEER]]);
+    chat.unmount();
+    wallet.unmount();
+    view.unmount();
+  });
+
+  it('closing over a wallet view leaves the public mesh after the grace period, with one restart', async () => {
+    const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
+    const view = await mount({ viewOpen: false });
+    const chat = openChat();
+    await flush();
+    mockNative.getBLEPeers.mockReturnValue([
+      peer('abcdefabcdefabcd', { authenticatedNoiseFingerprint: fingerprint }),
+    ]);
+
+    chat.unmount();
+    const wallet = openScreen();
+    emit('onBLEPeerUpdate', { type: 'list', peers: [] });
+    await flush(GRACE - 1);
+    // Still on the public mesh: a stock client must get no wallet message.
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+
+    await flush(1);
+    expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([false, true]);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+    wallet.unmount();
+    view.unmount();
+  });
+
+  it('leaving it for nothing stops once and never restarts the wallet mesh', async () => {
+    const view = await mount({ viewOpen: false });
+    const chat = openChat();
+    await flush();
+
+    chat.unmount();
+    await flush(GRACE);
+
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    view.unmount();
   });
 });
 

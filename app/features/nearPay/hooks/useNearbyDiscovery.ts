@@ -1,7 +1,7 @@
 import { useWarmNip05Profiles } from '@/shared/hooks/useWarmNip05Profiles';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 import { NEARBY_PAYMENT_PREFIX, nearbyPayments } from '../lib/nearbyPayments';
-import { isNearbyRadioHeld, subscribeNearbyRadio } from '../lib/nearbyRadio';
+import { isNearbyRadioHeld, setNearbyRadioSession, subscribeNearbyRadio } from '../lib/nearbyRadio';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { useBalanceContext, useMints } from '@cashu/coco-react';
@@ -12,6 +12,7 @@ import {
   stopBLE,
   getBLEPeers,
   addBLEStateListener,
+  addPublicBLEMeshListener,
   addBLEPeerListener,
   addBLEPrivateMessageListener,
   startBLEPrivateChat,
@@ -248,11 +249,12 @@ export function useNearbyDiscovery(): void {
     }
     const ourPeerID = nearbyNoiseIdentity(identityMaterial.noisePrivateKeyHex).peerID;
     // Desired state: Bluetooth runs exactly while a view holds the radio and the
-    // app is active. `stopRun` is set while it runs; every run has its own
-    // generation, so nothing an earlier run left pending can act for a later one.
+    // app is active, on the public mesh exactly while a lease is held. `current`
+    // is set while it runs; every run has its own generation, so nothing an
+    // earlier run left pending can act for a later one.
     let appState: AppStateStatus = AppState.currentState;
     let generation = 0;
-    let stopRun: (() => void) | null = null;
+    let current: { joined: boolean; join(publicMesh: boolean): void; stop(): void } | null = null;
     let grace: ReturnType<typeof setTimeout> | null = null;
     const cancelGrace = () => {
       if (grace) clearTimeout(grace);
@@ -263,6 +265,7 @@ export function useNearbyDiscovery(): void {
     const startRun = () => {
       const run = ++generation;
       let started = false;
+      let publicMesh = isPublicBLEMesh();
       // Owned by the run: a new native mesh starts from nothing.
       const capabilities = new Map<string, VerifiedNearbyCapability>();
       const sent = new Map<string, { at: number; creq: string | null; fingerprint: string }>();
@@ -293,7 +296,7 @@ export function useNearbyDiscovery(): void {
         peerCursor = raw.length ? (peerCursor + page.length) % raw.length : 0;
         for (const peer of page) {
           // Unknown stock clients must never receive wallet control messages.
-          if (isPublicBLEMesh() && !capabilities.has(peer.peerID)) continue;
+          if ((publicMesh || isPublicBLEMesh()) && !capabilities.has(peer.peerID)) continue;
           const fingerprint = peer.authenticatedNoiseFingerprint;
           if (!fingerprint) {
             if (
@@ -361,8 +364,11 @@ export function useNearbyDiscovery(): void {
             profileScope,
             identityMaterial,
             creq: null,
+            publicMesh,
           },
           onStarted: () => {
+            // A power-on restart finds the mesh already up and keeps its session.
+            if (!started) setNearbyRadioSession({ publicMesh });
             started = true;
             refresh();
           },
@@ -372,30 +378,60 @@ export function useNearbyDiscovery(): void {
       });
       const updates = addBLEPeerListener(refresh);
       const interval = setInterval(refresh, 3_000);
-      start();
-      stopRun = () => {
-        stopRun = null;
-        cancelGrace();
-        generation += 1;
-        messages.remove();
-        updates.remove();
-        state.remove();
-        clearInterval(interval);
-        useBLEPeerDirectory.setState({ peers: [] });
-        wantRadio(null);
+      current = {
+        get joined() {
+          return publicMesh;
+        },
+        // Native restarts the mesh to change its service: peers and cooldowns
+        // belong to the old one. Verified capabilities stay, because on the
+        // public mesh only a wallet already verified may be sent one.
+        join(next) {
+          publicMesh = next;
+          started = false;
+          sent.clear();
+          handshakes.clear();
+          setNearbyRadioSession(null);
+          useBLEPeerDirectory.setState({ peers: [] });
+          start();
+        },
+        stop() {
+          current = null;
+          cancelGrace();
+          generation += 1;
+          messages.remove();
+          updates.remove();
+          state.remove();
+          clearInterval(interval);
+          setNearbyRadioSession(null);
+          useBLEPeerDirectory.setState({ peers: [] });
+          wantRadio(null);
+        },
       };
+      start();
     };
     const settle = () => {
-      if (wanted()) {
+      const wantedNow = wanted();
+      if (wantedNow && !current) startRun();
+      if (!current) return;
+      const publicNow = isPublicBLEMesh();
+      if (wantedNow && publicNow === current.joined) {
         cancelGrace();
-        if (!stopRun) startRun();
       } else if (appState === 'background') {
-        stopRun?.();
-      } else if (stopRun && !grace) {
-        grace = setTimeout(stopRun, RELEASE_GRACE_MS);
+        current.stop();
+      } else if (wantedNow && publicNow) {
+        cancelGrace();
+        current.join(true);
+      } else if (!grace) {
+        // Leaving the radio, or only the public mesh, waits out the grace period.
+        grace = setTimeout(() => {
+          grace = null;
+          if (wanted()) current?.join(isPublicBLEMesh());
+          else current?.stop();
+        }, RELEASE_GRACE_MS);
       }
     };
     const holds = subscribeNearbyRadio(settle);
+    const leases = addPublicBLEMeshListener(settle);
     const appStates = AppState.addEventListener('change', (next) => {
       appState = next;
       settle();
@@ -403,8 +439,9 @@ export function useNearbyDiscovery(): void {
     settle();
     return () => {
       holds();
+      leases.remove();
       appStates.remove();
-      stopRun?.();
+      current?.stop();
     };
   }, [identityMaterial, nickname, profileScope]);
 }

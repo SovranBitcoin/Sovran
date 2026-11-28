@@ -41,7 +41,6 @@ function mockAddListener(name: string) {
   };
 }
 const mockNative = {
-  startBLE: jest.fn(async (_opts: unknown) => undefined),
   acquirePublicBLEMesh: jest.fn(() => () => undefined),
   sendBLEMessage: jest.fn(async (_content: string) => undefined),
   startBLEPrivateChat: jest.fn(async (_peer: string) => undefined),
@@ -49,7 +48,6 @@ const mockNative = {
     async (args: { content: string; messageID: string }) => args.messageID
   ),
   getBLEPeers: jest.fn((): unknown[] => []),
-  getBLEState: jest.fn(() => 'poweredOn'),
   startNostr: jest.fn(async (_scope: string) => undefined),
   joinGeohash: jest.fn(async (_geohash: string) => undefined),
   sendGeohashMessage: jest.fn(async (_content: string, _nickname?: string) => undefined),
@@ -62,13 +60,11 @@ function mockForward(name: NativeName) {
 jest.mock('bitchat-module', () => ({
   ...Object.fromEntries(
     [
-      'startBLE',
       'acquirePublicBLEMesh',
       'sendBLEMessage',
       'startBLEPrivateChat',
       'sendBLEPrivateMessage',
       'getBLEPeers',
-      'getBLEState',
       'startNostr',
       'joinGeohash',
       'sendGeohashMessage',

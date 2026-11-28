@@ -133,6 +133,8 @@ interface StartBLERequest {
   identityMaterial: BitchatBLEIdentityMaterial;
   /** Our standing NUT-18 payment request; null or absent until mints load. */
   creq?: string | null;
+  /** Join the public Bitchat mesh; otherwise only the wallet discovery service. */
+  publicMesh: boolean;
 }
 
 function startNativeBLE({
@@ -140,6 +142,7 @@ function startNativeBLE({
   profileScope,
   identityMaterial,
   creq,
+  publicMesh,
 }: StartBLERequest): Promise<void> {
   try {
     validateBLEIdentityMaterial(identityMaterial);
@@ -158,7 +161,7 @@ function startNativeBLE({
         // Our standing NUT-18 payment request (accepted mints + P2PK lock key),
         // built in JS from the user's trusted mints. null until mints load.
         creq ?? null,
-        publicMeshLeases.size === 0
+        !publicMesh
       )
     : unavailable();
 }
@@ -167,6 +170,10 @@ function startNativeBLE({
 let lifecycle: Promise<void> = Promise.resolve();
 let currentStart: StartBLERequest | null = null;
 const publicMeshLeases = new Set<symbol>();
+const publicMeshListeners = new Set<() => void>();
+function notifyPublicMesh(): void {
+  for (const listener of publicMeshListeners) listener();
+}
 function enqueueLifecycle(action: () => Promise<void>): Promise<void> {
   const next = lifecycle.catch(() => undefined).then(action);
   lifecycle = next;
@@ -183,15 +190,23 @@ export function stopBLE(): Promise<void> {
 export function isPublicBLEMesh(): boolean {
   return publicMeshLeases.size > 0;
 }
-/** Public chat is an explicit lease; ordinary wallet discovery never joins it. */
+/**
+ * Public chat is an explicit lease; ordinary wallet discovery never joins it.
+ * A lease starts nothing: the discovery owner restarts the mesh when the need
+ * changes (`addPublicBLEMeshListener`).
+ */
 export function acquirePublicBLEMesh(): () => void {
   const lease = Symbol('public mesh');
   publicMeshLeases.add(lease);
-  if (currentStart) void startBLE(currentStart).catch(() => undefined);
+  if (publicMeshLeases.size === 1) notifyPublicMesh();
   return () => {
-    publicMeshLeases.delete(lease);
-    if (currentStart) void startBLE(currentStart).catch(() => undefined);
+    if (publicMeshLeases.delete(lease) && publicMeshLeases.size === 0) notifyPublicMesh();
   };
+}
+/** Tells the discovery owner when the first lease is taken and the last released. */
+export function addPublicBLEMeshListener(listener: () => void): { remove(): void } {
+  publicMeshListeners.add(listener);
+  return { remove: () => void publicMeshListeners.delete(listener) };
 }
 
 export function sendBLEMessage(content: string): Promise<void> {

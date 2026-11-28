@@ -88,9 +88,10 @@ export default function NetworkSheet() {
     'surface-secondary',
   ] as const);
 
+  // The lease first, so the hold starts the mesh once, already public.
+  useVisualActivityEffect(acquirePublicBLEMesh);
   useNearbyRadio();
   const { peers, connectedCount } = useBLEPeers();
-  useVisualActivityEffect(acquirePublicBLEMesh);
   const bluetooth = useBluetoothState();
   const bluetoothBlocked = bluetooth.status !== 'ready' && bluetooth.status !== 'unknown';
 

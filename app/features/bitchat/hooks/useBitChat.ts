@@ -1,7 +1,6 @@
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  startBLE,
   acquirePublicBLEMesh,
   sendBLEMessage,
   startBLEPrivateChat,
@@ -10,7 +9,6 @@ import {
   addBLEPeerListener,
   addBLEStateListener,
   getBLEPeers,
-  getBLEState,
   startNostr,
   joinGeohash,
   sendGeohashMessage,
@@ -21,14 +19,12 @@ import {
   type BLEMessageEvent,
   type NostrMessageEvent,
   type NostrPrivateMessageEvent,
-  type BitchatBLEIdentityMaterial,
 } from 'bitchat-module';
 import { useBitchatNickname } from './useBitchatNickname';
 import { useBitchatDmMessagesStore, type BleDmMessage } from '../stores/bitchatDmMessages';
-import { useBitchatBLEIdentityMaterial } from './useBitchatBLEIdentityMaterial';
 import { useBitchatProfileScope } from '../lib/profileScope';
 import { bitchatLog } from '@/shared/lib/logger';
-import { holdNearbyRadio } from '@/features/nearPay/lib/nearbyRadio';
+import { holdNearbyRadio, useNearbyRadioSession } from '@/features/nearPay/lib/nearbyRadio';
 import { mintLocalId } from '@/shared/lib/id';
 import { asNostrPubkeyHex } from '@/shared/lib/protocolIds';
 import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
@@ -164,10 +160,14 @@ function bubbleRow(m: BleDmMessage): ChatBubbleMessage {
   };
 }
 
-/** What one transport listens to and how it connects; `connect` resolves true once connected. */
+/**
+ * What one transport listens to and how it connects; `connect` resolves true
+ * once connected. Public Bluetooth has none: it is up while the discovery
+ * owner runs the public mesh.
+ */
 interface Wiring {
   listen(append: (msg: ChatMessage) => void): { remove(): void }[];
-  connect(isCancelled: () => boolean): Promise<boolean>;
+  connect?(isCancelled: () => boolean): Promise<boolean>;
 }
 
 /** Log a failed start and report "not connected". */
@@ -178,25 +178,15 @@ function startFailed(event: string) {
   };
 }
 
-/**
- * The wiring for `transport`, or null when it cannot start yet. `nickname`
- * and `identityMaterial` are passed only for the Bluetooth transports.
- */
+/** The wiring for `transport`, or null when it has none or cannot start yet. */
 function wiringFor(
   transport: BitChatTransport,
   geohash: string | undefined,
   peerID: string | undefined,
-  profileScope: string,
-  nickname: string,
-  identityMaterial: BitchatBLEIdentityMaterial | null
+  profileScope: string
 ): Wiring | null {
   switch (transport) {
     case 'ble': {
-      bitchatLog.info('bitchat.hook.ble_start', { hasNickname: !!nickname });
-      // Opening an explicit BLE chat starts the mesh. App launch deliberately
-      // does not start BLE because upstream announces as soon as services
-      // start.
-      if (!profileScope || !identityMaterial) return null;
       return {
         listen: (append) => [
           addBLEStateListener((event) => {
@@ -229,15 +219,6 @@ function wiringFor(
             })
           ),
         ],
-        // Never stopBLE here: the discovery owner stops the mesh once no view
-        // holds the nearby radio.
-        connect: () =>
-          startBLE({ nickname, profileScope, identityMaterial })
-            .then(() => {
-              bitchatLog.info('bitchat.hook.ble_started', { state: getBLEState() });
-              return true;
-            })
-            .catch(startFailed('bitchat.hook.ble_start_failed')),
       };
     }
 
@@ -246,28 +227,8 @@ function wiringFor(
     //  `useBitchatAccountServices` pushes into `useBitchatDmMessagesStore` so inbound
     //  DMs aren't dropped while this screen is closed. The store also tracks
     //  delivery status, so this transport listens to nothing here.
-    case 'ble-dm': {
-      if (!peerID || !nickname || !profileScope || !identityMaterial) return null;
-      bitchatLog.info('bitchat.hook.ble_dm_setup', { peerID });
-      return {
-        listen: () => [],
-        connect: () => {
-          // Reuse the mesh if it's already running (no-op); otherwise start it.
-          // Never stopBLE here: the discovery owner stops it with the last holder.
-          const started = startBLE({ nickname, profileScope, identityMaterial })
-            .then(() => true)
-            .catch(startFailed('bitchat.hook.ble_start_failed'));
-          // Trigger the Noise handshake eagerly so the first message isn't delayed.
-          startBLEPrivateChat(peerID).catch((err) => {
-            bitchatLog.warn('bitchat.hook.ble_dm_handshake_failed', {
-              peerID,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          });
-          return started;
-        },
-      };
-    }
+    case 'ble-dm':
+      return null;
 
     case 'nostr': {
       if (!geohash) return null;
@@ -323,21 +284,40 @@ export function useBitChat({
 }: UseBitChatOptions): UseBitChatResult {
   const nickname = useBitchatNickname();
   const profileScope = useBitchatProfileScope();
-  const identityMaterial = useBitchatBLEIdentityMaterial();
+  const radioSession = useNearbyRadioSession();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isConnected, setIsConnected] = useState(false);
+  const [isWired, setIsWired] = useState(false);
   const [retried, setRetried] = useState<ReadonlySet<string>>(() => new Set(retriedBleDmIds));
 
+  // A Bluetooth chat never starts the mesh: it holds the radio while it is in
+  // front, and the discovery owner runs the public mesh for it.
+  const isBle = transport === 'ble' || transport === 'ble-dm';
+  const publicSession = isBle && radioSession?.publicMesh ? radioSession : null;
   useVisualActivityEffect(
     useCallback(() => {
-      if (transport !== 'ble' && transport !== 'ble-dm') return;
       const releaseMesh = acquirePublicBLEMesh();
       const releaseRadio = holdNearbyRadio();
       return () => {
         releaseRadio();
         releaseMesh();
       };
-    }, [transport])
+    }, []),
+    isBle
+  );
+
+  // Open the Noise handshake eagerly, once per mesh, so the first DM isn't delayed.
+  const handshakePeerID = transport === 'ble-dm' && publicSession ? dmPeerID : undefined;
+  useVisualActivityEffect(
+    useCallback(() => {
+      if (!handshakePeerID || !publicSession) return;
+      startBLEPrivateChat(handshakePeerID).catch((err) => {
+        bitchatLog.warn('bitchat.hook.ble_dm_handshake_failed', {
+          peerID: handshakePeerID,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }, [handshakePeerID, publicSession]),
+    !!handshakePeerID
   );
 
   // Reset the buffer only when the *subscription identity* changes — i.e.
@@ -350,30 +330,26 @@ export function useBitChat({
     setMessages([]);
   }, [transport, dmPeerID, geohash]);
 
-  // The Nostr transports never read the nickname or the BLE identity, so a
-  // kind:0 metadata refresh must not tear down and rebuild their subscription.
-  const isBle = transport === 'ble' || transport === 'ble-dm';
-  const bleNickname = isBle ? nickname : '';
-  const bleIdentity = isBle ? identityMaterial : null;
   useEffect(() => {
-    const wiring = wiringFor(transport, geohash, dmPeerID, profileScope, bleNickname, bleIdentity);
+    const wiring = wiringFor(transport, geohash, dmPeerID, profileScope);
     if (!wiring) return;
     // A start that resolves after this chat was left must not mark it connected.
     let cancelled = false;
     const subs = wiring.listen((msg) => setMessages((prev) => appendChatMessage(prev, msg)));
     void wiring
-      .connect(() => cancelled)
+      .connect?.(() => cancelled)
       .then((connected) => {
-        if (connected && !cancelled) setIsConnected(true);
+        if (connected && !cancelled) setIsWired(true);
       });
     return () => {
       cancelled = true;
       for (const sub of subs) sub.remove();
       // No leaveGeohash — see connectNostrGeohash. The buffer reset is the
       // identity-change effect above, so a transient rebuild keeps history.
-      setIsConnected(false);
+      setIsWired(false);
     };
-  }, [transport, geohash, dmPeerID, profileScope, bleNickname, bleIdentity]);
+  }, [transport, geohash, dmPeerID, profileScope]);
+  const isConnected = isBle ? !!publicSession : isWired;
 
   // Subscribe to the per-peer slice of the global DM store. The selector
   // memoises by reference, so unrelated peer updates don't re-render.
