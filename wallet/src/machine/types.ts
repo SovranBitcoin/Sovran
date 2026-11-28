@@ -287,6 +287,11 @@ export interface StepDataMap {
     p2pkLock?: P2pkLockSpec;
   };
   navigateToMeltPreview: {
+    /**
+     * This preview's own identity, new for every preview the machine creates.
+     * The screen gives it back with Pay (`MeltPayTarget`).
+     */
+    localPreviewId: string;
     mintUrl: string;
     meltTarget: string;
     unit: string;
@@ -646,7 +651,7 @@ export type FlowEvent =
   | {
       type: "CONFIRM_MELT";
       /** The payment the tap was made on; any other is refused. */
-      target?: MeltPayTarget;
+      target: MeltPayTarget;
     }
   | { type: "CONFIRM_PAYMENT_REQUEST" };
 
@@ -1486,13 +1491,13 @@ export interface PaymentMachine {
    */
   reviewMint: (mintUrl: string, token: string) => Promise<void>;
   /**
-   * Confirm and execute a melt from the preview screen. With `target`, only
-   * if that is the payment the machine is on; otherwise nothing happens.
+   * Confirm and execute a melt from the preview screen. Only if `target` is
+   * the payment the machine is on; otherwise nothing is paid.
    * Requires `operations.executeMelt` to be provided. On success, dispatches
    * the result handler. On failure in a BIP321 multi-option flow, transitions
    * to `chooseFallbackOption` with the failed option disabled.
    */
-  confirmMelt: (target?: MeltPayTarget) => Promise<void>;
+  confirmMelt: (target: MeltPayTarget) => Promise<void>;
   /**
    * Whether `confirmMelt(target)` acts on that payment: the machine is on its
    * preview, or on the mint list opened over it. False for any other payment.

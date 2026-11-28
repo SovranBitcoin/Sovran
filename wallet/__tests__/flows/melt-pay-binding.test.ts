@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../src/mint-capabilities';
 import type { MeltQuotePreview } from '../../src/machine/types';
 import { createScreenActionManager } from '../../src/screen-actions/createManager';
 import { createDefaultScreenActionHandlers } from '../../src/screen-actions/defaultHandlers';
@@ -20,7 +21,7 @@ function shown(tm: ReturnType<typeof createTestMachine>): Fields {
   const data = tm.handlerCalls.filter((c) => c.step === 'navigateToMeltPreview').at(-1)!
     .data as Fields & { meltQuote?: MeltQuotePreview };
   return {
-    id: 'melt-preview-1',
+    id: data.localPreviewId,
     type: 'melt',
     state: 'UNPAID',
     quoteId: '',
@@ -30,7 +31,6 @@ function shown(tm: ReturnType<typeof createTestMachine>): Fields {
     metadata: {
       phase: 'preview',
       meltTarget: data.meltTarget,
-      flowAmount: String(data.amount),
       ...(data.meltQuote ? { meltQuoteId: data.meltQuote.quoteId } : {}),
     },
   };
@@ -91,6 +91,25 @@ async function onPreview(
   return { tm, paid };
 }
 
+const MELTS_ONCHAIN = {
+  mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints([
+    {
+      mintUrl: MINT1,
+      mintInfo: {
+        nuts: {
+          '4': { methods: [{ method: 'bolt11', unit: 'sat' }] },
+          '5': {
+            methods: [
+              { method: 'bolt11', unit: 'sat' },
+              { method: 'onchain', unit: 'sat' },
+            ],
+          },
+        },
+      },
+    },
+  ]),
+};
+
 const quoted = { quoteMelt: async () => quoteFor() };
 const history = (fields: Fields = {}): Fields => ({
   id: 'melt:op-9',
@@ -141,7 +160,7 @@ describe('Pay on the payment being confirmed', () => {
     const retry = screen(tm.machine, {
       ...entry,
       id: 'op-1',
-      localPreviewId: 'melt-preview-1',
+      localPreviewId: entry.id,
       quoteId: (entry.metadata as Fields).meltQuoteId ?? 'quote-late',
       amount: 203,
     });
@@ -168,6 +187,24 @@ describe('Pay on the payment being confirmed', () => {
     expect(paid()).toBe(1);
   });
 
+  it('pays again after a failed attempt made over a dismissed mint list', async () => {
+    let attempts = 0;
+    const { tm } = await onPreview({
+      executeMelt: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('Route not found');
+        return { historyEntry: JSON.stringify({ id: 'melt-1', type: 'melt', state: 'PAID' }) };
+      },
+    });
+    const own = screen(tm.machine, shown(tm));
+    await tm.machine.requestMintSelector();
+    await own.pay();
+    expect(attempts).toBe(1);
+    expect(own.offered()).toBe(true);
+    await own.pay();
+    expect(attempts).toBe(2);
+  });
+
   it('stays offered while its own payment is in flight, so the button can say so', async () => {
     let finish!: (value: { historyEntry: string }) => void;
     const { tm } = await onPreview({
@@ -187,9 +224,10 @@ describe('Pay on another payment than the one being confirmed', () => {
     ['a history entry', quoted, history()],
     ['a history entry, against a preview without a quote', {}, history()],
     ['the same quote id at another mint', quoted, history({ quoteId: 'quote-1', mintUrl: MINT2 })],
-    ['a preview whose quote was replaced', quoted, { metadata: { meltTarget: INPUTS.lightningAddress, flowAmount: '200', meltQuoteId: 'quote-0' } }],
-    ['a preview of another amount, neither quoted', {}, { metadata: { meltTarget: INPUTS.lightningAddress, flowAmount: '150' } }],
-    ['a preview to another target, neither quoted', {}, { metadata: { meltTarget: 'other@example.com', flowAmount: '200' } }],
+    ['a preview whose quote was replaced', quoted, { id: 'melt-preview-0', metadata: { meltTarget: INPUTS.lightningAddress, meltQuoteId: 'quote-0' } }],
+    ['another preview of the same terms and quote', quoted, { id: 'melt-preview-0', metadata: { meltTarget: INPUTS.lightningAddress, meltQuoteId: 'quote-1' } }],
+    ['another preview of the same terms, neither quoted', {}, { id: 'melt-preview-0', metadata: { meltTarget: INPUTS.lightningAddress } }],
+    ['a history entry without a preview, of the same terms', {}, { metadata: { meltTarget: INPUTS.lightningAddress } }],
     ['an entry that names nothing', {}, { quoteId: '', metadata: {} }],
   ])('refuses %s, and does not offer it', async (_name, operations, fields) => {
     const { tm, paid } = await onPreview(operations);
@@ -220,6 +258,74 @@ describe('Pay on another payment than the one being confirmed', () => {
     tm.machine.reset();
     expect(screen(tm.machine, entry).offered()).toBe(false);
     await screen(tm.machine, entry).pay();
+    expect(paid()).toBe(0);
+  });
+});
+
+// A preview without a quote (an onchain send, or a Lightning quote that could
+// not be created) can be left mounted while the same payment is started again:
+// same mint, destination, amount and unit, and still another payment.
+describe('Pay on a stale preview of identical terms', () => {
+  it.each([
+    ['onchain', INPUTS.onchainAddress, {}],
+    ['Lightning, when quoting fails', INPUTS.lightningAddress, {
+      quoteMelt: async () => { throw new Error('mint down'); },
+    }],
+    ['Lightning, when the mint gives one quote to both', INPUTS.lightningAddress, quoted],
+  ])('%s: only the preview the machine is on pays', async (_name, input, operations) => {
+    const tm = createTestMachine({ operations, wallet: MELTS_ONCHAIN });
+    const paid = () => tm.operationCalls.filter((c) => c.name === 'executeMelt').length;
+    const start = async () => {
+      await tm.machine.execute(input, { reset: true });
+      tm.assertStep('enterAmount');
+      await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
+      tm.assertStep('navigateToMeltPreview');
+      return shown(tm);
+    };
+    const stale = await start();
+    const current = await start();
+    expect(stale.metadata).toEqual(current.metadata);
+    expect(stale.id).not.toBe(current.id);
+
+    for (const entry of [
+      stale,
+      // Once coco's operation was merged onto it.
+      { ...stale, id: 'op-1', localPreviewId: stale.id, quoteId: 'quote-1' },
+    ]) {
+      const other = screen(tm.machine, entry);
+      expect(other.offered()).toBe(false);
+      await other.pay();
+    }
+    // Nor through the mint list opened over the current one.
+    await tm.machine.requestMintSelector();
+    await screen(tm.machine, stale).pay();
+    expect(paid()).toBe(0);
+
+    await screen(tm.machine, current).pay();
+    expect(paid()).toBe(1);
+  });
+
+  it('a re-quote is a preview of its own', async () => {
+    let quotes = 0;
+    const { tm, paid } = await onPreview({
+      // The same quote id again: the ids alone tell the two previews apart.
+      quoteMelt: async () => quoteFor({ expiresAt: ++quotes === 1 ? 1 : 9_999_999_999 }),
+    });
+    const first = shown(tm);
+    await screen(tm.machine, first).pay();
+    const second = shown(tm);
+    expect(second.id).not.toBe(first.id);
+    await screen(tm.machine, first).pay();
+    expect(paid()).toBe(0);
+    await screen(tm.machine, second).pay();
+    expect(paid()).toBe(1);
+  });
+
+  it('a confirm with no identity is refused', async () => {
+    const { tm, paid } = await onPreview();
+    await tm.machine.confirmMelt({ localPreviewId: '', mintUrl: MINT1, quoteIds: [] });
+    // @ts-expect-error the payment is required
+    await tm.machine.confirmMelt().catch(() => {});
     expect(paid()).toBe(0);
   });
 });

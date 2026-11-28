@@ -492,6 +492,7 @@ describe('createSovranHandlers profile routing', () => {
     });
     const meltTarget = 'lnbc400n1expiry';
     await handlers.navigateToMeltPreview?.({
+      localPreviewId: 'melt-preview-7',
       mintUrl: 'https://mint.example',
       meltTarget,
       unit: 'sat',
@@ -510,12 +511,13 @@ describe('createSovranHandlers profile routing', () => {
       },
     });
     const params = mockNavigate.mock.calls.at(-1)?.[0]?.params as { meltHistoryEntry: string };
-    expect(JSON.parse(params.meltHistoryEntry).metadata).toMatchObject({
+    const shown = JSON.parse(params.meltHistoryEntry);
+    // What Pay on that screen is bound to.
+    expect(shown.id).toBe('melt-preview-7');
+    expect(shown.metadata).toMatchObject({
       meltQuoteId: 'quote-1',
       meltQuoteExpiresAt: '1800000600',
-      // What Pay on that screen is bound to.
       meltTarget,
-      flowAmount: '40',
     });
   });
 

@@ -116,6 +116,9 @@ export interface TestMachineSnapshot {
 export interface TestMachine {
   machine: PaymentMachine;
 
+  /** Pay on the melt preview last put on screen. */
+  confirmMelt(): Promise<void>;
+
   /** Assert the machine is at a specific step. */
   assertStep(expected: FlowStep): void;
   /** Assert context contains expected fields (partial match). */

@@ -436,8 +436,8 @@ describe("back-nav re-entry — commits stay locked", () => {
     });
     tm.assertStep("navigateToMeltPreview");
 
-    const firstConfirm = tm.machine.confirmMelt();
-    await tm.machine.confirmMelt(); // impatient double-tap
+    const firstConfirm = tm.confirmMelt();
+    await tm.confirmMelt(); // impatient double-tap
     expect(meltCalls).toBe(1);
 
     meltGate.resolve({

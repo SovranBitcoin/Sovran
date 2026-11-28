@@ -72,7 +72,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
     tm.assertStep('navigateToMeltPreview');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const meltCall = tm.operationCalls.find((c) => c.name === 'executeMelt');
     expect(meltCall).toBeTruthy();
@@ -94,7 +94,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const processing = tm.notificationCalls.find((c) => c.key === 'onPaymentProcessing');
     expect(processing!.data).toMatchObject({ variant: 'melt', quoteId: 'quote-1' });
@@ -105,7 +105,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const processing = tm.notificationCalls.find((c) => c.key === 'onPaymentProcessing');
     expect(processing!.data).not.toHaveProperty('quoteId');
@@ -121,13 +121,13 @@ describe('quote-first melt preview (BTC-05)', () => {
     });
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     tm.assertStep('navigateToMeltPreview');
     expect(tm.operationCalls.filter((c) => c.name === 'executeMelt')).toHaveLength(0);
     expect(quotes).toBe(2);
     const previews = tm.handlerCalls.filter((c) => c.step === 'navigateToMeltPreview');
     expect(previews.at(-1)?.data).toMatchObject({ meltQuote: { quoteId: 'quote-2', feeReserve: 5 } });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.operationCalls.find((c) => c.name === 'executeMelt')?.args[0]).toMatchObject({ quoteId: 'quote-2' });
   });
 
@@ -141,7 +141,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     });
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(quotes).toBe(2);
     expect(tm.operationCalls.filter((call) => call.name === 'executeMelt')).toHaveLength(0);
     expect(tm.machine.inspect().isExecuting).toBe(false);
@@ -172,11 +172,11 @@ describe('quote-first melt preview (BTC-05)', () => {
     const { tm, counts, melts } = failingOnce();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     tm.assertStep('navigateToMeltPreview');
     expect(melts()).toHaveLength(1);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(melts()).toHaveLength(1);
     expect(counts.quotes).toBe(2);
@@ -188,7 +188,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     });
     expect(tm.machine.inspect().isExecuting).toBe(false);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(melts()).toHaveLength(2);
     expect(melts()[1]!.args[0]).toMatchObject({ quoteId: 'quote-2' });
@@ -198,7 +198,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     expect(tm.notificationCalls.filter((c) => c.key === 'onPaymentConfirmed')).toHaveLength(1);
 
     // Paid: a further Pay does nothing.
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(melts()).toHaveLength(2);
   });
 
@@ -206,14 +206,14 @@ describe('quote-first melt preview (BTC-05)', () => {
     const { tm, counts, melts } = failingOnce();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     await tm.machine.requestMintSelector();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(melts()).toHaveLength(1);
     expect(counts.quotes).toBe(2);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(melts()[1]!.args[0]).toMatchObject({ quoteId: 'quote-2' });
   });
 
@@ -221,11 +221,11 @@ describe('quote-first melt preview (BTC-05)', () => {
     const { tm, melts } = failingOnce();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     await tm.machine.changeMint(MINT1);
-    await tm.machine.confirmMelt();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
+    await tm.confirmMelt();
 
     expect(melts()).toHaveLength(2);
     expect(melts()[1]!.args[0]).toMatchObject({ quoteId: 'quote-2' });
@@ -248,18 +248,18 @@ describe('quote-first melt preview (BTC-05)', () => {
     });
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(attempts).toBe(1);
     tm.assertStep('navigateToMeltPreview');
     expect(tm.machine.inspect().isExecuting).toBe(false);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(attempts).toBe(1);
     expect(quotes).toBe(3);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(attempts).toBe(2);
     const melts = tm.operationCalls.filter((c) => c.name === 'executeMelt');
     expect(melts[1]!.args[0]).toMatchObject({ quoteId: 'quote-3' });
@@ -280,9 +280,9 @@ describe('quote-first melt preview (BTC-05)', () => {
     });
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(attempts).toBe(2);
   });
@@ -303,7 +303,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     expect(previewCall).toBeTruthy();
     expect((previewCall!.data as { meltQuote?: MeltQuotePreview }).meltQuote).toBeUndefined();
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     const meltCall = tm.operationCalls.find((c) => c.name === 'executeMelt');
     expect(meltCall!.args).toEqual([{ mintUrl: MINT1, meltTarget: INPUTS.lightningAddress, amount: 200, unit: 'sat' }]);
   });
@@ -354,7 +354,7 @@ describe('quote-first melt preview (BTC-05)', () => {
     expect(quoteCalls[1]!.args[0]).toMatchObject({ mintUrl: MINT2 });
 
     // Pay executes against the NEW mint's quote.
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     const meltCall = tm.operationCalls.find((c) => c.name === 'executeMelt');
     expect(meltCall!.args[0]).toMatchObject({ mintUrl: MINT2, quoteId: 'quote-1' });
   });

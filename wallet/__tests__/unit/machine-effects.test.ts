@@ -25,6 +25,7 @@ const confirmSendData: StepDataMap['confirmSend'] = {
 };
 
 const confirmMeltData: StepDataMap['navigateToMeltPreview'] = {
+  localPreviewId: 'melt-preview-1',
   mintUrl: 'https://mint.example',
   meltTarget: 'lnurl1target',
   amount: 250,

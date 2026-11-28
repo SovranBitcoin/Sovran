@@ -37,7 +37,7 @@ import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import { errField, logger } from "../logger";
 import type { PaymentRequestInfo } from "../types";
-import { meltPayTarget } from "../machine/meltPayTarget";
+import { isMeltPreviewId, meltPayTarget } from "../machine/meltPayTarget";
 import type { PaymentMachine } from "../machine/types";
 import { getAvailableActions } from "./availability";
 import type {
@@ -716,7 +716,7 @@ export function shouldApplyEntryUpdate(
     if (co && uo && co === uo) return true;
 
     // Preview entries (no quoteId yet) match by mintUrl + amount
-    const isPreview = currentId?.startsWith("melt-preview-") ?? false;
+    const isPreview = currentId ? isMeltPreviewId(currentId) : false;
     if (!isPreview) return false;
 
     // Quote-first previews (BTC-05) carry the pre-created quote's id in
@@ -774,7 +774,7 @@ export function shouldApplyEntryUpdate(
 // ---------------------------------------------------------------------------
 
 const isLocalPreviewId = (id: string): boolean =>
-  id.startsWith("melt-preview-") || isPaymentRequestPreviewId(id);
+  isMeltPreviewId(id) || isPaymentRequestPreviewId(id);
 
 export function mergeEntryUpdate(
   currentEntry: EntryRecord | null,

@@ -10,16 +10,18 @@
  * Opening the mint pill from a preview moves the machine to selectMint; if
  * the selector is dismissed with no mint ever chosen, the machine stays on
  * selectMint while the UI still shows the terminal screen. A Pay tap
- * (CONFIRM_MELT / CONFIRM_PAYMENT_REQUEST) used to fall through every guard
+ * (CONFIRM_PAYMENT_REQUEST) used to fall through every guard
  * and be dropped silently — an inert button, no error, no recovery. The
  * machine must surface the missing mint and re-open the selector instead.
+ * CONFIRM_MELT names the preview it was made on, and a list with no preview
+ * under it has none to name: that tap is refused as another payment's.
  */
 
 import { describe, it, expect } from 'vitest';
 import { createTestMachine } from '../_harness';
 import { MINT1, INPUTS } from '../_harness/fixtures';
 
-describe('CONFIRM_MELT on a mint-less selectMint step (BTC-09)', () => {
+describe('a Pay tap on a mint-less selectMint step (BTC-09)', () => {
   it('notifies and re-dispatches the selector instead of dropping the confirm', async () => {
     const tm = createTestMachine();
     // Lightning address flow: meltTarget set, no amount/mint yet.
@@ -35,7 +37,7 @@ describe('CONFIRM_MELT on a mint-less selectMint step (BTC-09)', () => {
 
     // The user taps Pay on the still-visible preview: the confirm must not
     // vanish silently.
-    await tm.machine.confirmMelt();
+    expect((await tm.machine.confirmPaymentRequest()).kind).toBe('ignored');
 
     const missingMint = tm.notificationCalls.find(
       (c) => c.key === 'onMissingMintForAmount'
@@ -63,7 +65,7 @@ describe('CONFIRM_MELT on a mint-less selectMint step (BTC-09)', () => {
     await tm.machine.requestMintSelector();
     tm.assertStep('selectMint');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     // Restore path: the melt executed — no missing-mint notification.
     const meltCall = tm.operationCalls.find((c) => c.name === 'executeMelt');
@@ -101,7 +103,7 @@ describe('CONFIRM_MELT on a mint-less selectMint step (BTC-09)', () => {
 
     await tm.machine.requestMintSelector();
     tm.assertStep('selectMint');
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     tm.assertStep('navigateToMeltPreview');
     expect(previews()).toHaveLength(2);
@@ -123,7 +125,7 @@ describe('CONFIRM_MELT on a mint-less selectMint step (BTC-09)', () => {
     await tm.machine.requestMintSelector();
     tm.assertStep('selectMint');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.operationCalls.filter((c) => c.name === 'executeMelt')).toHaveLength(1);
     expect(
@@ -176,13 +178,13 @@ describe('Pay on a still-mounted preview after the machine moved to error', () =
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1, {
       recipientPubkey: RECIPIENT,
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     tm.assertStep('chooseSendFallback');
     await tm.machine.chooseSendFallback(null);
     tm.assertStep('error');
     const handlerCalls = tm.handlerCalls.length;
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(attempts).toBe(1);
     tm.assertStep('error');

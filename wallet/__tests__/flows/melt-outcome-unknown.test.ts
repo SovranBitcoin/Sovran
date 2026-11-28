@@ -171,9 +171,9 @@ describe('Pay after a Lightning payment that threw', () => {
     async (fate) => {
       const { tm, execute } = setup([fate]);
       await reachPreview(tm);
-      await tm.machine.confirmMelt();
-      await tm.machine.confirmMelt();
-      await tm.machine.confirmMelt();
+      await tm.confirmMelt();
+      await tm.confirmMelt();
+      await tm.confirmMelt();
       expect(execute).toHaveBeenCalledTimes(1);
       expect(lnurl.invoices).toBe(1);
     },
@@ -183,7 +183,7 @@ describe('Pay after a Lightning payment that threw', () => {
     const { tm, paidInvoices, execute, cancel, notified } = setup(['paid-reply-lost']);
     await reachPreview(tm);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(notified('onPaymentConfirmed')).toHaveLength(1);
     expect(notified('onPaymentConfirmed')[0]?.data).toMatchObject({
@@ -193,8 +193,8 @@ describe('Pay after a Lightning payment that threw', () => {
     expect(cancel).not.toHaveBeenCalled();
 
     // The reviewer's sequence: Pay, then Pay twice more. Nothing else goes out.
-    await tm.machine.confirmMelt();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
+    await tm.confirmMelt();
 
     expect(paidInvoices).toEqual(['lnbc-invoice-1']);
     expect(lnurl.invoices).toBe(1);
@@ -208,7 +208,7 @@ describe('Pay after a Lightning payment that threw', () => {
       const { tm, melts, execute, cancel, notified, previews } = setup([fate]);
       await reachPreview(tm);
 
-      await tm.machine.confirmMelt();
+      await tm.confirmMelt();
 
       // The person is told it may still complete, in the wallet's own words.
       expect(notified('onPaymentConfirmed')).toHaveLength(0);
@@ -227,12 +227,12 @@ describe('Pay after a Lightning payment that threw', () => {
 
       // Pay, the mint list and the same mint again change nothing.
       const shown = previews().length;
-      await tm.machine.confirmMelt();
+      await tm.confirmMelt();
       await tm.machine.requestMintSelector();
       await tm.machine.changeMint(MINT1);
       await tm.machine.changeMint(MINT2);
       await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-      await tm.machine.confirmMelt();
+      await tm.confirmMelt();
 
       expect(lnurl.invoices).toBe(1);
       expect(execute).toHaveBeenCalledTimes(1);
@@ -245,10 +245,10 @@ describe('Pay after a Lightning payment that threw', () => {
   it('still lets a new scan start a new payment after an unknown outcome', async () => {
     const { tm, paidInvoices } = setup(['no-answer', 'paid']);
     await reachPreview(tm);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     await reachPreview(tm);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(paidInvoices).toEqual(['lnbc-invoice-2']);
   });
@@ -257,21 +257,21 @@ describe('Pay after a Lightning payment that threw', () => {
     const { tm, paidInvoices, cancel, notified, previews } = setup(['refused', 'paid']);
     await reachPreview(tm);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(notified('onPaymentFailed').map((c) => c.data)).toEqual([
       expect.objectContaining({ message: 'Lightning payment failed' }),
     ]);
     // Coco already gave the inputs back: there is nothing to cancel.
     expect(cancel).not.toHaveBeenCalled();
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(previews().at(-1)?.data).toMatchObject({
       phase: { kind: 'preview' },
       meltQuote: { quoteId: 'quote-2', feeReserve: 5 },
     });
     expect(paidInvoices).toEqual([]);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(paidInvoices).toEqual(['lnbc-invoice-2']);
   });
 
@@ -279,13 +279,13 @@ describe('Pay after a Lightning payment that threw', () => {
     const { tm, melts, paidInvoices, cancel } = setup(['never-sent', 'paid']);
     await reachPreview(tm);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(cancel).toHaveBeenCalledWith('melt-op-1', 'Execute failed');
     expect(melts.get('melt-op-1')!.state).toBe('rolled_back');
 
-    await tm.machine.confirmMelt();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
+    await tm.confirmMelt();
     expect(paidInvoices).toEqual(['lnbc-invoice-2']);
   });
 });

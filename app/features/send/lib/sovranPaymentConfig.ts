@@ -1220,6 +1220,7 @@ export function createSovranHandlers({
     },
 
     navigateToMeltPreview: ({
+      localPreviewId,
       mintUrl,
       meltTarget,
       amount,
@@ -1243,7 +1244,8 @@ export function createSovranHandlers({
       // in `@cashu/coco-core`, so the resolved profile is flattened into
       // individual string keys instead of stored as a nested object.
       // `LightningSendScreen` re-assembles them on read.
-      const id = mintLocalId('melt-preview');
+      // The machine's own id for this preview: what Pay is bound to.
+      const id = localPreviewId;
       const now = Date.now();
       // A bitcoin-address target melts onchain (NUT-30) — route to the onchain
       // send screen (its own timeline + "Send onchain" title) and stamp the
@@ -1265,9 +1267,6 @@ export function createSovranHandlers({
         metadata: {
           phase: 'preview',
           meltTarget,
-          // What was entered: coco's operation replaces `amount` with its
-          // quote's. Pay is bound to the preview by these terms.
-          flowAmount: String(amountToNumber(amount)),
           ...(isOnchain ? { method: 'onchain', onchainAddress: meltTarget } : {}),
           // Quote-first (BTC-05): the melt quote was created before this
           // screen rendered — surface its mint-quoted amount + fee so the

@@ -21,6 +21,7 @@ import type {
   MachineOperations,
   StepHandlerMap,
 } from "../../src/machine/types";
+import { shownMelt } from "../_harness/createTestMachine";
 import { createMockOperations, resetTxCounter } from "../_harness/mockOperations";
 import { INPUTS, MINT1, MINT2, WALLETS } from "../_harness/fixtures";
 import type { OperationCall } from "../_harness/types";
@@ -28,10 +29,10 @@ import type { OperationCall } from "../_harness/types";
 function build(operations?: Partial<MachineOperations>) {
   resetTxCounter();
   const operationCalls: OperationCall[] = [];
-  const handlerCalls: string[] = [];
+  const handlerCalls: { step: string; data: unknown }[] = [];
   const handlers = new Proxy({} as StepHandlerMap, {
-    get: (_target, step: string) => () => {
-      handlerCalls.push(step);
+    get: (_target, step: string) => (data: unknown) => {
+      handlerCalls.push({ step, data });
     },
   });
   const machine = createPaymentMachine({
@@ -44,7 +45,8 @@ function build(operations?: Partial<MachineOperations>) {
   });
   const calls = (names: readonly string[]) =>
     operationCalls.filter((call) => names.includes(call.name)).length;
-  return { machine, handlerCalls, calls };
+  const confirmMelt = () => machine.confirmMelt(shownMelt(handlerCalls));
+  return { machine, confirmMelt, handlerCalls, calls };
 }
 
 type Built = ReturnType<typeof build>;
@@ -74,12 +76,12 @@ const SETTLED: Settled[] = [
     amount: 200,
     otherMint: MINT2,
     operation: ["executeMelt"],
-    reach: async ({ machine }) => {
+    reach: async ({ machine, confirmMelt }) => {
       await machine.execute(INPUTS.lightningAddress, { reset: true });
       await machine.enterAmount({ value: 200, unit: "sat" }, MINT1);
-      await machine.confirmMelt();
+      await confirmMelt();
     },
-    pay: ({ machine }) => machine.confirmMelt(),
+    pay: ({ confirmMelt }) => confirmMelt(),
   },
   {
     name: "a delivered payment request",
@@ -158,7 +160,7 @@ const EXPECTED: Record<FlowEvent["type"], "newFlow" | "unchanged"> = {
 };
 
 /** One or more events of each type, aimed at the settled flow itself. */
-function eventsOf(type: FlowEvent["type"], s: Settled): FlowEvent[] {
+function eventsOf(type: FlowEvent["type"], s: Settled, tm: Pick<Built, "handlerCalls">): FlowEvent[] {
   switch (type) {
     case "EXECUTE":
       return [{ type, input: INPUTS.cashuTokenV3 }];
@@ -166,11 +168,12 @@ function eventsOf(type: FlowEvent["type"], s: Settled): FlowEvent[] {
     case "START_RECEIVE_LIGHTNING":
     case "START_RECEIVE":
     case "SHOW_RECEIVE_QR":
-    case "CONFIRM_MELT":
     case "CONFIRM_PAYMENT_REQUEST":
     case "START_SEND_ECASH":
     case "REQUEST_MINT_SELECTOR":
       return [{ type }];
+    case "CONFIRM_MELT":
+      return [{ type, target: shownMelt(tm.handlerCalls) }];
     case "REVIEW_MINT":
       return [{ type, mintUrl: MINT2, token: INPUTS.cashuTokenV3 }];
     case "OPTION_CHOSEN":
@@ -198,6 +201,7 @@ function eventsOf(type: FlowEvent["type"], s: Settled): FlowEvent[] {
   }
 }
 
+const NOTHING_SHOWN = { handlerCalls: [] };
 const TYPES = Object.keys(EXPECTED) as FlowEvent["type"][];
 
 /**
@@ -234,9 +238,10 @@ describe.each(SETTLED)("$name", (s) => {
   it.each(TYPES.filter((type) => EXPECTED[type] === "unchanged"))(
     "%s changes nothing, and Pay does not send again",
     async (type) => {
-      for (const event of eventsOf(type, s)) {
+      for (const index of eventsOf(type, s, NOTHING_SHOWN).keys()) {
         const tm = build(s.operations);
         await s.reach(tm);
+        const event = eventsOf(type, s, tm)[index]!;
         expect(tm.calls(s.operation)).toBe(1);
         const context = tm.machine.getContext();
         const handled = tm.handlerCalls.length;
@@ -255,7 +260,7 @@ describe.each(SETTLED)("$name", (s) => {
   it.each(TYPES.filter((type) => EXPECTED[type] === "newFlow"))(
     "%s leaves the settled payment for another flow",
     async (type) => {
-      for (const event of eventsOf(type, s)) {
+      for (const event of eventsOf(type, s, NOTHING_SHOWN)) {
         const tm = build(s.operations);
         await s.reach(tm);
 
@@ -274,7 +279,7 @@ describe.each(SETTLED)("$name", (s) => {
     it.each(TYPES.filter((type) => EXPECTED[type] === "newFlow"))(
       "%s does not send the old payment again",
       async (type) => {
-        for (const event of eventsOf(type, s)) {
+        for (const event of eventsOf(type, s, NOTHING_SHOWN)) {
           const tm = build(s.operations);
           await s.reach(tm);
 
