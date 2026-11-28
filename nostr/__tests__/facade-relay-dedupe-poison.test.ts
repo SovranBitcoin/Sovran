@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import { createEventVerifier, createNostrDataLayer, type DmEnvelope } from '../src/facade';
 import { createRelayPoolConnection, createRelayTier, type RawRelayEvent } from '../src/facade/relay';
 import { FilteringRelays, settle, type StoredEvent } from './filteringRelay';
@@ -273,5 +273,66 @@ describe('a frame outside the dates its filter asked for', () => {
     relays.at(URL).publish(old);
     expect(received.map((e) => e.id)).toEqual([old.id]);
     stop();
+  });
+});
+
+// The relay floor returns the whole inbox on every read, and a live
+// subscription is sent it again on every redial. Each envelope's signature is
+// checked once per connection; a repeat costs a hash. The verdict is reused
+// only for the same bytes, so this changes what a read costs and nothing it
+// returns (`facade-inbox-as-main.test.ts` compares that with main).
+describe('the cost of checking DM envelopes', () => {
+  test('two reads and a live subscription over the same inbox check each signature once', async () => {
+    const relays = new FilteringRelays([URL]);
+    const stored = [wrap('a', NOW_SEC - 10), wrap('b', NOW_SEC - 20), wrap('c', NOW_SEC - 30)];
+    const legacy = finalizeEvent(
+      { kind: 4, created_at: NOW_SEC - 40, tags: [['p', VIEWER]], content: 'legacy' },
+      generateSecretKey(),
+    ) as StoredEvent;
+    relays.at(URL).store(...stored, legacy);
+    let checks = 0;
+    const connection = createRelayPoolConnection({
+      relays: [URL],
+      WebSocketImpl: relays.Socket,
+      settleMs: 0,
+      verify: (event) => {
+        checks += 1;
+        return verifyEvent(event);
+      },
+    });
+    const layer = createNostrDataLayer({ tiers: [createRelayTier({ connection })] });
+    const read = async () => {
+      const reading = layer.getDmEnvelopes({ viewerPubkey: VIEWER, timeoutMs: 500 });
+      await vi.advanceTimersByTimeAsync(10);
+      return (await reading)._unsafeUnwrap().envelopes.map((e) => e.id).sort();
+    };
+    const all = [...stored, legacy].map((e) => e.id).sort();
+    expect(await read()).toEqual(all);
+    expect(checks).toBe(4);
+    expect(await read()).toEqual(all);
+    const received: DmEnvelope[] = [];
+    const stop = layer.subscribeDmEnvelopes({ viewerPubkey: VIEWER }, (e) => received.push(e));
+    await settle();
+    expect(received.map((e) => e.id).sort()).toEqual(all);
+    expect(checks).toBe(4);
+    stop();
+  });
+
+  test('a remembered verdict does not pass other content under the same id and signature', async () => {
+    const relays = new FilteringRelays([URL]);
+    const genuine = wrap('money');
+    relays.at(URL).store(genuine);
+    const { layer } = inbox(relays);
+    const first = layer.getDmEnvelopes({ viewerPubkey: VIEWER, timeoutMs: 500 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await first)._unsafeUnwrap().envelopes.map((e) => e.content)).toEqual(['money']);
+
+    relays.at(URL).silent = true;
+    const second = layer.getDmEnvelopes({ viewerPubkey: VIEWER, timeoutMs: 500 });
+    await settle();
+    hostile(relays).say({ ...JSON.parse(JSON.stringify(genuine)), content: 'swapped' });
+    await vi.advanceTimersByTimeAsync(501);
+    const outcome = await second;
+    expect(outcome.isErr() || outcome._unsafeUnwrap().envelopes.length === 0).toBe(true);
   });
 });
