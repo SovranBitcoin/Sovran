@@ -12,17 +12,6 @@
  *
  * Live arrivals between passes go through step 3 for their one envelope.
  *
- * How much of the inbox step 3 reads: the WHOLE inbox, every pass, from every
- * relay. A gift wrap's date is not when a relay received it (NIP-59 backdates
- * it, a sender may publish it days late, relays copy events to each other
- * late), so no "only what is newer than the last one read" window can be
- * shown to cover a wrap a relay stored since. What keeps the reread cheap is
- * that a wrap already seen costs no signature check and no decryption. A relay
- * that had not finished when a read was handed over keeps being read to its
- * end; one that did not answer is read again by itself until it does. The
- * inbox is the payment inbox (`paymentInbox.ts`): it does not depend on which
- * tiers Settings → Network has switched on.
- *
  * Nothing here decides how a token is redeemed. Mint trust, retry and the
  * receive itself belong to the queue's orchestrator, shared with Nut Drop: a
  * token from an untrusted mint is parked there, and surfaces on the wallet
@@ -77,9 +66,6 @@ const SLOW_FOLLOW_UP_MS = 30_000;
  * window before a page of known messages is allowed to end it.
  */
 const BACKDATING_WINDOW_SEC = 2 * 24 * 60 * 60 + 60 * 60;
-/** A relay a read left unanswered is read again alone after this long, doubling to the ceiling. */
-const OWED_RELAY_RETRY_MS = 30_000;
-const OWED_RELAY_RETRY_MAX_MS = 10 * 60_000;
 
 const queuePort: DmEcashQueuePort = {
   has: (tokenHash) => tokenHash in useNutDropRedeemQueueStore.getState().byTokenHash,
@@ -104,6 +90,10 @@ const queueEntries = () => useNutDropRedeemQueueStore.getState().byTokenHash;
 function useDmEcashAutoRedeem(): void {
   const { keys } = useNostrKeysContext();
   const mockMode = useSettingsStore((s) => s.mockMode);
+  // The live subscription is bound to the data layer it was opened on. A tier
+  // switched on or off in Network settings builds a new layer, so the effect
+  // re-runs and subscribes on that one.
+  const tiers = useSettingsStore((s) => `${s.primalTierEnabled}|${s.relayTierEnabled}`);
   const pubkey = keys?.pubkey;
   const privateKey = keys?.privateKey;
   // Until the queue is read for this profile it holds an empty default: a token
@@ -142,12 +132,6 @@ function useDmEcashAutoRedeem(): void {
     const examined = new Set<string>();
     let walkedToEnd = false;
     let walking = false;
-    // Relays a read left without having reached the end of their answer. Read
-    // per relay, never by quorum: the others answering says nothing about a
-    // wrap only this one holds.
-    const owedRelays = new Set<string>();
-    let owedRetryTimer: ReturnType<typeof setTimeout> | undefined;
-    let owedRetryMs = OWED_RELAY_RETRY_MS;
     // One unit of work at a time, and a unit is at most one page: a live
     // arrival waits for the page in hand, never for the rest of the history.
     let chain: Promise<void> = Promise.resolve();
@@ -226,55 +210,14 @@ function useDmEcashAutoRedeem(): void {
       });
     };
 
-    /** One walk: its paging cursor, and the relays it reads (all of them when unset). */
-    type Walk = { cursor: DmEnvelopeCursor; relays?: readonly string[] };
-
-    const startWalk = (relays?: readonly string[]): Walk => ({
-      cursor: createDmEnvelopeCursor(),
-      ...(relays ? { relays } : {}),
-    });
-
-    /** Read the owed relays again, alone, once the wait is over. */
-    const armOwedRetry = () => {
-      if (disposed || owedRetryTimer || owedRelays.size === 0) return;
-      owedRetryTimer = setTimeout(() => {
-        owedRetryTimer = undefined;
-        owedRetryMs = Math.min(owedRetryMs * 2, OWED_RELAY_RETRY_MAX_MS);
-        if (disposed || owedRelays.size === 0) return;
-        if (walking) armOwedRetry();
-        else walk(startWalk([...owedRelays]), 0);
-      }, owedRetryMs);
-    };
-
-    /** A relay finished after its page was handed over. */
-    const onLate = (page: DmEnvelopePage, relay: { url: string; complete: boolean }) => {
-      if (disposed) return;
-      if (relay.complete) owedRelays.delete(relay.url);
-      else owedRelays.add(relay.url);
-      armOwedRetry();
-      if (page.envelopes.length === 0) return;
-      run('late', async () => {
-        await ingestAndDrain(page);
-        if (!disposed) for (const envelope of page.envelopes) examined.add(envelope.id);
-      });
-    };
-
     /** One page of the walk. Resolves true when another page should follow. */
-    const readPage = async (state: Walk, pageIndex: number): Promise<boolean> => {
-      const { cursor } = state;
+    const readPage = async (cursor: DmEnvelopeCursor, pageIndex: number): Promise<boolean> => {
       const page = await fetchDmEnvelopes({
         viewer: pubkey,
         limit: PAGE_LIMIT,
         refresh: pageIndex === 0,
         ...(pageIndex > 0 ? { until: cursor.nextUntil() } : {}),
-        ...(state.relays ? { relays: state.relays } : {}),
-        onLate,
       });
-      // What this read asked is settled by its answer: a relay it names is
-      // owed, every other relay it asked reached its end.
-      for (const url of state.relays ?? [...owedRelays]) owedRelays.delete(url);
-      for (const url of page.incompleteRelays ?? []) owedRelays.add(url);
-      armOwedRetry();
       const unexamined = page.envelopes.filter((envelope) => !examined.has(envelope.id));
       // Redeem what this page brought before asking for the next one: a
       // later page failing must not hold back money already in hand.
@@ -302,19 +245,19 @@ function useDmEcashAutoRedeem(): void {
     };
 
     /** Each page is its own unit of work, queued behind whatever arrived live. */
-    const walk = (state: Walk, pageIndex: number) => {
+    const walk = (cursor: DmEnvelopeCursor, pageIndex: number) => {
       walking = true;
       const page = async () => {
         if (disposed) return false;
         if (pageIndex === 0) {
           await hydrateDmDecryptCaches(pubkey);
         }
-        return readPage(state, pageIndex);
+        return readPage(cursor, pageIndex);
       };
       run('inbox', () =>
         page().then(
           (more) => {
-            if (more) walk(state, pageIndex + 1);
+            if (more) walk(cursor, pageIndex + 1);
             else walking = false;
           },
           (error: unknown) => {
@@ -335,12 +278,7 @@ function useDmEcashAutoRedeem(): void {
       });
       // A walk in flight already starts from the newest message; the paging
       // boundary belongs to one walk, so each new walk gets its own cursor.
-      // Every pass reads every relay, so the retry of owed ones starts over.
-      clearTimeout(owedRetryTimer);
-      owedRetryTimer = undefined;
-      owedRetryMs = OWED_RELAY_RETRY_MS;
-      if (!walking) walk(startWalk(), 0);
-      else armOwedRetry();
+      if (!walking) walk(createDmEnvelopeCursor(), 0);
     };
 
     pass();
@@ -359,22 +297,16 @@ function useDmEcashAutoRedeem(): void {
     });
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') pass();
-      else if (state === 'background') {
-        // Nothing is read in the background; the pass on return reads it all.
-        clearTimeout(owedRetryTimer);
-        owedRetryTimer = undefined;
-      }
     });
 
     return () => {
       disposed = true;
       clearTimeout(retryTimer);
-      clearTimeout(owedRetryTimer);
       unsubscribe();
       unsubscribeRestore();
       appState.remove();
     };
-  }, [mockMode, pubkey, privateKey, queueReady]);
+  }, [mockMode, pubkey, privateKey, tiers, queueReady]);
 }
 
 /** Account-scoped mount point; renders its children unchanged. */

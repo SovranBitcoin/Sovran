@@ -22,8 +22,8 @@ import { parseWireFrame } from '../wire-frame';
 //   several things at once) is what sharing is for.
 //   A socket that has not finished connecting when its last subscription ends
 //   is closed straight away.
-// - It is dropped at once when it errors, closes, refuses a frame, is
-//   reported dead by `discard`, or fails a `probe`. A socket the OS killed while the app was in
+// - It is dropped at once when it errors, closes, refuses a frame, or is
+//   reported dead by `discard`. A socket the OS killed while the app was in
 //   the background often reports nothing, so a request that timed out without
 //   hearing from a relay discards that relay's socket; the next one reconnects.
 //
@@ -56,17 +56,7 @@ export interface RelaySocketPool {
    * socket has been silent for everyone since; otherwise does nothing.
    */
   discard(url: string, subId: string): void;
-  /**
-   * Find out whether the socket carrying `subId` on `url` is still alive, by
-   * asking the relay something that has no stored answer. A socket that says
-   * nothing at all within `timeoutMs` is dropped, and every subscription on
-   * it hears `onClosed`. A socket still connecting is left to finish.
-   */
-  probe(url: string, subId: string, timeoutMs: number): void;
 }
-
-/** An id no event has: a REQ for it is answered with EOSE and nothing else. */
-const NO_SUCH_EVENT = '0'.repeat(64);
 
 interface PooledSocket {
   socket: WebSocketLike;
@@ -201,22 +191,6 @@ export function createRelaySocketPool(config: {
         if (sendWebSocket(pooled.socket, ['CLOSE', subId]).isErr()) drop(url, pooled);
         else closeWhenIdle(url, pooled);
       };
-    },
-    probe(url, subId, timeoutMs) {
-      const pooled = socketsByUrl.get(url)?.find((each) => each.subscriptions.has(subId));
-      if (!pooled || pooled.dead || !pooled.open) return;
-      const framesAtStart = pooled.frames;
-      const probeId = `${subId}-alive`;
-      if (sendWebSocket(pooled.socket, ['REQ', probeId, { ids: [NO_SUCH_EVENT], limit: 1 }]).isErr()) {
-        drop(url, pooled);
-        return;
-      }
-      setTimeout(() => {
-        if (pooled.dead) return;
-        // Any frame at all, for anyone, is a socket that still talks.
-        if (pooled.frames === framesAtStart) drop(url, pooled);
-        else sendWebSocket(pooled.socket, ['CLOSE', probeId]);
-      }, timeoutMs);
     },
     discard(url, subId) {
       const pooled = socketsByUrl.get(url)?.find((each) => each.subscriptions.has(subId));

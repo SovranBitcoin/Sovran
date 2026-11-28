@@ -50,20 +50,13 @@ Relays can refuse or remove events, impose access rules, and become unavailable.
 
 ## The data layer
 
-The app reads profiles and contacts through the tiered data layer (Primal and
-direct relays, asked together; the newest event wins) built by
-`buildNostrDataLayer()`, and publishes through `nostr/client` (`NostrClient` +
-`RelayPool`). Profile reads are batched: every profile asked for within one
-frame goes out as one request per source.
-
-Payment-inbox events (ecash sent as a message, payment-request replies) are read
-through a separate inbox (`paymentInbox.ts`). It reads the default relays, the
-user's own NIP-17 DM relays (their verified kind 10050 list) and the relays named
-in payment requests the wallet still holds open, each relay to the end of what it
-holds, on every launch, return to the foreground and reconnect. It does not depend
-on the tier switches in Settings → Network, so switching the relay tier off changes
-where profiles load from and does not stop payments arriving. The app does not
-publish a kind 10050 list of its own. See
+The app reads profiles, contacts, and payment-inbox events through the tiered
+data layer (Primal and direct relays) built by `buildNostrDataLayer()`, and
+publishes through `nostr/client` (`NostrClient` + `RelayPool`). For profiles and
+contacts every enabled source is asked together and the newest verified event
+wins; profile reads are batched, so every profile asked for within one frame goes
+out as one request per source. Payment-inbox events (ecash sent as a message,
+payment-request replies) are read from the relay tier's default relays. See
 [Provider setup](/protocols/provider-setup) for how the client and data layer
 are assembled, and [Navigation and routes](/protocols/navigation-and-routes)
 for how screens consume them.

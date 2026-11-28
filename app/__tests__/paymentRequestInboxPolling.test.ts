@@ -7,17 +7,10 @@ type PluginContext = Parameters<NonNullable<Plugin['onInit']>>[0];
 type ReceiveService = PluginContext['services']['paymentRequestReceiveService'];
 type Handler = Parameters<ReceiveService['registerTransportHandler']>[0];
 type Envelope = { id: string; kind: number; pubkey: string; content: string; createdAtSec: number };
-type InboxRequest = {
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  since?: number;
-  onLateEnvelopes?: (envelopes: Envelope[], relay: { url: string; complete: boolean }) => void;
-};
+type InboxRequest = { timeoutMs?: number; signal?: AbortSignal; since?: number };
 
 const POLL_INTERVAL_MS = 15_000;
 const TWO_DAYS_SEC = 2 * 24 * 60 * 60;
-/** Two days of NIP-59 backdating plus a day of clock error. */
-const OVERLAP_SEC = 3 * 24 * 60 * 60;
 
 const mockUnwrap = jest.fn();
 jest.mock('@/shared/lib/nostr/giftWrapCache', () => ({
@@ -129,8 +122,6 @@ async function setup(options: { initial?: AppStateStatus; honourSince?: boolean 
 describe('payment-request inbox poll', () => {
   beforeEach(() => {
     jest.useFakeTimers();
-    // After every wrap these tests date: the read window never runs past the clock.
-    jest.setSystemTime(1_800_000_100_000);
     mockUnwrap.mockReset();
     mockUnwrap.mockReturnValue({
       content: '{"id":"r","unit":"sat","mint":"https://mint.example","proofs":[]}',
@@ -298,12 +289,12 @@ describe('payment-request inbox poll', () => {
       expect(mockUnwrap).toHaveBeenCalledTimes(2);
       expect(t.ingestPayload).toHaveBeenCalledTimes(2);
       await advance(POLL_INTERVAL_MS);
-      expect(t.getDmEnvelopes.mock.calls[1][0].since).toBe(1_799_740_800);
+      expect(t.getDmEnvelopes.mock.calls[1][0].since).toBe(1_799_827_200);
       expect(mockUnwrap).toHaveBeenCalledTimes(2);
       expect(t.ingestPayload).toHaveBeenCalledTimes(2);
 
       // The lower bound is inclusive, and arrival order need not match event time.
-      const late = wrap('d', 1_799_740_800);
+      const late = wrap('d', 1_799_827_200);
       t.setInbox([newest, historic, late]);
       await advance(POLL_INTERVAL_MS);
       expect(t.ingestPayload.mock.calls.map((call) => call[1].transportMessageId)).toEqual([
@@ -332,7 +323,7 @@ describe('payment-request inbox poll', () => {
     for (let i = 0; i < 1001; i++) await settle();
     expect(mockUnwrap).toHaveBeenCalledTimes(1001);
     expect(t.ingestPayload).toHaveBeenCalledTimes(1001);
-    expect(t.getDmEnvelopes.mock.calls[1][0].since).toBe(1_799_740_800);
+    expect(t.getDmEnvelopes.mock.calls[1][0].since).toBe(1_799_827_200);
     await t.dispose();
   });
 
@@ -342,7 +333,7 @@ describe('payment-request inbox poll', () => {
     first.setInbox([newest]);
     await first.activate();
     await advance(POLL_INTERVAL_MS);
-    expect(first.getDmEnvelopes.mock.calls[1][0].since).toBe(1_799_740_800);
+    expect(first.getDmEnvelopes.mock.calls[1][0].since).toBe(1_799_827_200);
     await first.dispose();
 
     const next = await setup();
@@ -354,95 +345,5 @@ describe('payment-request inbox poll', () => {
     expect(next.getDmEnvelopes.mock.calls[1][0]).not.toHaveProperty('since');
     expect(next.ingestPayload).toHaveBeenCalledTimes(2);
     await next.dispose();
-  });
-
-  it('a wrap dated in the future cannot move the read window past wraps still to come', async () => {
-    const t = await setup({ honourSince: true });
-    // Anyone can send one of these; it must not blind the poll to later payers.
-    const future = wrap('a', 1_900_000_000);
-    t.setInbox([future]);
-    await t.activate();
-    await advance(POLL_INTERVAL_MS);
-    // Bounded by the clock (1_800_000_100) less the overlap, not by 1_900_000_000.
-    expect(t.getDmEnvelopes.mock.calls[1][0].since).toBe(1_800_000_100 - OVERLAP_SEC);
-
-    const honest = wrap('b', 1_800_000_050);
-    t.setInbox([future, honest]);
-    await advance(POLL_INTERVAL_MS);
-    expect(t.ingestPayload.mock.calls.map((call) => call[1].transportMessageId)).toContain(
-      honest.id
-    );
-    await t.dispose();
-  });
-
-  it('reads the whole inbox again once six hours have passed since the last full read', async () => {
-    const t = await setup({ honourSince: true });
-    t.setInbox([wrap('a', 1_800_000_000)]);
-    await t.activate();
-    await advance(POLL_INTERVAL_MS);
-    expect(t.getDmEnvelopes.mock.calls[1][0]).toHaveProperty('since');
-    // A wrap built offline days ago and only now published: dated before the window.
-    const lateOld = wrap('c', 1_799_000_000);
-    t.setInbox([wrap('a', 1_800_000_000), lateOld]);
-    await advance(6 * 60 * 60 * 1000);
-    const last = t.getDmEnvelopes.mock.calls.at(-1)![0];
-    expect(last).not.toHaveProperty('since');
-    expect(t.ingestPayload.mock.calls.map((call) => call[1].transportMessageId)).toContain(
-      lateOld.id
-    );
-    await t.dispose();
-  });
-  it('allows for clock error on top of the two days NIP-59 backdates a wrap by', async () => {
-    const t = await setup({ honourSince: true });
-    const nowSec = 1_800_000_000;
-    t.setInbox([wrap('a', nowSec)]);
-    await t.activate();
-    // A payer whose clock runs three hours slow backdates the full two days.
-    const skewed = wrap('d', nowSec - TWO_DAYS_SEC - 3 * 60 * 60);
-    t.setInbox([wrap('a', nowSec), skewed]);
-    await advance(POLL_INTERVAL_MS);
-    expect(t.getDmEnvelopes.mock.calls[1][0].since).toBe(nowSec - OVERLAP_SEC);
-    expect(t.ingestPayload.mock.calls.map((call) => call[1].transportMessageId)).toContain(
-      skewed.id
-    );
-    await t.dispose();
-  });
-
-  it('reads the whole inbox on the first poll after a return to the foreground', async () => {
-    const t = await setup({ honourSince: true });
-    t.setInbox([wrap('a', 1_800_000_000)]);
-    await t.activate();
-    await advance(POLL_INTERVAL_MS);
-    expect(t.getDmEnvelopes.mock.calls.at(-1)![0]).toHaveProperty('since');
-    t.app.set('background');
-    // Stored by a relay while the app was away, dated well before the window.
-    const lateOld = wrap('c', 1_799_000_000);
-    t.setInbox([wrap('a', 1_800_000_000), lateOld]);
-    t.app.set('active');
-    await settle();
-    expect(t.getDmEnvelopes.mock.calls.at(-1)![0]).not.toHaveProperty('since');
-    expect(t.ingestPayload.mock.calls.map((call) => call[1].transportMessageId)).toContain(
-      lateOld.id
-    );
-    await advance(POLL_INTERVAL_MS);
-    expect(t.getDmEnvelopes.mock.calls.at(-1)![0]).toHaveProperty('since');
-    await t.dispose();
-  });
-
-  it('claims a wrap from a relay that answered after the poll was handed over', async () => {
-    const t = await setup();
-    t.setInbox([wrap('a', 1_800_000_000)]);
-    await t.activate();
-    const only = wrap('e', 1_799_999_000);
-    t.getDmEnvelopes.mock.calls[0][0].onLateEnvelopes?.([only], {
-      url: 'wss://slow',
-      complete: true,
-    });
-    await settle();
-    expect(t.ingestPayload.mock.calls.map((call) => call[1].transportMessageId)).toEqual([
-      wrap('a', 0).id,
-      only.id,
-    ]);
-    await t.dispose();
   });
 });

@@ -40,51 +40,14 @@ import { sharedEventVerifier, type EventVerifier } from '../verify';
 // ceilings are accepted here (no follower counts, unranked search).
 // ---------------------------------------------------------------------------
 
-/**
- * A relay does not say when it cut an answer at its own cap (NIP-11
- * `default_limit`). An inbox page of at least this many envelopes is taken as
- * possibly cut and the next page is asked for; a shorter one is the whole
- * answer. Set low: a false alarm costs one request that returns the boundary
- * envelopes again.
- */
-const INBOX_PAGE_FULL_AT = 50;
-
-/**
- * The relays an inbox is read from, when they are not simply the connection's
- * own and can grow while the app runs (the viewer's kind 10050 list arrives, a
- * payment request names another relay).
- */
-export interface InboxRelaySet {
-  current(): readonly string[];
-  /** Called whenever `current()` may have grown. Returns the way to stop. */
-  subscribe(listener: () => void): () => void;
-}
-
 export type RelayTierConfig = {
   connection: RelayConnection;
-  /** Where DM envelopes are read from and listened for. Default: the connection's relays. */
-  inboxRelays?: InboxRelaySet;
   /** Checks the events behind profiles and lists. Defaults to the shared verifier. */
   verifier?: EventVerifier;
 };
 
 export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
-  /**
-   * Per viewer: the relays whose inbox has been read to its end without a
-   * `since`. Per RELAY, never by quorum: the others having answered says
-   * nothing about what this one holds.
-   */
   const verifier = config.verifier ?? sharedEventVerifier;
-  const fullyRead = new Map<string, Set<string>>();
-  const fullyReadBy = (viewerPubkey: string): Set<string> => {
-    let read = fullyRead.get(viewerPubkey);
-    if (!read) {
-      read = new Set();
-      fullyRead.set(viewerPubkey, read);
-    }
-    return read;
-  };
-
   return {
     tier: 'relay',
     async getMintReviews(request: MintReviewsRequest): Promise<TierOutcome<MintReviewsSummary>> {
@@ -146,62 +109,36 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
     // candidate and the app hides the counts rather than showing wrong numbers.
 
     async getDmEnvelopes(request: DmEnvelopesRequest): Promise<TierOutcome<DmEnvelopesBundle>> {
-      // No limit: gift-wrap created_at is randomized, so "the newest N" is not
-      // "the latest N to arrive".
-      const filter: NostrFilter = { kinds: DM_ENVELOPE_KINDS, '#p': [request.viewerPubkey] };
-      const { since } = request;
-      if (!config.connection.readEachRelay) {
-        // A connection that cannot read per relay: one coherent request.
-        const result = await config.connection.request(
-          [since !== undefined ? { ...filter, since } : filter],
-          { signal: request.signal, timeoutMs: request.timeoutMs },
-        );
-        return result.match<TierOutcome<DmEnvelopesBundle>>(
-          (events) => answered({ envelopes: toDmEnvelopes(events), cursor: null }),
-          (error) => failed(error),
-        );
-      }
-
-      // `since` narrows a relay only after that relay has been read to its end
-      // without it. Decided before the read: a mark this read sets is for the next.
-      const read = fullyReadBy(request.viewerPubkey);
-      const windowed = new Set(since === undefined ? [] : read);
-      /** A relay read without a bound either earned its mark or lost it. */
-      const note = ({ url, complete }: { url: string; complete: boolean }) => {
-        if (windowed.has(url)) return;
-        if (complete) read.add(url);
-        else read.delete(url);
+      // No limit: gift-wrap created_at is randomized. Incremental callers
+      // supply an explicit since with their own overlap; default reads stay unbounded.
+      const filter: NostrFilter = {
+        kinds: DM_ENVELOPE_KINDS,
+        '#p': [request.viewerPubkey],
+        ...(request.since !== undefined ? { since: request.since } : {}),
       };
-      const { onLateEnvelopes } = request;
-      const inboxRelays = request.relays ?? config.inboxRelays?.current();
-      const result = await config.connection.readEachRelay([filter], {
+      const result = await config.connection.request([filter], {
         signal: request.signal,
         timeoutMs: request.timeoutMs,
-        pageFullAt: INBOX_PAGE_FULL_AT,
-        // A relay that joined the set since the last read has no mark in
-        // `fullyReadBy`, so it is asked for everything it holds.
-        ...(inboxRelays ? { relays: inboxRelays } : {}),
-        filtersFor: (url) => (windowed.has(url) ? [{ ...filter, since }] : undefined),
-        ...(onLateEnvelopes
-          ? {
-              onStraggler: ({ url, complete, events }) => {
-                note({ url, complete });
-                onLateEnvelopes(toDmEnvelopes(events), { url, complete });
-              },
-            }
-          : {}),
       });
-      for (const relay of result.relays) note(relay);
-      if (!result.answered) {
-        return failed({ type: 'network', message: 'all relays failed', cause: undefined });
-      }
-      // A relay can't paginate gift wraps by arrival → no cursor: each relay
-      // was already followed to the end of what it holds.
-      return answered({
-        envelopes: toDmEnvelopes(result.events),
-        cursor: null,
-        incompleteRelays: result.relays.filter((relay) => !relay.complete).map((relay) => relay.url),
-      });
+      return result.match<TierOutcome<DmEnvelopesBundle>>(
+        (events) => {
+          const envelopes: DmEnvelope[] = [];
+          for (const raw of events) {
+            if (typeof raw.id !== 'string' || typeof raw.pubkey !== 'string') continue;
+            envelopes.push({
+              id: raw.id,
+              pubkey: raw.pubkey,
+              kind: raw.kind,
+              content: typeof raw.content === 'string' ? raw.content : '',
+              tags: Array.isArray(raw.tags) ? (raw.tags as string[][]) : [],
+              createdAtSec: typeof raw.created_at === 'number' ? raw.created_at : 0,
+            });
+          }
+          // Relay can't paginate gift wraps by arrival → no cursor.
+          return answered({ envelopes, cursor: null });
+        },
+        (error) => failed(error),
+      );
     },
 
     dmLiveSubscribe(
@@ -209,29 +146,24 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
       onEnvelope: (envelope: DmEnvelope) => void,
     ): () => void {
       // Live counterpart of getDmEnvelopes: an open REQ for the viewer's DM
-      // wraps that stays past EOSE. Every attach, the first and each one after
-      // a dropped socket, asks for the whole inbox (no since, no limit): a
-      // wrap stored while the socket was down can carry any date. The relay
-      // `subscribe` drops ids it has delivered before checking a signature, so
-      // the replay costs bandwidth and nothing else.
+      // wraps that stays past EOSE. Same NO since/limit reasoning (gift-wrap
+      // created_at is randomized). The relay `subscribe` dedupes by id, so
+      // repeat wraps never double-fire.
       if (!config.connection.subscribe) return () => {};
-      const filters: NostrFilter[] = [{ kinds: DM_ENVELOPE_KINDS, '#p': [request.viewerPubkey] }];
-      const relaySet = config.inboxRelays;
-      const stop = config.connection.subscribe(
-        filters,
-        (raw) => {
-          const [envelope] = toDmEnvelopes([raw]);
-          if (envelope) onEnvelope(envelope);
-        },
-        ...(relaySet ? [{ relays: relaySet.current() }] : []),
-      );
-      // A relay that joins the set later is listened on from then; its first
-      // REQ is unbounded, so everything it already holds for the viewer arrives.
-      const stopWatching = relaySet?.subscribe(() => stop.addRelays?.(relaySet.current()));
-      return () => {
-        stopWatching?.();
-        stop();
-      };
+      const filters: NostrFilter[] = [
+        { kinds: DM_ENVELOPE_KINDS, '#p': [request.viewerPubkey] },
+      ];
+      return config.connection.subscribe(filters, (raw) => {
+        if (typeof raw.id !== 'string' || typeof raw.pubkey !== 'string') return;
+        onEnvelope({
+          id: raw.id,
+          pubkey: raw.pubkey,
+          kind: raw.kind,
+          content: typeof raw.content === 'string' ? raw.content : '',
+          tags: Array.isArray(raw.tags) ? (raw.tags as string[][]) : [],
+          createdAtSec: typeof raw.created_at === 'number' ? raw.created_at : 0,
+        });
+      });
     },
 
     async getProfiles(request: ProfilesRequest): Promise<TierOutcome<ProfilesBundle>> {
@@ -266,22 +198,6 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
       return answered({ hits: profileSearchHitsFromKind0(events) });
     },
   };
-}
-
-function toDmEnvelopes(events: ReadonlyArray<RawRelayEvent>): DmEnvelope[] {
-  const envelopes: DmEnvelope[] = [];
-  for (const raw of events) {
-    if (typeof raw.id !== 'string' || typeof raw.pubkey !== 'string') continue;
-    envelopes.push({
-      id: raw.id,
-      pubkey: raw.pubkey,
-      kind: raw.kind,
-      content: typeof raw.content === 'string' ? raw.content : '',
-      tags: Array.isArray(raw.tags) ? (raw.tags as string[][]) : [],
-      createdAtSec: typeof raw.created_at === 'number' ? raw.created_at : 0,
-    });
-  }
-  return envelopes;
 }
 
 function toFeedEvents(events: ReadonlyArray<RawRelayEvent>): NaggFeedEvent[] {
