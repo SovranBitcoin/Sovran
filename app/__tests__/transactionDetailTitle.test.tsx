@@ -324,6 +324,55 @@ describe('transaction detail title', () => {
     }
   );
 
+  it('judges a quote that arrives late by the time it arrives, not when the clock last ticked', () => {
+    const at = 1_800_000_000_000;
+    jest.setSystemTime(at);
+    mockOurPubkeys = undefined;
+    const unpaid = {
+      id: 'melt-stale',
+      type: 'melt',
+      state: 'UNPAID',
+      quoteId: 'quote-stale',
+      amount: 50,
+      unit: 'sat',
+      mintUrl: 'https://mint.example.com',
+      createdAt: at - 60_000,
+      updatedAt: at - 60_000,
+    } as unknown as HistoryEntry;
+    const { useTimelineModel } = jest.requireActual<
+      typeof import('@/features/transactions/components/detail/timeline/useTimelineModel')
+    >('@/features/transactions/components/detail/timeline/useTimelineModel');
+    function PolledQuote({ expiry }: { expiry: number | undefined }) {
+      const timeline = useTimelineModel(unpaid, {
+        meltQuote: expiry === undefined ? undefined : ({ expiry } as never),
+      });
+      return (
+        <TransactionDetailShell
+          screenName="OnchainSendScreen"
+          testID="stale"
+          entry={unpaid}
+          footer={null}
+          timeline={timeline}>
+          {null}
+        </TransactionDetailShell>
+      );
+    }
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<PolledQuote expiry={undefined} />);
+    });
+    // Two hours pass with nothing on screen due to change; then the quote
+    // lands, an hour past its expiry.
+    jest.setSystemTime(at + 2 * 3_600_000);
+    const commits = titlesCommittedBy(() =>
+      renderer.update(<PolledQuote expiry={Math.floor(at / 1000) + 3_600} />)
+    );
+    expect(commits.map((commit) => commit.title)).toEqual(
+      commits.map(() => 'Quote expired')
+    );
+    act(() => renderer.unmount());
+  });
+
   it("names entry B by B's timeline from its first commit when the shell is reused", () => {
     const at = 1_800_000_000_000;
     jest.setSystemTime(at);
