@@ -407,8 +407,7 @@ describe('payment-request sends', () => {
       string,
       { nostrAccepted: boolean; payload?: string; nostrEnvelope?: unknown }
     >;
-  const ledger = () =>
-    paymentRequestSendLedger({ manager: mockManager, getPrivateKey: () => key });
+  const ledger = () => paymentRequestSendLedger({ manager: mockManager, getPrivateKey: () => key });
   const sendState = (state: string | null) =>
     jest
       .mocked(mockManager.ops.send.get)
@@ -553,7 +552,9 @@ describe('payment-request sends', () => {
   });
 
   it('refuses to deliver a send it never recorded, or without keys', async () => {
-    await expect(ledger().deliver!('send-unknown', dm)).rejects.toThrow('Unknown payment request send');
+    await expect(ledger().deliver!('send-unknown', dm)).rejects.toThrow(
+      'Unknown payment request send'
+    );
     await ledger().bind('send-a', tapped);
     const keyless = paymentRequestSendLedger({ manager: mockManager, getPrivateKey: () => null });
     await expect(keyless.deliver!('send-a', dm)).rejects.toThrow('Nostr keys not available');
@@ -567,6 +568,8 @@ describe('payment-request sends', () => {
     await expect(nearbyPayments(mockManager).bindRequestSend('send-b', tapped)).rejects.toThrow(
       'Wallet profile changed'
     );
-    await expect(nearbyPayments(mockManager).requestSends()).rejects.toThrow('Wallet profile changed');
+    await expect(nearbyPayments(mockManager).requestSends()).rejects.toThrow(
+      'Wallet profile changed'
+    );
   });
 });

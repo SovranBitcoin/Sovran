@@ -50,6 +50,14 @@ receives. Native ACKs and relay acceptance are delivery progress, not settlement
 Retries reuse the operation, payload and signed envelope. Bluetooth uses a new
 transport message ID when retrying because its ACK precedes durable JS ingestion.
 
+The journal also records the send that answers a tapped or scanned payment
+request: the request beside the operation id, with no peer and no session,
+written before the send executes. A later scan of the same request is checked
+against it, so a request whose first send is neither claimed nor taken back is
+not paid a second time, also after a restart. Such an entry never goes out over
+Bluetooth. Only a NIP-17 envelope it saved, for a tap whose tag refused the
+token, is replayed; it carries that same token, never a new one.
+
 Radio input is checked for recipient lock, known request, trusted accepted mint
 and DLEQ before it can occupy the durable inbox. Storage failure never resets
 custody state or permanently poisons the retry loop. A rejected request payload

@@ -511,7 +511,12 @@ export function paymentRequestSendLedger(input: {
     deliver: async (operationId, dm, isCurrent) => {
       const privateKey = input.getPrivateKey();
       if (!privateKey) throw new Error('Nostr keys not available');
-      await nearbyPayments(input.manager).deliverRequestSend(operationId, privateKey, dm, isCurrent);
+      await nearbyPayments(input.manager).deliverRequestSend(
+        operationId,
+        privateKey,
+        dm,
+        isCurrent
+      );
     },
   };
 }

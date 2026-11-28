@@ -23,7 +23,12 @@ import {
   ecashTokenTextFromBinary,
 } from "../../src/ecash";
 import { parsePaymentInput } from "../../src/parse";
-import { decodePaymentRequestInfo } from "../../src/payment-request";
+import { decodePaymentRequest } from "@cashu/cashu-ts";
+
+import {
+  decodePaymentRequestInfo,
+  nip17Transport,
+} from "../../src/payment-request";
 
 // ── A CBOR writer for the "rebuilt" fixtures ───────────────────────────────
 
@@ -71,6 +76,33 @@ const CDK_NPROFILE =
 const NUT26_BASIC =
   "CREQB1QYQQWER9D4HNZV3NQGQQSQQQQQQQQQQRAQPSQQGQQSQQZQG9QQVXSAR5WPEN5TE0D45KUAPWV4UXZMTSD3JJUCM0D5RQQRJRDANXVET9YPCXZ7TDV4H8GXHR3TQ";
 
+/**
+ * Numo's nostr request, field by field from its builder, as the creqA it
+ * first makes (CashuPaymentHelper.kt:120-146). Numo then converts it to
+ * bech32 (:154-155) and puts that on its unified tab, upper-cased
+ * (payment/UnifiedPaymentRequest.kt:30-34): the usual thing a payer taps.
+ */
+const NUMO_NOSTR_CREQA = `creqA${base64Url(
+  cbor(
+    map(
+      ["i", "3f9c1a7e"],
+      ["a", 2100],
+      ["u", "sat"],
+      ["d", "Payment for 2100 sats"],
+      ["s", true],
+      ["t", [map(["t", "nostr"], ["a", CDK_NPROFILE], ["g", [["n", "17"]]])]],
+    ),
+  ),
+)}`;
+const NUMO_UNIFIED_CREQB = decodePaymentRequest(NUMO_NOSTR_CREQA)
+  .toEncodedCreqB()
+  .toUpperCase();
+/** 1000-sat bolt11; Numo upper-cases it in the unified URI. */
+const NUMO_BOLT11 =
+  "lnbc10u1p4pcn75pp5nx5zweympssrmvmecek6n3ynhj7emfe3dynls8q3yu62uhje9rksdqqcqzzsxqyz5vqsp5lersjjw2atsnqhzhqac00xvvcelcw6gqfy7u2jka25q9y2dhczns9qxpqysgqckuv826yw544mrwgnt6k0r529wrczsj03hwrtgg0ch4gewreqt75gg838wrd6twg5dp7n9m9eze6km22svvx8jq5jmrv4pvr0q4dffqpp0ftc3";
+/** What Numo's HCE tag says on the unified tab (PaymentRequestActivity.kt:1197-1204, 1225-1235). */
+const NUMO_UNIFIED_TAP = `BITCOIN:?LIGHTNING=${NUMO_BOLT11.toUpperCase()}&CREQ=${NUMO_UNIFIED_CREQB}`;
+
 interface RequestFixture {
   peer: string;
   /** `repo/path:line`, and how the string was obtained. */
@@ -112,26 +144,15 @@ const REQUESTS: RequestFixture[] = [
     transports: [],
   },
   {
-    peer: "Numo, nostr request (creqA form, before its CDK bech32 conversion)",
+    peer: "Numo, unified tab: the nostr request as the creqB its tap carries",
     source:
-      "rebuilt: Numo ndef/CashuPaymentHelper.kt:105-146 (transport t=nostr, a=nprofile, g=[[n,17]])",
-    encoded: `creqA${base64Url(
-      cbor(
-        map(
-          ["i", "3f9c1a7e"],
-          ["a", 2100],
-          ["u", "sat"],
-          ["d", "Payment for 2100 sats"],
-          ["s", true],
-          ["t", [map(["t", "nostr"], ["a", CDK_NPROFILE], ["g", [["n", "17"]]])]],
-        ),
-      ),
-    )}`,
+      "rebuilt: Numo ndef/CashuPaymentHelper.kt:105-146 (transport t=nostr, a=nprofile, g=[[n,17]]), then :154-155 `toBech32String()`. The TLV bytes here come from cashu-ts's NUT-26 encoder, not CDK's.",
+    encoded: NUMO_UNIFIED_CREQB,
     amount: 2100,
     unit: "sat",
     mints: [],
     transports: ["nostr"],
-    target: CDK_NPROFILE,
+    sameProfileAs: CDK_NPROFILE,
   },
   // ── macadamia ───────────────────────────────────────────────────────────
   {
@@ -171,9 +192,9 @@ const REQUESTS: RequestFixture[] = [
       "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqpzdmhxue69uhhyetvv9ujuetcv9khqmr99mvt54",
   },
   {
-    peer: "cashu-wallet, NFC tag without an amount (`a`, `s`, `d` written as null)",
+    peer: "cashu-wallet, NFC builder output without an amount (`a`, `s`, `d` written as null)",
     source:
-      "rebuilt: cashubtc/wallet android/app/src/main/java/com/cashu/me/Core/PaymentRequestBuilder.kt:8-26 (buildNfc; padded getUrlEncoder)",
+      "rebuilt: cashubtc/wallet android/app/src/main/java/com/cashu/me/Core/PaymentRequestBuilder.kt:8-26 (buildNfc; padded getUrlEncoder). Builder output only: its NFC coordinator does not arm a tag without a positive amount (Core/NfcReceive/NfcReceiveTerms.kt:10-11, NfcReceiveCoordinator.kt:100-107, \"Set an amount to receive by tap.\"), so this is not something a payer taps.",
     encoded: `creqA${base64(
       cbor(
         map(
@@ -409,6 +430,11 @@ describe("payment requests the peers emit", () => {
       locked: fixture.locked ?? false,
       supportedMethods: fixture.supportedMethods,
     });
+    // No peer's Nostr request is one Sovran refuses for its `n` tag: each
+    // either declares NIP-17 or carries no `n` tag at all.
+    if (fixture.transports.includes("nostr")) {
+      expect(nip17Transport(info!), fixture.source).not.toBeNull();
+    }
     if (fixture.target) {
       expect(info!.transports?.[0]?.target).toBe(fixture.target);
     }
@@ -462,6 +488,30 @@ describe("payment requests the peers emit", () => {
       });
     },
   );
+});
+
+// What a payer usually taps on a Numo terminal: the unified URI, with a
+// Lightning invoice beside a nostr creqB. Sovran writes the token back to
+// the tag first, as on main; the request's NIP-17 transport is only its
+// fallback when a tag will not take the write.
+describe("Numo's unified tap", () => {
+  const parsed = parsePaymentInput(NUMO_UNIFIED_TAP, defaultDetectors);
+
+  it("offers the ecash request and the Lightning invoice", () => {
+    expect(parsed.options.map((option) => `${option.kind}:${option.paramKey}`)).toEqual([
+      "paymentRequest:creq",
+      "lightningInvoice:lightning",
+    ]);
+  });
+
+  it("reads the creqB as a 2100 sat request whose Nostr transport declares NIP-17", () => {
+    const request = parsed.options.find((option) => option.kind === "paymentRequest")!;
+    expect(request.value).toBe(NUMO_UNIFIED_CREQB);
+    const info = decodePaymentRequestInfo(request.value)!;
+    expect(info).toMatchObject({ requestId: "3f9c1a7e", amount: 2100, unit: "sat" });
+    expect(info.lockP2pkPubkey).toBeNull();
+    expect(nip17Transport(info)).toMatchObject({ declared: true });
+  });
 });
 
 describe("fields a request may carry that Sovran does not know", () => {
