@@ -197,7 +197,7 @@ function buildModel(ctx: TimelineContext): TimelineModel {
   // Quote expiry when cheaply known (melt quote row). Mint bolt11 expiry is
   // deliberately not re-decoded here; the expired OUTCOME still covers it.
   const expiresAt =
-    ctx.entry.type === "melt" && ctx.meltQuote?.expiry
+    ctx.entry.type === "melt" && ctx.meltQuote?.expiry != null
       ? ctx.meltQuote.expiry * 1000
       : undefined;
 

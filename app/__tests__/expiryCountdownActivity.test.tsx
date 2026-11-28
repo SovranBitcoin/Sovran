@@ -105,6 +105,14 @@ describe('ExpiryCountdown tick', () => {
     expect(runningTicks()).toBe(0);
   });
 
+  it("goes at the quote's expiry, when Pay starts fetching a new one", () => {
+    renderCountdown(quoteExpiringIn(2));
+    act(() => jest.advanceTimersByTime(1000));
+    expect(renderedText()).toContain('expires in 1s');
+    act(() => jest.advanceTimersByTime(1000));
+    expect(renderedText()).not.toContain('expires in');
+  });
+
   // I-11: a locked send that was claimed or taken back has nothing left to
   // unlock, so it shows no countdown and runs no tick.
   it.each(['finalized', 'rolledBack', 'rolled_back'])(

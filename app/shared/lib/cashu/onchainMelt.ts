@@ -1,6 +1,6 @@
 import type { HistoryEntry } from '@cashu/coco-core';
 
-import { entryStateRank, isTerminalFailureState } from 'wallet';
+import { entryStateRank, isMeltQuoteExpired, isTerminalFailureState } from 'wallet';
 
 import { cashuLog } from '@/shared/lib/logger';
 import { getOnchainMethodConfirmations } from '@/shared/lib/cashu/onchainMint';
@@ -208,9 +208,7 @@ export function isOnchainMeltQuoteExpired(
   expiry: number | null | undefined,
   nowMs: number
 ): boolean {
-  if (expiry == null || !Number.isFinite(expiry) || expiry <= 0) return false;
-  if (!canOnchainMeltQuoteExpire(resolvedState)) return false;
-  return Math.floor(nowMs / 1000) > expiry;
+  return canOnchainMeltQuoteExpire(resolvedState) && isMeltQuoteExpired(expiry, nowMs);
 }
 
 /**

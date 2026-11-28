@@ -15,6 +15,7 @@
 
 import { MintQuoteState, MeltQuoteState } from "@cashu/cashu-ts";
 
+import { isMeltQuoteExpired } from "../../meltQuoteExpiry";
 import {
   isTerminalFailureState,
   meltReversalFailed,
@@ -25,7 +26,6 @@ import {
   EXPIRED_STATE,
   FAILED_STATE,
   getOnchainConfirmationInfo,
-  meltQuoteExpired,
   mintHistoryEntryExpired,
   onchainPaidStepType,
 } from "./context";
@@ -403,7 +403,7 @@ const meltExpiredOutcome: OutcomeDef = {
     !!ctx.meltQuote &&
     ctx.meltState === MeltQuoteState.UNPAID &&
     !meltReversing(ctx) &&
-    meltQuoteExpired(ctx.meltQuote, ctx.currentTime),
+    isMeltQuoteExpired(ctx.meltQuote.expiry, ctx.currentTime),
   row: (ctx) => ({
     state: EXPIRED_STATE,
     label: ctx.copy.MELT_COPY.expired.label,

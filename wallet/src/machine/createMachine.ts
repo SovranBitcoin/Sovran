@@ -33,6 +33,7 @@ import {
 import type { MachineEffectLink, MachineEffectNotification } from "./effects";
 import { previewStep } from "./resolveNext";
 import { transition } from "./transitions";
+import { isMeltQuoteExpired } from "../meltQuoteExpiry";
 import { meltMethodForTarget } from "../melt-target";
 import {
   meltPreviewIsFor,
@@ -1244,9 +1245,7 @@ export function createPaymentMachine(
       // so Pay after a failure still retries: at once when
       // the preview showed no quote, after showing a new one when it did.
       const data = stepData as StepDataMap["navigateToMeltPreview"];
-      const quoteExpired =
-        data.meltQuote?.expiresAt != null &&
-        data.meltQuote.expiresAt <= Date.now() / 1000;
+      const quoteExpired = isMeltQuoteExpired(data.meltQuote?.expiresAt);
       // A failed attempt used the quote up: paying again would run under a
       // new quote, and for a Lightning address a new invoice, at a fee the
       // preview never showed.

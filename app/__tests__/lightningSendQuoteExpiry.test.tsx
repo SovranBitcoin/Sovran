@@ -205,24 +205,24 @@ function screenActions(quoteId: string, metadata: Record<string, string> = {}) {
   };
 }
 
-/** Mounts one second before the quote's last valid second ends, then lets it run out. */
+/** Mounts one second before the quote's expiry, then lets that second and one more run out. */
 async function acrossTheBoundary(actions: ReturnType<typeof screenActions>) {
   mockUseScreenActions.mockReturnValue(actions);
-  jest.setSystemTime(EXPIRY_SEC * 1000 + 999 - 1000);
+  jest.setSystemTime(EXPIRY_SEC * 1000 - 1000);
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
   });
   const before = [...mockCommits];
   mockCommits.length = 0;
-  // The quote's last valid second (floor(now) === expiry), then the next one.
+  // To the last millisecond the quote can be paid, then the expiry itself.
   await act(async () => {
-    jest.advanceTimersByTime(1000);
+    jest.advanceTimersByTime(999);
   });
   const during = [...mockCommits];
   mockCommits.length = 0;
   await act(async () => {
-    jest.advanceTimersByTime(1000);
+    jest.advanceTimersByTime(1);
   });
   const after = [...mockCommits];
   act(() => renderer.unmount());
@@ -254,10 +254,13 @@ describe('LightningSendScreen quote expiry', () => {
     expect(after.at(-1)).toMatchObject({ outcome: 'expired', pay: null });
   });
 
-  it("keeps Pay through the quote's last valid second", async () => {
-    const { during } = await acrossTheBoundary(screenActions('quote-1'));
-    for (const commit of during) expect(commit).toMatchObject({ outcome: 'pending' });
-    for (const commit of during) expect(commit.pay).not.toBeNull();
+  it("keeps Pay to the last moment before the quote's expiry", async () => {
+    const { before, during } = await acrossTheBoundary(screenActions('quote-1'));
+    const held = [...before, ...during];
+    expect(held.at(-1)?.pay?.text).toBe('Pay');
+    for (const commit of held.filter(({ awaiting }) => !awaiting))
+      expect(commit).toMatchObject({ outcome: 'pending' });
+    for (const commit of held) expect(commit.pay).not.toBeNull();
   });
 
   it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {

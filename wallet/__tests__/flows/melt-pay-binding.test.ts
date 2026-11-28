@@ -3,9 +3,11 @@
 // its Pay must never confirm that one. Every payment confirmed from its own
 // preview goes out as before: first try, retry, re-quote, reopened mint list.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../src/mint-capabilities';
+import { buildTimelineModel } from '../../src/history/timeline';
+import { meltQuotePayAvailability } from '../../src/screen-actions/availability';
 import type { MeltQuotePreview } from '../../src/machine/types';
 import { createScreenActionManager } from '../../src/screen-actions/createManager';
 import { createDefaultScreenActionHandlers } from '../../src/screen-actions/defaultHandlers';
@@ -353,5 +355,41 @@ describe('Pay on a stale preview of identical terms', () => {
     // @ts-expect-error the payment is required
     await tm.machine.confirmMelt().catch(() => {});
     expect(paid()).toBe(0);
+  });
+});
+
+// The label says what the tap does: timeline, label and machine, one instant.
+describe("Pay at the quote's expiry", () => {
+  const EXPIRY = 1_900_000_000;
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['a second before', EXPIRY * 1000 - 1000, 'pays'],
+    ['the last millisecond', EXPIRY * 1000 - 1, 'pays'],
+    ['the expiry itself', EXPIRY * 1000, 're-quotes'],
+    ['a second later', EXPIRY * 1000 + 1000, 're-quotes'],
+  ])('%s', async (_name, now, tap) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: EXPIRY * 1000 - 60_000 });
+    let quotes = 0;
+    const { tm, paid } = await onPreview({
+      quoteMelt: async () =>
+        quoteFor({ quoteId: `quote-${++quotes}`, expiresAt: EXPIRY * quotes }),
+    });
+    const entry = shown(tm);
+    vi.setSystemTime(now);
+
+    const model = buildTimelineModel({
+      historyEntry: entry as never,
+      meltQuote: { expiry: EXPIRY } as never,
+      currentTime: now,
+    });
+    const own = screen(tm.machine, entry);
+    expect(own.offered()).toBe(true);
+    const pay = meltQuotePayAvailability({ available: true }, model, { canRequote: true });
+    expect(pay.reasonCode === 'quote-expired-requote' ? 're-quotes' : 'pays').toBe(tap);
+
+    await own.pay();
+    expect(paid()).toBe(tap === 'pays' ? 1 : 0);
+    expect(quotes).toBe(tap === 'pays' ? 1 : 2);
   });
 });

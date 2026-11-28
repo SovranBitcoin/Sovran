@@ -76,9 +76,9 @@ describe('onchain melt quote expiry', () => {
     expect(isOnchainMeltQuoteExpired('finalized', EXPIRY, AFTER_MS)).toBe(false);
   });
 
-  it('treats a missing/invalid expiry as never-expired', () => {
+  it('treats a missing/invalid expiry as never-expired, and 0 as coco does', () => {
     expect(isOnchainMeltQuoteExpired('UNPAID', null, AFTER_MS)).toBe(false);
-    expect(isOnchainMeltQuoteExpired('UNPAID', 0, AFTER_MS)).toBe(false);
+    expect(isOnchainMeltQuoteExpired('UNPAID', 0, AFTER_MS)).toBe(true);
     expect(isOnchainMeltQuoteExpired('UNPAID', Number.NaN, AFTER_MS)).toBe(false);
   });
 });

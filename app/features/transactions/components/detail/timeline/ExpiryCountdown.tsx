@@ -11,13 +11,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MintQuoteState, type MeltQuoteBolt11Response } from '@cashu/cashu-ts';
 
 import type { HistoryEntry } from '@cashu/coco-core';
-import { isTerminalFailureState } from 'wallet';
+import { isMeltQuoteExpired, isTerminalFailureState } from 'wallet';
 
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { Text } from '@/shared/ui/primitives/Text';
 import {
-  meltQuoteExpired,
   getMeltQuoteTimeUntilExpiry,
   mintHistoryEntryExpired,
   getMintHistoryEntryTimeUntilExpiry,
@@ -46,7 +45,11 @@ export function getExpiryBadgeText(
     if (state === 'finalized' || isTerminalFailureState(state)) return null;
     return getTimeUntilUnlock(unlockAtMs, currentTime);
   }
-  if (historyEntry.type === 'melt' && meltQuote && !meltQuoteExpired(meltQuote, currentTime)) {
+  if (
+    historyEntry.type === 'melt' &&
+    meltQuote &&
+    !isMeltQuoteExpired(meltQuote.expiry, currentTime)
+  ) {
     const expiryInfo = getMeltQuoteTimeUntilExpiry(meltQuote, currentTime);
     if (expiryInfo) return expiryInfo;
   }

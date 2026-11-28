@@ -1,5 +1,6 @@
 import { MeltQuoteState, MintQuoteState, type MeltQuoteBolt11Response } from '@cashu/cashu-ts';
 import {
+  isMeltQuoteExpired,
   normalizeTimelineMeltState,
   normalizeTimelineMintState,
   type ChainOnchainConfirmationProgress,
@@ -1225,11 +1226,6 @@ function onchainDetail(p: ChainOnchainConfirmationProgress): { label: string; va
   ];
 }
 
-function meltQuoteExpired(quote: MeltQuoteBolt11Response): boolean {
-  if (!quote.expiry) return false;
-  return Math.floor(Date.now() / 1000) > quote.expiry;
-}
-
 /**
  * Resolve the coco / cashu-ts state a given Timeline frame represents, for the Design System
  * debug readout. Derived from the frame's own inputs — the same data `buildTimeline()` reads.
@@ -1278,7 +1274,7 @@ export function describeFrameState(frame: TimelineFrame): FrameStateInsight {
         };
       }
       const state = normalizeMeltState(raw);
-      const expired = frame.meltQuote ? meltQuoteExpired(frame.meltQuote) : false;
+      const expired = isMeltQuoteExpired(frame.meltQuote?.expiry);
       return {
         source: 'cashu-ts · MeltQuoteState',
         code: `MeltQuoteState.${state}`,

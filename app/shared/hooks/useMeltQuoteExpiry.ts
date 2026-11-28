@@ -15,7 +15,7 @@ interface MeltQuoteExpiry {
 }
 
 const validExpiry = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 /**
  * The expiry of the quote a melt entry stands on. A live preview carries it

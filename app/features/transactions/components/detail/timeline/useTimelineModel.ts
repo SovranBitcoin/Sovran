@@ -150,7 +150,9 @@ export function useTimelineModel(
   // checks the clock internally, so it only needs a rebuild nudge at the
   // boundary); onchain deposit addresses never expire.
   const meltExpiresAt =
-    historyEntry?.type === 'melt' && meltQuote?.expiry ? meltQuote.expiry * 1000 : undefined;
+    historyEntry?.type === 'melt' && meltQuote?.expiry != null
+      ? meltQuote.expiry * 1000
+      : undefined;
   const mintExpiresAt = useMemo(() => {
     // Not gated on the entry's state: the engine reads the mint's state from
     // more than the entry (a `pending` operation over an UNPAID quote), and a
@@ -173,12 +175,12 @@ export function useTimelineModel(
       })?.unlockAt ?? undefined
     );
   }, [historyEntry, ourPubkeys]);
-  // When the model next changes its answer. A melt quote's expiry compares
-  // whole seconds, so it turns one full second after `expiry`; an invoice
-  // compares milliseconds (`now > expiresAt`), so it turns the moment after.
+  // When the model next changes its answer, which the clock passes a
+  // millisecond later. A melt quote is expired at its expiry (as the payment
+  // machine has it); an invoice the moment after (`now > expiresAt`).
   const expiryBoundary =
     meltExpiresAt !== undefined
-      ? meltExpiresAt + 1000
+      ? meltExpiresAt - 1
       : mintExpiresAt !== undefined
         ? mintExpiresAt
         : unlockAt !== undefined

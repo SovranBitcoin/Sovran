@@ -103,6 +103,7 @@ export type {
 } from "./history";
 
 export { meltMethodForTarget } from "./melt-target";
+export { isMeltQuoteExpired } from "./meltQuoteExpiry";
 
 // Transaction annotations (per-transaction side-data: counterparty, scan
 // source, P2PK lock, distribution, location, swap grouping). colada owns the
