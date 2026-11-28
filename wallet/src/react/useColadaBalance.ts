@@ -15,30 +15,30 @@ import { createSharedReadStore, type SharedReadStore } from "./sharedReadStore";
 // (matches how the app previously filtered usePaginatedHistory()).
 const PENDING_PAGE_SIZE = 100;
 
-// The three coco reads behind a breakdown: per-mint balances, the history
-// page (pending sends) and in-flight receives.
-type Reads = [
-  Awaited<ReturnType<Manager["wallet"]["balances"]["byMint"]>>,
-  Awaited<ReturnType<Manager["history"]["getPaginatedHistory"]>>,
-  Awaited<ReturnType<Manager["ops"]["receive"]["listInFlight"]>>,
-];
-type Read = 0 | 1 | 2;
+type HistoryPage = Awaited<ReturnType<Manager["history"]["getPaginatedHistory"]>>;
+type InFlight = Awaited<ReturnType<Manager["ops"]["receive"]["listInFlight"]>>;
+/** The last successful pending-send and in-flight reads, never a failed one. */
+type GoodReads = { history: HistoryPage | null; inFlight: InFlight | null };
 
-// Which reads each event can change. Balances move only with proofs or a
-// mint. Pending sends come from history, which coco re-projects on every send
-// transition, and which reserve, release or spend proofs. In-flight receives
-// are listed again on every event: a receive starts executing without one.
-const EVENT_READS: Record<string, readonly Read[]> = {
-  "proofs:saved": [0, 2],
-  "proofs:state-changed": [0, 1, 2],
-  "proofs:reserved": [0, 1, 2],
-  "proofs:released": [0, 1, 2],
-  "mint:updated": [0, 2],
-  "history:updated": [1, 2],
-  "receive-op:prepared": [2],
-  "receive-op:finalized": [0, 2],
-  "receive-op:rolled-back": [0, 2],
-};
+// Every event re-reads every figure, as before: which figure an event can
+// change is not something coco promises. Known gaps (none closed here): a
+// receive enters execution without an event, and a mint quote's remote state
+// can change a projected history row without `history:updated`.
+const EVENTS = [
+  "proofs:saved",
+  "proofs:state-changed",
+  "proofs:reserved",
+  "proofs:released",
+  "mint:updated",
+  "history:updated",
+  "receive-op:prepared",
+  "receive-op:finalized",
+  "receive-op:rolled-back",
+] as const;
+
+// A failed read is retried after 0.5, 1, 2, 4, 8 s, then left to the next event.
+const RETRY_BASE_MS = 500;
+const RETRY_LIMIT = 5;
 
 /** Same figures and per-mint amounts: consumers may keep the old object. */
 function sameBreakdown(a: WalletBalanceBreakdown, b: WalletBalanceBreakdown): boolean {
@@ -53,26 +53,43 @@ function sameBreakdown(a: WalletBalanceBreakdown, b: WalletBalanceBreakdown): bo
 }
 
 /**
- * One coco read of every figure the breakdown shows, or `null` when the read
- * failed. Module scope on purpose: the React Compiler cannot lower a `try`
- * whose body contains `??`/ternaries, so leaving this inline is what made the
- * hook uncompilable. Nothing here touches React.
+ * One coco read of every figure the breakdown shows, or `null` when the
+ * balance read failed. A failed history or in-flight read falls back to the
+ * last good one (or none) and marks the result `partial` so it is retried.
+ * Module scope on purpose: the React Compiler cannot lower a `try` whose body
+ * contains `??`/ternaries, so leaving this inline is what made the hook
+ * uncompilable. Nothing here touches React.
  */
 async function readBreakdown(
   mgr: Manager,
   unit: string,
   includeMint: ((mintUrl: string) => boolean) | undefined,
-  dirty: ReadonlySet<Read>,
-  last: Reads | null,
-): Promise<{ reads: Reads; breakdown: WalletBalanceBreakdown } | null> {
-  const stale = (read: Read) => !last || dirty.has(read);
+  last: GoodReads,
+): Promise<{ good: GoodReads; partial: boolean; breakdown: WalletBalanceBreakdown } | null> {
   try {
-    const [perMint, historyPage, inFlight] = await Promise.all([
-      stale(0) ? mgr.wallet.balances.byMint({ units: [unit] }) : last![0],
-      stale(1) ? mgr.history.getPaginatedHistory(0, PENDING_PAGE_SIZE).catch(() => []) : last![1],
-      stale(2) ? mgr.ops.receive.listInFlight().catch(() => []) : last![2],
+    const [perMint, historyRead, inFlightRead] = await Promise.all([
+      mgr.wallet.balances.byMint({ units: [unit] }),
+      mgr.history.getPaginatedHistory(0, PENDING_PAGE_SIZE).then(
+        (page) => page,
+        () => null,
+      ),
+      mgr.ops.receive.listInFlight().then(
+        (ops) => ops,
+        () => null,
+      ),
     ]);
-    const reads: Reads = [perMint, historyPage, inFlight];
+    const good: GoodReads = {
+      history: historyRead ?? last.history,
+      inFlight: inFlightRead ?? last.inFlight,
+    };
+    const partial = historyRead === null || inFlightRead === null;
+    if (partial) {
+      logger.warn("balance.breakdown.partial_read", {
+        unit,
+        history: historyRead !== null,
+        inFlight: inFlightRead !== null,
+      });
+    }
     // Coco's total() reads byMint() again. Aggregate this one snapshot with
     // Amount arithmetic, matching Coco without a second scan of ready proofs.
     let spendable = Amount.zero();
@@ -89,19 +106,19 @@ async function readBreakdown(
       reserved = reserved.add(balance.reserved);
       total = total.add(balance.total);
     }
-    return { reads, breakdown: {
+    return { good, partial, breakdown: {
       spendable: amountToNumber(spendable),
       reserved: amountToNumber(reserved),
       total: amountToNumber(total),
       byMint,
       pending: sumReservedSends(
-        (historyPage ?? []).filter(
+        (good.history ?? []).filter(
           (entry) =>
             (entry.unit ?? "sat") === unit &&
             included((entry as { mintUrl?: unknown }).mintUrl),
         ),
       ),
-      redeeming: inFlight
+      redeeming: (good.inFlight ?? [])
         .filter(
           (op) =>
             (op.unit ?? "sat") === unit &&
@@ -176,31 +193,33 @@ function createBalanceStore(
   includeMint?: (mintUrl: string) => boolean,
 ): SharedReadStore<WalletBalanceBreakdown> {
   return createSharedReadStore(emptyBalanceBreakdown, (publish) => {
-    // A subscription lifetime owns its reads, their trailing refresh and the
-    // last reads and value it published.
+    // A subscription lifetime owns its reads, their trailing refresh, its
+    // retry and the last good reads and value it published.
     let cancelled = false;
     let running = false;
+    let requested = false;
     let scheduled = false;
-    let reads: Reads | null = null;
+    let retries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let good: GoodReads = { history: null, inFlight: null };
     let published: WalletBalanceBreakdown | null = null;
-    const dirty = new Set<Read>([0, 1, 2]);
     const reload = async () => {
+      requested = true;
       if (running) return;
       running = true;
-      while (dirty.size > 0 && !cancelled) {
-        const reading = new Set(dirty);
-        dirty.clear();
-        const next = await readBreakdown(manager, unit, includeMint, reading, reads);
-        if (!next) {
-          for (const read of reading) dirty.add(read);
-          break;
-        }
-        // Events received during a read invalidate the parts they name.
-        // Collapse their work into one trailing read (reusing the other
-        // parts), and never paint the outdated snapshot.
-        reads = next.reads;
-        if (dirty.size > 0 || cancelled) continue;
-        if (published && sameBreakdown(published, next.breakdown)) continue;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
+      let failed = false;
+      while (requested && !cancelled) {
+        requested = false;
+        const next = await readBreakdown(manager, unit, includeMint, good);
+        if (cancelled) break;
+        failed = !next || next.partial;
+        if (next) good = next.good;
+        // An event during the read asked for a newer one: run it, whether this
+        // read succeeded or failed, and never paint the outdated snapshot.
+        if (requested) continue;
+        if (!next || (published && sameBreakdown(published, next.breakdown))) continue;
         published = next.breakdown;
         publish(next.breakdown);
         logger.debug("balance.breakdown.reload", {
@@ -209,25 +228,28 @@ function createBalanceStore(
         });
       }
       running = false;
+      if (cancelled) return;
+      if (!failed) retries = 0;
+      else if (retries < RETRY_LIMIT) {
+        retryTimer = setTimeout(() => void reload(), RETRY_BASE_MS * 2 ** retries);
+        retries += 1;
+      }
     };
-    // One coco change emits several events in the same turn: read once.
-    const handlers = Object.entries(EVENT_READS).map(([event, reads]) => {
-      const handler = () => {
-        for (const read of reads) dirty.add(read);
-        if (scheduled) return;
-        scheduled = true;
-        queueMicrotask(() => {
-          scheduled = false;
-          void reload();
-        });
-      };
-      return [event as "proofs:saved", handler] as const;
-    });
-    for (const [event, handler] of handlers) manager.on(event, handler);
+    // Events emitted in the same turn share one read.
+    const onChange = () => {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        void reload();
+      });
+    };
+    for (const event of EVENTS) manager.on(event, onChange);
     void reload();
     return () => {
       cancelled = true;
-      for (const [event, handler] of handlers) manager.off(event, handler);
+      if (retryTimer) clearTimeout(retryTimer);
+      for (const event of EVENTS) manager.off(event, onChange);
     };
   });
 }
