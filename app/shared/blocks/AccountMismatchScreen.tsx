@@ -154,6 +154,8 @@ export function AccountMismatchView({
           accessibilityLabel={copy.copyCode}
           text={copied ? copy.codeCopied : copy.copyCode}
           variant="secondary"
+          // The copy's success is this button's one haptic.
+          haptics={false}
           onPress={onCopyCode}
         />
         <Text>{copy.codeHint}</Text>

@@ -127,6 +127,9 @@ function StatsGrid({
   );
 }
 
+/** Contact methods the row opens in another app; every other one copies. */
+const LINK_CONTACT_METHODS = new Set(['email', 'twitter', 'x']);
+
 export function MintInfoScreen() {
   useLifecycleLogger('MintInfoScreen');
   const [foreground, background] = useThemeColor(['foreground', 'surface'] as const);
@@ -547,6 +550,8 @@ export function MintInfoScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Copy mint address, ${mintUrl}`}
                   testID="mint-info-url-copy"
+                  // The copy's success is the row's one haptic.
+                  haptics={false}
                   onPress={handleMintUrlPress}>
                   <PressableFeedback.Scale>
                     <ListGroup.Item disabled>
@@ -647,6 +652,9 @@ export function MintInfoScreen() {
                       accessibilityLabel={
                         c.isNostr ? `Copy ${title} npub` : `${c.method}, ${c.info}`
                       }
+                      // A row that copies (npub, unknown methods) has the copy's
+                      // success as its one haptic; one that opens a link taps.
+                      haptics={LINK_CONTACT_METHODS.has(c.method.toLowerCase()) ? undefined : false}
                       onPress={() => handleContactPress(c.method, c.info, rowNostrPubkey)}>
                       <PressableFeedback.Scale>
                         <ListGroup.Item disabled>

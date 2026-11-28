@@ -444,6 +444,8 @@ export const SettingsStorageScreen = () => {
                 testID="settings-storage-copy-debug-logs"
                 accessibilityLabel="Copy Debug Logs"
                 accessibilityState={{ disabled: isCopyingLogs, busy: isCopyingLogs }}
+                // The copy's success is this button's one haptic.
+                haptics={false}
                 onPress={handleCopyDebugLogs}>
                 <PillButton.Label>
                   {isCopyingLogs ? 'Copying...' : 'Copy Debug Logs'}
@@ -454,6 +456,7 @@ export const SettingsStorageScreen = () => {
                 size="compact"
                 text="Copy coco v2 Report"
                 testID="settings-storage-copy-coco-report"
+                haptics={false}
                 onPress={handleCopyCocoReport}
               />
             </View>

@@ -174,6 +174,8 @@ export function DetailsSheetContent({ onClose, items }: DetailsSheetContentProps
                 variant: 'secondary',
                 testID: 'details-sheet-copy-all',
                 onPress: copyAll,
+                // The copy's success is this button's one haptic.
+                haptics: false,
                 condition: copyable.length > 1,
               },
               {

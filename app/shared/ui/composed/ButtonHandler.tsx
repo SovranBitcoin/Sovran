@@ -58,6 +58,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleProp, ViewStyle } from 'react-native';
 import { Log, log } from '@/shared/lib/logger';
 import { Button } from '@/shared/ui/primitives/Button';
+import type { PressHaptics } from '@/shared/ui/primitives/Haptics';
 import { FOOTER_GAP } from '@/shared/ui/composed/footerInset';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -102,6 +103,9 @@ interface ButtonHandlerButton {
   onPress?: () => void | Promise<void>;
   /** Whether the button should be visible (default: true) */
   condition?: boolean;
+  /** Press haptic, as on `Button`: `false` where the action's own outcome
+   *  (a copy's success) is its one haptic. */
+  haptics?: PressHaptics;
   /**
    * A supporting action that gives up its place to the others. With two or
    * more other buttons showing it is listed behind the three dots, so the
@@ -282,6 +286,7 @@ export function ButtonHandler({
               variant={button.variant}
               loading={loadingIdx === index || button.loading}
               disabled={button.disabled}
+              haptics={button.haptics}
             />
           </View>
         ))}
@@ -303,6 +308,7 @@ export function ButtonHandler({
               variant="secondary"
               loading={loadingIdx === 2 || visibleButtons[2].loading}
               disabled={visibleButtons[2].disabled}
+              haptics={visibleButtons[2].haptics}
             />
           </View>
         )}

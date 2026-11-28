@@ -137,6 +137,8 @@ function FooterAction({
       accessibilityState={{ disabled: locked, busy: pending }}
       disabled={locked}
       activeOpacity={1}
+      // Add/Import tick (selection) once the action is taken.
+      haptics={false}
       onPress={onPress}>
       <PressScale target={locked ? 1 : PRESS_SCALE}>
         <View

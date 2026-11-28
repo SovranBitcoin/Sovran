@@ -94,6 +94,7 @@ export function BackupVerifyScreen() {
     locked.current = true;
     setAccepted(true);
     if (result.outcome === 'complete') void EnhancedHaptics.successHaptic();
+    else void EnhancedHaptics.buttonHaptic();
     timer.current = setTimeout(() => {
       setProgress(result.state);
       setAccepted(false);
@@ -148,6 +149,8 @@ export function BackupVerifyScreen() {
                           selected: accepted && index === question.answerIndex,
                         }}
                         isDisabled={accepted}
+                        // `pick` fires the one haptic: what the answer turned out to be.
+                        haptics={false}
                         onPress={() => pick(index)}>
                         <PressableFeedback.Scale>
                           <ListGroup.Item disabled>

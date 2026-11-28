@@ -74,9 +74,13 @@ jest.mock('@/shared/stores/global/ctaStore', () => ({
 jest.mock('@/shared/lib/logger', () => ({
   log: { info: (...args: unknown[]) => mockLog(...args) },
 }));
+const mockHaptic = jest.fn();
 jest.mock('expo-haptics', () => ({
-  notificationAsync: jest.fn(async () => {}),
-  NotificationFeedbackType: { Error: 'error' },
+  notificationAsync: jest.fn(async (type: string) => mockHaptic(`notification:${type}`)),
+  impactAsync: jest.fn(async (style: string) => mockHaptic(`impact:${style}`)),
+  selectionAsync: jest.fn(async () => mockHaptic('selection')),
+  NotificationFeedbackType: { Error: 'error', Success: 'success', Warning: 'warning' },
+  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
 }));
 jest.mock('react-native-reanimated', () => jest.requireActual('react-native-reanimated/mock'));
 jest.mock('@/assets/icons', () => 'Icon');
@@ -259,4 +263,31 @@ it('clears the mnemonic and resets when routes are nested under Expo Router __ro
   show(<SessionProbe />);
   expect(view.root.findByProps({ testID: 'probe' }).props).toMatchObject({ words: 0, position: 0 });
   expect(mockLog).toHaveBeenCalledWith('backup.flow.abandoned');
+});
+it('each answer fires one haptic: what it turned out to be, never a press tap as well', () => {
+  const plan = buildVerifyPlan(mockPhrase.split(' '), 123);
+  show(<BackupVerifyScreen />);
+  /** The finger lands on the choice (the press-in a real touch delivers), then lifts. */
+  const tapChoice = (index: number) => {
+    const target = view.root.find(
+      (node) =>
+        node.props.testID === `backup-choice-${index}` &&
+        typeof node.props.onPressIn === 'function' &&
+        typeof node.type !== 'string'
+    );
+    act(() => target.props.onPressIn({}));
+    press(`backup-choice-${index}`);
+    act(() => jest.advanceTimersByTime(250));
+  };
+  const wrong = (plan[0].answerIndex + 1) % 3;
+  mockHaptic.mockClear();
+  tapChoice(wrong);
+  expect(mockHaptic.mock.calls).toEqual([['notification:error']]);
+  mockHaptic.mockClear();
+  tapChoice(plan[0].answerIndex);
+  expect(mockHaptic.mock.calls).toEqual([['impact:light']]);
+  for (const question of plan.slice(1, -1)) answer(question.answerIndex);
+  mockHaptic.mockClear();
+  tapChoice(plan[plan.length - 1].answerIndex);
+  expect(mockHaptic.mock.calls).toEqual([['notification:success']]);
 });
