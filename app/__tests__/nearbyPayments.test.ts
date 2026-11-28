@@ -501,3 +501,34 @@ it('reads an unreadable journal again on the next drain instead of caching the f
   expect(mockVaultReads).toBeGreaterThan(before);
   expect(nearbyPayments(mockManager).hasPendingWork()).toBe(false);
 });
+
+it('does not put cached payment bytes back after Delete All clears the vault', async () => {
+  let publishStarted!: () => void;
+  let finishPublish!: () => void;
+  const started = new Promise<void>((resolve) => {
+    publishStarted = resolve;
+  });
+  const publishing = new Promise<void>((resolve) => {
+    finishPublish = resolve;
+  });
+  mockNostr.mockImplementationOnce(() => {
+    publishStarted();
+    return publishing;
+  });
+  await captureNearbyDelivery({ manager: mockManager, mintUrl: mint, lockPubkey: `02${pubkey}` })!(
+    'send-a'
+  );
+  const oldService = nearbyPayments(mockManager);
+  const drain = oldService.drain(new Uint8Array(32).fill(1), identity, 'Alice');
+  await started;
+
+  // Delete All retires the manager, then erases SecureStore before restarting JS.
+  mockManager = manager();
+  const vaultKey = 'profile-a:nearby-payment-journal';
+  mockStorage.delete(vaultKey);
+  finishPublish();
+  await drain;
+
+  const raw = mockStorage.get(vaultKey);
+  expect(raw ? JSON.parse(raw).outbound : {}).toEqual({});
+});

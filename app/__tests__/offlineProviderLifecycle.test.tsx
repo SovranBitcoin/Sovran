@@ -310,3 +310,18 @@ it('says the phone is disconnected only when the OS reports no network, not when
   expect(result.current.isOffline).toBe(false);
   expect(result.current.isDisconnected).toBe(false);
 });
+
+it('detects a dead uplink while an already-open payment screen stays foregrounded', async () => {
+  const { result } = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
+  await flush();
+  expect(result.current.isOffline).toBe(false);
+  jest.mocked(resolveOfflineReachability).mockResolvedValue({
+    isOffline: true,
+    reason: 'probe-unreachable',
+    probes: [],
+  });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(66_000);
+  });
+  expect(result.current.isOffline).toBe(true);
+});

@@ -659,3 +659,33 @@ test("history diagnostics are not built when the host drops info logs", async ()
     toISOString.mockRestore();
   }
 });
+
+test("a failed history read is retried on the next proof save", async () => {
+  const pendingSend = {
+    id: "send:pending",
+    type: "send",
+    state: "pending",
+    mintUrl: "https://one.example",
+    amount: Amount.from(25),
+    unit: "sat",
+  } as HistoryEntry;
+  fixture.manager.history.getPaginatedHistory
+    .mockRejectedValueOnce(new Error("database temporarily busy"))
+    .mockResolvedValue([pendingSend]);
+  const mounted = await mount(() => useColadaBalance());
+  await act(async () => fixture.emit("proofs:saved"));
+  expect(mounted.values[0].pending).toBe(25);
+});
+
+test("a newer proof event survives failure of the current balance read", async () => {
+  const mounted = await mount(() => useColadaBalance());
+  type ByMint = Awaited<ReturnType<typeof fixture.manager.wallet.balances.byMint>>;
+  let fail!: (error: Error) => void;
+  fixture.manager.wallet.balances.byMint
+    .mockImplementationOnce(() => new Promise<ByMint>((_resolve, reject) => { fail = reject; }))
+    .mockResolvedValue({ "https://one.example": balance(90), "https://two.example": balance(200) });
+  await act(async () => fixture.emit("proofs:saved"));
+  await act(async () => fixture.emit("proofs:state-changed"));
+  await act(async () => fail(new Error("database temporarily busy")));
+  expect(mounted.values[0].total).toBe(290);
+});

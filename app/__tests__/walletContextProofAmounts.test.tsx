@@ -292,3 +292,24 @@ it('re-reads only the mint whose balance or proofs changed', async () => {
   await act(async () => mockManager.emit('proofs:reserved', 'c'));
   expect(mockGetReadyProofs.mock.calls.map(([, url]) => url)).toEqual(['c']);
 });
+
+it('rereads denominations when a mint is trusted again after its reservation was released', async () => {
+  mockGetReadyProofs.mockResolvedValue([
+    { amount: 8 },
+    { amount: 8, usedByOperationId: 'prepared-send' },
+  ]);
+  const { result, rerender } = renderHook(useWalletContext, { wrapper });
+  await act(async () => {});
+  expect(result.current.proofAmounts).toEqual({ mint: [8] });
+
+  mockMints = [];
+  rerender(undefined);
+  await act(async () => {});
+  mockGetReadyProofs.mockResolvedValue([{ amount: 8 }, { amount: 8 }]);
+  await act(async () => mockManager.emit('proofs:released'));
+
+  mockMints = [{ mintUrl: 'mint' }];
+  rerender(undefined);
+  await act(async () => {});
+  expect(result.current.proofAmounts).toEqual({ mint: [8, 8] });
+});

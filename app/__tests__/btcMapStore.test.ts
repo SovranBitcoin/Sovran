@@ -154,3 +154,30 @@ describe('btcMapStore idle cost', () => {
     timeout.mockRestore();
   });
 });
+
+it('keeps deduping a new fetch after an old parse is discarded following reset', async () => {
+  const store = useBTCMapStore.getState();
+  const sample = { lat: 51, lon: -0.1, icon: 'cafe', updated_at: '2025-09-18T05:36:26.232Z' };
+  const rows = Array.from({ length: 2_001 }, (_, index) => ({ ...sample, id: index + 1 }));
+  mockFetchJson.mockImplementationOnce(async (_url, parse) => parse(rows));
+  const earlier = store.fetchPlaces(true);
+  const observed = earlier.catch((error: Error) => error.message);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  store.reset();
+  let finish!: () => void;
+  mockFetchJson.mockImplementationOnce(
+    (_url, parse) =>
+      new Promise((resolve) => {
+        finish = () => resolve(parse([{ ...sample, id: 4000 }]));
+      })
+  );
+  const newer = store.fetchPlaces(true);
+  const oldResult = await observed;
+  if (typeof oldResult === 'string') expect(oldResult).toMatch(/discarded after reset/);
+  mockFetchJson.mockImplementationOnce(async (_url, parse) => parse([{ ...sample, id: 5000 }]));
+  const sibling = store.fetchPlaces(true);
+  finish();
+  const [, deduped] = await Promise.all([newer, sibling]);
+  expect(deduped[0].id).toBe(4000);
+  expect(mockFetchJson).toHaveBeenCalledTimes(2);
+});
