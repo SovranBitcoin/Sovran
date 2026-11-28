@@ -15,7 +15,7 @@ import { createDefaultOperations } from 'wallet/operations';
 
 import { INPUTS, WALLETS } from '../../../wallet/__tests__/_harness/fixtures';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../../wallet/src/mint-capabilities';
-import { publishPreparedMelt } from '../../../wallet/src/screen-actions/createManager';
+import { publishPreparedMelt } from '../../../wallet/src/screen-actions/preparedMelts';
 import {
   createSubscriptionBus,
   type ColadaSubscriptionBus,

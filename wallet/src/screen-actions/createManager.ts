@@ -36,8 +36,6 @@ import { encodeTokenChecked, type TokenEncodeResult } from "../ecash";
 import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import { errField, logger } from "../logger";
-import type { JsonRecord } from "../adapters";
-import type { ColadaSubscriptionBus } from "../subscriptions";
 import type { PaymentRequestInfo } from "../types";
 import { isMeltPreviewId, meltPayTarget } from "../machine/meltPayTarget";
 import type { PaymentMachine } from "../machine/types";
@@ -161,7 +159,9 @@ export function createScreenActionManager<S extends ScreenType>(
       ...availability,
       pay: payForCurrentPayment(
         pay,
-        machine.canConfirmMelt(meltPayTarget(effectiveEntry)),
+        // Its own tap keeps Pay here while it runs, to say so.
+        loadingActions.has("pay") ||
+          machine.canConfirmMelt(meltPayTarget(effectiveEntry)),
       ),
     };
   }
@@ -989,22 +989,4 @@ export function meltOperationToScreenActionEntry(
     state: operation.state ? normalizeContractState("melt", operation.state) : "UNPAID",
     metadata: { operationId: operation.id },
   };
-}
-
-/**
- * The first update a preview's payment has: it names the preview, which is all
- * one without a quote (BTC-05) can be known by. Every later update is matched
- * by the operation or quote it brings.
- */
-export function publishPreparedMelt(
-  bus: ColadaSubscriptionBus,
-  localPreviewId: string,
-  operation: MeltOperationLike,
-): void {
-  const entry = meltOperationToScreenActionEntry(operation);
-  if (!entry) return;
-  bus.publish({
-    type: "melt.updated",
-    entry: { ...entry, localPreviewId } as JsonRecord,
-  });
 }

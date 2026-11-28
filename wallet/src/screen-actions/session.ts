@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { withPreparedMelt } from './preparedMelts';
 import type {
   CreateAmountActionManagerConfig,
   QuickSendSuggestion,
@@ -343,7 +344,9 @@ export function createScreenActionSession<S extends ScreenType>(
       error,
     });
     if (parsed != null) {
-      manager.setEntry(parsed);
+      manager.setEntry(
+        screenType === 'meltQuote' ? withPreparedMelt(subscriptionBus, parsed) : parsed,
+      );
       subscribeToEntryUpdates();
       return;
     }

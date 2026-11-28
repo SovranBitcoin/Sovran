@@ -1073,7 +1073,7 @@ export function createPaymentMachine(
     return !isStaleGeneration(generation, "nfc.tap.end");
   }
 
-  function canConfirmMelt(target: MeltPayTarget): boolean {
+  function isCurrentMelt(target: MeltPayTarget): boolean {
     if (step === "navigateToMeltPreview") {
       return meltPreviewIsFor(
         stepData as StepDataMap["navigateToMeltPreview"],
@@ -1113,7 +1113,7 @@ export function createPaymentMachine(
   ): Promise<void> => {
     // A Pay tap belongs to the payment on its screen. A detail screen can be
     // open while the machine is on another payment's preview: never that one.
-    if (event.type === "CONFIRM_MELT" && !canConfirmMelt(event.target)) {
+    if (event.type === "CONFIRM_MELT" && !isCurrentMelt(event.target)) {
       logger.warn("machine.confirmMelt.refused", {
         currentStep: step,
         reason: "notCurrentPayment",
@@ -2684,7 +2684,13 @@ export function createPaymentMachine(
     showReceiveQr,
     reviewMint,
     confirmMelt,
-    canConfirmMelt,
+    // Not once its payment is being sent, or went out: a screen opened then
+    // must not offer the Pay the settled guard would drop.
+    canConfirmMelt: (target) =>
+      isCurrentMelt(target) &&
+      commitGeneration !== flowGeneration &&
+      (step !== "navigateToMeltPreview" ||
+        awaitsPay((stepData as StepDataMap["navigateToMeltPreview"]).phase)),
     confirmPaymentRequest,
     reset,
     inspect: () => cachedSnapshot,

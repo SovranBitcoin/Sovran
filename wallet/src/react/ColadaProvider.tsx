@@ -50,7 +50,7 @@ import type {
   ScreenActionsBridge,
 } from "../screen-actions/types";
 import type { NavigationCallbacks } from "../screen-actions/defaultHandlers";
-import { publishPreparedMelt } from "../screen-actions/createManager";
+import { publishPreparedMelt } from "../screen-actions/preparedMelts";
 import { createSubscriptionBus } from "../subscriptions";
 import type { ColadaSubscriptionBus } from "../subscriptions";
 import type { Detectors, WalletContext } from "../types";

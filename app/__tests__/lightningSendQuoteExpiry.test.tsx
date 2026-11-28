@@ -404,6 +404,7 @@ describe('LightningSendScreen quote expiry', () => {
     });
     const deliver = (fields: Record<string, unknown>, type?: 'melt.updated' | 'history.updated') =>
       act(async () => mockWallet.deliver(operation(fields) as never, type));
+    const own = { id: 'op-1', quoteId: 'quote-1', metadata: { operationId: 'op-1' } };
     const shows = (renderer: TestRenderer.ReactTestRenderer) => {
       const { entry } = renderer.root.findByProps({ screenName: 'LightningSendScreen' }).props;
       return { ...entry, mintUrl: String(entry.mintUrl) };
@@ -462,7 +463,6 @@ describe('LightningSendScreen quote expiry', () => {
         quoteId: 'quote-1',
         localPreviewId: entry.id,
       });
-      const own = { id: 'op-1', quoteId: 'quote-1', metadata: { operationId: 'op-1' } };
       await deliver({ ...own, amount: 5_003, state: 'PENDING' });
       expect(shows(renderer).state).toBe('PENDING');
       await deliver({ state: 'PAID' });
@@ -512,6 +512,66 @@ describe('LightningSendScreen quote expiry', () => {
       expect(shows(old)).toMatchObject({ id: first.id, quoteId: '' });
       act(() => renderer.unmount());
       act(() => old.unmount());
+    });
+
+    it.each([
+      // Only another payment moved while no screen was there.
+      ['while it is being sent', 'UNPAID', () => deliver({ state: 'PAID' })],
+      [
+        'once it was paid',
+        'PAID',
+        async () => {
+          await deliver({ ...own, state: 'PENDING' });
+          await deliver({ ...own, state: 'PAID' });
+        },
+      ],
+    ])(
+      'reopened from its first seed %s, still follows its own payment',
+      async (_name, state, before) => {
+        const entry = await unquoted();
+        const first = await open(entry);
+        let finish!: () => void;
+        const result = mockWallet.operation({ state: 'finalized' });
+        mockWallet.coco.ops.melt.execute.mockImplementationOnce(
+          () => new Promise((resolve) => (finish = () => resolve(result as never)))
+        );
+        let paying!: Promise<void>;
+        await act(async () => {
+          paying = first.root.findByProps({ testID: 'melt-pay' }).props.onPress();
+        });
+        act(() => first.unmount());
+        await before();
+        mockCommits.length = 0;
+
+        const renderer = await open(entry);
+        expect(shows(renderer)).toMatchObject({ id: 'op-1', quoteId: 'quote-1' });
+        expect(shows(renderer).localPreviewId).toBe(entry.id);
+        expect(shows(renderer).state).toBe(state);
+        // Another payment of the same mint and amount is still another payment.
+        await deliver({ state: 'PAID' });
+        expect(shows(renderer).id).toBe('op-1');
+        await act(async () => {
+          finish();
+          await paying;
+        });
+        await deliver({ ...own, state: 'PENDING' });
+        await deliver({ ...own, state: 'PAID' });
+        expect(shows(renderer).state).toBe('PAID');
+        for (const commit of mockCommits) expect(commit.pay).toBeNull();
+        expect(paid()).toBe(1);
+        act(() => renderer.unmount());
+      }
+    );
+
+    it('a preview that has not been paid is not given the payment of another', async () => {
+      const other = await unquoted();
+      const paying = await open(other);
+      await pressPay(paying);
+      const entry = await unquoted();
+      const renderer = await open(entry);
+      expect(shows(renderer)).toMatchObject({ id: entry.id, quoteId: '' });
+      act(() => renderer.unmount());
+      act(() => paying.unmount());
     });
 
     it('does not follow a payment made from another preview of the same terms', async () => {

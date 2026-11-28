@@ -1519,7 +1519,8 @@ export interface PaymentMachine {
   ) => Promise<void>;
   /**
    * Whether `confirmMelt(target)` acts on that payment: the machine is on its
-   * preview, or on the mint list opened over it. False for any other payment.
+   * preview, or on the mint list opened over it, and awaits Pay. False for any
+   * other payment, and once this one is being sent or went out.
    */
   canConfirmMelt: (target: MeltPayTarget) => boolean;
   /**

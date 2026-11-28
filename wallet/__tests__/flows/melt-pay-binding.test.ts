@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../src/mint-capabilities';
 import { buildTimelineModel } from '../../src/history/timeline';
 import { meltQuotePayAvailability, REQUOTE_REASON_CODE } from '../../src/screen-actions/availability';
+import { MeltOutcomeUnknownError } from '../../src/errors';
 import type { MeltQuotePreview } from '../../src/machine/types';
 import { createScreenActionManager } from '../../src/screen-actions/createManager';
 import { createDefaultScreenActionHandlers } from '../../src/screen-actions/defaultHandlers';
@@ -218,6 +219,36 @@ describe('Pay on the payment being confirmed', () => {
     expect(own.offered()).toBe(true);
     finish({ historyEntry: JSON.stringify({ id: 'melt-1', type: 'melt', state: 'PAID' }) });
     await paying;
+  });
+});
+
+describe('Pay once its payment went out', () => {
+  const paidEntry = { historyEntry: JSON.stringify({ id: 'melt-1', type: 'melt', state: 'PAID' }) };
+
+  it('is not offered on another screen of that preview while it is being sent', async () => {
+    let finish!: (value: { historyEntry: string }) => void;
+    const { tm, paid } = await onPreview({
+      executeMelt: () => new Promise((resolve) => (finish = resolve)),
+    });
+    const paying = screen(tm.machine, shown(tm)).pay();
+    expect(screen(tm.machine, shown(tm)).offered()).toBe(false);
+    finish(paidEntry);
+    await paying;
+    expect(paid()).toBe(1);
+  });
+
+  it.each([
+    ['settled', async () => paidEntry],
+    ['unconfirmed', async () => { throw new MeltOutcomeUnknownError('op-1', new Error('lost')); }],
+  ])('is not offered when it is %s', async (_name, executeMelt) => {
+    const { tm, paid } = await onPreview({ executeMelt });
+    const entry = shown(tm);
+    await screen(tm.machine, entry).pay();
+    tm.assertStep('navigateToMeltPreview');
+    const again = screen(tm.machine, entry);
+    expect(again.offered()).toBe(false);
+    await again.pay();
+    expect(paid()).toBe(1);
   });
 });
 
