@@ -362,6 +362,37 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
+  it('begins from nothing after a stop: no remembered request, handshake or send', async () => {
+    const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
+    const payer = 'abcdefabcdefabcd';
+    const stranger = 'f'.repeat(16);
+    mockNative.getBLEPeers.mockReturnValue([
+      peer(payer, { authenticatedNoiseFingerprint: fingerprint }),
+      peer(stranger),
+    ]);
+    const view = await mount();
+    emit(
+      'onBLEPrivateMessage',
+      privateMessage(payer, mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, NOW))
+    );
+    const directory = () => mod.useBLEPeerDirectory.getState().peers;
+    expect(directory()[0]!.nostrPubkeyHex).toBe(mod.getPublicKey(PEER_KEY));
+    expect(mockNative.startBLEPrivateChat).toHaveBeenCalledTimes(1);
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
+
+    moveApp('background');
+    await flush();
+    expect(directory()).toEqual([]);
+    moveApp('active');
+    await flush();
+
+    expect(directory()).toHaveLength(2);
+    expect(directory()[0]!.nostrPubkeyHex).toBeUndefined();
+    expect(mockNative.startBLEPrivateChat).toHaveBeenCalledTimes(2);
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
   it('stops Bluetooth, clears the directory and stops polling on unmount', async () => {
     mockNative.getBLEPeers.mockReturnValue([peer('ffffffffffffffff')]);
     const view = await mount();

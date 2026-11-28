@@ -189,10 +189,6 @@ export function useNearbyDiscovery(): void {
       bitchatLog.warn('bitchat.discovery.identity_unusable');
       return;
     }
-    const capabilities = new Map<string, VerifiedNearbyCapability>();
-    const sent = new Map<string, { at: number; creq: string | null; fingerprint: string }>();
-    const handshakes = new Map<string, number>();
-    let peerCursor = 0;
     const ourPeerID = nearbyNoiseIdentity(identityMaterial.noisePrivateKeyHex).peerID;
     // Desired state: Bluetooth runs exactly while a view holds the radio and the
     // app is active. `stopRun` is set while it runs; every run has its own
@@ -209,6 +205,11 @@ export function useNearbyDiscovery(): void {
     const startRun = () => {
       const run = ++generation;
       let started = false;
+      // Owned by the run: a new native mesh starts from nothing.
+      const capabilities = new Map<string, VerifiedNearbyCapability>();
+      const sent = new Map<string, { at: number; creq: string | null; fingerprint: string }>();
+      const handshakes = new Map<string, number>();
+      let peerCursor = 0;
       const live = () => run === generation && wanted();
       const refresh = () => {
         if (!started || !live()) return;
