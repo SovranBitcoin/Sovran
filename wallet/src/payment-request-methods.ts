@@ -9,8 +9,11 @@
 // request without them. Nothing else in the request is rewritten.
 //
 // A request whose methods cannot be read is left as it was, so the SDK still
-// refuses it: unreadable constraints are never treated as none. An empty
-// `sm` list is read as a list: it names no method, so no mint meets it.
+// refuses it: unreadable constraints are never treated as none. That includes
+// a method entry that states its name or its fee twice: which one the payee
+// means cannot be told, and taking the last would let `mf: 0` hide `mf: 5`.
+// An empty `sm` list is read as a list: it names no method, so no mint meets
+// it.
 // ---------------------------------------------------------------------------
 
 import {
@@ -46,7 +49,10 @@ function cborText(bytes: Uint8Array, at: number): { text: string; end: number } 
   return { text: utf8.decode(bytes.subarray(at + size, end)), end };
 }
 
-/** `sm`: an array of `{ mn: text, mf?: uint }`. Unknown keys are skipped. */
+/**
+ * `sm`: an array of `{ mn: text, mf?: uint }`. Unknown keys are skipped; a
+ * repeated `mn` or `mf` makes the entry unreadable.
+ */
 function cborMethods(
   bytes: Uint8Array,
   at: number,
@@ -60,14 +66,16 @@ function cborMethods(
     if (entry.major !== 5) throw new Unreadable("method is not a map");
     next += entry.size;
     let method: string | undefined;
-    let fee = 0;
+    let fee: number | undefined;
     for (let k = 0; k < entry.arg; k++) {
       const key = cborText(bytes, next);
       if (key.text === "mn") {
+        if (method !== undefined) throw new Unreadable("name twice");
         const name = cborText(bytes, key.end);
         method = name.text;
         next = name.end;
       } else if (key.text === "mf") {
+        if (fee !== undefined) throw new Unreadable("fee twice");
         const value = cborHeader(bytes, key.end);
         if (value.major !== 0) throw new Unreadable("fee is not a uint");
         fee = uint(value.arg);
@@ -77,7 +85,7 @@ function cborMethods(
       }
     }
     if (!method) throw new Unreadable("method without a name");
-    methods.push({ method, fee });
+    methods.push({ method, fee: fee ?? 0 });
   }
   return methods;
 }
@@ -196,20 +204,27 @@ function* tlv(bytes: Uint8Array): Generator<{ tag: number; from: number; to: num
   }
 }
 
-/** Sub-TLV `0x01` method name, `0x02` fee as a big-endian u64. */
+/**
+ * Sub-TLV `0x01` method name, `0x02` fee as a big-endian u64. Either one
+ * repeated makes the entry unreadable.
+ */
 function tlvMethod(bytes: Uint8Array): PaymentRequestSupportedMethod {
   let method: string | undefined;
-  let fee = 0;
+  let fee: number | undefined;
   for (const field of tlv(bytes)) {
     const value = bytes.subarray(field.from, field.to);
-    if (field.tag === 0x01) method = utf8.decode(value);
+    if (field.tag === 0x01) {
+      if (method !== undefined) throw new Unreadable("name twice");
+      method = utf8.decode(value);
+    }
     if (field.tag === 0x02) {
+      if (fee !== undefined) throw new Unreadable("fee twice");
       if (value.length !== 8) throw new Unreadable("fee width");
       fee = uint(value.reduce((sum, byte) => sum * 256 + byte, 0));
     }
   }
   if (!method) throw new Unreadable("method without a name");
-  return { method, fee };
+  return { method, fee: fee ?? 0 };
 }
 
 function splitCreqB(value: string): SplitRequest | null {

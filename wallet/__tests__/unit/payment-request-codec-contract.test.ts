@@ -235,6 +235,69 @@ describe("NUT-18 supported methods that cannot be enforced", () => {
     expect(refusal(encoded)).toBeNull();
   });
 
+  // One method entry that states a field twice has no one name or fee. Read
+  // last-wins, `mf: 5` then `mf: 0` would pass as free. Such a request is not
+  // read at all, so the SDK refuses it like any `sm` it is handed.
+  describe("a method entry that repeats a field", () => {
+    const request = (entry: number[]) =>
+      creqA([0xa2, ...text("u"), ...text("sat"), ...text("sm"), 0x81, ...entry]);
+    const mn = (name: string) => [...text("mn"), ...text(name)];
+    const mf = (fee: number) => [...text("mf"), fee];
+
+    it.each([
+      ["`mf`, the free one last", [0xa3, ...mn("bolt11"), ...mf(5), ...mf(0)]],
+      ["`mf`, the free one first", [0xa3, ...mn("bolt11"), ...mf(0), ...mf(5)]],
+      ["`mn`", [0xa3, ...mn("bolt12"), ...mn("bolt11"), ...mf(0)]],
+    ])("is refused as a creqA that repeats %s", (_name, entry) => {
+      const encoded = request(entry);
+      expect(decodePaymentRequestInfo(encoded)).toBeNull();
+      expect(defaultDetectors.isPaymentRequest(encoded)).toBe(false);
+      expect(sdkPaymentRequest(encoded)).toBe(encoded);
+    });
+
+    it("reads the same entry when each field is stated once", () => {
+      const encoded = request([0xa2, ...mn("bolt11"), ...mf(5)]);
+      expect(decodePaymentRequestInfo(encoded)?.supportedMethods).toEqual([
+        { method: "bolt11", fee: 5 },
+      ]);
+    });
+
+    // NUT-26: each 0x0a entry holds sub-TLVs, 0x01 the name and 0x02 the fee.
+    // cashu-ts test/wallet/paymentRequests.test.ts:247, lower-cased: bolt11
+    // free, bolt12 with a fee of 5.
+    const creqB =
+      "creqb1qyqp2urjv4nx2unjv4j97en9v40k6et5dphkguczqqyqqqqqqqqqqqryqvqqzqq9qqvxsar5wpen5te0d45kuapwv4uxzmtsd3jjucm0d5ysqqgppgqqjqgqqe3x7mr5xycs5qq5qyqqvcn0d36rzvszqqyqqqqqqqqqqqq9fj2568";
+    const tlv = (tag: number, value: number[]) => [tag, value.length >> 8, value.length & 0xff, ...value];
+    /** The vector with `extra` sub-TLVs added to its bolt12 entry. */
+    const withBolt12Fields = (extra: number[]) => {
+      const bytes = [...bech32m.fromWords(bech32m.decode(creqB as `${string}1${string}`, false).words)];
+      const out: number[] = [];
+      for (let at = 0; at < bytes.length; ) {
+        const length = (bytes[at + 1] << 8) | bytes[at + 2];
+        const value = bytes.slice(at + 3, at + 3 + length);
+        const isBolt12 = bytes[at] === 0x0a && Buffer.from(value).includes("bolt12");
+        out.push(...tlv(bytes[at], isBolt12 ? [...value, ...extra] : value));
+        at += 3 + length;
+      }
+      return bech32m.encode("creqb", bech32m.toWords(Uint8Array.from(out)), false);
+    };
+
+    it("is refused as a creqB that repeats the fee or the name", () => {
+      const freeFee = tlv(0x02, [0, 0, 0, 0, 0, 0, 0, 0]);
+      const otherName = tlv(0x01, [...Buffer.from("bolt11")]);
+      // Rebuilt unchanged, the vector still reads: the rebuild is sound.
+      expect(decodePaymentRequestInfo(withBolt12Fields([]))?.supportedMethods).toEqual([
+        { method: "bolt11", fee: 0 },
+        { method: "bolt12", fee: 5 },
+      ]);
+      for (const extra of [freeFee, otherName]) {
+        const encoded = withBolt12Fields(extra);
+        expect(decodePaymentRequestInfo(encoded)).toBeNull();
+        expect(defaultDetectors.isPaymentRequest(encoded)).toBe(false);
+      }
+    });
+  });
+
   // cashu-ts decodes NUT-26 with `@scure/base`, which refuses left-over bits
   // that are not zero padding. Splitting `sm` off re-encodes the request, so
   // it must refuse them too or it would hand the SDK a cleaned-up string.
