@@ -19,7 +19,10 @@ import {
 } from 'wallet/timeline-space';
 
 import { TransactionDetailShell } from '@/features/transactions/components/detail/TransactionDetailShell';
-import { timelineIdentityNames } from '@/features/transactions/components/detail/timeline/useTimelineModel';
+import {
+  timelineIdentityNames,
+  type TimelineInputs,
+} from '@/features/transactions/components/detail/timeline/useTimelineModel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -71,7 +74,6 @@ jest.mock('@/shared/ui/composed/Screen', () => ({
     const shown = ReactActual.useRef('(route default title)');
     ReactActual.useLayoutEffect(() => {
       shown.current = factory().headerTitle ?? shown.current;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, deps);
     // No deps: runs once per COMMIT, never for a render React threw away.
     ReactActual.useLayoutEffect(() => {
@@ -127,6 +129,12 @@ jest.mock('@/shared/lib/logger', () => {
   const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   return { log: logger, cashuLog: logger, paymentLog: logger, storeLog: logger };
 });
+
+/** A quote row of which, as for every melt, only `expiry` is read. */
+function quoteExpiring(expiry: number | undefined): TimelineInputs['meltQuote'] {
+  const row: unknown = expiry === undefined ? undefined : { expiry };
+  return row as TimelineInputs['meltQuote'];
+}
 
 /** The shell as a screen with nothing but the entry renders it. */
 function shellFor(node: TimelineSpaceNode) {
@@ -306,8 +314,7 @@ describe('transaction detail title', () => {
       // The Lightning send screen's shape: the entry now, its expiry later.
       function LateExpiry({ expiry }: { expiry: number | undefined }) {
         const timeline = useTimelineModel(unpaid, {
-          // ast-grep-ignore: double-assertion-tsx
-          meltQuote: expiry === undefined ? undefined : ({ expiry } as never),
+          meltQuote: quoteExpiring(expiry),
           awaitingInputs: expiry === undefined,
         });
         return (
@@ -358,7 +365,7 @@ describe('transaction detail title', () => {
     >('@/features/transactions/components/detail/timeline/useTimelineModel');
     function PolledQuote({ expiry }: { expiry: number | undefined }) {
       const timeline = useTimelineModel(unpaid, {
-        meltQuote: expiry === undefined ? undefined : ({ expiry } as never),
+        meltQuote: quoteExpiring(expiry),
       });
       return (
         <TransactionDetailShell

@@ -496,7 +496,7 @@ describe('createSovranHandlers profile routing', () => {
       meltTarget,
       unit: 'sat',
       amount: 40,
-      phase: { kind: 'preview' } as never,
+      phase: { kind: 'preview' },
       meltQuote: {
         quoteId: 'quote-1',
         expiresAt: 1_800_000_600,

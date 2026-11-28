@@ -5,7 +5,7 @@ import { useManagerContext } from '@cashu/coco-react';
 import { cashuLog } from '@/shared/lib/logger';
 
 /** A melt quote's expiry (unix seconds), and whether it is known yet. */
-export interface MeltQuoteExpiry {
+interface MeltQuoteExpiry {
   expiry: number | undefined;
   /**
    * False only while the quote row is being read. Until then nothing may be

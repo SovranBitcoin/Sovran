@@ -489,8 +489,10 @@ describe('HistoryEntryTimeline connector rail', () => {
         createdAt: at,
         updatedAt: at,
       }) as unknown as HistoryEntry;
-    const quote = (expiresInMin: number) =>
-      ({ expiry: Math.floor(Date.now() / 1000) + expiresInMin * 60 }) as never;
+    const quote = (expiresInMin: number) => {
+      const row: unknown = { expiry: Math.floor(Date.now() / 1000) + expiresInMin * 60 };
+      return row as React.ComponentProps<typeof HistoryEntryTimeline>['meltQuote'];
+    };
     const badge = (renderer: TestRenderer.ReactTestRenderer) =>
       JSON.stringify(renderer.toJSON()).match(/"(\d+m)"/)?.[1];
     let renderer!: TestRenderer.ReactTestRenderer;

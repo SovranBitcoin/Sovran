@@ -140,7 +140,9 @@ jest.mock('@/features/send/components/MeltSelectedMintProbe', () => ({
   MeltSelectedMintProbe: () => null,
 }));
 jest.mock('@/shared/hooks/useMintInfo', () => ({ useMintInfo: () => null }));
-jest.mock('@/shared/hooks/useMeltQuoteExpiry', () => ({ useMeltQuoteExpiry: () => ({ expiry: undefined, known: true }) }));
+jest.mock('@/shared/hooks/useMeltQuoteExpiry', () => ({
+  useMeltQuoteExpiry: () => ({ expiry: undefined, known: true }),
+}));
 jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
   useNostrProfileMetadata: () => ({ metadata: null }),
   parseRawMetadata: () => null,
@@ -376,12 +378,15 @@ describe('reopening a Lightning send', () => {
     expect(moneyCalls()).toEqual([]);
   });
 
-  it('offers Pay for a real unpaid quote but does not pay until pressed', async () => {
+  it('offers Cancel but no Pay for a real unpaid quote the payment flow is not on', async () => {
     await open(<LightningSendRoute where="test.lightningSend" />, {
       meltHistoryEntry: JSON.stringify({ ...MELT_BASE, state: 'UNPAID' }),
     });
 
-    expect(testIds()).toEqual(expect.arrayContaining(['melt-pay', 'melt-cancel']));
+    // Pay confirms the payment flow's own preview, and it is on none: the
+    // button used to show here and do nothing.
+    expect(testIds()).toContain('melt-cancel');
+    expect(testIds()).not.toContain('melt-pay');
     expect(moneyCalls()).toEqual([]);
   });
 

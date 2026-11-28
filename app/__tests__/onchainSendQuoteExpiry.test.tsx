@@ -91,7 +91,7 @@ jest.mock('@/shared/config/features', () => ({ hasFeature: () => true }));
 jest.mock('@/shared/lib/popup', () => ({ staticPopup: jest.fn() }));
 jest.mock('@/shared/lib/url', () => ({ openExternalUrl: jest.fn() }));
 jest.mock('@/shared/lib/currency', () => ({ formatAmount: () => '40 sats' }));
-jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => '#000' }));
+jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => 'black' }));
 jest.mock('@/shared/hooks/useOurP2pkPubkeys', () => ({ useOurP2pkPubkeys: () => undefined }));
 jest.mock('@/shared/hooks/useVisualActivityEffect', () => ({
   useVisualActivityEffect: (effect: () => void | (() => void)) => {
