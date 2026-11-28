@@ -27,6 +27,7 @@ import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleS
 import { initializeDefaultMints } from '@/shared/lib/cashu/initializeDefaultMints';
 import { useDefaultMintSetupStore } from '@/shared/stores/runtime/defaultMintSetupStore';
 import { awaitRestoreReady } from './awaitRestoreReady';
+import { startReceiveRecovery } from './receiveRecovery';
 import { useInitializationStage } from './initializationStages';
 
 /**
@@ -183,6 +184,11 @@ async function runCocoPhase2({
     await recover('receive', 'Coco-bg.receiveRecovery', () =>
       chainManager.ops.receive.recovery.run()
     );
+    if (!isLive()) return;
+    // A receive that loses its mint response later in the session is
+    // recovered while the app stays open, not only at the next launch.
+    const stopReceiveRecovery = startReceiveRecovery(chainManager, isLive);
+    signal.addEventListener('abort', stopReceiveRecovery, { once: true });
     if (!isLive()) return;
     // Change for a request that ended between paying and being paid back —
     // the window a force quit or a crash opens. It has a deadline (a node
