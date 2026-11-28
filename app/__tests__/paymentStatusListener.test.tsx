@@ -19,6 +19,7 @@ import { useManagerContext } from '@cashu/coco-react';
 import { decodeAnnotation, rotateReusableMintQuote, rotateStandingPaymentRequest } from 'wallet';
 
 import { usePaymentStatusListener } from '@/shared/hooks/usePaymentStatusListener';
+import { accountHolders, registerActiveAccount } from '@/shared/lib/account/accountRegistry';
 import {
   paymentToasts,
   toastKey,
@@ -670,6 +671,46 @@ describe('usePaymentStatusListener', () => {
     expect(toasts()).toEqual([]);
     expect(annotation('op:r1')).toBeUndefined();
     unmount();
+  });
+
+  describe('a profile switch', () => {
+    let account = 'account-a';
+    beforeEach(() => {
+      account = 'account-a';
+      registerActiveAccount(() => account);
+      paymentToasts.dismissAll();
+    });
+    afterEach(() => registerActiveAccount(() => undefined));
+
+    it('drops every toast when the account holders are disposed, parked and remembered ones too', async () => {
+      const holder = accountHolders.find((entry) => entry.name === 'payment.toasts');
+      expect(holder).toBeDefined();
+      startRedeem('token-1', 'rop-1');
+      paymentToasts.report(toastKey.mint('q1'), 'done', payment('receive', 21));
+      expect(holder!.inspect!()).toBe(false);
+
+      await holder!.dispose();
+      expect(holder!.inspect!()).toBe(true);
+      expect(toasts()).toEqual([]);
+    });
+
+    it('does not let a receipt in the next account complete a redeem parked in the one left', () => {
+      const { unmount } = mount();
+      startRedeem('token-1', 'rop-1');
+      paymentToasts.report(toastKey.redeem('token-1'), 'slow', payment('receive-ecash', 10));
+
+      // The in-process switch flips the account; B then receives the same
+      // amount at the same mint.
+      account = 'account-b';
+      receiveFinalized('rop-b');
+      receiveEntry('rop-b');
+      expect(toasts()).toEqual([]);
+
+      // Even an event carrying A's own operation id finds nothing of A's.
+      receiveFinalized('rop-1');
+      expect(toasts()).toEqual([]);
+      unmount();
+    });
   });
 
   it('subscribes to eight wallet events and removes every listener on unmount', () => {

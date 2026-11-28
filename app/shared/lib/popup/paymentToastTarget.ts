@@ -9,6 +9,7 @@ import type { HistoryEntry } from '@cashu/coco-core';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 import { popupLog } from '@/shared/lib/logger';
 import { navigateToTransactionDetail } from '@/shared/lib/nav/transactionDetailRoutes';
+import { activeAccountKey } from '@/shared/lib/account/accountRegistry';
 import type { PaymentToastTarget } from '@/shared/stores/runtime/paymentStatusStore';
 
 /** How far back a toast looks for its entry: it is about a payment of just now. */
@@ -48,8 +49,15 @@ export async function openToastTransaction(
   mintUrl: string
 ): Promise<boolean> {
   if (!CocoManager.isInitialized()) return false;
+  // The toast is the active account's. If the account changes while history is
+  // read, the entry is the old account's: nothing of it is opened.
+  const account = activeAccountKey();
   try {
     const history = await CocoManager.getInstance().history.getPaginatedHistory(0, HISTORY_WINDOW);
+    if (activeAccountKey() !== account) {
+      popupLog.info('popup.open_transaction.account_changed', { type: target.type });
+      return false;
+    }
     const entry = history.find((candidate) => isToastTarget(candidate, target, mintUrl));
     if (!entry) {
       popupLog.info('popup.open_transaction.not_in_history', { type: target.type });

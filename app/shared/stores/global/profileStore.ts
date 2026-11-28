@@ -13,6 +13,7 @@ import { defineStore as create } from '@/shared/lib/persist/defineStore';
 import { persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
+import { registerActiveAccount } from '@/shared/lib/account/accountRegistry';
 import { storeLog } from '@/shared/lib/logger';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 
@@ -393,6 +394,7 @@ export const useProfileStore = create<ProfileStore>({ name: 'profile-store', sco
 /** The active account's key now. Compared with a key taken earlier, it asks about this moment only. */
 export const activePubkey = (): string | undefined =>
   selectActivePubkey(useProfileStore.getState());
+registerActiveAccount(activePubkey);
 
 /** Watches that `pubkey` stays the active account; switching away and back still counts as changed. */
 export function captureActiveProfile(pubkey: string) {

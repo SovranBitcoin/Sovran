@@ -7,6 +7,7 @@
  */
 
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
+import { registerActiveAccount } from '@/shared/lib/account/accountRegistry';
 import { isToastTarget, openToastTransaction } from '@/shared/lib/popup/paymentToastTarget';
 import type { PaymentToastTarget } from '@/shared/stores/runtime/paymentStatusStore';
 
@@ -22,16 +23,25 @@ const MINT = 'https://mint.example';
 const mockHistory: Record<string, unknown>[] = [];
 const mockMeltQuoteGet = jest.fn(async (): Promise<{ method: string } | null> => null);
 let mockInitialized = true;
+let mockAccount: string | undefined = 'account-a';
+/** Runs while history is being read: a profile switch in the middle of a tap. */
+let mockDuringHistoryRead: () => void = () => undefined;
 jest.mock('@/shared/lib/cashu/manager', () => ({
   CocoManager: {
     isInitialized: () => mockInitialized,
     getInstance: () => ({
-      history: { getPaginatedHistory: jest.fn(async () => mockHistory) },
+      history: {
+        getPaginatedHistory: jest.fn(async () => {
+          mockDuringHistoryRead();
+          return mockHistory;
+        }),
+      },
       quotes: { melt: { get: mockMeltQuoteGet } },
     }),
   },
 }));
 
+registerActiveAccount(() => mockAccount);
 const navigate = jest.mocked(guardedRouter.navigate);
 const base = { mintUrl: MINT, unit: 'sat', amount: 100, createdAt: 1, updatedAt: 1 };
 
@@ -63,6 +73,8 @@ async function open(target: PaymentToastTarget, mintUrl = MINT) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockInitialized = true;
+  mockAccount = 'account-a';
+  mockDuringHistoryRead = () => undefined;
   mockHistory.length = 0;
   mockHistory.push(...Object.values(ENTRIES));
   mockMeltQuoteGet.mockImplementation(async (...args: unknown[]) => {
@@ -148,6 +160,24 @@ describe('openToastTransaction', () => {
     expect((await open({ type: 'mint', quoteId: 'mq-ln' })).opened).toBe(false);
     expect((await open({ type: 'receive' })).opened).toBe(false);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens nothing when the account changed while history was being read', async () => {
+    mockDuringHistoryRead = () => {
+      mockAccount = 'account-b';
+    };
+    const { opened, call } = await open({ type: 'send', operationId: 'so-1' });
+    expect(opened).toBe(false);
+    expect(call).toBeUndefined();
+  });
+
+  it('opens nothing when the account changed while a melt’s screen was being resolved', async () => {
+    mockMeltQuoteGet.mockImplementation(async () => {
+      mockAccount = 'account-b';
+      return { method: 'bolt11' };
+    });
+    const { call } = await open({ type: 'melt', quoteId: 'mq-ln' });
+    expect(call).toBeUndefined();
   });
 
   it('opens nothing before the wallet is ready', async () => {

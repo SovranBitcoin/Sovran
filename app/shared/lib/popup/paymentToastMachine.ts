@@ -100,6 +100,12 @@ interface StartOptions {
 
 interface MachineOptions<C> {
   timing?: Partial<ToastTiming>;
+  /**
+   * The account whose payments these are, now. Every toast, and everything
+   * remembered, belongs to the account it was created under: once this answers
+   * another account, all of it is dropped before anything else is done.
+   */
+  owner?: () => string | null;
   /** The toasts to draw, oldest first. Called whenever the list changes. */
   onChange: (views: ToastView<C>[]) => void;
   /** A toast's payment ended and its toast is gone for good. */
@@ -125,6 +131,8 @@ interface Shown<C> {
 interface Rec<C> {
   id: string;
   key: string;
+  /** The account this toast was created under; no other account's event reaches it. */
+  owner: string | null;
   ids: Set<string>;
   phase: ToastPhase;
   content: C;
@@ -175,14 +183,32 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   let focus: ToastFocus | null = null;
   let sequence = 0;
   let lastEmitted = '[]';
+  let owner: string | null = options.owner?.() ?? null;
+
+  /**
+   * Called before anything is read or changed: when the account is no longer
+   * the one these toasts were created under, none of them (nor what was held,
+   * remembered or bound for them) is left for the new account's events to find.
+   */
+  function claim(): void {
+    const now = options.owner?.() ?? null;
+    if (now === owner) return;
+    owner = now;
+    for (const rec of [...recs.values()]) if (rec.owner !== now) remove(rec);
+    held.clear();
+    finished.clear();
+    aliases.clear();
+    emit();
+  }
 
   const suppressed = (rec: Rec<C>) =>
     focus !== null && (rec.focusToken === focus.token || focus.ids.some((id) => rec.ids.has(id)));
 
   function views(): ToastView<C>[] {
     const list: ToastView<C>[] = [];
+    const account = options.owner?.() ?? null;
     for (const rec of recs.values()) {
-      if (!rec.shown || suppressed(rec)) continue;
+      if (!rec.shown || rec.owner !== account || suppressed(rec)) continue;
       list.push({ id: rec.id, key: rec.key, phase: rec.shown.phase, content: rec.shown.content });
     }
     return list;
@@ -205,7 +231,9 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     rec.timer = setTimeout(
       () => {
         rec.timer = null;
-        run();
+        claim();
+        // Dropped with the account it belonged to: its timer does nothing.
+        if (recs.get(rec.key) === rec) run();
         emit();
       },
       Math.max(0, when - Date.now())
@@ -326,6 +354,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     const rec: Rec<C> = {
       id: `payment-toast-${sequence}`,
       key,
+      owner,
       ids: new Set(opts.ids ?? []),
       phase,
       content,
@@ -349,6 +378,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
    * quiet starts afresh (a retry).
    */
   function start(key: string, content: C, opts: StartOptions = {}): void {
+    claim();
     const current = resolve(key);
     const existing = recs.get(current);
     if (existing?.phase === 'working' || existing?.phase === 'done') return;
@@ -371,6 +401,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     content: C,
     opts: ReportOptions = {}
   ): void {
+    claim();
     const key = resolve(reported);
     if (phase === 'cancelled') return dismiss(key);
     const rec = recs.get(key);
@@ -413,6 +444,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
    * the new key.
    */
   function bind(from: string, to: string, ids: readonly string[] = []): void {
+    claim();
     const rec = recs.get(from);
     if (!rec || from === to) return;
     aliases.set(from, to);
@@ -445,6 +477,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
 
   /** The payment was cancelled or cleared: its toast goes, and nothing is remembered. */
   function dismiss(dismissed: string): void {
+    claim();
     const key = resolve(dismissed);
     const rec = recs.get(key);
     held.delete(key);
@@ -456,6 +489,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
 
   /** Every toast goes (profile switch): nothing carries over. */
   function dismissAll(): void {
+    owner = options.owner?.() ?? null;
     for (const rec of [...recs.values()]) remove(rec);
     held.clear();
     finished.clear();
@@ -468,6 +502,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
    * with; a toast still in flight is only parked, so its result is still told.
    */
   function userDismissed(id: string): void {
+    claim();
     const rec = [...recs.values()].find((r) => r.id === id);
     if (!rec || !rec.shown) return;
     if (isResult(rec.phase)) finish(rec);
@@ -477,18 +512,21 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
 
   /** Which transaction screen is in front; null when none is. */
   function setFocus(next: ToastFocus | null): void {
+    claim();
     focus = next;
     emit();
   }
 
   /** What is known about the payment `key`, on screen or not; undefined when it has no toast. */
   function get(key: string): { key: string; phase: ToastPhase; content: C } | undefined {
+    claim();
     const rec = recs.get(resolve(key));
     return rec ? { key: rec.key, phase: rec.phase, content: rec.content } : undefined;
   }
 
   /** Every payment with a toast, on screen or not, oldest first. */
   function tracked(): { key: string; phase: ToastPhase; content: C }[] {
+    claim();
     return [...recs.values()].map((rec) => ({
       key: rec.key,
       phase: rec.phase,

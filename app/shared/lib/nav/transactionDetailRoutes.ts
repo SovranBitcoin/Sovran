@@ -7,6 +7,7 @@ import { CocoManager } from '@/shared/lib/cashu/manager';
 import { getOnchainMeltAddress } from '@/shared/lib/cashu/onchainMelt';
 import { getOnchainMintAddress } from '@/shared/lib/cashu/onchainMint';
 import { cashuLog } from '@/shared/lib/logger';
+import { activeAccountKey } from '@/shared/lib/account/accountRegistry';
 
 type MintDetailPathname = '/lightningReceive' | '/onchainReceive';
 type MeltDetailPathname = '/lightningSend' | '/onchainSend';
@@ -174,8 +175,14 @@ export function navigateToTransactionDetail(entry: HistoryEntry, source: string)
         router.navigate({ pathname: knownPathname, params: meltParams });
         return;
       }
+      // The entry is the active account's; the quote read below takes a moment.
+      const account = activeAccountKey();
       void (async () => {
         const pathname = await resolveMeltDetailPathname(entry);
+        if (activeAccountKey() !== account) {
+          cashuLog.info('transactions.detail.account_changed', { source, type: entry.type });
+          return;
+        }
         logOpen(pathname);
         router.navigate({ pathname, params: meltParams });
       })();

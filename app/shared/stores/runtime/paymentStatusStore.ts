@@ -9,6 +9,7 @@
 
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
 
+import { activeAccountKey, registerAccountScoped } from '@/shared/lib/account/accountRegistry';
 import { paymentLog } from '@/shared/lib/logger';
 import { createPaymentToastMachine, type ToastView } from '@/shared/lib/popup/paymentToastMachine';
 
@@ -78,6 +79,9 @@ export const usePaymentStatusStore = create<PaymentStatusStore>({
 const E2E_DISMISS_MS = __DEV__ ? Number(process.env.EXPO_PUBLIC_E2E_TOAST_DISMISS_MS) : NaN;
 
 export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
+  // Toasts are the active account's: an event that arrives under another
+  // account finds none of them.
+  owner: () => activeAccountKey() ?? null,
   ...(Number.isFinite(E2E_DISMISS_MS) && E2E_DISMISS_MS > 0
     ? { timing: { resultMs: E2E_DISMISS_MS } }
     : {}),
@@ -102,6 +106,15 @@ export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
     usePaymentStatusStore.setState({ toasts });
   },
 });
+
+// Every kind of profile switch drops every toast, parked and remembered ones
+// included: the in-process switch disposes its account holders, and the restart
+// path calls `dismissAll` itself (`profileTransition.teardownAndRestart`).
+registerAccountScoped(
+  'payment.toasts',
+  () => paymentToasts.dismissAll(),
+  () => paymentToasts.tracked().length === 0
+);
 
 let focusedToken: string | null = null;
 

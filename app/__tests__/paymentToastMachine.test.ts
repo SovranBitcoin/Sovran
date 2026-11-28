@@ -258,6 +258,83 @@ describe('cancel, clear and the person', () => {
     expect(screen()).toEqual(['mint:q2:done:received']);
   });
 
+  describe('toasts belong to an account', () => {
+    function owned() {
+      let account: string | null = 'account-a';
+      const changes: ToastView<string>[][] = [];
+      const finished: string[] = [];
+      const machine = createPaymentToastMachine<string>({
+        owner: () => account,
+        onChange: (views) => changes.push(views),
+        onFinished: ({ key }) => finished.push(key),
+      });
+      const screen = () => machine.views().map((v) => `${v.key}:${v.phase}:${v.content}`);
+      return { machine, screen, finished, switchTo: (next: string | null) => (account = next) };
+    }
+
+    it('never completes a parked toast of the account that was left', () => {
+      const { machine, screen, switchTo } = owned();
+      machine.start('receive:op1', 'A redeems');
+      machine.report('receive:op1', 'slow', 'A waits');
+      advance(closeAfterMs + 1);
+      expect(screen()).toEqual([]);
+      expect(machine.get('receive:op1')?.phase).toBe('slow');
+
+      switchTo('account-b');
+      // B's own event, under the very same key: A's toast is gone, not finished by it.
+      expect(machine.get('receive:op1')).toBeUndefined();
+      machine.report('receive:op1', 'done', 'B received');
+      expect(screen()).toEqual(['receive:op1:done:B received']);
+      expect(machine.tracked()).toHaveLength(1);
+    });
+
+    it('takes the left account’s toasts off the screen and stops their timers', () => {
+      const { machine, screen, finished, switchTo } = owned();
+      machine.report('mint:q1', 'done', 'A received');
+      machine.start('melt:q2', 'A pays');
+      advance(spinnerDelayMs);
+      expect(screen()).toHaveLength(2);
+
+      switchTo('account-b');
+      // No call from B is needed: the next tick of A's own timers finds the switch.
+      advance(resultMs);
+      expect(screen()).toEqual([]);
+      expect(machine.tracked()).toEqual([]);
+      expect(finished).toEqual([]);
+    });
+
+    it('forgets what the left account was shown, and what was held or bound for it', () => {
+      const { machine, screen, switchTo } = owned();
+      machine.report('send:op1', 'done', 'A sent');
+      advance(resultMs + 1);
+      machine.start('pending:x', 'A request', { unbound: { group: 'send' } });
+      machine.report('send:op2', 'done', 'A sent', { holdForGroup: 'send' });
+      machine.start('redeem:t1', 'A redeem');
+      machine.bind('redeem:t1', 'receive:opA');
+
+      switchTo('account-b');
+      // Not suppressed as already shown, and A's held result never appears.
+      machine.report('send:op1', 'done', 'B sent');
+      expect(screen()).toEqual(['send:op1:done:B sent']);
+      // A's starter key no longer reaches anything.
+      machine.report('redeem:t1', 'failed', 'B failed');
+      expect(machine.get('receive:opA')).toBeUndefined();
+      expect(machine.get('redeem:t1')?.key).toBe('redeem:t1');
+      advance(workingMaxMs);
+      expect(machine.tracked().map((t) => t.content)).not.toContain('A sent');
+    });
+
+    it('ignores a swipe on a toast of the account that was left', () => {
+      const { machine, switchTo, finished } = owned();
+      machine.report('mint:q1', 'done', 'A received');
+      const id = machine.views()[0]!.id;
+      switchTo('account-b');
+      machine.userDismissed(id);
+      expect(finished).toEqual([]);
+      expect(machine.tracked()).toEqual([]);
+    });
+  });
+
   it('still tells the result of a toast the person swiped away mid-flight, and only the result', () => {
     const { machine, screen } = setup();
     machine.start('melt:q1', 'pay');

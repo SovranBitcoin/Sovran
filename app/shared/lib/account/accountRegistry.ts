@@ -64,6 +64,24 @@ export function persistedStoreKeys(scope: StoreScope): string[] {
   ];
 }
 
+// ── Active account ───────────────────────────────────────────────────────────
+
+let readActiveAccount: () => string | undefined = () => undefined;
+
+/** The profile store registers how to read the active account's key. */
+export function registerActiveAccount(read: () => string | undefined): void {
+  readActiveAccount = read;
+}
+
+/**
+ * The active account's key now, for code that must not pull the profile store
+ * into its module graph. Taken before an await and compared after, it tells
+ * whether the account changed in between.
+ */
+export function activeAccountKey(): string | undefined {
+  return readActiveAccount();
+}
+
 // ── Holders ──────────────────────────────────────────────────────────────────
 
 interface AccountHolder {
