@@ -4,9 +4,11 @@
  * An exact-match send needs nothing from the mint: the proofs already in the
  * wallet are the token. `executeOfflineSend` prepares with coco's `offline`
  * option (app/patches/README.coco-offline-send.md, upstream cashubtc/coco#533),
- * which selects from stored proofs and never contacts the mint. The online
- * path is unmodified coco: stale mint data is refreshed, and an unreachable
- * mint fails before anything is reserved.
+ * which selects from stored proofs with no mint request; the token is then
+ * made the same way. Afterwards coco's proof-state watcher, when it runs, may
+ * ask the mint for the pending send's state, and the send stands without an
+ * answer. The online path is unmodified coco: stale mint data is refreshed,
+ * and an unreachable mint fails before anything is reserved.
  */
 import type { Manager } from "@cashu/coco-core";
 import * as fc from "fast-check";
@@ -162,6 +164,38 @@ describe("offline exact-match send with a dead network", () => {
       expect(await reservedCount(manager)).toBe(0);
       // What the screen offers instead, coco sends.
       await operations.executeOfflineSend!({ mintUrl: MINT_URL, amount: 7, unit: "sat" });
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("with the proof-state watcher running, asks the mint nothing until the token exists, and stands without an answer", async () => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: STALE_SEC(),
+      keysets: { sat: { unit: "sat" } },
+      proofs: [{ amount: 64 }, { amount: 32 }, { amount: 4 }],
+      watchers: "running",
+    });
+    try {
+      const prepared = await manager.ops.send.prepare({
+        mintUrl: MINT_URL,
+        amount: 36,
+        unit: "sat",
+        offline: true,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const { token } = await manager.ops.send.execute(prepared.id);
+      expect(token.proofs).toHaveLength(2);
+      // Give the watcher time to try, and to fail, as it does in airplane mode.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      const asked = fetchSpy.mock.calls.map(([input]) =>
+        String((input as { url?: string } | undefined)?.url ?? input),
+      );
+      // Only ever the pending send's state, never keys, keysets or a swap.
+      expect(asked.every((url) => url === `${MINT_URL}/v1/checkstate`)).toBe(true);
+      expect((await manager.ops.send.get(prepared.id))?.state).toBe("pending");
     } finally {
       await manager.dispose();
     }

@@ -57,6 +57,8 @@ export async function seedCoco(input: {
   mintUpdatedAtSec: number;
   keysets: Record<string, SeedKeyset>;
   proofs: readonly SeedProof[];
+  /** Coco's watchers and processors, as the app runs them. Off unless asked for. */
+  watchers?: "running";
 }): Promise<SeededCoco> {
   const repos = new MemoryRepositories();
   const mintInfo = {
@@ -108,15 +110,19 @@ export async function seedCoco(input: {
   const manager = await initializeCoco({
     repo: repos,
     seedGetter: async () => new Uint8Array(64).fill(1),
-    watchers: {
-      mintOperationWatcher: { disabled: true },
-      proofStateWatcher: { disabled: true },
-      meltQuoteWatcher: { disabled: true },
-    },
-    processors: {
-      mintOperationProcessor: { disabled: true },
-      meltSettlementProcessor: { disabled: true },
-    },
+    ...(input.watchers === "running"
+      ? {}
+      : {
+          watchers: {
+            mintOperationWatcher: { disabled: true },
+            proofStateWatcher: { disabled: true },
+            meltQuoteWatcher: { disabled: true },
+          },
+          processors: {
+            mintOperationProcessor: { disabled: true },
+            meltSettlementProcessor: { disabled: true },
+          },
+        }),
   });
 
   const secrets: string[] = [];

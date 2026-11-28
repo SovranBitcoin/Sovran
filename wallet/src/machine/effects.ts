@@ -2063,7 +2063,8 @@ export function runConfirmSendEffect({
     (appOffline ||
       context.localProofSend === true ||
       context.mintUnreachableConfirmed === true);
-  // Exact bearer proofs need no mint request. Locked sends must still swap.
+  // Exact bearer proofs become a token with nothing from the mint. Locked
+  // sends must still swap.
   const shouldCreateLocalTokenFirst =
     !p2pkLocked && hasExactLocalProofs && !!operations.executeOfflineSend;
   const config: RunConfirmSendEffectConfig = {

@@ -20,6 +20,9 @@ so it offers 4 or 7 there instead of promising 6. Should Coco still refuse an
 amount the screen called exact, the wallet makes the ordinary online send when
 a mint can be asked, and otherwise says the amount cannot be sent offline.
 Every send names its unit; Coco reads an amount without one as sats.
+"Contacts nothing" below covers preparing the send and creating its token.
+Once the send is pending, Coco's proof-state watcher may ask the mint for its
+state (`/v1/checkstate`); the send stands whether or not that is answered.
 
 Amends [ADR 0017](0017-the-wallet-core-ships-unmodified.md): the wallet core
 carries one patch, named here. Everything else in 0017 stands.

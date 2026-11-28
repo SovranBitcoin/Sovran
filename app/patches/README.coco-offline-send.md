@@ -11,6 +11,12 @@ and reserves stored proofs in one transaction with no mint request, no active
 keyset and no seed. It refuses with `OfflineSendError` before reserving
 anything when no exact selection exists (`no_exact_match`) or when combined
 with a send target, `forceSwap` or `coverReceiverFees` (`unsupported_option`).
+
+That is the extent of the claim: preparing the send and creating its token
+need nothing from the mint. Once `execute` has committed the pending send,
+Coco's proof-state watcher, where it is running, may try to observe it with
+`POST /v1/checkstate`. The send does not wait for that request and stands
+whether or not it is answered; offline it simply fails and is retried later.
 Nothing persisted changes: the prepared operation is the same as any other
 exact one. Why the app needs it: [ADR 0019](../docs/adr/0019-an-exact-send-needs-no-mint.md).
 
