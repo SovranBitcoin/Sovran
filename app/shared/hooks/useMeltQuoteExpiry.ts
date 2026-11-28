@@ -9,15 +9,13 @@ const READ_TIMEOUT_MS = 1000;
 
 /** A melt quote's expiry (unix seconds), and what is known of it. */
 interface MeltQuoteExpiry {
+  /** Absent when the quote has none, or when none could be read. */
   expiry: number | undefined;
   /**
-   * `reading`: the quote row is being read, for READ_TIMEOUT_MS at most. Until
-   * then nothing may be said about the payment: no title, no live Pay.
-   * `unknown`: the row could not be read, so the quote may have expired: the
-   * screen is named, and offers no Pay on that quote.
-   * `known`: the expiry is `expiry`, or the quote has none.
+   * The quote row is being read, for READ_TIMEOUT_MS at most. Until then
+   * nothing may be said about the payment: no title, no live Pay.
    */
-  status: 'reading' | 'unknown' | 'known';
+  reading: boolean;
 }
 
 const validExpiry = (value: unknown): number | undefined =>
@@ -26,9 +24,10 @@ const validExpiry = (value: unknown): number | undefined =>
 /**
  * The expiry of the quote a melt entry stands on. A live preview carries it
  * (`meltQuoteExpiresAt`, from the payment flow's own quote); otherwise it is
- * read once from the LOCAL quote row: no mint request. No quote at all is
- * known to have no expiry. A read that lands late still counts. The value belongs to the quote it was read for, never to the
- * next one, so a stale expiry is not drawn on another payment.
+ * read once from the LOCAL quote row: no mint request. No quote at all has
+ * no expiry. A read that lands late still counts. The value belongs to the
+ * quote it was read for, never to the next one, so a stale expiry is not drawn
+ * on another payment.
  */
 export function useMeltQuoteExpiry(
   mintUrl: string | null | undefined,
@@ -41,15 +40,12 @@ export function useMeltQuoteExpiry(
   const { manager } = useManagerContext();
   const carriedExpiry = validExpiry(Number(carried));
   const key = carriedExpiry === undefined && mintUrl && quoteId ? `${mintUrl}|${quoteId}` : null;
-  const [read, setRead] = useState<({ key: string } & MeltQuoteExpiry) | null>(null);
+  const [read, setRead] = useState<{ key: string; expiry: number | undefined } | null>(null);
 
   useEffect(() => {
     if (!key) return;
     const timer = setTimeout(
-      () =>
-        setRead((held) =>
-          held?.key === key ? held : { key, expiry: undefined, status: 'unknown' }
-        ),
+      () => setRead((held) => (held?.key === key ? held : { key, expiry: undefined })),
       READ_TIMEOUT_MS
     );
     return () => clearTimeout(timer);
@@ -62,27 +58,23 @@ export function useMeltQuoteExpiry(
       .get({ mintUrl, quoteId })
       .then((quote) => {
         if (!mounted) return;
-        setRead({
-          key,
-          expiry: validExpiry((quote as { expiry?: unknown } | null)?.expiry),
-          status: quote ? 'known' : 'unknown',
-        });
+        setRead({ key, expiry: validExpiry((quote as { expiry?: unknown } | null)?.expiry) });
       })
       .catch((error: unknown) => {
         cashuLog.warn('send.melt_quote.expiry_read_failed', {
           error: error instanceof Error ? error.message : String(error),
         });
         // Nothing more will be learned; the screen goes on without it.
-        if (mounted) setRead({ key, expiry: undefined, status: 'unknown' });
+        if (mounted) setRead({ key, expiry: undefined });
       });
     return () => {
       mounted = false;
     };
   }, [manager, mintUrl, quoteId, key]);
 
-  if (carriedExpiry !== undefined) return { expiry: carriedExpiry, status: 'known' };
-  if (!key) return { expiry: undefined, status: 'known' };
-  return read && read.key === key
-    ? { expiry: read.expiry, status: read.status }
-    : { expiry: undefined, status: 'reading' };
+  if (carriedExpiry !== undefined) return { expiry: carriedExpiry, reading: false };
+  if (!key) return { expiry: undefined, reading: false };
+  return read?.key === key
+    ? { expiry: read.expiry, reading: false }
+    : { expiry: undefined, reading: true };
 }

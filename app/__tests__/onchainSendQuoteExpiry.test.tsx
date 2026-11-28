@@ -203,17 +203,61 @@ describe('OnchainSendScreen quote expiry', () => {
     for (const commit of commits) expect(commit.pay?.disabled).toBe(true);
   });
 
-  it('waits a second for an answer, then goes on without a live Pay', async () => {
+  it('waits a second for an answer, then leaves the tap to the payment flow', async () => {
     mockQuoteExpiry = null;
     mockWallet.coco.quotes.melt.get.mockImplementation(() => new Promise(() => {}));
     const renderer = await open(takenOver(await mockWallet.preview('onchain'), 'quote-1'));
     await act(async () => {
       jest.advanceTimersByTime(1000);
     });
-    act(() => renderer.unmount());
     expect(mockCommits.at(-1)?.awaiting).toBe(false);
     expect(mockCommits[0]?.awaiting).toBe(true);
-    for (const commit of mockCommits) expect(commit.pay).toEqual({ text: 'Pay', disabled: true });
+    for (const commit of mockCommits) {
+      expect(commit.pay).toEqual({ text: 'Pay', disabled: commit.awaiting });
+    }
+    act(() => renderer.unmount());
+  });
+
+  it('starts a send that has no quote yet, with nothing to read its expiry from', async () => {
+    mockQuoteExpiry = null;
+    mockWallet.coco.quotes.melt.get.mockRejectedValue(new Error('locked'));
+    const renderer = await open(await mockWallet.preview('onchain'));
+    expect(mockWallet.coco.quotes.melt.get).not.toHaveBeenCalled();
+    for (const commit of mockCommits) {
+      expect(commit).toMatchObject({ awaiting: false, pay: { text: 'Pay', disabled: false } });
+    }
+    mockWallet.coco.quotes.melt.create.mockImplementationOnce(async () =>
+      mockWallet.quote({ method: 'onchain', fee_options: [{ fee_index: 0, fee_reserve: 2 }] })
+    );
+    await act(async () => {
+      mockButtons.find(({ testID }) => testID === 'onchain-send-pay')?.onPress?.();
+    });
+    expect(mockWallet.coco.ops.melt.execute).toHaveBeenCalledTimes(1);
+    act(() => renderer.unmount());
+  });
+
+  it('offers no Pay on a payment reopened from history, read or not', async () => {
+    mockQuoteExpiry = null;
+    await mockWallet.preview('onchain');
+    mockWallet.coco.quotes.melt.get.mockImplementation(() => new Promise(() => {}));
+    const renderer = await open({
+      ...mockWallet.operation(),
+      type: 'melt',
+      state: 'UNPAID',
+      id: 'op-9',
+      quoteId: 'quote-9',
+    });
+    expect(mockCommits.at(-1)?.awaiting).toBe(true);
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(mockCommits.at(-1)?.awaiting).toBe(false);
+    for (const commit of mockCommits) expect(commit.pay).toBeNull();
+    expect(mockButtons.map(({ testID }) => testID)).toEqual([
+      'onchain-send-details',
+      'onchain-send-cancel',
+    ]);
+    act(() => renderer.unmount());
   });
 
   it('offers no Pay on a preview another payment of the same terms has replaced', async () => {

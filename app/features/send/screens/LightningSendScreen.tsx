@@ -94,7 +94,7 @@ export function LightningSendScreen({
           // ast-grep-ignore: double-assertion-tsx
           ({ expiry: quoteExpiry.expiry } as unknown as TimelineInputs['meltQuote'])
         : undefined,
-    awaitingInputs: quoteCanExpire && quoteExpiry.status === 'reading',
+    awaitingInputs: quoteCanExpire && quoteExpiry.reading,
   });
   const bip321 = useBip321Info(entry?.id);
   // History view (transactions list) → fixed mint, non-clickable "Sent with".
@@ -102,8 +102,7 @@ export function LightningSendScreen({
   const pay = useMeltPay({
     pay: actions.pay,
     timeline,
-    canRequote: !entry?.quoteId && !isHistoryView,
-    expiryUnknown: quoteCanExpire && quoteExpiry.status === 'unknown',
+    canRequote: !isHistoryView,
   });
 
   // Recipient identity for the navigation header. The machine threads both

@@ -254,14 +254,15 @@ describe('LightningSendScreen quote expiry', () => {
   const paid = () => mockWallet.coco.ops.melt.prepare.mock.calls.length;
   const quotes = () => mockWallet.coco.quotes.melt.create.mock.calls.length;
 
-  it('withdraws Pay in the same commit the timeline says the quote expired', async () => {
+  it('turns Pay into Get new quote in the same commit the timeline says the quote expired', async () => {
     const { before, after } = await acrossTheBoundary(await unquotedThen('quote-1'));
     for (const commit of [...before, ...after]) {
-      expect(commit.pay?.text).toBe('Pay');
-      if (commit.outcome === 'expired') expect(commit.pay?.disabled).toBe(true);
+      if (!commit.awaiting) {
+        expect(commit.pay?.text).toBe(commit.outcome === 'expired' ? 'Get new quote' : 'Pay');
+      }
     }
     expect(before.at(-1)).toMatchObject({ outcome: 'pending', pay: { disabled: false } });
-    expect(after.at(-1)).toMatchObject({ outcome: 'expired', pay: { disabled: true } });
+    expect(after.at(-1)).toMatchObject({ outcome: 'expired', pay: { text: 'Get new quote' } });
   });
 
   it("keeps Pay to the last moment before the quote's expiry", async () => {
@@ -347,13 +348,15 @@ describe('LightningSendScreen quote expiry', () => {
     for (const commit of reading) {
       expect(commit).toMatchObject({ awaiting: true, pay: { text: 'Pay', disabled: true } });
     }
-    // The answer is no: Pay stays in its place, so nothing beside it moves.
+    // The answer is no: the button stays in its place, so nothing beside it moves.
     expect(read.at(-1)).toMatchObject({
       outcome: 'expired',
       awaiting: false,
-      pay: { text: 'Pay', disabled: true },
+      pay: { text: 'Get new quote' },
     });
-    for (const commit of [...reading, ...read]) expect(commit.pay?.disabled).toBe(true);
+    for (const commit of [...reading, ...read]) {
+      if (commit.pay?.text === 'Pay') expect(commit.pay.disabled).toBe(true);
+    }
   });
 
   it("knows a live preview's expiry on its first frame", async () => {
@@ -481,30 +484,64 @@ describe('LightningSendScreen quote expiry', () => {
       ['has no wallet to ask', () => (mockHasManager = false), 1000],
       ['fails', () => get().mockRejectedValue(new Error('locked')), 0],
       ['finds no row', () => get().mockResolvedValue(null), 0],
-    ])('a read that %s names the screen and leaves no live Pay', async (_name, arrange, ms) => {
+    ])('a read that %s leaves Pay on the payment being made', async (_name, arrange, ms) => {
       const entry = await unquotedThen('quote-1');
       arrange();
       const renderer = await open(entry);
       await pass(ms);
-      for (const commit of mockCommits) expect(commit.pay?.disabled).toBe(true);
-      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { text: 'Pay' } });
+      for (const commit of mockCommits) {
+        expect(commit.pay).toMatchObject({ text: 'Pay', disabled: commit.awaiting });
+      }
+      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: false } });
+      await pressPay(renderer);
+      expect(paid()).toBe(1);
       act(() => renderer.unmount());
     });
 
-    it('offers a new quote where the flow can fetch one, and only that', async () => {
+    it.each([
+      ['still good', EXPIRY_SEC - 60, { paid: 1, quotes: 1 }],
+      ['expired meanwhile', EXPIRY_SEC, { paid: 0, quotes: 2 }],
+    ])('lets the tap through to the payment flow: a quote %s', async (_name, nowSec, done) => {
       const entry = await quoted();
-      // A preview that lost its expiry on the way, over a quote still good.
+      // A preview that lost its expiry on the way: only the flow knows it.
       delete (entry.metadata as Record<string, unknown>).meltQuoteExpiresAt;
       get().mockImplementation(never);
+      jest.setSystemTime(nowSec * 1000);
       const renderer = await open(entry);
       await pass(1000);
-      expect(mockCommits.at(-1)).toMatchObject({
-        awaiting: false,
-        pay: { text: 'Get new quote', description: expect.stringMatching(/may have expired/) },
-      });
-      expect(mockCommits.at(-1)?.pay?.disabled).toBe(false);
+      expect(mockCommits.at(-1)?.pay).toMatchObject({ text: 'Pay', disabled: false });
       await pressPay(renderer);
-      expect({ paid: paid(), quotes: quotes() }).toEqual({ paid: 0, quotes: 2 });
+      expect({ paid: paid(), quotes: quotes() }).toEqual(done);
+      if (done.paid === 0) {
+        // The new quote is shown, and pays only on an approval of its own.
+        await act(async () => renderer.unmount());
+        const again = await open(mockWallet.shown());
+        await pressPay(again);
+        expect(paid()).toBe(1);
+        act(() => again.unmount());
+      } else {
+        act(() => renderer.unmount());
+      }
+    });
+
+    it('offers no Pay on a payment reopened from history, read or not', async () => {
+      await mockWallet.preview();
+      get().mockImplementation(never);
+      const renderer = await open({
+        ...mockWallet.operation(),
+        type: 'melt',
+        state: 'UNPAID',
+        id: 'op-9',
+        quoteId: 'quote-9',
+      });
+      expect(mockCommits.at(-1)?.awaiting).toBe(true);
+      const footer = mockButtons.map(({ testID }) => testID);
+      await pass(1000);
+      expect(mockCommits.at(-1)?.awaiting).toBe(false);
+      for (const commit of mockCommits) expect(commit.pay).toBeNull();
+      // What does not pay is there, and stayed where it was.
+      expect(footer).toEqual(['melt-details', 'melt-cancel']);
+      expect(mockButtons.map(({ testID }) => testID)).toEqual(footer);
       act(() => renderer.unmount());
     });
 
@@ -515,9 +552,12 @@ describe('LightningSendScreen quote expiry', () => {
       await pass(999);
       expect(mockCommits.at(-1)?.awaiting).toBe(true);
       await pass(1);
-      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: true } });
-      await act(async () => land({ quoteId: 'quote-1', expiry: EXPIRY_SEC }));
-      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: false } });
+      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { text: 'Pay' } });
+      await act(async () => land({ quoteId: 'quote-1', expiry: 1 }));
+      expect(mockCommits.at(-1)).toMatchObject({
+        outcome: 'expired',
+        pay: { text: 'Get new quote', disabled: false },
+      });
       act(() => renderer.unmount());
     });
   });
@@ -542,7 +582,11 @@ describe('LightningSendScreen quote expiry', () => {
       const entry: MeltEntry = { ...historyEntry, localPreviewId };
       const renderer = await open(entry);
       const shown = ['pay', 'cancel'].filter((name) =>
-        mockButtons.some(({ testID, disabled }) => testID === `melt-${name}` && !disabled)
+        mockButtons.some(
+          ({ testID, text, disabled }) =>
+            // A tap for a new quote pays nothing.
+            testID === `melt-${name}` && text !== 'Get new quote' && !disabled
+        )
       );
       act(() => renderer.unmount());
       paysSomewhere ||= shown.includes('pay');

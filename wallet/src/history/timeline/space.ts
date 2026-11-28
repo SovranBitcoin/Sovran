@@ -209,8 +209,6 @@ function offeredActions(
     const actions = getAvailableActions('meltQuote', entry, currentTime);
     const pay = meltQuotePayAvailability(payForCurrentPayment(actions.pay, live), model, {
       canRequote: false,
-      // A quote the wallet has no expiry for is one it could not read.
-      expiryUnknown: !!historyEntry.quoteId && !node.input.meltQuote,
     });
     return [...(pay.available ? ['pay'] : []), ...(actions.cancel.available ? ['cancel'] : [])];
   }

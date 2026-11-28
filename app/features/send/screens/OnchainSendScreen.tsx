@@ -232,15 +232,13 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
         : undefined,
     onchainConfirmationProgress,
     onchainSettledInternally: settledInternally,
-    awaitingInputs:
-      !!entry && quoteCanExpire && quote.expiry == null && localExpiry.status === 'reading',
+    awaitingInputs: !!entry && quoteCanExpire && quote.expiry == null && localExpiry.reading,
   });
   const pay = useMeltPay({
     pay: actions.pay,
     timeline,
     // The fee is picked at execution (NUT-30): there is no quote to refresh.
     canRequote: false,
-    expiryUnknown: quoteCanExpire && quote.expiry == null && localExpiry.status === 'unknown',
   });
 
   if (error) {
