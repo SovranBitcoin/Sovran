@@ -1265,6 +1265,9 @@ export function createSovranHandlers({
         metadata: {
           phase: 'preview',
           meltTarget,
+          // What was entered: coco's operation replaces `amount` with its
+          // quote's. Pay is bound to the preview by these terms.
+          flowAmount: String(amountToNumber(amount)),
           ...(isOnchain ? { method: 'onchain', onchainAddress: meltTarget } : {}),
           // Quote-first (BTC-05): the melt quote was created before this
           // screen rendered — surface its mint-quoted amount + fee so the

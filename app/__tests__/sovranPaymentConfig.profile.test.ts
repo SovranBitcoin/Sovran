@@ -513,6 +513,9 @@ describe('createSovranHandlers profile routing', () => {
     expect(JSON.parse(params.meltHistoryEntry).metadata).toMatchObject({
       meltQuoteId: 'quote-1',
       meltQuoteExpiresAt: '1800000600',
+      // What Pay on that screen is bound to.
+      meltTarget,
+      flowAmount: '40',
     });
   });
 

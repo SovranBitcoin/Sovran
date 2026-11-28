@@ -26,6 +26,7 @@ import type {
   PaymentMachine,
 } from "../machine/types";
 import { parseHistoryEntryOnce } from "../operations/historyEntry";
+import { meltPayTarget } from "../machine/meltPayTarget";
 import { getAvailableActions } from "./availability";
 import { withPaymentRequestSendOutcome } from "./paymentRequestPhase";
 import type { ScreenActionContext, ScreenActionHandlerMap } from "./types";
@@ -543,12 +544,10 @@ export function createDefaultScreenActionHandlers(
     meltQuote: {
       back: goBack,
 
-      pay: async (_ctx: ScreenActionContext) => {
+      pay: async (ctx: ScreenActionContext) => {
         logger.info("screenAction.meltQuote.pay");
-        const machine = getMachine();
-        if (machine?.confirmMelt) {
-          await machine.confirmMelt();
-        }
+        // Only the payment on this screen, whatever the machine is on.
+        await getMachine()?.confirmMelt?.(meltPayTarget(ctx.entry as Record<string, unknown>));
       },
 
       cancel: async (ctx: ScreenActionContext) => {

@@ -1,3 +1,4 @@
+import type { MeltPayTarget } from "./meltPayTarget";
 import type { P2pkLockSpec } from "../p2pk";
 import type {
   AnnotatedOption,
@@ -642,7 +643,11 @@ export type FlowEvent =
   | { type: "START_RECEIVE" }
   | { type: "SHOW_RECEIVE_QR" }
   | { type: "REVIEW_MINT"; mintUrl: string; token: string }
-  | { type: "CONFIRM_MELT" }
+  | {
+      type: "CONFIRM_MELT";
+      /** The payment the tap was made on; any other is refused. */
+      target?: MeltPayTarget;
+    }
   | { type: "CONFIRM_PAYMENT_REQUEST" };
 
 // ---------------------------------------------------------------------------
@@ -1481,12 +1486,18 @@ export interface PaymentMachine {
    */
   reviewMint: (mintUrl: string, token: string) => Promise<void>;
   /**
-   * Confirm and execute a melt from the preview screen.
+   * Confirm and execute a melt from the preview screen. With `target`, only
+   * if that is the payment the machine is on; otherwise nothing happens.
    * Requires `operations.executeMelt` to be provided. On success, dispatches
    * the result handler. On failure in a BIP321 multi-option flow, transitions
    * to `chooseFallbackOption` with the failed option disabled.
    */
-  confirmMelt: () => Promise<void>;
+  confirmMelt: (target?: MeltPayTarget) => Promise<void>;
+  /**
+   * Whether `confirmMelt(target)` acts on that payment: the machine is on its
+   * preview, or on the mint list opened over it. False for any other payment.
+   */
+  canConfirmMelt: (target: MeltPayTarget) => boolean;
   /**
    * Confirm and execute a payment request from the preview screen.
    * Requires `operations.executePaymentRequest` to be provided. On success,

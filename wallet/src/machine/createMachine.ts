@@ -34,6 +34,7 @@ import type { MachineEffectLink, MachineEffectNotification } from "./effects";
 import { previewStep } from "./resolveNext";
 import { transition } from "./transitions";
 import { meltMethodForTarget } from "../melt-target";
+import { meltPreviewIsFor, type MeltPayTarget } from "./meltPayTarget";
 import { meltQuotePreviewMatches } from "./meltQuotePreview";
 import type { UnitAmount } from "../amount-actions";
 import type { MintListItem, PaymentOption } from "../types";
@@ -1063,6 +1064,36 @@ export function createPaymentMachine(
     return !isStaleGeneration(generation, "nfc.tap.end");
   }
 
+  function canConfirmMelt(target: MeltPayTarget): boolean {
+    if (step === "navigateToMeltPreview") {
+      return meltPreviewIsFor(
+        stepData as StepDataMap["navigateToMeltPreview"],
+        target,
+      );
+    }
+    // The mint list over a preview still on screen: Pay restores that preview,
+    // or, with no mint chosen, asks for one (BTC-09).
+    if (step !== "selectMint" || !flowCtx.meltTarget) return false;
+    if (!mintListOverPreview || !flowCtx.mintUrl || !flowCtx.amount) {
+      return flowCtx.meltTarget === target.meltTarget;
+    }
+    const terms = {
+      mintUrl: flowCtx.mintUrl,
+      meltTarget: flowCtx.meltTarget,
+      amount: flowCtx.amount,
+      unit: flowCtx.unit,
+    };
+    return meltPreviewIsFor(
+      {
+        ...terms,
+        ...(meltQuotePreviewMatches(flowCtx.meltQuotePreview, terms)
+          ? { meltQuote: flowCtx.meltQuotePreview }
+          : {}),
+      },
+      target,
+    );
+  }
+
   // Every exit of a turn goes through `finishTurn`, except a stale
   // continuation, which returns: it owns nothing. `origin` is set for the
   // EXECUTE of a scan, `confirm` for a `confirmPaymentRequest` call: where
@@ -1114,6 +1145,21 @@ export function createPaymentMachine(
     // On success: the step data's phase becomes `settled` but the step stays
     //   unchanged (the user is already on the screen — no re-navigation needed).
     // On failure: step changes to chooseFallbackOption or error, and the handler is dispatched.
+
+    // A Pay tap belongs to the payment on its screen. A detail screen can be
+    // open while the machine is on another payment's preview: never that one.
+    if (
+      event.type === "CONFIRM_MELT" &&
+      event.target &&
+      !canConfirmMelt(event.target)
+    ) {
+      logger.warn("machine.confirmMelt.refused", {
+        currentStep: step,
+        reason: "notCurrentPayment",
+      });
+      finishTurn(sendGeneration, "confirmMelt.refused", QUIET_EXIT);
+      return;
+    }
 
     // If the user opened the mint selector from a preview and dismissed it
     // without selecting, the step is stuck on selectMint while the UI is still
@@ -2573,7 +2619,8 @@ export function createPaymentMachine(
   const reviewMint = (mintUrl: string, token: string) =>
     send({ type: "REVIEW_MINT", mintUrl, token });
 
-  const confirmMelt = () => send({ type: "CONFIRM_MELT" });
+  const confirmMelt = (target?: MeltPayTarget) =>
+    send({ type: "CONFIRM_MELT", ...(target ? { target } : {}) });
   const confirmPaymentRequest =
     async (): Promise<PaymentRequestConfirmOutcome> => {
       const holder: { outcome: PaymentRequestConfirmOutcome } = {
@@ -2606,6 +2653,7 @@ export function createPaymentMachine(
     showReceiveQr,
     reviewMint,
     confirmMelt,
+    canConfirmMelt,
     confirmPaymentRequest,
     reset,
     inspect: () => cachedSnapshot,

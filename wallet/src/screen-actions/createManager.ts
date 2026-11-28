@@ -37,8 +37,11 @@ import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import { errField, logger } from "../logger";
 import type { PaymentRequestInfo } from "../types";
+import { meltPayTarget } from "../machine/meltPayTarget";
+import type { PaymentMachine } from "../machine/types";
 import { getAvailableActions } from "./availability";
 import type {
+  ActionAvailability,
   ActionState,
   ScreenActionContext,
   ScreenActionHandlerMap,
@@ -143,6 +146,35 @@ export function createScreenActionManager<S extends ScreenType>(
     return entry;
   }
 
+  /**
+   * A melt is paid from its own preview only. Pay is offered when that is what
+   * the payment machine is on, and not for any other payment on screen.
+   */
+  function boundToMachine<A extends Record<ScreenActionName[S], ActionAvailability>>(
+    availability: A,
+    effectiveEntry: Record<string, unknown>,
+  ): A {
+    if (screenType !== "meltQuote") return availability;
+    const { pay } = availability as Record<string, ActionAvailability>;
+    const machine = getContext().paymentMachine as
+      Pick<PaymentMachine, "canConfirmMelt"> | undefined;
+    if (
+      !pay.available ||
+      !machine?.canConfirmMelt ||
+      machine.canConfirmMelt(meltPayTarget(effectiveEntry))
+    ) {
+      return availability;
+    }
+    return {
+      ...availability,
+      pay: {
+        available: false,
+        reason: "This payment is no longer open to pay",
+        reasonCode: "not-current-payment",
+      },
+    };
+  }
+
   function buildState(): Record<ScreenActionName[S], ActionState> {
     const effectiveEntry = getEffectiveEntry();
     if (!effectiveEntry) {
@@ -155,7 +187,10 @@ export function createScreenActionManager<S extends ScreenType>(
       return empty;
     }
 
-    const availability = getAvailableActions(screenType, effectiveEntry);
+    const availability = boundToMachine(
+      getAvailableActions(screenType, effectiveEntry),
+      effectiveEntry,
+    );
     const result = {} as Record<ScreenActionName[S], ActionState>;
 
     for (const [name, avail] of Object.entries(availability) as [
