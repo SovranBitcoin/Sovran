@@ -59,19 +59,48 @@ async function flush() {
   });
 }
 
-it('checks a healthy idle connection once per 5 minutes and still reacts to network changes', async () => {
+it('checks a healthy foreground connection once a minute, a full minute after the last check', async () => {
   const view = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
   await flush();
   await act(async () => {
-    await jest.advanceTimersByTimeAsync(299_000);
+    await jest.advanceTimersByTimeAsync(59_000);
   });
-  // A minute-long poll made 5 checks (up to 25 HTTPS probes) here.
   expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(1);
   await act(async () => {
     await jest.advanceTimersByTimeAsync(1_000);
   });
   expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
+  // An OS network event 30 s later gives a fresh verdict: the next poll moves
+  // a full minute past it instead of repeating it 30 s later.
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(30_000);
+  });
+  act(() => jest.mocked(Network.addNetworkStateListener).mock.calls[0][0]({ isConnected: true }));
+  await flush();
+  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(59_000);
+  });
+  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1_000);
+  });
+  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(4);
   view.unmount();
+});
+
+it('reuses a verdict from the last few seconds when a payment asks for a recheck', async () => {
+  renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
+  await flush();
+  act(() => recheckConnectivity());
+  await flush();
+  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(5_000);
+  });
+  act(() => recheckConnectivity());
+  await flush();
+  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
 });
 
 it('reacts to an OS network change at once, and confirms offline within seconds', async () => {
