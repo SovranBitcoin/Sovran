@@ -1,14 +1,14 @@
 import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
 import { verifyNip05 } from 'wallet';
 import type { NostrClient } from 'nostr/client';
+import type { VerifiedEvent } from 'nostr-tools/pure';
 import { Result, ResultAsync, err, ok, type Result as ResultType } from 'neverthrow';
-import { parseProfileMetadata, supersedes } from 'nostr';
+import { facade, parseProfileMetadata, supersedes } from 'nostr';
 import { withSkippedPersistWrites } from '@/shared/lib/cashu/profileScopedStorage';
 import { nostrLog } from '@/shared/lib/logger';
 import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
 import type { PublishError, PublishResult } from '@/shared/lib/nostr/publish/types';
 import {
-  MAX_FUTURE_SEC,
   nextReplaceableCreatedAt,
   publishToRelaysRead,
   readForEdit,
@@ -37,6 +37,25 @@ export function applyProfilePatch(
   }
   return content;
 }
+/**
+ * Whether an own kind-0 is dated further ahead of this device's clock than
+ * the shared verifier allows any profile to be (`facade.MAX_FUTURE_SKEW_SEC`).
+ * Such an event is not shown, not saved and not built on, the account's own
+ * included: the newest date wins every merge, so it would stand over each
+ * real update until its date came round, and an edit built on it would be
+ * dated ahead too.
+ */
+export const ownProfileDatedAhead = (
+  createdAt: number,
+  nowSeconds = Math.floor(Date.now() / 1000)
+) => createdAt > nowSeconds + facade.MAX_FUTURE_SKEW_SEC;
+
+/** The confirmed own profile this device saved, unless it is dated ahead (an earlier build saved those). */
+function savedOwnProfile(): OwnProfileSnapshot | null {
+  const latest = useOwnProfileMetadataStore.getState().latest;
+  return latest && !ownProfileDatedAhead(latest.createdAt) ? latest : null;
+}
+
 /** Which of two kind-0 snapshots stands, by the rule relays apply. */
 const standsOver = (a: OwnProfileSnapshot, b: OwnProfileSnapshot) =>
   supersedes(
@@ -67,25 +86,46 @@ export function ingestOwnProfileMetadata(
 ): void {
   const profile = useProfileStore.getState().getActiveProfile();
   if (profile?.pubkey !== pubkey || profile.accountIndex !== accountIndex) return;
+  // Refused before anything is touched: nothing saved, nothing shown, and
+  // what the cache holds for this account stays as it is.
+  if (ownProfileDatedAhead(snapshot.createdAt)) {
+    nostrLog.warn('nostr.profile.ingest.dated_ahead', {
+      deltaSeconds: snapshot.createdAt - Math.floor(Date.now() / 1000),
+    });
+    return;
+  }
   const store = useOwnProfileMetadataStore.getState();
-  if (store.latest && snapshot.createdAt < store.latest.createdAt) return;
-  if (store.latest?.eventId === snapshot.eventId) {
+  // A saved snapshot dated ahead does not stand in the way of a real one.
+  const saved = savedOwnProfile();
+  if (saved?.eventId === snapshot.eventId) {
     store.clearOptimistic(snapshot.eventId);
     return;
   }
+  // The relays' rule: the newer one, and of two from the same second the
+  // lower id, whichever was seen first.
+  if (saved && !standsOver(snapshot, saved)) return;
   const metadata = parseProfileMetadata(JSON.stringify(snapshot.content)) ?? {};
   useProfileStore
     .getState()
     .updateProfileMetadata(accountIndex, metadata.displayName ?? metadata.name, metadata.picture);
-  const cache = buildNostrDataLayer()?.cache;
-  // A confirmed own kind-0 is the whole profile, removed fields included, and
-  // stands even over a cached copy with an equal or later date: the store's
-  // own ordering above has already decided this snapshot is the one to keep.
-  // Ingested at the event's time (seconds), so a later edit still replaces it.
-  cache?.profiles.delete(pubkey);
   // The snapshot is the account's own kind-0: one this app signed, or one
-  // read back through `NostrClient`, which verifies.
-  cache?.ingestVerifiedProfiles({ [pubkey]: metadata }, { [pubkey]: snapshot.createdAt }, 'relay');
+  // read back through `NostrClient`, which verifies. Written through the
+  // cache's own merge, at the event's time and with its id: it replaces every
+  // field of an entry it supersedes, removed fields included, and an entry
+  // that already stands over it (a newer event another source returned) is
+  // left alone. Nothing is evicted first, so a write the cache refuses cannot
+  // leave the account without the entry it had.
+  buildNostrDataLayer()?.cache.ingestVerifiedProfiles(
+    { [pubkey]: metadata },
+    { [pubkey]: snapshot.createdAt },
+    'relay',
+    undefined,
+    { [pubkey]: snapshot.eventId }
+  );
+  // The store keeps the later-dated of two snapshots, so one dated ahead that
+  // an earlier build saved would refuse every real profile until its date
+  // came round. It is dropped here, as the profile cache drops such entries.
+  if (store.latest && !saved) useOwnProfileMetadataStore.setState({ latest: null });
   store.setLatest(snapshot);
   store.clearOptimistic(snapshot.eventId);
 }
@@ -97,6 +137,12 @@ export type OwnProfileLoadResult =
  * The profile for the editor's fields, from the pool within three seconds.
  * Only actual relay EOSE can establish absence; SDK timeouts cannot. A save
  * does not build on this alone: it reads the account's relays in full first.
+ *
+ * Every event the relays send is put through the shared verifier (id,
+ * signature, author, kind, not dated ahead) BEFORE the newest is chosen, so
+ * one that fails cannot hide a usable one. An event that fails still counts
+ * as "the relays hold something": the answer is then `unavailable`, never
+ * `absent`.
  */
 export async function loadOwnProfileMetadata(
   client: NostrClient,
@@ -106,8 +152,7 @@ export async function loadOwnProfileMetadata(
     new Promise<OwnProfileLoadResult>((resolve) => {
       const relays = client.relayUrls();
       const answered = new Set<string>();
-      let snapshot: OwnProfileSnapshot | null = null;
-      let sawEvent = false;
+      const candidates: VerifiedEvent[] = [];
       let settled = false;
       const subscriptions: { stop(): void }[] = [];
       const complete = () => relays.length > 0 && answered.size === relays.length;
@@ -116,22 +161,28 @@ export async function loadOwnProfileMetadata(
         settled = true;
         clearTimeout(timer);
         for (const subscription of subscriptions) subscription.stop();
-        resolve(
-          snapshot
-            ? { status: 'found', snapshot }
-            : { status: !sawEvent && complete() ? 'absent' : 'unavailable' }
-        );
+        const absent = candidates.length === 0 && complete();
+        void facade.sharedEventVerifier
+          .authentic(candidates, { authors: [pubkey], kinds: [0] })
+          .then((verified) => {
+            let snapshot: OwnProfileSnapshot | null = null;
+            for (const event of verified) {
+              const parsed = parseOwnProfileSnapshot(event);
+              if (parsed && (!snapshot || standsOver(parsed, snapshot))) snapshot = parsed;
+            }
+            resolve(
+              snapshot
+                ? { status: 'found', snapshot }
+                : { status: absent ? 'absent' : 'unavailable' }
+            );
+          });
       };
       const timer = setTimeout(finish, 3000);
       for (const url of relays) {
         subscriptions.push(
           client.subscribeRelay(url, [{ kinds: [0], authors: [pubkey] }], {
             onEvent: (event) => {
-              if (settled) return;
-              sawEvent = true;
-              const parsed =
-                event.pubkey === pubkey && event.kind === 0 ? parseOwnProfileSnapshot(event) : null;
-              if (parsed && (!snapshot || standsOver(parsed, snapshot))) snapshot = parsed;
+              if (!settled) candidates.push(event);
             },
             onEose: () => {
               answered.add(url);
@@ -143,7 +194,7 @@ export async function loadOwnProfileMetadata(
     }),
     () => null
   ).unwrapOr({ status: 'unavailable' } as const);
-  const latest = activePubkey() === pubkey ? useOwnProfileMetadataStore.getState().latest : null;
+  const latest = activePubkey() === pubkey ? savedOwnProfile() : null;
   if (latest && (remote.status !== 'found' || standsOver(latest, remote.snapshot)))
     return { status: 'found', snapshot: latest };
   return remote;
@@ -198,20 +249,37 @@ export function publishOwnProfileMetadata({
     if (read.status === 'waiting') return err({ type: 'base-unavailable' });
     const remote = read.newest ? parseOwnProfileSnapshot(read.newest) : null;
     if (read.newest && !remote) return err({ type: 'base-unavailable' });
-    // The newest of what the relays read hold, what this device last confirmed
-    // and what the editor opened on: the save never builds on an older one.
-    const latest = useOwnProfileMetadataStore.getState().latest;
-    const base = [remote, latest, initialLoad.status === 'found' ? initialLoad.snapshot : null]
-      .filter((snapshot): snapshot is OwnProfileSnapshot => snapshot !== null)
-      .reduce<OwnProfileSnapshot | null>(
-        (newest, snapshot) => (!newest || standsOver(snapshot, newest) ? snapshot : newest),
-        null
-      );
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    // What the relays read hold, what this device last confirmed and what the
+    // editor opened on.
+    const known = [
+      remote,
+      useOwnProfileMetadataStore.getState().latest,
+      initialLoad.status === 'found' ? initialLoad.snapshot : null,
+    ].filter((snapshot): snapshot is OwnProfileSnapshot => snapshot !== null);
+    // One of them is dated ahead of this device's clock. It is not a base: an
+    // edit built on it would have to be dated ahead too, and no client that
+    // checks dates would show it. Nor is an older one a base beside it: the
+    // relays would keep the later-dated profile, and the edit would drop
+    // whatever that profile added. The save waits until the date has come
+    // round (or a real profile has replaced the saved one).
+    const ahead = known.find((snapshot) => ownProfileDatedAhead(snapshot.createdAt, nowSeconds));
+    if (ahead) {
+      nostrLog.warn('nostr.profile.publish.clock_skew', {
+        deltaSeconds: ahead.createdAt - nowSeconds,
+      });
+      return err({ type: 'base-unavailable' });
+    }
+    // The newest of them: the save never builds on an older one.
+    const base = known.reduce<OwnProfileSnapshot | null>(
+      (newest, snapshot) => (!newest || standsOver(snapshot, newest) ? snapshot : newest),
+      null
+    );
     // Relay sync can learn a newer base while identity verification or signing
     // awaits. Stop this save and let a retry read and patch that base afresh.
     const baseIsCurrent = () => {
-      const known = useOwnProfileMetadataStore.getState().latest;
-      return !known || (base !== null && !standsOver(known, base));
+      const saved = useOwnProfileMetadataStore.getState().latest;
+      return !saved || (base !== null && !standsOver(saved, base));
     };
     const profile = useProfileStore.getState().getActiveProfile();
     if (
@@ -221,14 +289,10 @@ export function publishOwnProfileMetadata({
         profile?.cachedPicture !== undefined)
     )
       return err({ type: 'base-unavailable' });
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    // Dated by this device's clock. One second past the base only when the
+    // base is not older than now (two edits in a second, a clock a little
+    // behind): the base is within the verifier's tolerance, so the edit is too.
     const createdAt = nextReplaceableCreatedAt(base?.createdAt, nowSeconds);
-    // A base dated ahead is still superseded by +1 (and logged): refusing it
-    // would make every later edit unpublishable.
-    if (base && base.createdAt > nowSeconds + MAX_FUTURE_SEC)
-      nostrLog.warn('nostr.profile.publish.clock_skew', {
-        deltaSeconds: base.createdAt - nowSeconds,
-      });
     const content = applyProfilePatch(base?.content ?? {}, patch);
     // UI/cache status cannot authorize a changed identity. Verify the exact
     // claim and signing key afresh before creating any signed/public event.

@@ -19,6 +19,7 @@
  */
 import {
   ingestOwnProfileMetadata,
+  ownProfileDatedAhead,
   parseOwnProfileSnapshot,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -112,7 +113,9 @@ type OwnSyncSession = {
 /** The saved own profile's time and id, the newest this account has applied before. */
 function savedProfileNewest(): OwnSyncSession['profileNewest'] {
   const saved = useOwnProfileMetadataStore.getState().latest;
-  return saved && { created_at: saved.createdAt, id: saved.eventId };
+  // A saved profile dated ahead is not one a real profile has to beat.
+  if (!saved || ownProfileDatedAhead(saved.createdAt)) return null;
+  return { created_at: saved.createdAt, id: saved.eventId };
 }
 
 /** Whether `profile` is newer than every profile `session` has applied. One without a time (read as 0) never is. */
@@ -182,6 +185,10 @@ export function useOwnEventsSync(): void {
       const event = toOwnSyncEvent(raw);
       // An event still held from the previous account's subscription.
       if (event.pubkey !== session.owner) continue;
+      // A profile dated ahead is left out BEFORE the newest of the batch is
+      // chosen, so it cannot hide a usable one. Not marked seen: it is
+      // looked at again, and applied, once its date has come round.
+      if (event.kind === Metadata && ownProfileDatedAhead(event.created_at)) continue;
       session.seen.add(id);
       fresh.push(event);
     }
