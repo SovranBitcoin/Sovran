@@ -84,4 +84,46 @@ describe("screen action pending feedback", () => {
     expect(cancel).toHaveBeenCalledTimes(2);
     session.dispose();
   });
+
+  // A send that reserved ecash and never made its token (it was stopped and
+  // could not release the reservation) has nothing to copy or share, and its
+  // Cancel is the one way to get the ecash back: the detail screen offers it,
+  // as the history list's swipe does, and it runs the same take-back.
+  it("offers Cancel on the detail screen of a prepared send that has no token", async () => {
+    const rollbackSend = vi.fn(async (): Promise<SendRollbackResult> => ({ kind: "neverExecuted" }));
+    const notify = vi.fn();
+    const defaults = createDefaultScreenActionHandlers({
+      getMachine: () => null,
+      getOperations: () => ({ rollbackSend }),
+      notify,
+      navigation: {},
+    });
+    const open = (entrySeed: Record<string, unknown>) =>
+      createScreenActionSession({
+        screenType: "sendToken",
+        handlers: {},
+        defaultHandlers: defaults.sendToken,
+        entrySeed,
+      });
+
+    const held = open({ id: "send-1", type: "send", state: "prepared", operationId: "op-1" });
+    const { actions } = held.inspect();
+    expect(actions.cancel.available).toBe(true);
+    expect(actions.copy.available).toBe(false);
+    expect(actions.share.available).toBe(false);
+    await held.execute("cancel");
+    expect(rollbackSend).toHaveBeenCalledWith("op-1");
+    expect(notify.mock.calls[0]?.[0]).toBe("onSendCancelled");
+    held.dispose();
+
+    // Not for a token-less send in any other state, or one with no id to cancel.
+    for (const entrySeed of [
+      { id: "send-2", type: "send", state: "pending", operationId: "op-2" },
+      { id: "send-3", type: "send", state: "prepared" },
+    ]) {
+      const other = open(entrySeed);
+      expect(other.inspect().actions.cancel.available).toBe(false);
+      other.dispose();
+    }
+  });
 });

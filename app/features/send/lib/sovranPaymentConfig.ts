@@ -29,7 +29,13 @@ import { afterNextFrame } from '@/shared/lib/interactions';
 import { mintLocalId } from '@/shared/lib/id';
 
 import type { Token } from '@cashu/cashu-ts';
-import type { HistoryEntry, Manager, SendHistoryEntry, MintHistoryEntry } from '@cashu/coco-core';
+import {
+  operationHistoryId,
+  type HistoryEntry,
+  type Manager,
+  type SendHistoryEntry,
+  type MintHistoryEntry,
+} from '@cashu/coco-core';
 import {
   isSendTokenCancelled,
   isSendTokenComplete,
@@ -545,15 +551,39 @@ export function createSovranNotifications(
         },
       });
     },
-    onNfcWriteFailed: ({ message, authored, rolledBack, stage }) => {
+    onNfcWriteFailed: ({ message, authored, rolledBack, stage, operationId }) => {
       const reason = describeWalletFailure({ message, authored });
       const errorMsg = rolledBack ? `${reason} Your funds have been returned.` : reason;
+      // A send the notice points at ("cancel the pending send", "check your
+      // history") is opened by the notice itself: the tap may have switched
+      // units, and the send is in that unit's history, not the one on screen.
+      const mgr = operationId ? config?.getManager?.() : null;
+      const onView =
+        mgr && operationId
+          ? () => {
+              void mgr.history
+                .getHistoryEntryById(operationHistoryId('send', operationId))
+                .then((entry) => {
+                  if (entry) {
+                    // As the history list opens a send (`transactionDetailRoutes`).
+                    router.navigate({
+                      pathname: '/sendToken',
+                      params: { sendHistoryEntry: JSON.stringify(entry), historyView: '1' },
+                    });
+                  } else paymentLog.warn('payment.nfc_notice.send_not_found');
+                })
+                .catch((error: unknown) => {
+                  paymentLog.warn('payment.nfc_notice.open_failed', { error });
+                });
+            }
+          : undefined;
       // Before the token exists nothing has touched the tag: "write failed"
       // would send the user chasing the NFC link when the mint or the fee
       // gate is what refused.
       paramPopup('nfc-error', {
         title: stage === 'prepare' ? 'Payment not sent' : 'NFC Write Failed',
         message: errorMsg,
+        ...(onView ? { onView } : {}),
       });
     },
     // Drives the Android tap-to-pay sheet's phase text ('Preparing payment…'

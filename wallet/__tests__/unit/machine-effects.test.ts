@@ -778,7 +778,14 @@ describe('runNfcWriteBackEffect', () => {
       notifications: [
         {
           type: 'onNfcWriteFailed',
-          data: { message: RESERVATION_HELD, authored: true, rolledBack: false, stage: 'prepare' },
+          data: {
+            message: RESERVATION_HELD,
+            stage: 'prepare',
+            authored: true,
+            rolledBack: false,
+            // The notice can open the send that holds the ecash.
+            operationId: 'prepared-send-1',
+          },
         },
       ],
     });
@@ -1004,7 +1011,13 @@ describe('runNfcWriteBackEffect', () => {
       notifications: [
         {
           type: 'onNfcWriteFailed',
-          data: { message: RESERVATION_HELD, authored: true, rolledBack: false, stage: 'prepare' },
+          data: {
+            message: RESERVATION_HELD,
+            stage: 'prepare',
+            authored: true,
+            rolledBack: false,
+            operationId: 'operation-1',
+          },
         },
       ],
     });
@@ -1052,6 +1065,7 @@ describe('runNfcWriteBackEffect', () => {
             authored: true,
             rolledBack: false,
             stage: 'write',
+            operationId: 'operation-1',
           },
         },
       ],
@@ -1079,7 +1093,12 @@ describe('runNfcWriteBackEffect', () => {
     expect(held.isOk() && held.value).toMatchObject({
       kind: 'stale',
       delivered: false,
-      notifications: [{ type: 'onNfcWriteFailed', data: { message: RESERVATION_HELD, stage: 'prepare' } }],
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: { message: RESERVATION_HELD, stage: 'prepare', operationId: 'prepared-send-1' },
+        },
+      ],
     });
     expect(releaseSession).toHaveBeenCalledTimes(1);
 

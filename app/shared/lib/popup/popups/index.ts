@@ -407,11 +407,13 @@ const PARAM_POPUPS = {
     };
   },
 
-  'nfc-error': (p: { title: string; message: string }): PopupSpec => ({
+  'nfc-error': (p: { title: string; message: string; onView?: () => void }): PopupSpec => ({
     message: p.title,
     text: p.message,
     icon: 'icon:lucide:nfc',
     type: 'error',
+    // The send the notice is about, opened directly.
+    ...(p.onView ? { buttons: [{ text: 'View', onPress: p.onView }] } : {}),
   }),
 
   /** Generic "this action can't run" toast with caller-supplied wording —

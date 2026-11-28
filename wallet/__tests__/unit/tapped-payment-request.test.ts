@@ -337,7 +337,14 @@ describe("a tap that is overtaken", () => {
     expect(heldNotices(w)).toEqual([
       {
         key: "onNfcWriteFailed",
-        data: { message: RESERVATION_HELD, authored: true, rolledBack: false, stage: "prepare" },
+        // It names the send, so the notice can open it wherever it is filed.
+        data: {
+          message: RESERVATION_HELD,
+          authored: true,
+          rolledBack: false,
+          stage: "prepare",
+          operationId: "op-1",
+        },
       },
     ]);
     // The history list puts a `prepared` send under Pending and offers its

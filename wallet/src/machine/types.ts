@@ -819,6 +819,12 @@ export type NotificationHandlerMap = {
      * `write`: the token existed and the tag write itself failed.
      */
     stage?: "prepare" | "write";
+    /**
+     * The send this is about, when it is still in history to act on: one
+     * left holding ecash, or one that may have been paid. The wallet can
+     * open it directly, whichever unit's history it is in.
+     */
+    operationId?: string;
   }) => MaybeAsync;
 
   // ── Screen action notifications ─────────────────────────────────────

@@ -923,6 +923,58 @@ it('shows the NFC unfunded-unit explanation from the wallet', () => {
   });
 });
 
+// The held-ecash notice says "cancel the pending send in your history". The
+// tap may have switched units, so the notice opens that send itself.
+describe('a tap notice about a send still in history', () => {
+  const held = { id: 'send:op-7', type: 'send', state: 'prepared', operationId: 'op-7' };
+  const notice = {
+    message: 'This payment was stopped, but its ecash is still held.',
+    authored: true,
+    rolledBack: false,
+    stage: 'prepare' as const,
+  };
+
+  beforeEach(() => {
+    (paramPopup as jest.Mock).mockClear();
+    mockNavigate.mockClear();
+  });
+
+  it('offers View, which opens that send', async () => {
+    const getHistoryEntryById = jest.fn(async () => held);
+    const notifications = createSovranNotifications({
+      getManager: () => ({ history: { getHistoryEntryById } }) as unknown as Manager,
+    });
+
+    void notifications.onNfcWriteFailed?.({ ...notice, operationId: 'op-7' });
+
+    const [name, params] = (paramPopup as jest.Mock).mock.calls[0] as [
+      string,
+      { title: string; message: string; onView?: () => void },
+    ];
+    expect(name).toBe('nfc-error');
+    expect(params.title).toBe('Payment not sent');
+    params.onView!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getHistoryEntryById).toHaveBeenCalledWith('send:op-7');
+    expect(mockNavigate).toHaveBeenCalledWith({
+      pathname: '/sendToken',
+      params: { sendHistoryEntry: JSON.stringify(held), historyView: '1' },
+    });
+  });
+
+  it('offers no View for a notice that names no send', () => {
+    const notifications = createSovranNotifications({
+      getManager: () => ({ history: { getHistoryEntryById: jest.fn() } }) as unknown as Manager,
+    });
+    void notifications.onNfcWriteFailed?.(notice);
+    expect(paramPopup).toHaveBeenCalledWith('nfc-error', {
+      title: 'Payment not sent',
+      message: notice.message,
+    });
+  });
+});
+
 describe('createSovranNotifications scan history', () => {
   const { setTransactionAnnotation } = jest.requireMock(
     '@/shared/stores/profile/transactionAnnotationStore'

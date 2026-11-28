@@ -1761,7 +1761,7 @@ export function runNfcWriteBackEffect({
   // so what it left behind is said aloud. `held`: ecash it set aside is still
   // held, and the send is in history under Pending with its Cancel.
   // `unknown`: a write that began and failed may have reached the terminal.
-  const staleEnd = (left: 'nothing' | 'held' | 'unknown') => {
+  const staleEnd = (left: 'nothing' | 'held' | 'unknown', operationId?: string) => {
     if (left === 'nothing') return { kind: 'stale', delivered: false } as const;
     logger.warn(`effects.nfcWriteBack.stale.${left}`);
     return {
@@ -1770,25 +1770,19 @@ export function runNfcWriteBackEffect({
       notifications: [
         {
           type: 'onNfcWriteFailed',
-          data:
-            left === 'held'
-              ? {
-                  message: RESERVATION_HELD,
-                  authored: true,
-                  rolledBack: false,
-                  stage: 'prepare',
-                }
-              : {
-                  message: t('NFC_WRITE_OUTCOME_UNKNOWN', locale),
-                  authored: true,
-                  rolledBack: false,
-                  stage: 'write',
-                },
+          data: {
+            ...(left === 'held'
+              ? { message: RESERVATION_HELD, stage: 'prepare' as const }
+              : { message: t('NFC_WRITE_OUTCOME_UNKNOWN', locale), stage: 'write' as const }),
+            authored: true,
+            rolledBack: false,
+            // The send is in history: the notice can open it.
+            ...(operationId ? { operationId } : {}),
+          },
         },
       ] satisfies MachineEffectNotification[],
     } as const;
   };
-  const releasedOrHeld = (released: boolean) => (released ? 'nothing' : 'held');
 
   return ResultAsync.fromPromise(
     (async () => {
@@ -1819,7 +1813,7 @@ export function runNfcWriteBackEffect({
           logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend' });
           const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
-          return staleEnd(releasedOrHeld(released));
+          return released ? staleEnd('nothing') : staleEnd('held', nfcSendResult.operationId);
         }
 
         logger.info('effects.nfcWriteBack.progress', { phase: 'writing' });
@@ -1830,7 +1824,7 @@ export function runNfcWriteBackEffect({
           logger.info('effects.nfcWriteBack.stale', { op: 'nfc.beforeWrite' });
           const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
-          return staleEnd(releasedOrHeld(released));
+          return released ? staleEnd('nothing') : staleEnd('held', nfcSendResult.operationId);
         }
         // Check session ownership BEFORE marking writeStarted = true so a
         // refused pre-write never prevents rollback.
@@ -1852,16 +1846,18 @@ export function runNfcWriteBackEffect({
           // rebuild it, so the person is told to look before paying again.
           if (writeStarted) {
             await releaseSession(true);
-            return staleEnd('unknown');
+            return staleEnd('unknown', nfcSendResult?.operationId);
           }
           // Otherwise a token that never reached the tag is taken back; with
           // no token, the send says whether it left a reservation it could
           // not cancel (it stopped itself, or it failed and its rescue did).
-          const released = nfcSendResult
-            ? await rollBack(nfcSendResult.operationId, true)
-            : !heldOperationIdOf(cause);
+          const held = nfcSendResult
+            ? (await rollBack(nfcSendResult.operationId, true))
+              ? undefined
+              : nfcSendResult.operationId
+            : heldOperationIdOf(cause);
           await releaseSession(true);
-          return staleEnd(releasedOrHeld(released));
+          return held ? staleEnd('held', held) : staleEnd('nothing');
         }
 
         logger.warn('effects.nfcWriteBack.failed', {

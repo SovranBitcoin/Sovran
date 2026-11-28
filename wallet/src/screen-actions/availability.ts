@@ -231,7 +231,7 @@ function summarizeAvailabilityMap(
  * A locked send that has already executed cannot be rolled back — coco throws
  * rather than trying — so offering the button would be offering a failure. A
  * still-`prepared` send is different: nothing was swapped, the cancel is local,
- * and it works whatever the lock says.
+ * and it works whatever the lock says, and whether or not a token exists.
  */
 function sendTokenCancelAvailability(
   entry: Record<string, unknown>,
@@ -242,11 +242,14 @@ function sendTokenCancelAvailability(
     now: number;
   },
 ): ActionAvailability {
+  // A prepared send has reserved ecash and made no token yet (a send that
+  // stopped before it could, and could not release what it held). Its cancel
+  // is the only way to get that ecash back, so it does not wait for a token.
+  if (ctx.state === "prepared" && ctx.hasOperationId) return { available: true };
   if (!ctx.canAct) return { available: false };
   if (!ctx.hasOperationId) {
     return { available: false, reason: "Missing operation ID — cannot cancel" };
   }
-  if (ctx.state === "prepared") return { available: true };
 
   const lock = describeSendLock(entry, { now: ctx.now });
   if (!lock || lock.kind === "unlocked") return { available: true };
