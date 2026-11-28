@@ -7,7 +7,7 @@ import {
 } from '../envelope';
 import type { RequestControls } from '../timeout';
 import type { ReadProvenance } from '../tiers';
-import { parseProfileMetadata, type ProfileMetadata } from './profiles';
+import { kind0Fields, type ProfileMetadata } from './profiles';
 import { stampSupersedes } from '../replaceable';
 
 // ---------------------------------------------------------------------------
@@ -143,7 +143,9 @@ export function profileSearchHitsFromKind0(
     ) {
       continue;
     }
-    const metadata = parseProfileMetadata(typeof event.content === 'string' ? event.content : '');
+    // An empty profile stands like any other: skipping it would leave the
+    // older event, and the address it carried, as the answer.
+    const metadata = kind0Fields(event.content);
     if (!metadata) continue;
     byPubkey[event.pubkey] = {
       pubkey: event.pubkey,

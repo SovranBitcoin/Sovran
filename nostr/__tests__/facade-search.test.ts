@@ -191,3 +191,52 @@ describe('a search hit paints from its own kind-0 and is then confirmed, once, f
     }
   });
 });
+
+describe('a newer, empty kind-0 found by search removes the address an older one published', () => {
+  const who = person(40);
+  const older = kind0(who, { name: 'dana', lud16: 'dana@old.example' }, 1_700_000_000);
+  const cleared = kind0(who, {}, 1_700_086_400);
+  const searchReturning = (events: () => RawRelayEvent[]) =>
+    createNostrDataLayer({
+      tiers: [
+        createRelayTier({
+          verifier: createEventVerifier(),
+          connection: { request: () => Promise.resolve(ok(events())) },
+        }),
+      ],
+    });
+
+  test('the reducer keeps the newer event although its content is {}', () => {
+    for (const events of [[older, cleared], [cleared, older]]) {
+      const hits = profileSearchHitsFromKind0(events);
+      expect(hits).toHaveLength(1);
+      expect(hits[0]).toMatchObject({ metadata: {}, metadataCreatedAt: 1_700_086_400, metadataEventId: cleared.id });
+      expect(hits[0]?.metadata.lud16).toBeUndefined();
+    }
+  });
+
+  test('content that is not a JSON object still does not hide a good older event', () => {
+    const corrupt = { ...cleared, content: 'not json' };
+    expect(profileSearchHitsFromKind0([older, corrupt])[0]?.metadata.lud16).toBe('dana@old.example');
+  });
+
+  test('both events in one search answer: no address in the hit or the cache', async () => {
+    const layer = searchReturning(() => [older, cleared]);
+    const found = (await layer.searchProfiles({ query: 'dana' }))._unsafeUnwrap();
+    expect(found.hits[0]?.metadata.lud16).toBeUndefined();
+    expect(layer.cache.getProfile(who.pubkey)).toMatchObject({ verified: true, seenAt: 1_700_086_400 });
+    expect(layer.cache.getProfile(who.pubkey)?.lud16).toBeUndefined();
+    expect(layer.cache.getProfile(who.pubkey)?.name).toBeUndefined();
+  });
+
+  test('the address is already cached and a later search returns the empty event alone: it is removed', async () => {
+    let answer: RawRelayEvent[] = [older];
+    const layer = searchReturning(() => answer);
+    await layer.searchProfiles({ query: 'dana' });
+    expect(layer.cache.getProfile(who.pubkey)?.lud16).toBe('dana@old.example');
+    answer = [cleared];
+    await layer.searchProfiles({ query: 'dana' });
+    expect(layer.cache.getProfile(who.pubkey)?.lud16).toBeUndefined();
+    expect(layer.cache.getProfile(who.pubkey)?.seenAt).toBe(1_700_086_400);
+  });
+});

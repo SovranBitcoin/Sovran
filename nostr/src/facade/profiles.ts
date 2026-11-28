@@ -75,8 +75,7 @@ export function latestKind0(events: ReadonlyArray<Kind0Like>): Required<Profiles
     ) {
       continue;
     }
-    const content = typeof event.content === 'string' ? event.content : '';
-    const metadata = parseProfileMetadata(content) ?? (isEmptyJsonObject(content) ? {} : null);
+    const metadata = kind0Fields(event.content);
     if (!metadata) continue;
     if (at > 0) createdAt[event.pubkey] = at;
     else delete createdAt[event.pubkey];
@@ -85,6 +84,17 @@ export function latestKind0(events: ReadonlyArray<Kind0Like>): Required<Profiles
     profiles[event.pubkey] = metadata;
   }
   return { profiles, createdAt, eventId };
+}
+
+/**
+ * The profile fields of a verified kind-0's content. A JSON object with no
+ * profile field in it is an EMPTY profile (`{}`), not a missing one: every
+ * field, the Lightning address included, is absent. `null` only for content
+ * that is not a JSON object.
+ */
+export function kind0Fields(content: unknown): ProfileMetadata | null {
+  const text = typeof content === 'string' ? content : '';
+  return parseProfileMetadata(text) ?? (isEmptyJsonObject(text) ? {} : null);
 }
 
 function isEmptyJsonObject(content: string): boolean {

@@ -102,14 +102,14 @@ export function ingestSearchHits(
   const createdAt: Record<string, number> = {};
   const eventId: Record<string, string> = {};
   for (const hit of hits) {
-    if (Object.keys(hit.metadata).length > 0) {
-      if (hit.metadataCreatedAt !== undefined && hit.metadataCreatedAt > 0) {
-        events[hit.pubkey] = hit.metadata;
-        createdAt[hit.pubkey] = hit.metadataCreatedAt;
-        if (hit.metadataEventId !== undefined) eventId[hit.pubkey] = hit.metadataEventId;
-      } else {
-        seeds[hit.pubkey] = hit.metadata;
-      }
+    if (hit.metadataCreatedAt !== undefined && hit.metadataCreatedAt > 0) {
+      // A verified event is ingested even when it is empty: an empty profile
+      // removes what an older event said, the Lightning address included.
+      events[hit.pubkey] = hit.metadata;
+      createdAt[hit.pubkey] = hit.metadataCreatedAt;
+      if (hit.metadataEventId !== undefined) eventId[hit.pubkey] = hit.metadataEventId;
+    } else if (Object.keys(hit.metadata).length > 0) {
+      seeds[hit.pubkey] = hit.metadata;
     }
     const stats = {
       pubkey: hit.pubkey,

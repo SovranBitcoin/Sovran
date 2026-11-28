@@ -19,8 +19,15 @@ import {
   resolveProfileLightningTarget,
 } from '@/shared/lib/nostr/profileLightningTarget';
 import { ingestProfileEvents, ingestProfileHints } from '@/shared/lib/nostr/useEntityCache';
+import { cachedProfileToMetadata } from '@/shared/stores/global/nostrMetadataCache';
+import { overlayCachedProfile } from '@/features/search/hooks/useOverlaidContactSearch';
 
 import { kind0 as signedKind0, person } from '../../nostr/__tests__/signedEvents';
+
+jest.mock('@/features/payments/hooks/useContactSearch', () => ({ useContactSearch: jest.fn() }));
+jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
+  useNostrProfileMetadataMany: jest.fn(),
+}));
 
 let mockLayer: facade.NostrDataLayer;
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
@@ -106,5 +113,31 @@ describe('a removed Lightning address is not paid from the cache', () => {
     );
     expect(layer.cache.getProfile(RECIPIENT)?.name).toBe('carol');
     expect(peekCachedLightningTarget(RECIPIENT)).toBeNull();
+  });
+
+  it('search returns the old kind-0 and a newer EMPTY one: the row Send takes its address from has none', async () => {
+    const older = kind0({ name: 'carol', lud16: 'carol@old.example' }, T_OLD);
+    const cleared = kind0({}, T_NEW);
+    mockLayer = facade.createNostrDataLayer({
+      tiers: [
+        facade.relay.createRelayTier({ connection: { request: async () => ok([older, cleared]) } }),
+      ],
+      profileBatchWindowMs: 0,
+    });
+    registerNostrDataLayer(mockLayer);
+    // An earlier answer cached the address.
+    await resolvedOnSend(older);
+    expect(peekCachedLightningTarget(RECIPIENT)).toBe('carol@old.example');
+
+    const found = (await mockLayer.searchProfiles({ query: 'carol' }))._unsafeUnwrap();
+
+    const hit = found.hits[0]!;
+    const row = overlayCachedProfile(
+      { pubkey: RECIPIENT, npub: 'npub1row', ...hit.metadata },
+      cachedProfileToMetadata(mockLayer.cache.getProfile(RECIPIENT))
+    );
+    expect(row.lud16).toBeUndefined();
+    expect(peekCachedLightningTarget(RECIPIENT)).toBeNull();
+    expect(mockLayer.cache.getProfile(RECIPIENT)).toMatchObject({ verified: true, seenAt: T_NEW });
   });
 });
