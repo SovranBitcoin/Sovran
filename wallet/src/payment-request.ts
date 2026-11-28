@@ -69,8 +69,15 @@ export function decodePaymentRequestInfo(
   // NUT-18 `sm` is read here, not by the SDK (see payment-request-methods),
   // and from the request as it came: respelling it first would drop a null
   // field that a repeated one hides behind.
-  const { request: trimmed, methods } = splitForSdk(value);
+  const { request: trimmed, methods, declined } = splitForSdk(value);
   if (!CREQ_PREFIX.test(trimmed)) return null;
+  if (declined) {
+    logger.warn("paymentRequest.decode.failed", {
+      inputLength: trimmed.length,
+      reason: "null_sm_or_repeated_field",
+    });
+    return null;
+  }
   // NUT-26 is bech32m: an all-upper or all-lower string is valid, but mixed
   // case must be rejected. cashu-ts 4.5.1 lowercases before its bech32m
   // decoder, so enforce the wire invariant at Sovran's untrusted-input seam.
@@ -242,9 +249,12 @@ export function sdkPaymentRequest(value: string): string {
 function splitForSdk(value: string): {
   request: string;
   methods?: PaymentRequestSupportedMethod[];
+  /** The request must not be paid: see `splitSupportedMethods`. */
+  declined?: true;
 } {
   const raw = value.trim();
   const split = splitSupportedMethods(raw);
+  if (split === "declined") return { request: raw, declined: true };
   return {
     request: canonicalizePaymentRequest(split?.request ?? raw),
     ...(split ? { methods: split.methods } : {}),

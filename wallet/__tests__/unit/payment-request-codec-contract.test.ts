@@ -333,6 +333,41 @@ describe("NUT-18 supported methods that cannot be enforced", () => {
       expect(decodePaymentRequestInfo(encoded)).toBeNull();
     });
 
+    // NUT-18 lists `sm` as optional: a request leaves it out or states a
+    // list. It gives a null `sm` no meaning, so one is not read as "no
+    // constraint" (the respelling for the SDK would otherwise drop it and the
+    // request would be paid from any mint). Nor is any top-level field stated
+    // twice: which one the payee means cannot be told.
+    const top = (...fields: number[][]) => creqA([0xa0 + fields.length, ...fields.flat()]);
+    const unit = [...text("u"), ...text("sat")];
+    const amount = (value: number) => [...text("a"), value];
+    const methods = (...entries: number[][]) => [...text("sm"), 0x80 + entries.length, ...entries.flat()];
+    const bolt11 = [0xa1, ...mn("bolt11")];
+    it.each([
+      ["a null `sm`", top(unit, [...text("sm"), NULL])],
+      ["an undefined `sm`", top(unit, [...text("sm"), UNDEFINED])],
+      ["a null `sm` twice", top(unit, [...text("sm"), NULL], [...text("sm"), NULL])],
+      ["a null `sm`, then a list", top(unit, [...text("sm"), NULL], methods(bolt11))],
+      ["a list, then a null `sm`", top(unit, methods(bolt11), [...text("sm"), NULL])],
+      ["two `sm` lists", top(unit, methods(bolt11), methods(bolt11))],
+      ["`a` twice", top(unit, amount(5), amount(1))],
+      ["`u` twice beside a list", top(unit, unit, methods(bolt11))],
+    ])("declines a creqA that states %s", (_name, encoded) => {
+      expect(decodePaymentRequestInfo(encoded)).toBeNull();
+      expect(defaultDetectors.isPaymentRequest(encoded)).toBe(false);
+    });
+
+    it("still reads the other fields a peer writes as null, and a list stated once", () => {
+      // cashubtc/wallet (Android) writes `a`, `u`, `s` and `d` as null when
+      // it has none (Core/PaymentRequestBuilder.kt:54-59); it never writes `sm`.
+      const nulls = top([...text("i"), ...text("r1")], [...text("a"), NULL], [...text("d"), NULL]);
+      expect(decodePaymentRequestInfo(nulls)).toMatchObject({ requestId: "r1", amount: undefined });
+      expect(decodePaymentRequestInfo(top(unit, amount(5), methods(bolt11)))).toMatchObject({
+        amount: 5,
+        supportedMethods: [{ method: "bolt11", fee: 0 }],
+      });
+    });
+
     // NUT-26: each 0x0a entry holds sub-TLVs, 0x01 the name and 0x02 the fee.
     // cashu-ts test/wallet/paymentRequests.test.ts:247, lower-cased: bolt11
     // free, bolt12 with a fee of 5.

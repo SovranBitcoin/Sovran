@@ -35,6 +35,17 @@ interface SplitRequest {
 
 class Unreadable extends Error {}
 
+/**
+ * A request this wallet declines outright, whatever the SDK would make of
+ * it: one that states a top-level field twice (which one the payee means
+ * cannot be told), or a null `sm`. NUT-18 lists `sm` as optional, to be left
+ * out or stated; it gives a null one no meaning, and reading it as "no
+ * constraint" would pay from a mint the payee may not be able to melt at.
+ * (Other fields written as null are read as absent, as cashubtc/wallet
+ * writes them; it never writes `sm`.)
+ */
+class Declined extends Error {}
+
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function uint(value: number): number {
@@ -115,15 +126,19 @@ function splitCreqA(value: string): SplitRequest | null {
   const kept: number[] = [];
   let keptEntries = 0;
   let methods: PaymentRequestSupportedMethod[] | null = null;
+  const stated = new Set<string>();
   let next = top.size;
   for (let i = 0; i < top.arg; i++) {
     const valueAt = cborItemEnd(bytes, next);
     const end = cborItemEnd(bytes, valueAt);
     const key = cborHeader(bytes, next);
-    const isMethods =
-      key.major === 3 && cborText(bytes, next).text === "sm";
-    if (isMethods) {
-      if (methods) throw new Unreadable("sm twice");
+    const name = key.major === 3 ? cborText(bytes, next).text : null;
+    if (name !== null) {
+      if (stated.has(name)) throw new Declined(`${name} twice`);
+      stated.add(name);
+    }
+    if (name === "sm") {
+      if (isCborNothing(bytes, valueAt)) throw new Declined("null sm");
       methods = cborMethods(bytes, valueAt);
     } else {
       kept.push(...bytes.subarray(next, end));
@@ -221,14 +236,18 @@ function splitCreqB(value: string): SplitRequest | null {
  * came: any spelling of the prefix and the base64, and before null-valued
  * fields are dropped (`canonicalizePaymentRequest` is for what this returns).
  * Null when it carries no `sm`, or when it cannot be read. `methods` is empty
- * for a `creqA` whose `sm` is an empty list.
+ * for a `creqA` whose `sm` is an empty list. `"declined"` for a request that
+ * must not be paid at all (see `Declined`).
  */
-export function splitSupportedMethods(value: string): SplitRequest | null {
+export function splitSupportedMethods(
+  value: string,
+): SplitRequest | "declined" | null {
   try {
     if (/^creqa/i.test(value)) return splitCreqA(value);
     if (/^creqb1/i.test(value)) return splitCreqB(value);
     return null;
-  } catch {
+  } catch (error) {
+    if (error instanceof Declined) return "declined";
     // Unreadable CBOR, TLV or text: leave the request for the SDK to refuse.
     return null;
   }
