@@ -1,5 +1,8 @@
 import { useNavigationContainerRef } from 'expo-router';
-import { captureNearbyDelivery } from '@/features/nearPay/lib/nearbyPayments';
+import {
+  captureNearbyDelivery,
+  paymentRequestSendLedger,
+} from '@/features/nearPay/lib/nearbyPayments';
 /**
  * @fileoverview Sovran ColadaProvider — wires colada to the app
  *
@@ -336,6 +339,12 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
       createColada({
         manager,
         captureSendDelivery: captureNearbyDelivery,
+        // One unresolved send per payment request, also across restarts: the
+        // nearby journal records which send answers which request.
+        paymentRequestSends: paymentRequestSendLedger({
+          manager,
+          getPrivateKey: identity.getPrivateKey,
+        }),
         sendNostrDM: async ({ nprofile, message }) => {
           paymentLog.info('colada.adapter.send_nostr_dm.start', {
             hasPrivateKey: !!identity.getPrivateKey(),

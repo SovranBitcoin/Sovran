@@ -71,6 +71,13 @@ const journalSchema = z.object({
 });
 type Journal = z.infer<typeof journalSchema>;
 type Delivery = z.infer<typeof deliverySchema>;
+/**
+ * A send that answers a tapped or scanned payment request, outside any nearby
+ * session: it names no Bluetooth peer and no session. The journal keeps the
+ * request beside the operation, which is what lets a later scan of the same
+ * request find the send that already answers it, also after a restart.
+ */
+const isRequestSend = (delivery: Delivery) => delivery.peerID === '' && delivery.sessionID === '';
 const services = new WeakMap<Manager, NearbyPayments>();
 
 /** A profile-bound delivery journal. Coco remains the owner of funds and settlement. */
@@ -114,6 +121,94 @@ class NearbyPayments {
     return this.update((journal) => {
       journal.outbound[operationId] = delivery;
     });
+  }
+  /**
+   * The payment-request sends that may still be out, with the request each
+   * answers. Sends Coco has finished (claimed, taken back, or gone) are
+   * dropped from the journal here, so it does not grow with every payment.
+   */
+  async requestSends(): Promise<{ operationId: string; paymentRequest: string }[]> {
+    if (!this.isCurrent()) throw new Error('Wallet profile changed');
+    await this.writes.catch(() => undefined);
+    const journal = await this.read();
+    const out: { operationId: string; paymentRequest: string }[] = [];
+    const over: string[] = [];
+    for (const [operationId, delivery] of Object.entries(journal.outbound)) {
+      if (!isRequestSend(delivery)) continue;
+      const operation = await this.manager.ops.send.get(operationId);
+      if (!operation || operation.state === 'finalized' || operation.state === 'rolled_back')
+        over.push(operationId);
+      else out.push({ operationId, paymentRequest: delivery.creq });
+    }
+    if (over.length > 0) {
+      // Housekeeping: a failure here must not stand in the way of a payment.
+      await this.update((state) => {
+        for (const operationId of over) delete state.outbound[operationId];
+      }).catch(() => undefined);
+    }
+    return out;
+  }
+  /** Records, before a send executes, the payment request it answers. */
+  bindRequestSend(operationId: string, paymentRequest: string): Promise<void> {
+    if (!this.isCurrent()) return Promise.reject(new Error('Wallet profile changed'));
+    return this.update((journal) => {
+      journal.outbound[operationId] = {
+        peerID: '',
+        pubkey: '',
+        creq: paymentRequest,
+        sessionID: '',
+        // Nothing for the delivery loop to send until a NIP-17 delivery of
+        // this send is asked for (`deliverRequestSend`).
+        bleAccepted: true,
+        nostrAccepted: true,
+        nextAttemptAt: 0,
+      };
+    });
+  }
+  /**
+   * Publishes a request send's NUT-18 payload to its payee over NIP-17. The
+   * payload and the signed envelope are saved before publication, and a
+   * retry (a later call, or the delivery loop) replays those exact bytes.
+   */
+  async deliverRequestSend(
+    operationId: string,
+    privateKey: Uint8Array,
+    dm: { nprofile: string; message: string },
+    isCurrent: () => boolean = () => true
+  ): Promise<void> {
+    const superseded = () => !this.isCurrent() || !isCurrent();
+    if (superseded()) throw new Error('Payment superseded before it was published');
+    await this.writes.catch(() => undefined);
+    const delivery = (await this.read()).outbound[operationId];
+    if (!delivery || !isRequestSend(delivery)) throw new Error('Unknown payment request send');
+    const payload = delivery.payload ?? dm.message;
+    const envelope =
+      delivery.nostrEnvelope ??
+      (await sendDirectMessageToRelays.prepare({
+        senderPrivateKey: privateKey,
+        nprofile: dm.nprofile,
+        message: payload,
+      }));
+    if (superseded()) throw new Error('Payment superseded before it was published');
+    const setAccepted = (accepted: boolean) =>
+      this.update((state) => {
+        const value = state.outbound[operationId];
+        if (!value) throw new Error('Unknown payment request send');
+        value.payload = payload;
+        value.nostrEnvelope = envelope;
+        value.nostrAccepted = accepted;
+        value.nextAttemptAt = Date.now() + 30_000;
+      });
+    // Saved, and due for the delivery loop, before anything is published.
+    await setAccepted(false);
+    if (superseded()) {
+      // Overtaken while saving: nothing goes out now, or later from the loop.
+      await setAccepted(true).catch(() => undefined);
+      throw new Error('Payment superseded before it was published');
+    }
+    await sendDirectMessageToRelays.publish(envelope);
+    // Relay acceptance is delivery progress, never payment settlement.
+    await setAccepted(true).catch(() => undefined);
   }
   async ingest(payload: string, recipientPubkey: string, senderPubkey?: string): Promise<void> {
     if (!this.isCurrent() || payload.length > 60_000) return;
@@ -264,6 +359,23 @@ class NearbyPayments {
           delivery.nextAttemptAt > Date.now()
         )
           continue;
+        if (isRequestSend(delivery)) {
+          // A tapped or scanned request's send has no Bluetooth peer. Only a
+          // NIP-17 envelope it already saved and could not publish is replayed.
+          const envelope = delivery.nostrEnvelope;
+          if (delivery.nostrAccepted || !envelope) continue;
+          await this.update((state) => {
+            const value = state.outbound[operationId];
+            if (value) value.nextAttemptAt = Date.now() + 30_000;
+          });
+          if (!this.isCurrent()) return;
+          await sendDirectMessageToRelays.publish(envelope);
+          await this.update((state) => {
+            const value = state.outbound[operationId];
+            if (value) value.nostrAccepted = true;
+          });
+          continue;
+        }
         const request = decodePaymentRequest(delivery.creq);
         const token = operation.token;
         const payload =
@@ -382,6 +494,26 @@ export function nearbyPayments(manager: Manager): NearbyPayments {
     services.set(manager, service);
   }
   return service;
+}
+/**
+ * The journal as the wallet package's durable record of payment-request
+ * sends: which send answers which request, and the saved NIP-17 delivery of
+ * one whose tag would not take the token.
+ */
+export function paymentRequestSendLedger(input: {
+  manager: Manager;
+  getPrivateKey: () => Uint8Array | null | undefined;
+}): NonNullable<DefaultOperationsConfig['paymentRequestSends']> {
+  return {
+    list: () => nearbyPayments(input.manager).requestSends(),
+    bind: (operationId, paymentRequest) =>
+      nearbyPayments(input.manager).bindRequestSend(operationId, paymentRequest),
+    deliver: async (operationId, dm, isCurrent) => {
+      const privateKey = input.getPrivateKey();
+      if (!privateKey) throw new Error('Nostr keys not available');
+      await nearbyPayments(input.manager).deliverRequestSend(operationId, privateKey, dm, isCurrent);
+    },
+  };
 }
 export const captureNearbyDelivery: NonNullable<DefaultOperationsConfig['captureSendDelivery']> = ({
   manager,

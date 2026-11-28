@@ -43,6 +43,8 @@ export interface ColadaConfig {
   manager: Manager;
 
   captureSendDelivery?: DefaultOperationsConfig["captureSendDelivery"];
+  /** See `DefaultOperationsConfig.paymentRequestSends`. */
+  paymentRequestSends?: DefaultOperationsConfig["paymentRequestSends"];
   sendNostrDM?: (dm: { nprofile: string; message: string }) => Promise<void>;
 
   /**
@@ -211,6 +213,7 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     getPreferredMintUrl: config.getPreferredMintUrl,
     sendNostrDM,
     captureSendDelivery: config.captureSendDelivery,
+    paymentRequestSends: config.paymentRequestSends,
     enrichMintReviewInfo,
     fetchMintCatalog: config.fetchMintCatalog,
     isTestnutMint: config.isTestnutMint,
