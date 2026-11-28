@@ -87,6 +87,7 @@ export function timelineIdentityNames(entry: HistoryEntry): string[] {
     operationId?: unknown;
     quoteId?: unknown;
     legacyHistoryId?: unknown;
+    localPreviewId?: unknown;
     batchMintOperationId?: unknown;
     metadata?: { operationId?: unknown; meltQuoteId?: unknown };
   };
@@ -95,7 +96,7 @@ export function timelineIdentityNames(entry: HistoryEntry): string[] {
   // entry takes it over.
   const quote = presentId(record.quoteId) ?? presentId(record.metadata?.meltQuoteId);
   const operation = presentId(record.operationId) ?? presentId(record.metadata?.operationId);
-  const localIds = [presentId(record.id), presentId(record.legacyHistoryId)];
+  const localIds = [record.id, record.localPreviewId, record.legacyHistoryId].map(presentId);
   const batchMember =
     !!presentId(record.batchMintOperationId) || !!localIds[0]?.startsWith('batch-mint:');
   const names: string[] = [];
@@ -110,7 +111,7 @@ export function timelineIdentityNames(entry: HistoryEntry): string[] {
 /**
  * The payment's identity across renders. A preview that becomes coco's
  * operation still answers to the name it was mounted under (its quote, or its
- * local id carried as `legacyHistoryId`), so it keeps that identity — and the
+ * local id, which the entry merge carries as `localPreviewId`), so it keeps that identity — and the
  * rows it drew — instead of starting again. Any entry that does not answer to
  * the held name is another payment.
  */

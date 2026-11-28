@@ -10,7 +10,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import type { HistoryEntry } from '@cashu/coco-core';
-import { buildTimelineModel, type TimelineModel } from 'wallet';
+import { buildTimelineModel, mergeEntryUpdate, type TimelineModel } from 'wallet';
 import {
   TIMELINE_SPACES,
   walkTimelineSpace,
@@ -539,52 +539,83 @@ describe('timeline identity', () => {
     act(() => renderer.unmount());
   });
 
-  it('keeps one identity, its rows and its card while a preview becomes an operation', () => {
-    const preview = melt({
-      id: 'melt-preview-1',
-      source: 'legacy',
-      legacyHistoryId: 'melt-preview-1',
-      quoteId: '',
-      state: 'UNPAID',
-      metadata: { phase: 'preview', meltQuoteId: 'quote-1' },
-    });
-    // The quote row reports first (it has no operation id), then coco's
-    // operation, merged onto the preview by the screen-action merge.
-    const quoteRow = melt({
-      ...preview,
-      quoteId: 'quote-1',
-      state: 'PENDING',
-    });
-    const operation = (state: string) =>
-      melt({
+  // Each preview, what the payment flow's first report makes of it, and the
+  // operation that ends it: merged by the screens' own merge, as they arrive.
+  it.each([
+    [
+      'a quoted melt preview',
+      {
+        type: 'melt',
+        id: 'melt-preview-1',
+        quoteId: '',
+        state: 'UNPAID',
+        metadata: { phase: 'preview', meltQuoteId: 'quote-1' },
+      },
+      { type: 'melt', id: 'quote-row', quoteId: 'quote-1', state: 'PENDING' },
+      { type: 'melt', id: 'op-1', operationId: 'op-1', quoteId: 'quote-1', state: 'rolled_back' },
+    ],
+    [
+      'a melt preview whose quote failed',
+      {
+        type: 'melt',
+        id: 'melt-preview-1',
+        quoteId: '',
+        state: 'UNPAID',
+        metadata: { phase: 'preview' },
+      },
+      {
+        type: 'melt',
         id: 'op-1',
-        source: 'legacy',
-        legacyHistoryId: 'melt-preview-1',
+        quoteId: 'quote-2',
+        state: 'PENDING',
+        metadata: { operationId: 'op-1' },
+      },
+      {
+        type: 'melt',
+        id: 'melt:op-1',
         operationId: 'op-1',
-        quoteId: 'quote-1',
-        state,
-        metadata: { phase: 'preview', meltQuoteId: 'quote-1', operationId: 'op-1' },
-      });
-    const identity = timelineIdentityNames(preview)[0];
-    expect(timelineIdentityNames(quoteRow)).toContain(identity);
-    expect(timelineIdentityNames(operation('rolled_back'))).toContain(identity);
+        quoteId: 'quote-2',
+        state: 'rolled_back',
+      },
+    ],
+    [
+      'a payment request preview',
+      { type: 'send', id: 'pr-preview-1', state: 'prepared', metadata: { phase: 'preview' } },
+      { type: 'send', id: 'op-1', operationId: 'op-1', state: 'pending' },
+      { type: 'send', id: 'send:op-1', operationId: 'op-1', state: 'rolled_back' },
+    ],
+  ])('keeps one identity, its rows and its card: %s', (_name, first, second, third) => {
+    const asEntry = (fields: object) => melt(fields as Record<string, unknown>);
+    const preview = asEntry(first);
+    const merge = (current: HistoryEntry, update: object) =>
+      mergeEntryUpdate(current as never, asEntry(update) as never) as unknown as HistoryEntry;
+    const inFlight = merge(preview, second);
+    const ended = merge(inFlight, third);
 
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(shell(preview));
     });
-    act(() => renderer.update(shell(quoteRow)));
+    const identity = mockCardEntryId;
+    act(() => renderer.update(shell(inFlight)));
+    expect(mockCardEntryId).toBe(identity);
     const drawnInFlight = mockCardModel!.doneRowKeys;
     expect(drawnInFlight.length).toBeGreaterThan(0);
-    act(() => renderer.update(shell(operation('rolled_back'))));
-    // `rolled_back` alone does not say how far the payment got; the rows it
-    // drew in flight stay on screen.
+    act(() => renderer.update(shell(ended)));
+    expect(mockCardEntryId).toBe(identity);
+    // The ending does not say how far the payment got; rows drawn stay.
     expect(mockCardModel!.doneRowKeys).toEqual(expect.arrayContaining([...drawnInFlight]));
-    expect(coldRows(operation('rolled_back'))).not.toEqual(
-      expect.arrayContaining([...drawnInFlight])
-    );
     // One card the whole way: its entrance played once.
     expect(mockCardMounts).toBe(1);
     act(() => renderer.unmount());
+  });
+
+  it('starts another payment fresh, even one retrying the same quote', () => {
+    const attempt = (id: string, state: string) =>
+      melt({ id, operationId: id, quoteId: 'quote-1', state });
+    const { commits } = swap(attempt('op-1', 'PENDING'), attempt('op-2', 'prepared'));
+    for (const commit of commits) {
+      expect(commit.card?.doneRowKeys).toEqual(coldRows(attempt('op-2', 'prepared')));
+    }
   });
 });

@@ -738,6 +738,9 @@ export function shouldApplyEntryUpdate(
 // Entry merging — deep-merges metadata on update
 // ---------------------------------------------------------------------------
 
+const isLocalPreviewId = (id: string): boolean =>
+  id.startsWith("melt-preview-") || isPaymentRequestPreviewId(id);
+
 export function mergeEntryUpdate(
   currentEntry: EntryRecord | null,
   updatedEntry: EntryRecord,
@@ -750,6 +753,15 @@ export function mergeEntryUpdate(
     ...updatedEntry,
     ...((cm || um) && { metadata: { ...(cm ?? {}), ...(um ?? {}) } }),
   };
+
+  // coco's operation takes the entry's id over from the local preview it was
+  // paid from. Keep that id as an alias, so a screen mounted on the preview
+  // still knows this as the same payment. In memory only: no history row
+  // carries it.
+  const previewId = getStringField(currentEntry, "id");
+  if (previewId && isLocalPreviewId(previewId) && merged.id !== previewId) {
+    (merged as Record<string, unknown>).localPreviewId = previewId;
+  }
 
   // Rank guard: live events arrive on independent streams (quote row vs
   // operation lifecycle) with no ordering guarantee, so a late lower-rank
