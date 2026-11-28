@@ -129,6 +129,7 @@ const mod = {
         session: { publicMesh: boolean } | null;
         startFailed: boolean;
       };
+      subscribe: (listener: (state: { session: unknown }) => void) => () => void;
     };
   }),
   ...bluetoothState,
@@ -1103,6 +1104,78 @@ describe('a Bluetooth chat', () => {
     expect(mockNative.startBLE.mock.calls.map((args) => args[6])).toEqual([true]);
     expect(mockNative.stopBLE).not.toHaveBeenCalled();
     wallet.unmount();
+    view.unmount();
+  });
+
+  it.each(['nothing', 'a wallet view'])(
+    'one that closed over %s while its own start was pending is stopped as it comes up, unused',
+    async (under) => {
+      const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
+      const view = await mount({ viewOpen: under === 'a wallet view' });
+      mockNative.sendBLEPrivateMessage.mockClear();
+      const sessions: unknown[] = [];
+      const watching = mod.useBLEPeerDirectory.subscribe(({ session }) => sessions.push(session));
+      const starting = deferred();
+      const stopping = deferred();
+      mockNative.startBLE.mockReturnValueOnce(starting.promise);
+      mockNative.stopBLE.mockReturnValueOnce(stopping.promise);
+      const chat = openChat();
+      await flush();
+      expect(mockNative.startBLE.mock.calls.at(-1)![6]).toBe(false);
+
+      chat.unmount();
+      mockNative.getBLEPeers.mockReturnValue([
+        peer('abcdefabcdefabcd', { authenticatedNoiseFingerprint: fingerprint }),
+        peer('f'.repeat(16)),
+      ]);
+      starting.resolve();
+      await flush();
+      // No grace: the stop is the next native command.
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+      emit('onBLEPeerUpdate', { type: 'list', peers: [] });
+      emit(
+        'onBLEPrivateMessage',
+        privateMessage(
+          'abcdefabcdefabcd',
+          mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, NOW)
+        )
+      );
+      await flush(9_000);
+
+      // The session was never anyone's.
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+      expect(mockNative.stopBLE.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockNative.startBLE.mock.invocationCallOrder.at(-1)!
+      );
+      expect(sessions.filter(Boolean)).toEqual([]);
+      expect(mod.useBLEPeerDirectory.getState().peers).toEqual([]);
+      expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+      expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+
+      const starts = mockNative.startBLE.mock.calls.length;
+      stopping.resolve();
+      await flush();
+      watching();
+      expect(mockNative.startBLE.mock.calls.slice(starts).map((args) => args[6])).toEqual(
+        under === 'a wallet view' ? [true] : []
+      );
+      view.unmount();
+    }
+  );
+
+  it('one that closed long before its start ended is still stopped as it comes up', async () => {
+    const view = await mount({ viewOpen: false });
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const chat = openChat('ble');
+    await flush();
+    chat.unmount();
+    await flush(GRACE * 2);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+
+    starting.resolve();
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 

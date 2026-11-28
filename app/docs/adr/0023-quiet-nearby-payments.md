@@ -12,7 +12,9 @@ in the background, and 400 ms after the last hold otherwise, so moving between
 two nearby views does not restart the mesh. That grace only delays the final
 stop: whether a start is issued, and on which mesh, follows from the holds that
 exist as native is called, so a closed chat never causes a public join, and its
-last hold's release returns a held wallet view to the wallet mesh at once. A
+last hold's release returns a held wallet view to the wallet mesh at once. A public
+start native already has cannot be called off: its stop is queued behind it, with no
+grace, and nothing is published or sent meanwhile. A
 mesh switch forgets every verified capability. A failed start is stopped, shown as
 Bluetooth unavailable and tried again while the hold lasts. A failed stop, or a
 command native does not answer within 15 s, is tried again too, with no view open:

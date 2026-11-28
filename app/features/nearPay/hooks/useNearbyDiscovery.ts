@@ -66,6 +66,8 @@ const radio = {
   inFlight: 0,
   /** What native may be running: set as a start is issued, cleared only by a stop that succeeded. */
   mesh: null as { publicMesh: boolean; published: boolean } | null,
+  /** A public start is with native, which cannot call it off. */
+  joiningPublic: false,
   /** The stop that must succeed before anything starts, and how often it has failed. */
   teardown: null as { failures: number; again(): void } | null,
   /** The mounted owner's; run after every command. */
@@ -93,6 +95,7 @@ function command(action: Promise<void>, onFailed: () => void, onDone?: () => voi
     })
     .then(() => {
       radio.inFlight -= 1;
+      radio.joiningPublic = false;
       radio.settle?.();
     })
     .catch(reportRadio);
@@ -449,7 +452,8 @@ export function useNearbyDiscovery(): void {
           profileScope,
           identityMaterial,
           creq: null,
-          publicMesh: () => (issued.publicMesh = wanted() && isPublicMeshHeld()),
+          publicMesh: () =>
+            (radio.joiningPublic = issued.publicMesh = wanted() && isPublicMeshHeld()),
         }),
         () => {
           // Not running, whatever a failed start or the mesh before it left up.
@@ -465,6 +469,8 @@ export function useNearbyDiscovery(): void {
       );
     };
     const settle = () => {
+      // Nobody wants the public mesh that is coming up: stop it as soon as it is.
+      if (radio.joiningPublic && !radio.teardown && !isPublicMeshHeld()) stop();
       if (!wanted()) {
         cancelRetry();
         // Only leaving the radio altogether waits; nothing is started meanwhile.
