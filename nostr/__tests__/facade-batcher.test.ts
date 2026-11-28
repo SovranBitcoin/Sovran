@@ -5,6 +5,7 @@ import { createNostrDataLayer } from '../src/facade';
 import { type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import { type PrimalConnection, type RawPrimalEvent } from '../src/facade/primal';
 import type { NaggError } from '../src/errors';
+import { answered } from '../src/tiers';
 import { createRelayTier, createPrimalTier } from './tiersWithVerifier';
 import { trustingVerifier } from './signedEvents';
 
@@ -188,5 +189,69 @@ describe('profile loads are batched per source', () => {
     expect(layer.cache.getProfile(stale)?.name).toBe('s');
     expect(layer.ensureProfiles([stale])).toEqual([]);
     expect(primalRequests).toHaveLength(1);
+  });
+});
+
+describe('a key stays registered until every source has settled', () => {
+  const PK = 'e'.repeat(64);
+
+  test('createBatcher: a key resolved early is held while its batch is still running', async () => {
+    let settle!: () => void;
+    const fetch = vi.fn((_keys: string[]) =>
+      Object.assign((key: string) => Promise.resolve(key), {
+        settled: new Promise<void>((resolve) => (settle = resolve)),
+      }),
+    );
+    const batcher = createBatcher({ fetch });
+    const first = batcher.load('a');
+    await vi.advanceTimersByTimeAsync(16);
+    expect(await first).toBe('a');
+    // Resolved, and still in flight: a later caller joins it and gets the value at once.
+    expect(batcher.has('a')).toBe(true);
+    expect(batcher.load('a')).toBe(first);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    settle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(batcher.has('a')).toBe(false);
+  });
+
+  test('cached profile, Primal empty, Relay still pending past the paint cap: a second caller joins, ONE Relay call', async () => {
+    let relayCalls = 0;
+    let answerRelay!: () => void;
+    const layer = createNostrDataLayer({
+      tiers: [
+        { tier: 'primal', getProfiles: async () => answered({ profiles: {} }) },
+        {
+          tier: 'relay',
+          getProfiles: () => {
+            relayCalls += 1;
+            return new Promise((resolve) => {
+              answerRelay = () => resolve(answered({ profiles: {} }));
+            });
+          },
+        },
+      ],
+    });
+    layer.cache.ingestVerifiedProfiles({ [PK]: { name: 'cached' } }, { [PK]: 1_700_000_000 }, 'relay');
+
+    const first = layer.loadProfiles([PK]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Painted at the cap from the cache, Relay still out.
+    expect(await first).toEqual({ [PK]: { name: 'cached' } });
+    expect(relayCalls).toBe(1);
+
+    const second = layer.loadProfiles([PK]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await second).toEqual({ [PK]: { name: 'cached' } });
+    expect(relayCalls).toBe(1);
+    expect(layer.ensureProfiles([PK], { maxAgeMs: 0 })).toEqual([]);
+
+    // Once Relay settles the key is free again.
+    answerRelay();
+    await vi.advanceTimersByTimeAsync(0);
+    void layer.loadProfiles([PK]);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(relayCalls).toBe(2);
   });
 });

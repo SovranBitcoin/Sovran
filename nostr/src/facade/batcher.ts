@@ -5,7 +5,8 @@
 // source. `load(key)` parks the key for one frame; everything asked for in
 // that window goes out as ONE `fetch(keys)`. A key that is queued or in flight
 // returns the promise already in hand. `fetch` returns a resolver per key
-// because an aggregate read settles key by key.
+// because an aggregate read settles key by key. A key stays in flight until
+// the whole request (`settled`) is done, however early its value painted.
 // ---------------------------------------------------------------------------
 
 type BatcherOptions<V> = {
@@ -14,7 +15,7 @@ type BatcherOptions<V> = {
   /** Most keys in one `fetch`. Default 100. */
   maxKeys?: number;
   /** Start one request for `keys`; the returned function resolves each key from it. Must not throw. */
-  fetch(keys: string[]): (key: string) => Promise<V>;
+  fetch(keys: string[]): ((key: string) => Promise<V>) & { settled?: Promise<unknown> };
 };
 
 export interface Batcher<V> {
@@ -28,7 +29,7 @@ export function createBatcher<V>(options: BatcherOptions<V>): Batcher<V> {
   const windowMs = options.windowMs ?? 16;
   const maxKeys = Math.max(1, options.maxKeys ?? 100);
   const inFlight = new Map<string, Promise<V>>();
-  let queue: { key: string; resolve: (value: V | Promise<V>) => void }[] = [];
+  let queue: { key: string; resolve: (value: V | Promise<V>) => void; release: () => void }[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   function flush(): void {
@@ -39,7 +40,11 @@ export function createBatcher<V>(options: BatcherOptions<V>): Batcher<V> {
     for (let start = 0; start < batch.length; start += maxKeys) {
       const chunk = batch.slice(start, start + maxKeys);
       const resolveKey = options.fetch(chunk.map((entry) => entry.key));
-      for (const entry of chunk) entry.resolve(resolveKey(entry.key));
+      for (const entry of chunk) {
+        const value = resolveKey(entry.key);
+        entry.resolve(value);
+        void Promise.allSettled([value, resolveKey.settled]).then(entry.release);
+      }
     }
   }
 
@@ -47,14 +52,8 @@ export function createBatcher<V>(options: BatcherOptions<V>): Batcher<V> {
     load(key) {
       const existing = inFlight.get(key);
       if (existing) return existing;
-      const promise = new Promise<V>((resolve) => {
-        queue.push({ key, resolve });
-      });
+      const promise = new Promise<V>((resolve) => queue.push({ key, resolve, release: () => inFlight.delete(key) }));
       inFlight.set(key, promise);
-      const release = () => {
-        if (inFlight.get(key) === promise) inFlight.delete(key);
-      };
-      promise.then(release, release);
       if (queue.length >= maxKeys) flush();
       else timer ??= setTimeout(flush, windowMs);
       return promise;

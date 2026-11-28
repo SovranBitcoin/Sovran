@@ -231,12 +231,13 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
         const record = cache.profiles.peek(key);
         return record && record.seenAt > 0 ? metadataOf(record) : undefined;
       };
-      return (key) =>
+      const resolveKey = (key: string) =>
         painted.then(async (result) => {
           if (result.isOk() && Object.hasOwn(result.value.profiles, key)) return held(key);
           await settled;
           return held(key);
         });
+      return Object.assign(resolveKey, { settled });
     },
   });
 
