@@ -37,7 +37,6 @@ import {
   useColadaManager,
 } from "../../src/react/ColadaProvider";
 import { createInMemoryAnnotationStore } from "../../src/annotations";
-const mockRecheckOffline = vi.fn();
 
 interface TestRoot {
   unmount: () => void;
@@ -62,7 +61,6 @@ function instanceFixture() {
         manager,
         getLocale: () => "de",
         getOffline: () => true,
-        recheckOffline: mockRecheckOffline,
         getBtcPrice: () => 50_000,
         getDisplayCurrency: () => ({ code: "EUR", symbol: "€" }),
         getSatsPerUnitMinor: (unit: string) => (unit === "eur" ? 2 : null),
@@ -119,8 +117,6 @@ describe("ColadaProvider reads its settings from the instance", () => {
     expect(config.getContext()).toBe(WALLET);
     expect(config.getLocale?.()).toBe("de");
     expect(config.getOffline?.()).toBe(true);
-    config.recheckOffline?.();
-    expect(mockRecheckOffline).toHaveBeenCalledTimes(1);
     expect(config.getSatsPerUnitMinor?.("eur")).toBe(2);
     expect(config.getSatsPerUnitMinor?.("sat")).toBeNull();
     expect(config.enableEcashSendMemo).toBe(true);

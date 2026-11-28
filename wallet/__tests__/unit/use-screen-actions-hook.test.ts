@@ -96,7 +96,6 @@ function walletFixture(options: { offline?: boolean } = {}) {
     onTransactionCreated: vi.fn(),
     onMeltCancelled: vi.fn(),
   };
-  const recheckOffline = vi.fn();
   const writeClipboard = vi.fn(async (_text: string) => {});
   const shareContent = vi.fn(async (_content: unknown) => {});
   const walletHandlers: Record<string, Record<string, unknown>> = {};
@@ -119,7 +118,6 @@ function walletFixture(options: { offline?: boolean } = {}) {
     },
     getLocaleRef: { current: () => "en" },
     getOfflineRef: { current: () => options.offline ?? false },
-    recheckOfflineRef: { current: recheckOffline },
     getBtcPriceRef: { current: undefined },
     getDisplayCurrencyRef: { current: undefined },
     adaptersRef: { current: undefined },
@@ -139,7 +137,6 @@ function walletFixture(options: { offline?: boolean } = {}) {
     notifications,
     writeClipboard,
     shareContent,
-    recheckOffline,
     unsubscribeEntryUpdates,
     pushEntryUpdate: (entry: Record<string, unknown>) => {
       for (const listener of [...entryUpdateListeners]) listener(entry);
@@ -658,22 +655,4 @@ describe("entry lifecycle", () => {
     roots.splice(roots.indexOf(mounted.root), 1);
     expect(wallet.unsubscribeEntryUpdates).toHaveBeenCalledTimes(1);
   });
-});
-
-it("asks the host to recheck connectivity before a screen action runs", async () => {
-  const wallet = walletFixture();
-  const order: string[] = [];
-  wallet.recheckOffline.mockImplementation(() => void order.push("recheck"));
-  wallet.walletHandlers.sendToken = { copy: () => void order.push("action") };
-  const mounted = await mount(wallet, "sendToken", {
-    id: "send:op-1",
-    type: "send",
-    state: "pending",
-    mintUrl: MINT_URL,
-    amount: 8,
-    operationId: "op-1",
-    token: "cashuAtoken",
-  });
-  await press(mounted, "copy");
-  expect(order).toEqual(["recheck", "action"]);
 });

@@ -1334,11 +1334,6 @@ export interface CreateMachineConfig {
    */
   getOffline?: () => boolean;
   /**
-   * Asks the host to re-check connectivity as a payment action starts, so the
-   * next decision does not rest on a stale online verdict. Must not block.
-   */
-  recheckOffline?: () => void;
-  /**
    * Sats per one minor unit of a fiat wallet unit (e.g. sats per usd-cent),
    * from the wallet's live pricelist. Used at scan time to re-denominate a
    * scanned fixed sat amount (BIP-321 `amount=`, fixed bolt11/bolt12) into the

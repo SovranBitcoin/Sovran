@@ -40,11 +40,6 @@ function setNetwork(next: NetworkVerdict): void {
   listeners.forEach((listener) => listener());
 }
 
-// While online, the poll catches a connection that dies without an OS event
-// (a captive portal, a dead uplink) within about a minute. It runs only in the
-// foreground, and every check (an OS network event, a foreground, a payment's
-// recheck) pushes the next poll a full interval back, so a tick never repeats
-// a fresh verdict.
 const CONNECTIVITY_POLL_MS = 60_000;
 const OFFLINE_RETRY_MS = 3000;
 // Offline hysteresis: going offline must be CONFIRMED (consecutive failed
@@ -80,18 +75,6 @@ function summarizeReachability(result: OfflineReachabilityResult) {
       .map((probe) => `${probe.name}:${probe.status ?? probe.error ?? 'failed'}`)
       .join(','),
   };
-}
-
-let recheck: (() => void) | null = null;
-
-/**
- * Check reachability now instead of at the next poll: the payment machine
- * and the screen-action manager call it as each payment action starts. Does
- * not wait for the answer. A no-op in the background or while the engine is
- * stopped.
- */
-export function recheckConnectivity(): void {
-  recheck?.();
 }
 
 // The connectivity engine: polls and listens, applying the offline
@@ -250,18 +233,6 @@ function startConnectivityEngine(): () => void {
     void runConnectivityCheck();
   });
 
-  recheck = () => {
-    if (!mounted || !active) return;
-    if (checking) {
-      // One action asks twice (the screen's, then the machine's turn): a check
-      // that has only just begun answers both.
-      if (Date.now() - lastEvalAt >= MIN_EVAL_INTERVAL_MS) refreshOnResume = true;
-      return;
-    }
-    lastEvalAt = 0;
-    void runConnectivityCheck();
-  };
-
   const onWebOnline = () => {
     log.info('provider.offline.web_event', { event: 'online' });
     void runConnectivityCheck();
@@ -279,7 +250,6 @@ function startConnectivityEngine(): () => void {
 
   return () => {
     mounted = false;
-    recheck = null;
     if (interval) {
       clearTimeout(interval);
     }

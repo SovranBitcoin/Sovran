@@ -53,8 +53,6 @@ export interface TestMachineConfig {
   getContext?: () => WalletContext;
   /** Whether the wallet is in offline mode. Defaults to false. */
   offline?: boolean;
-  /** Called as each payment action starts (the host's connectivity recheck). */
-  recheckOffline?: () => void;
   /** Locale for localization. Defaults to 'en'. */
   locale?: string;
   /** NFC adapter for NFC-related tests. */

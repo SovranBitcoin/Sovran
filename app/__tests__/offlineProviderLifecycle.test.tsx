@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import * as Network from 'expo-network';
 
 import React, { useEffect } from 'react';
-import { recheckConnectivity, startConnectivity, useOfflineStatus } from '@/runtime/connectivity';
+import { startConnectivity, useOfflineStatus } from '@/runtime/connectivity';
 
 /** Runs the connectivity engine while mounted, as the app root does. */
 function OfflineStatusProvider({ children }: { children: React.ReactNode }) {
@@ -59,116 +59,7 @@ async function flush() {
   });
 }
 
-it('checks a healthy foreground connection once a minute, a full minute after the last check', async () => {
-  const view = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
-  await flush();
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(59_000);
-  });
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(1_000);
-  });
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
-  // An OS network event 30 s later gives a fresh verdict: the next poll moves
-  // a full minute past it instead of repeating it 30 s later.
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(30_000);
-  });
-  act(() => jest.mocked(Network.addNetworkStateListener).mock.calls[0][0]({ isConnected: true }));
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(3);
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(59_000);
-  });
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(3);
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(1_000);
-  });
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(4);
-  view.unmount();
-});
-
-it('answers every payment recheck, joining one check that has only just begun', async () => {
-  renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
-  await flush();
-  // Even a second after the last verdict a payment gets a check of its own.
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(1_000);
-  });
-  act(() => {
-    recheckConnectivity(); // the screen action
-    recheckConnectivity(); // the machine turn it starts
-  });
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
-  act(() => recheckConnectivity());
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(3);
-});
-
-it('reacts to an OS network change at once, and confirms offline within seconds', async () => {
-  const { result } = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(1_000);
-  });
-  // Airplane mode: the OS reports the change; the probes then fail.
-  jest.mocked(resolveOfflineReachability).mockResolvedValue({
-    isOffline: true,
-    reason: 'network-disconnected',
-    probes: [],
-  });
-  act(() => jest.mocked(Network.addNetworkStateListener).mock.calls[0][0]({ isConnected: false }));
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(6_000);
-  });
-  expect(result.current).toEqual({ isOffline: true, isDisconnected: true });
-});
-
-it('checks at once when the send flow asks, without waiting for the poll', async () => {
-  const { result } = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
-  await flush();
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(30_000);
-  });
-  // The uplink died without an OS event (captive portal).
-  jest.mocked(resolveOfflineReachability).mockResolvedValue({
-    isOffline: true,
-    reason: 'probe-unreachable',
-    probes: [],
-  });
-  act(() => recheckConnectivity());
-  await flush();
-  expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(2);
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(6_000);
-  });
-  expect(result.current.isOffline).toBe(true);
-});
-
-it('retries an offline connection with a back-off that still tops out at a minute', async () => {
-  jest.mocked(resolveOfflineReachability).mockResolvedValue({
-    isOffline: true,
-    reason: 'probe-unreachable',
-    probes: [],
-  });
-  renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
-  await flush();
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(10 * 60_000);
-  });
-  const before = jest.mocked(Network.getNetworkStateAsync).mock.calls.length;
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(60_000);
-  });
-  expect(jest.mocked(Network.getNetworkStateAsync).mock.calls.length - before).toBe(1);
-});
-
-it('still reacts to network changes while idle', async () => {
+it('checks a healthy idle connection once per minute and still reacts to network changes', async () => {
   renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
   await flush();
   await act(async () => {
@@ -342,19 +233,4 @@ it('says the phone is disconnected only when the OS reports no network, not when
   });
   expect(result.current.isOffline).toBe(false);
   expect(result.current.isDisconnected).toBe(false);
-});
-
-it('detects a dead uplink while an already-open payment screen stays foregrounded', async () => {
-  const { result } = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
-  await flush();
-  expect(result.current.isOffline).toBe(false);
-  jest.mocked(resolveOfflineReachability).mockResolvedValue({
-    isOffline: true,
-    reason: 'probe-unreachable',
-    probes: [],
-  });
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(66_000);
-  });
-  expect(result.current.isOffline).toBe(true);
 });

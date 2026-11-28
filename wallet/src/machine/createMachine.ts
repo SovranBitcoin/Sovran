@@ -235,7 +235,6 @@ export function createPaymentMachine(
     getContext,
     getUnit,
     getOffline,
-    recheckOffline,
     getSatsPerUnitMinor,
     enableEcashSendMemo = false,
     getLocale,
@@ -1080,7 +1079,6 @@ export function createPaymentMachine(
       if (origin?.nfc) origin.nfc.taken = "dropped";
       return;
     }
-    recheckOffline?.();
     const stale = (op: string) => isStaleGeneration(sendGeneration, op);
     const settleConfirm = (outcome: PaymentRequestConfirmOutcome): void => {
       if (confirm) confirm.outcome = outcome;

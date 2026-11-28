@@ -53,8 +53,6 @@ interface CreateScreenActionManagerConfig<S extends ScreenType> {
   getContext: () => ScreenActionContext;
   /** When provided (amountEntry screens), creates an internal AmountActionManager. */
   amountConfig?: CreateAmountActionManagerConfig;
-  /** Re-check connectivity as each action starts; must not block. */
-  recheckOffline?: () => void;
   /** Default handlers for this screen type. Used as fallback when no wallet handler is registered. */
   defaultHandlers?: ScreenActionHandlerMap[S];
 }
@@ -62,14 +60,8 @@ interface CreateScreenActionManagerConfig<S extends ScreenType> {
 export function createScreenActionManager<S extends ScreenType>(
   config: CreateScreenActionManagerConfig<S>,
 ): ScreenActionManager<S> {
-  const {
-    screenType,
-    handlers,
-    getContext,
-    amountConfig,
-    defaultHandlers,
-    recheckOffline,
-  } = config;
+  const { screenType, handlers, getContext, amountConfig, defaultHandlers } =
+    config;
 
   let entry: Record<string, unknown> | null = null;
   const loadingActions = new Set<string>();
@@ -251,7 +243,6 @@ export function createScreenActionManager<S extends ScreenType>(
       return;
     }
 
-    recheckOffline?.();
     loadingActions.add(action as string);
     logger.info("screenActionManager.execute.start", {
       screenType,

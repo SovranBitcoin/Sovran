@@ -73,7 +73,7 @@ import {
 import { createNfcAdapter } from '@/shared/lib/nfc';
 import { staticPopup } from '@/shared/lib/popup';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
-import { recheckConnectivity, useOfflineStatus } from '@/runtime/connectivity';
+import { useOfflineStatus } from '@/runtime/connectivity';
 import { isTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { useMintStore, type ActiveUnit } from '@/shared/stores/profile/mintStore';
 import { transactionAnnotationAdapter } from '@/shared/stores/profile/transactionAnnotationStore';
@@ -358,7 +358,6 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
           }
         },
         getOffline,
-        recheckOffline: recheckConnectivity,
         // Disabled while the send-memo UI is WIP. With memos on, a proof-selector
         // round-up/round-down routes PROOFS_CHOSEN -> enterSendMemo, whose sheet is
         // then clobbered by the proof-selector's close() and the send is stranded.

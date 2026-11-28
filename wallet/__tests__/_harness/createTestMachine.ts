@@ -186,7 +186,6 @@ export function createTestMachine(config?: TestMachineConfig): TestMachine {
     getContext: config?.getContext ?? (() => walletCtx),
     getUnit: config?.getUnit ?? (() => config?.unit ?? 'sat'),
     getOffline: () => config?.offline ?? false,
-    recheckOffline: config?.recheckOffline,
     getLocale: () => config?.locale ?? 'en',
     enableEcashSendMemo: config?.enableEcashSendMemo ?? false,
     // Mock operations with recording — see mockOperations.ts
