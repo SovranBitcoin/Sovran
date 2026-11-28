@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import { onToastStackConnected, showCustomToast } from './bridge';
+import { onToastStackChanged, showCustomToast } from './bridge';
 import { PaymentStatusToast } from '../PaymentStatusToast';
 import { popupLog } from '@/shared/lib/logger';
 import {
@@ -18,10 +18,10 @@ const mounted = new Map<string, () => void>();
  * toast it says is on screen, take down each it no longer lists. The toast
  * itself re-draws from the store, so a change of phase never remounts it.
  *
- * A toast the person swipes away (or the stack closes for room, which it may
- * only once the machine says so: `keep`) is reported back, so the machine
- * knows it is no longer on screen. The stack being unmounted is not that: the
- * toast is still the machine's, and is put up again when a stack connects.
+ * A toast the person swipes away is reported back, so the machine knows it is
+ * no longer on screen; the stack itself never takes one down for room (`keep`).
+ * The stack being unmounted is not a dismissal: the toast is still the
+ * machine's, and is put up again when a stack connects.
  */
 function syncOnce(toasts: readonly PaymentToastView[]): void {
   const listed = new Set(toasts.map((toast) => toast.id));
@@ -37,17 +37,12 @@ function syncOnce(toasts: readonly PaymentToastView[]): void {
     // Recorded before the stack is asked: showing it can take another toast
     // down, and that toast's report must find this one already accounted for.
     mounted.set(id, () => undefined);
-    // Not to be seen until the stack says it is the toast in front.
-    paymentToasts.setObscured(id, true);
     const takeDown = showCustomToast({
       component: (toastProps) =>
         React.createElement(PaymentStatusToast, { ...toastProps, paymentToastId: id }),
       // The machine owns every timer: the stack only holds the toast.
       durationMs: 'persistent',
-      // The stack makes room by taking down a success the person has had
-      // time to see, never a payment still in flight or a failure.
-      keep: () => paymentToasts.kept(id),
-      onFront: (front) => paymentToasts.setObscured(id, !front),
+      keep: true,
       debugLabel: 'payment-status',
       debugFields: { paymentToastId: id },
       onHide: (reason) => {
@@ -91,7 +86,15 @@ function syncPaymentToasts(): void {
 
 // Installed once, when the popup module loads (the app's root imports it).
 usePaymentStatusStore.subscribe(syncPaymentToasts);
-onToastStackConnected(syncPaymentToasts);
+
+/** Nothing can be seen while the app is not in front, or no stack is up. */
+const seen = { appInFront: true, stackUp: false };
+const tellSeen = () => paymentToasts.setActive(seen.appInFront && seen.stackUp);
+onToastStackChanged((connected) => {
+  seen.stackUp = connected;
+  tellSeen();
+  if (connected) syncPaymentToasts();
+});
 
 /**
  * A result's time on screen runs only while the app is in front: the toasts
@@ -108,9 +111,12 @@ export function followAppState(
 ): void {
   // Anything but a known "not in front" state counts as in front (the state
   // is briefly unknown at launch).
-  const inFront = (state: AppStateStatus) => state !== 'background' && state !== 'inactive';
-  paymentToasts.setActive(inFront(appState.currentState));
-  appState.addEventListener('change', (state) => paymentToasts.setActive(inFront(state)));
+  const follow = (state: AppStateStatus) => {
+    seen.appInFront = state !== 'background' && state !== 'inactive';
+    tellSeen();
+  };
+  follow(appState.currentState);
+  appState.addEventListener('change', follow);
 }
 followAppState();
 

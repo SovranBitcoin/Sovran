@@ -83,18 +83,6 @@ export function presentPaymentToast(
 ): PaymentToastPresentation {
   const { phase, content } = view;
   const base = { status: STATUS[phase], stage: STAGE[phase] };
-  if (content.kind === 'summary') {
-    // Several payments that completed with no room to show each: one toast
-    // says how many, in the wording of the payments it stands for.
-    const count = content.received + content.sent;
-    const what =
-      content.sent === 0
-        ? copy.summary.received
-        : content.received === 0
-          ? copy.summary.sent
-          : copy.summary.mixed;
-    return { ...base, title: `${count} ${what}` };
-  }
   if (content.kind === 'steps') {
     return {
       ...base,

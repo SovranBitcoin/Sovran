@@ -196,13 +196,23 @@ describe('ToastHost', () => {
     expect(hidden.map((onHide) => onHide.mock.calls.length)).toEqual([1, 0, 0, 0]);
   });
 
+  it('draws every toast in full, none laid over another, so each can be swiped away', () => {
+    const r = mountHost();
+    showNamed('a', { durationMs: 'persistent' });
+    showNamed('b', { durationMs: 'persistent' });
+    const items = r.root.findAll((node) => (node.type as unknown) === 'GestureDetector');
+    expect(items).toHaveLength(2);
+    expect(r.root.findAll((node) => /absolute/.test(String(node.props.className ?? '')))).toEqual(
+      []
+    );
+  });
+
   it('makes room by taking down the oldest toast that does not ask to be kept', () => {
     const r = mountHost();
-    let keepFirst = true;
     act(() => {
       showCustomToast({
         durationMs: 'persistent',
-        keep: () => keepFirst,
+        keep: true,
         component: () => React.createElement('Toast', { testID: 'toast-kept' }),
       });
     });
@@ -211,10 +221,6 @@ describe('ToastHost', () => {
     showNamed('d', { durationMs: 'persistent' });
     // The oldest asked to stay: the next oldest went instead.
     expect(['kept', 'b', 'c', 'd'].map((name) => drawn(r, name))).toEqual([1, 0, 1, 1]);
-
-    keepFirst = false;
-    showNamed('e', { durationMs: 'persistent' });
-    expect(['kept', 'c', 'd', 'e'].map((name) => drawn(r, name))).toEqual([0, 1, 1, 1]);
   });
 
   it('holds one more than three rather than take down a toast that asks to be kept', () => {
@@ -223,7 +229,7 @@ describe('ToastHost', () => {
       act(() => {
         showCustomToast({
           durationMs: 'persistent',
-          keep: () => true,
+          keep: true,
           component: () => React.createElement('Toast', { testID: `toast-${name}` }),
         });
       });

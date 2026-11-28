@@ -217,11 +217,6 @@ export const paymentCopyDefaults = {
   "toast.slow.subtitle": "Taking longer than usual",
   "toast.unconfirmed.title": "Not confirmed yet",
   "toast.unconfirmed.subtitle": "It may still complete. Check your history.",
-  // Follows a count ("3 payments received"): several payments that completed
-  // while there was no room to show each. Always more than one.
-  "toast.summary.received": "payments received",
-  "toast.summary.sent": "payments sent",
-  "toast.summary.mixed": "payments completed",
 
   // Detected Send-flow destination row (describeDestination). For person-kinds
   // the label is the bare verb and the app appends the resolved recipient name.

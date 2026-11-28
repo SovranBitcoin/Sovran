@@ -288,6 +288,14 @@ function titleOf(stage: string): string {
   return [node.props.children].flat().join('');
 }
 
+/** Swipe up the toast at `index` on the stack (oldest first), as the person does. */
+function swipe(index: number): void {
+  const detectors = renderer.root.findAll((n) => (n.type as unknown) === 'GestureDetector');
+  act(
+    () => void detectors[index]!.props.gesture.handlers.onEnd({ translationY: -80, velocityY: 0 })
+  );
+}
+
 async function pressView(): Promise<void> {
   const view = renderer.root.find(
     (n) => (n.type as unknown) === 'PillButton' && n.props.testID === 'payment-status-view'
@@ -514,17 +522,18 @@ describe('timing', () => {
     expect(stages()).toEqual([]);
   });
 
-  it('stops a result’s time while a passing notice is over it, and gives it the rest after', () => {
-    mintFinalized('deposit-1', 'onchain');
-    advance(2000);
-    // Covered for four seconds: nobody can read the result meanwhile.
+  it('runs a failure’s time whatever comes after it: newer toasts cannot keep it up', () => {
+    emit('melt-op:rolled-back', {
+      mintUrl: MINT,
+      operationId: 'op-mq9',
+      operation: { id: 'op-mq9', quoteId: 'mq9', amount: 200, unit: 'sat', error: 'No route' },
+    });
+    advance(1000);
     act(() => showToast({ variant: 'success', label: 'Copied' }));
-    advance(3900);
-    expect(stages()).toEqual(['receive-confirmed']);
-    advance(200);
-    // In front again, with the second it had left.
-    advance(800);
-    expect(stages()).toEqual(['receive-confirmed']);
+    advance(1000);
+    act(() => showToast({ variant: 'success', label: 'Copied again' }));
+    advance(900);
+    expect(stages()).toEqual(['melt-failed']);
     advance(200);
     expect(stages()).toEqual([]);
   });
@@ -1040,19 +1049,18 @@ describe('more payments than the stack holds (R5)', () => {
     return toastKey.melt(MINT, quoteId);
   };
 
-  it('shows three results, keeps a fourth waiting until one has been seen, and tells them all', () => {
+  it('shows three results, keeps a fourth waiting until one has had its time, and tells them all', () => {
     for (let i = 1; i <= 4; i += 1) {
       deposit(`op-${i}`);
       advance(100);
     }
-    // The newest is in front and has been seen 100 ms: nothing may be closed yet.
     expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(depositKey));
     expect(waiting()).toEqual([depositKey('op-4')]);
     expect(drawnToasts()).toBe(3);
 
-    advance(500);
-    // `op-3`, in front since 200 ms, has had its minimum time: `op-4` takes its place.
-    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-4'].map(depositKey));
+    advance(2600);
+    // `op-1` has had its three seconds: `op-4` takes the place it left.
+    expect(onScreen()).toEqual(['op-2', 'op-3', 'op-4'].map(depositKey));
     expect(drawnToasts()).toBe(3);
 
     advance(20_000);
@@ -1062,20 +1070,14 @@ describe('more payments than the stack holds (R5)', () => {
     expect(drawnToasts()).toBe(0);
   });
 
-  it('tells a long run of results as one toast once more are waiting than fit', () => {
+  it('keeps only the newest few of a long run of successes waiting: the rest are in history', () => {
     for (let i = 1; i <= 8; i += 1) deposit(`op-${i}`);
     expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(depositKey));
-    // Five wait: they are one record, however many more arrive.
-    expect(waiting()).toHaveLength(1);
-    expect(paymentToasts.tracked().at(-1)?.content).toEqual({
-      kind: 'summary',
-      received: 5,
-      sent: 0,
-    });
+    expect(waiting()).toEqual(['op-6', 'op-7', 'op-8'].map(depositKey));
 
-    advance(700);
+    advance(3100);
+    expect(onScreen()).toEqual(['op-6', 'op-7', 'op-8'].map(depositKey));
     expect(drawnToasts()).toBe(3);
-    expect(titleOf('summary-confirmed')).toBe('5 payments received');
     advance(20_000);
     expect(paymentToasts.tracked()).toEqual([]);
     expect(drawnToasts()).toBe(0);
@@ -1093,20 +1095,22 @@ describe('more payments than the stack holds (R5)', () => {
     expect(waiting()).toEqual([depositKey('op-1')]);
 
     advance(200);
-    // The failure in front has had its three seconds: the deposit takes its place.
-    expect(onScreen()).toEqual([first, second, depositKey('op-1')]);
+    // Each failure has had its three seconds on screen: the deposit comes up.
+    expect(onScreen()).toEqual([depositKey('op-1')]);
     advance(2800);
-    // And the deposit, which waited, still gets its own full time in front.
-    expect(onScreen()).toEqual([first, second, depositKey('op-1')]);
+    // And the deposit, which waited, still gets its own full time.
+    expect(onScreen()).toEqual([depositKey('op-1')]);
     advance(200);
-    expect(onScreen()).toEqual([first, second]);
-    // The failures behind it are shown in turn, each for its full time.
-    advance(2800);
-    expect(onScreen()).toEqual([first, second]);
-    advance(300);
-    expect(onScreen()).toEqual([first]);
-    advance(3100);
     expect(onScreen()).toEqual([]);
+  });
+
+  it('lets the person swipe away any toast on screen, not only the newest', () => {
+    const [first, second] = [failMelt(), failMelt()];
+    advance(500);
+    swipe(0);
+    expect(onScreen()).toEqual([second]);
+    expect(paymentToasts.get(first)).toBeUndefined();
+    expect(drawnToasts()).toBe(1);
   });
 
   // Scenario 5 (and Rule D's hard limit): failures queue rather than exceed three.
@@ -1131,9 +1135,9 @@ describe('more payments than the stack holds (R5)', () => {
     expect(waiting()).toEqual([behind, fifth]);
 
     advance(3000);
-    // One left; the one that waited longest is next, and still only three are up.
-    expect(onScreen()).toEqual([behind, up[0], up[1]]);
-    expect(drawnToasts()).toBe(3);
+    // The three had their time: the two that waited come up, in the order they failed.
+    expect(onScreen()).toEqual([behind, fifth]);
+    expect(drawnToasts()).toBe(2);
     advance(30_000);
     expect(paymentToasts.tracked()).toEqual([]);
   });
@@ -1160,34 +1164,14 @@ describe('more payments than the stack holds (R5)', () => {
     expect(stages()).toHaveLength(3);
   });
 
-  it('draws a result once when showing it makes the stack close an older result the person has seen', () => {
-    deposit('op-1');
-    advance(700);
-    act(() => showToast({ variant: 'success', label: 'Copied' }));
-    act(() => showToast({ variant: 'success', label: 'Copied again' }));
-    advance(100);
-    expect(drawnToasts()).toBe(1);
-
-    // The stack is full: showing this one takes the oldest result down, which
-    // reports back to the machine while this one is still being put up.
-    deposit('op-2');
-    advance(100);
-    expect(onScreen()).toEqual([depositKey('op-2')]);
-    expect(drawnToasts()).toBe(1);
-
-    advance(10_000);
-    expect(paymentToasts.tracked()).toEqual([]);
-    expect(drawnToasts()).toBe(0);
-  });
-
-  it('lets a passing notice give way, not a result nobody has had time to read', () => {
+  it('lets a passing notice give way when the stack is full, never a payment toast', () => {
     deposit('op-1');
     deposit('op-2');
     act(() => showToast({ variant: 'success', label: 'Copied' }));
     advance(100);
     deposit('op-3');
     advance(100);
-    // Neither older result was in view its minimum time: the notice leaves.
+    // The stack takes down only what its owner did not ask it to keep.
     expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(depositKey));
     expect(drawnToasts()).toBe(3);
     expect(renderer.root.findAll((node) => testIdOf(node) === 'toast-Copied')).toHaveLength(0);
@@ -1239,11 +1223,11 @@ describe('the toast stack being unmounted and mounted again', () => {
     mountStack(true);
     expect(onScreen()).toEqual(keys.slice(0, 3));
     expect(stages()).toEqual(['melt-failed', 'melt-failed', 'melt-failed']);
-    // The one in front had been seen for a second: two more, then the fourth comes.
+    // Each had been seen for a second: two more, then the fourth has its turn.
     advance(1900);
     expect(onScreen()).toEqual(keys.slice(0, 3));
     advance(200);
-    expect(onScreen()).toEqual([keys[0], keys[1], keys[3]]);
+    expect(onScreen()).toEqual([keys[3]]);
     advance(30_000);
     expect(paymentToasts.tracked()).toEqual([]);
   });
@@ -1561,11 +1545,7 @@ describe('a result is on screen only while it can be seen (R7)', () => {
     advance(2900);
     expect(stages().sort()).toEqual(['melt-failed', 'receive-confirmed']);
     advance(200);
-    // The one in front has had its time; the one behind it starts its own.
-    expect(stages()).toEqual(['receive-confirmed']);
-    advance(2800);
-    expect(stages()).toEqual(['receive-confirmed']);
-    advance(200);
+    // Both were on screen, and seen, for their three seconds.
     expect(stages()).toEqual([]);
   });
 
@@ -1583,16 +1563,11 @@ describe('a result is on screen only while it can be seen (R7)', () => {
     appState('active');
     // Three on screen, none closed unseen; the fourth is waiting.
     expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(key));
-    advance(600);
-    // The one in front has been seen: the fourth takes its place.
-    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-4'].map(key));
-    // Every one of them gets its turn in front before it goes.
     advance(2900);
-    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-4'].map(key));
+    expect(onScreen()).toEqual(['op-1', 'op-2', 'op-3'].map(key));
     advance(200);
-    expect(onScreen()).toEqual(['op-1', 'op-2'].map(key));
-    advance(3100);
-    expect(onScreen()).toEqual([key('op-1')]);
+    // Each had its three seconds in view; the fourth has its own now.
+    expect(onScreen()).toEqual([key('op-4')]);
     advance(3100);
     expect(onScreen()).toEqual([]);
   });

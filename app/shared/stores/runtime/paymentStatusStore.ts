@@ -49,15 +49,6 @@ export type PaymentToastContent =
       subtitle?: string;
       /** SwapTransactions group, for opening it. */
       groupId?: string;
-    }
-  | {
-      /**
-       * Several payments that completed while there was no room to show each:
-       * how many came in and how many went out. History lists every one.
-       */
-      kind: 'summary';
-      received: number;
-      sent: number;
     };
 
 export type PaymentToastView = ToastView<PaymentToastContent>;
@@ -120,9 +111,6 @@ export const usePaymentStatusStore = create<PaymentStatusStore>({
  * Unset outside e2e dev sessions. */
 const E2E_DISMISS_MS = __DEV__ ? Number(process.env.EXPO_PUBLIC_E2E_TOAST_DISMISS_MS) : NaN;
 
-const isIncoming = (variant: PaymentToastVariant) =>
-  variant === 'receive' || variant === 'receive-ecash';
-
 export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
   // Toasts are the active account's: an event that arrives under another
   // account finds none of them.
@@ -144,20 +132,6 @@ export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
           ...((early.target ?? own.target) ? { target: early.target ?? own.target } : {}),
         }
       : early,
-  // Successes that found no room are told as one toast, by direction.
-  summarise: (into, added) => {
-    const summary =
-      into?.kind === 'summary' ? into : { kind: 'summary' as const, received: 0, sent: 0 };
-    let { received, sent } = summary;
-    for (const content of added) {
-      if (content.kind === 'summary') {
-        received += content.received;
-        sent += content.sent;
-      } else if (content.kind === 'payment' && isIncoming(content.variant)) received += 1;
-      else sent += 1;
-    }
-    return { kind: 'summary', received, sent };
-  },
   onChange: (toasts) => {
     paymentLog.info('payment.toast.changed', {
       toasts: toasts.map((toast) => `${toast.key.split(':')[0]}:${toast.phase}`),

@@ -471,14 +471,14 @@ describe('usePaymentStatusListener', () => {
     );
 
     sendFinalized('send-1');
-    expect(toasts()).toEqual(['send:send-1:done', 'send:pr-send:handed-off']);
+    expect(toasts()).toEqual(['send:pr-send:handed-off', 'send:send-1:done']);
 
     // The delivered payment request is not finished by another send: that
     // send gets a toast of its own.
     sendFinalized('unrelated-send', 99);
     expect(toasts()).toEqual([
-      'send:send-1:done',
       'send:pr-send:handed-off',
+      'send:send-1:done',
       'send:unrelated-send:done',
     ]);
     expect(toast('send:unrelated-send')?.content).toEqual(
@@ -602,7 +602,7 @@ describe('usePaymentStatusListener', () => {
     expect(toasts()).toEqual(['melt:mq-a:working', 'melt:mq-b:done', 'melt:mq-c:failed']);
 
     meltFinalized('mq-a', 'mo-a');
-    expect(toasts()).toEqual(['melt:mq-a:done', 'melt:mq-b:done', 'melt:mq-c:failed']);
+    expect(toasts()).toEqual(['melt:mq-b:done', 'melt:mq-c:failed', 'melt:mq-a:done']);
     unmount();
   });
 

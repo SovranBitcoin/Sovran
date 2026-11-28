@@ -25,13 +25,13 @@
  *   - parked: a payment in flight that is off the screen. Only its result
  *     brings it back, and it is never dropped while it waits for one.
  *
- * Nothing is taken off before the person could have seen it. A result's time
- * (`resultMs`) counts only while it is in view: the app active, and the toast
- * on the stack with nothing over it (`setObscured`). Room is made by closing a
- * success only once it has been in view `minVisibleMs`, or by putting a
- * spinner aside for a result; a failure is never taken off for room. A result
- * that finds no room waits in the queue. A long queue of successes is told as
- * one (`summarise`); every failure is told on its own.
+ * Every toast on screen is drawn in full, none over another. A result's time
+ * (`resultMs`) runs while it is on screen and can be seen (`setActive`), and it
+ * stays until that time is up or the person dismisses it. Nothing but a
+ * spinner is taken off for room, and only for a result. A result that finds no
+ * room waits in the queue, and results take the screen in the order they
+ * arrived. Every failure is told; successes waiting beyond a few are dropped,
+ * oldest first (history lists them).
  *
  * A toast whose own transaction's screen is in front is not drawn. The screen
  * is showing it: a success's time runs out there, a wait notice closes there.
@@ -54,10 +54,7 @@ interface ToastTiming {
    * first. The same wait applies to each later step of a spinner.
    */
   spinnerDelayMs: number;
-  /**
-   * The least time any state stays on screen before the next replaces it, and
-   * the least time a success is in view before it may be closed for room.
-   */
+  /** The least time any state stays on screen before the next replaces it. */
   minVisibleMs: number;
   /** How long a result (done / failed) is in view before the toast closes. */
   resultMs: number;
@@ -79,7 +76,7 @@ export const TOAST_TIMING: ToastTiming = {
 const MAX_FINISHED = 50;
 /** Payment toasts on screen at once, whatever their phase. */
 const MAX_VISIBLE = 3;
-/** Successes waiting for the screen before they are told as one. */
+/** Successes that may wait for the screen: beyond these the oldest are dropped. */
 const MAX_QUEUED_SUCCESSES = 3;
 /** Starter keys remembered after `bind`, so the starter still reaches its toast. */
 const MAX_ALIASES = 100;
@@ -141,12 +138,6 @@ interface MachineOptions<C> {
    * the toast showed, `early` what the result came with. Defaults to `early`.
    */
   merge?: (own: C, early: C) => C;
-  /**
-   * One toast for several successes that are waiting for the screen: `into`
-   * is the summary so far (null for a new one), `added` the successes it now
-   * also tells. Without it every success waits its own turn.
-   */
-  summarise?: (into: C | null, added: C[]) => C;
 }
 
 interface Shown<C> {
@@ -172,8 +163,6 @@ interface Rec<C> {
   queued: boolean;
   /** In flight and off the screen; only a result brings it back. */
   parked: boolean;
-  /** On the stack but not to be seen: another toast is over it, or the stack is gone. */
-  obscured: boolean;
   /**
    * When the current phase was first shown (on the toast, or on its own
    * transaction's screen): a spinner's and a wait notice's life is measured
@@ -184,8 +173,6 @@ interface Rec<C> {
   seenMs: number;
   /** When the current stretch in view began; null while it cannot be seen. */
   seenFrom: number | null;
-  /** Tells several successes as one (`summarise`). */
-  summary: boolean;
   unboundGroup: string | null;
   focusToken: string | null;
   slowAt: number | null;
@@ -223,20 +210,16 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   /** The key a toast was started under → the key `bind` gave it. */
   const aliases = new Map<string, string>();
   let focus: ToastFocus | null = null;
-  /** Whether the app is in front: nothing is seen while it is not. */
+  /** Whether the toasts can be seen: the app is in front and a stack is up. */
   let active = true;
   let sequence = 0;
   let lastEmitted = '[]';
   let owner: string | null = options.owner?.() ?? null;
-  /** Wakes the queue when a success on screen has been in view long enough to make room. */
-  let roomTimer: ReturnType<typeof setTimeout> | null = null;
 
   function forgetAll(): void {
     held.clear();
     finished.clear();
     aliases.clear();
-    if (roomTimer !== null) clearTimeout(roomTimer);
-    roomTimer = null;
   }
 
   /**
@@ -267,16 +250,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     return list;
   }
 
-  /** How long the result of `rec` has been in view. */
-  const seen = (rec: Rec<C>, now: number) =>
-    rec.seenMs + (rec.seenFrom === null ? 0 : now - rec.seenFrom);
-
-  /** A success on screen that has been in view long enough to be closed for room. */
-  const mayClose = (rec: Rec<C>, now: number) =>
-    rec.shown?.phase === 'done' && rec.phase === 'done' && seen(rec, now) >= timing.minVisibleMs;
-
   let admitting = false;
-  /** The queue, in order: each record takes the screen if it now may. */
+  /** The queue, in the order results arrived: each record takes the screen if it now may. */
   function admit(): void {
     if (admitting) return;
     admitting = true;
@@ -284,66 +259,17 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
       for (const rec of [...recs.values()]) {
         if (rec.queued && recs.get(rec.key) === rec) settle(rec);
       }
-      summariseQueue();
+      const waiting = [...recs.values()].filter(
+        (rec) => rec.queued && rec.phase === 'done' && !suppressed(rec)
+      );
+      for (const rec of waiting.slice(0, -MAX_QUEUED_SUCCESSES)) finish(rec);
     } finally {
       admitting = false;
     }
   }
 
-  /**
-   * Successes still waiting for room, beyond the few that wait their own
-   * turn, are told as one toast: the queue stays short however many payments
-   * arrive. A failure is never folded in.
-   */
-  function summariseQueue(): void {
-    if (!options.summarise) return;
-    const waiting = [...recs.values()].filter(
-      (rec) => rec.queued && rec.phase === 'done' && !suppressed(rec)
-    );
-    const into = waiting.find((rec) => rec.summary);
-    const single = waiting.filter((rec) => !rec.summary);
-    if (single.length <= MAX_QUEUED_SUCCESSES && !(into && single.length > 0)) return;
-    for (const rec of single) {
-      remove(rec);
-      remember(rec.key, 'done');
-    }
-    const content = options.summarise(
-      into?.content ?? null,
-      single.map((rec) => rec.content)
-    );
-    if (into) {
-      into.content = content;
-      into.knownSince = Date.now();
-      return;
-    }
-    sequence += 1;
-    const summary = create(`summary:${sequence}`, 'done', content, {});
-    summary.summary = true;
-    summary.queued = true;
-  }
-
-  /** Wake the queue when the next success on screen may be closed for room. */
-  function scheduleRoom(): void {
-    if (roomTimer !== null) clearTimeout(roomTimer);
-    roomTimer = null;
-    if (![...recs.values()].some((rec) => rec.queued && !suppressed(rec))) return;
-    const now = Date.now();
-    let when = Number.POSITIVE_INFINITY;
-    for (const rec of recs.values()) {
-      if (rec.shown?.phase !== 'done' || rec.phase !== 'done' || rec.seenFrom === null) continue;
-      when = Math.min(when, rec.seenFrom + timing.minVisibleMs - rec.seenMs);
-    }
-    if (when === Number.POSITIVE_INFINITY || when <= now) return;
-    roomTimer = setTimeout(() => {
-      roomTimer = null;
-      claim();
-      emit();
-    }, when - now);
-  }
-
   function emit(): void {
     admit();
-    scheduleRoom();
     const next = views();
     const signature = JSON.stringify(next);
     if (signature === lastEmitted) return;
@@ -412,18 +338,13 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   }
 
   /**
-   * Make room on screen for `rec`, which is about to be drawn. Returns false
-   * when no toast on screen may be taken off for it yet.
+   * Make room on screen for `rec`, which is about to be drawn: a result takes
+   * the place of a payment still in flight, whose own result is told when it
+   * comes. Returns false when there is no such toast to take off.
    */
   function makeRoom(rec: Rec<C>): boolean {
     const onScreen = () => [...recs.values()].filter((r) => r !== rec && r.shown);
     for (let others = onScreen(); others.length >= maxVisible; others = onScreen()) {
-      const now = Date.now();
-      const success = others.find((r) => mayClose(r, now));
-      if (success) {
-        finish(success);
-        continue;
-      }
       const spinner = isResult(rec.phase)
         ? others.find((r) => !isResult(r.shown!.phase) && !isResult(r.phase))
         : undefined;
@@ -448,6 +369,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
       rec.phaseShownAt = null;
       rec.seenMs = 0;
       rec.seenFrom = null;
+      // Results take the screen in the order they arrived.
+      if (isResult(phase) && recs.delete(rec.key)) recs.set(rec.key, rec);
     }
     rec.phase = phase;
     rec.content = content;
@@ -521,10 +444,9 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
         return at(rec, rec.phaseShownAt + timing.closeAfterMs, () => park(rec));
       case 'done':
       case 'failed': {
-        // The result's time counts only while it can be seen: on the stack
-        // with nothing over it, or (a success) on its own transaction's screen.
-        const inView =
-          active && (rec.shown ? !rec.obscured : rec.queued && quiet && phase === 'done');
+        // The result's time runs while it can be seen: on screen, or (a
+        // success) on its own transaction's screen.
+        const inView = active && (!!rec.shown || (rec.queued && quiet && phase === 'done'));
         if (inView && rec.seenFrom === null) rec.seenFrom = now;
         if (!inView && rec.seenFrom !== null) {
           rec.seenMs += now - rec.seenFrom;
@@ -563,11 +485,9 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
       shown: null,
       queued: false,
       parked: false,
-      obscured: false,
       phaseShownAt: null,
       seenMs: 0,
       seenFrom: null,
-      summary: false,
       unboundGroup: opts.unbound?.group ?? null,
       focusToken: opts.fromFocus ? (focus?.token ?? null) : null,
       slowAt: opts.slowAt ?? null,
@@ -697,9 +617,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   const byId = (id: string) => [...recs.values()].find((rec) => rec.id === id);
 
   /**
-   * The person removed the toast `id` (a swipe, a tap), or the stack closed it
-   * for room when `kept` allowed. A result is finished with; a toast still in
-   * flight is only parked, so its result is still told.
+   * The person removed the toast `id` (a swipe, a tap). A result is finished
+   * with; a toast still in flight is only parked, so its result is still told.
    */
   function userDismissed(id: string): void {
     claim();
@@ -711,17 +630,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   }
 
   /**
-   * Whether the toast `id` must not be taken off the screen to make room for
-   * another: anything but a success that has been in view its minimum time.
-   */
-  function kept(id: string): boolean {
-    const rec = byId(id);
-    return !!rec?.shown && !mayClose(rec, Date.now());
-  }
-
-  /**
    * What the person can see changed (a transaction screen came or went, the
-   * app left or returned, the stack changed): every toast takes or leaves the
+   * app or the stack left or returned): every toast takes or leaves the
    * screen as it now should, and each result's clock stops or resumes.
    */
   function seenAgain(): void {
@@ -736,25 +646,12 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     seenAgain();
   }
 
-  /** Whether the app is in front. While it is not, no result's time runs. */
+  /** Whether the toasts can be seen. While they cannot, no result's time runs. */
   function setActive(next: boolean): void {
     claim();
     if (active === next) return;
     active = next;
     seenAgain();
-  }
-
-  /**
-   * Whether the toast `id`, though on the stack, cannot be seen: another toast
-   * is over it, or the stack is not mounted. Its result's time stops meanwhile.
-   */
-  function setObscured(id: string, obscured: boolean): void {
-    claim();
-    const rec = byId(id);
-    if (!rec || rec.obscured === obscured) return;
-    rec.obscured = obscured;
-    settle(rec);
-    emit();
   }
 
   /** What is known about the payment `key`, on screen or not; undefined when it has no toast. */
@@ -781,10 +678,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     dismiss,
     dismissAll,
     userDismissed,
-    kept,
     setFocus,
     setActive,
-    setObscured,
     views,
     get,
     tracked,

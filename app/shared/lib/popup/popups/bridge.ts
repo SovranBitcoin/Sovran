@@ -57,16 +57,19 @@ function nextToastId(): string {
   return `toast-${Date.now().toString(36)}-${toastSequence.toString(36)}`;
 }
 
-const toastStackListeners = new Set<() => void>();
+const toastStackListeners = new Set<(connected: boolean) => void>();
 
 /** Connects the toast stack; pass `null` when it unmounts so later toasts warn instead of vanishing. */
 export function registerToast(manager: ToastManager | null) {
   toastManagerRef = manager;
-  if (manager) for (const listener of [...toastStackListeners]) listener();
+  for (const listener of [...toastStackListeners]) listener(manager !== null);
 }
 
-/** Called each time a toast stack connects: a toast dropped while there was none can be shown. */
-export function onToastStackConnected(listener: () => void): () => void {
+/**
+ * Called each time a toast stack connects or goes: while there is none no
+ * toast can be seen, and one dropped meanwhile can be shown on the next.
+ */
+export function onToastStackChanged(listener: (connected: boolean) => void): () => void {
   toastStackListeners.add(listener);
   return () => void toastStackListeners.delete(listener);
 }
@@ -95,10 +98,8 @@ type CustomToastConfig = {
   onShow?: () => void;
   /** `reason` says why it left the stack (`ToastHideReason`): an unmounted stack dismissed nothing. */
   onHide?: (reason: ToastHideReason) => void;
-  /** Told when this toast becomes the one in front of the stack, and when it no longer is. */
-  onFront?: (front: boolean) => void;
-  /** Answers true while the stack must not take this toast down to make room. */
-  keep?: () => boolean;
+  /** The stack must not take this toast down to make room: its owner does. */
+  keep?: boolean;
   debugLabel?: string;
   debugFields?: Record<string, unknown>;
 };
@@ -124,10 +125,7 @@ export type SheetConfig = {
  * null when it was dropped.
  */
 function submitToast(
-  config: Pick<
-    CustomToastConfig,
-    'durationMs' | 'onShow' | 'onHide' | 'onFront' | 'keep' | 'debugFields'
-  >,
+  config: Pick<CustomToastConfig, 'durationMs' | 'onShow' | 'onHide' | 'keep' | 'debugFields'>,
   toastId: string,
   component: (props: Record<string, unknown>) => React.ReactElement,
   [shown, hidden]: [string, string],
@@ -152,8 +150,7 @@ function submitToast(
     duration: config.durationMs,
     onShow: lifecycle(shown, config.onShow),
     onHide: lifecycle(hidden, config.onHide),
-    ...(config.keep ? { keep: config.keep } : {}),
-    ...(config.onFront ? { onFront: config.onFront } : {}),
+    ...(config.keep ? { keep: true } : {}),
   });
   const shownId = managerToastId;
   return () => manager.hide(shownId);
