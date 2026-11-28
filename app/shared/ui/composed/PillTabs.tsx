@@ -17,6 +17,7 @@ import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { SELECTION_HAPTICS } from '@/shared/ui/primitives/Haptics';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log } from '@/shared/lib/logger';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 export const PILL_TABS_HEIGHT = 56;
 
@@ -151,31 +152,33 @@ export function PillTabs<F extends string>({
   return (
     <Log name="PillTabs">
       <View style={styles.container}>
-        <FlatList
-          ref={flatListRef}
-          data={tabs as F[]}
-          keyExtractor={(item) => item}
-          renderItem={({ item, index }) => (
-            <PillTabItem
-              item={item}
-              label={labelFor?.(item) ?? item}
-              icon={iconFor?.(item)}
-              accessibilityRole={accessibilityRole}
-              index={index}
-              flatListRef={flatListRef}
-              activeTab={activeTab}
-              onTabChange={onTabChange}
-              testID={testIDFor?.(item)}
-              disabled={disabledFor?.(item)}
-              selectedVariant={selectedVariant}
-            />
-          )}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-          ListFooterComponent={trailing}
-        />
+        <ScrollHapticsBoundary>
+          <FlatList
+            ref={flatListRef}
+            data={tabs as F[]}
+            keyExtractor={(item) => item}
+            renderItem={({ item, index }) => (
+              <PillTabItem
+                item={item}
+                label={labelFor?.(item) ?? item}
+                icon={iconFor?.(item)}
+                accessibilityRole={accessibilityRole}
+                index={index}
+                flatListRef={flatListRef}
+                activeTab={activeTab}
+                onTabChange={onTabChange}
+                testID={testIDFor?.(item)}
+                disabled={disabledFor?.(item)}
+                selectedVariant={selectedVariant}
+              />
+            )}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            ListFooterComponent={trailing}
+          />
+        </ScrollHapticsBoundary>
       </View>
     </Log>
   );

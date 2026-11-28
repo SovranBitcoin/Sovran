@@ -17,6 +17,7 @@ import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 const RECENT_PEOPLE_VISUAL_SCOPE = 'feed.search.recent_people';
 
@@ -93,41 +94,43 @@ export function RecentPeopleSearchStrip({
           </Pressable>
         ) : null}
       </HStack>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="always"
-        onLayout={handleStripLayout}
-        onContentSizeChange={handleStripContentSizeChange}
-        onScroll={stripScrollHandler}
-        scrollEventThrottle={250}
-        contentContainerClassName="gap-2.5">
-        {rows.map((row, index) => (
-          <VisualLayoutProbe
-            key={row.pubkey}
-            scope={RECENT_PEOPLE_VISUAL_SCOPE}
-            surface="search"
-            component="RecentPersonCard"
-            itemKey={`person:${row.pubkey.slice(0, 12)}`}
-            itemType={row.isLoading && !row.metadata ? 'loading' : 'loaded'}
-            index={index}
-            extra={{ title }}>
-            <RecentPersonCard
-              pubkey={row.pubkey}
-              displayName={resolveIdentityName({
-                pubkey: row.pubkey,
-                nostrProfile: row.metadata,
-              })}
-              picture={row.metadata?.picture}
-              subtitle={row.metadata?.nip05 ?? safeNpub(row.pubkey)}
-              subtitleEllipsizeMode={row.metadata?.nip05 ? 'tail' : 'middle'}
-              isLoading={row.isLoading && !row.metadata}
-              foreground={foreground}
-              muted={muted}
-            />
-          </VisualLayoutProbe>
-        ))}
-      </ScrollView>
+      <ScrollHapticsBoundary>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          onLayout={handleStripLayout}
+          onContentSizeChange={handleStripContentSizeChange}
+          onScroll={stripScrollHandler}
+          scrollEventThrottle={250}
+          contentContainerClassName="gap-2.5">
+          {rows.map((row, index) => (
+            <VisualLayoutProbe
+              key={row.pubkey}
+              scope={RECENT_PEOPLE_VISUAL_SCOPE}
+              surface="search"
+              component="RecentPersonCard"
+              itemKey={`person:${row.pubkey.slice(0, 12)}`}
+              itemType={row.isLoading && !row.metadata ? 'loading' : 'loaded'}
+              index={index}
+              extra={{ title }}>
+              <RecentPersonCard
+                pubkey={row.pubkey}
+                displayName={resolveIdentityName({
+                  pubkey: row.pubkey,
+                  nostrProfile: row.metadata,
+                })}
+                picture={row.metadata?.picture}
+                subtitle={row.metadata?.nip05 ?? safeNpub(row.pubkey)}
+                subtitleEllipsizeMode={row.metadata?.nip05 ? 'tail' : 'middle'}
+                isLoading={row.isLoading && !row.metadata}
+                foreground={foreground}
+                muted={muted}
+              />
+            </VisualLayoutProbe>
+          ))}
+        </ScrollView>
+      </ScrollHapticsBoundary>
     </VisualLayoutProbe>
   );
 }

@@ -33,6 +33,7 @@ import {
 } from './useChatSurfacePerfLogger';
 import { useMessageGrouping } from './useMessageGrouping';
 import type { ChatBubbleMessage, ChatBubbleRenderArgs } from './types';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 interface ChatScreenProps {
   surface: string;
@@ -387,31 +388,33 @@ export function ChatScreen({
             {messages.length === 0 ? (
               <RNView style={{ flex: 1 }}>{wrappedEmptyContent}</RNView>
             ) : (
-              <FlashList
-                testID="chat-message-list"
-                data={messages}
-                // Android form-sheet: top-edge drag dismisses, mid-scroll scrolls.
-                nestedScrollEnabled
-                keyExtractor={keyExtractor}
-                renderItem={renderItem}
-                // Chat-bottom behavior via FlashList v2's maintainVisibleContentPosition:
-                // - `startRenderingFromBottom` lands the first paint at the latest
-                //   message AND docks short histories to the bottom (replacing
-                //   FlashList's `initialScrollAtEnd` + `alignItemsAtEnd`).
-                // - `autoscrollToBottomThreshold` keeps the viewport pinned to the
-                //   latest when new messages append, as long as the user is near the
-                //   bottom (replacing `maintainScrollAtEnd` + threshold).
-                // mVCP also keeps the visible item anchored when items above the
-                // viewport resize/load late (bubble-height measurements, etc.).
-                maintainVisibleContentPosition={{
-                  startRenderingFromBottom: true,
-                  autoscrollToBottomThreshold: 0.1,
-                }}
-                showsVerticalScrollIndicator={false}
-                onStartReached={onStartReached}
-                onStartReachedThreshold={onStartReachedThreshold}
-                contentContainerStyle={listContentContainerStyle}
-              />
+              <ScrollHapticsBoundary>
+                <FlashList
+                  testID="chat-message-list"
+                  data={messages}
+                  // Android form-sheet: top-edge drag dismisses, mid-scroll scrolls.
+                  nestedScrollEnabled
+                  keyExtractor={keyExtractor}
+                  renderItem={renderItem}
+                  // Chat-bottom behavior via FlashList v2's maintainVisibleContentPosition:
+                  // - `startRenderingFromBottom` lands the first paint at the latest
+                  //   message AND docks short histories to the bottom (replacing
+                  //   FlashList's `initialScrollAtEnd` + `alignItemsAtEnd`).
+                  // - `autoscrollToBottomThreshold` keeps the viewport pinned to the
+                  //   latest when new messages append, as long as the user is near the
+                  //   bottom (replacing `maintainScrollAtEnd` + threshold).
+                  // mVCP also keeps the visible item anchored when items above the
+                  // viewport resize/load late (bubble-height measurements, etc.).
+                  maintainVisibleContentPosition={{
+                    startRenderingFromBottom: true,
+                    autoscrollToBottomThreshold: 0.1,
+                  }}
+                  showsVerticalScrollIndicator={false}
+                  onStartReached={onStartReached}
+                  onStartReachedThreshold={onStartReachedThreshold}
+                  contentContainerStyle={listContentContainerStyle}
+                />
+              </ScrollHapticsBoundary>
             )}
           </Reanimated.View>
         )}
@@ -433,18 +436,20 @@ export function ChatScreen({
         style={{ position: 'absolute', left: 0, right: 0, bottom: resolvedBottomInset }}>
         <RNView onLayout={handleComposerLayout}>
           {composerActions ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{
-                paddingHorizontal: 12,
-                gap: 8,
-                alignItems: 'center',
-              }}
-              style={{ flexGrow: 0 }}>
-              {composerActions}
-            </ScrollView>
+            <ScrollHapticsBoundary>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{
+                  paddingHorizontal: 12,
+                  gap: 8,
+                  alignItems: 'center',
+                }}
+                style={{ flexGrow: 0 }}>
+                {composerActions}
+              </ScrollView>
+            </ScrollHapticsBoundary>
           ) : null}
           <LiquidChatComposer
             value={draft}

@@ -71,6 +71,7 @@ import {
   useSwapTransactionsStore,
   type SwapGroup,
 } from '@/shared/stores/profile/swapTransactionsStore';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 // ---------------------------------------------------------------------------
 // Timeline item: a discriminated union so transactions and swap groups can
@@ -861,45 +862,49 @@ export const Transactions = React.memo(
           <View
             style={[styles.listContainer, !settled && styles.listHidden]}
             pointerEvents={settled ? 'auto' : 'none'}>
-            <FlashList
-              key={listKey}
-              ref={flashListRef}
-              style={{ flex: 1 }}
-              // Android: this timeline renders inside the transactions form-sheet;
-              // opt into nested scrolling so dragging it down scrolls the list
-              // instead of dismissing the sheet. No-op when not sheet-nested.
-              nestedScrollEnabled
-              data={sectionsToDisplay}
-              keyExtractor={(section) => section.index ?? section.title}
-              // FlashList v2 measures section heights synchronously, so there is no
-              // estimate to supply. A collapsing transaction row animates its own
-              // height (Transaction.tsx, an explicit timing on the height prop);
-              // the sections below reflow as FlashList re-measures (the legend-only
-              // `itemLayoutAnimation` that animated sibling reflow has no v2
-              // equivalent, so that reflow is now immediate).
-              drawDistance={400}
-              maintainVisibleContentPosition={MVCP_DISABLED}
-              onEndReached={onEndReached}
-              // One full viewport of lookahead: with small history pages the
-              // next fetch must start before the user reaches the end, or
-              // fast scrolling hits a visible wait.
-              onEndReachedThreshold={1}
-              contentInsetAdjustmentBehavior={disableContentInsetAdjustment ? 'never' : 'automatic'}
-              ListHeaderComponent={resolvedHeader}
-              ListEmptyComponent={emptyComponent}
-              onScroll={onScroll}
-              scrollEventThrottle={16}
-              // Grabbing the list mid-animation cancels the pill jump's claim on
-              // the viewport: tracking resumes immediately (also a safety net if
-              // the scrollToIndex promise never settles).
-              onScrollBeginDrag={() => {
-                programmaticScrollRef.current = false;
-              }}
-              onViewableItemsChanged={handleViewableItemsChanged}
-              viewabilityConfig={MONTH_VIEWABILITY_CONFIG}
-              renderItem={renderSection}
-              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
-            />
+            <ScrollHapticsBoundary>
+              <FlashList
+                key={listKey}
+                ref={flashListRef}
+                style={{ flex: 1 }}
+                // Android: this timeline renders inside the transactions form-sheet;
+                // opt into nested scrolling so dragging it down scrolls the list
+                // instead of dismissing the sheet. No-op when not sheet-nested.
+                nestedScrollEnabled
+                data={sectionsToDisplay}
+                keyExtractor={(section) => section.index ?? section.title}
+                // FlashList v2 measures section heights synchronously, so there is no
+                // estimate to supply. A collapsing transaction row animates its own
+                // height (Transaction.tsx, an explicit timing on the height prop);
+                // the sections below reflow as FlashList re-measures (the legend-only
+                // `itemLayoutAnimation` that animated sibling reflow has no v2
+                // equivalent, so that reflow is now immediate).
+                drawDistance={400}
+                maintainVisibleContentPosition={MVCP_DISABLED}
+                onEndReached={onEndReached}
+                // One full viewport of lookahead: with small history pages the
+                // next fetch must start before the user reaches the end, or
+                // fast scrolling hits a visible wait.
+                onEndReachedThreshold={1}
+                contentInsetAdjustmentBehavior={
+                  disableContentInsetAdjustment ? 'never' : 'automatic'
+                }
+                ListHeaderComponent={resolvedHeader}
+                ListEmptyComponent={emptyComponent}
+                onScroll={onScroll}
+                scrollEventThrottle={16}
+                // Grabbing the list mid-animation cancels the pill jump's claim on
+                // the viewport: tracking resumes immediately (also a safety net if
+                // the scrollToIndex promise never settles).
+                onScrollBeginDrag={() => {
+                  programmaticScrollRef.current = false;
+                }}
+                onViewableItemsChanged={handleViewableItemsChanged}
+                viewabilityConfig={MONTH_VIEWABILITY_CONFIG}
+                renderItem={renderSection}
+                contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
+              />
+            </ScrollHapticsBoundary>
           </View>
           {!settled && (
             <View style={styles.settleOverlay} pointerEvents="none">

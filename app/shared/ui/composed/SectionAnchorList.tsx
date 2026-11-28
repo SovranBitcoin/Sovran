@@ -66,6 +66,7 @@ import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { log, useMountLog, useRenderLogger } from '@/shared/lib/logger';
 import { zIndex } from '@/shared/styles/tokens';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 const sectionListLog = log.child({ module: 'sectionAnchorList' });
 
@@ -504,29 +505,31 @@ export function SectionAnchorList<T>({
         // the chrome.
         <View style={{ flex: 1, paddingTop: viewportTopOffset }}>{overrideContent}</View>
       ) : (
-        <FlashList
-          ref={listRef}
-          data={flatItems}
-          renderItem={renderListItem}
-          keyExtractor={listKeyExtractor}
-          getItemType={getItemType}
-          extraData={{ extraData, contentBottomInset }}
-          ListFooterComponent={<View style={{ height: contentBottomInset }} />}
-          // Tuned down from 250 → 150 after a stress test showed that
-          // continuous fast scroll across many sections caused 6s+ JS
-          // thread blocks: the bigger the over-render buffer, the more
-          // rows the list synchronously reconciles per scroll frame.
-          // 150px = ~4 rows ahead of the viewport at 40px row height —
-          // enough to avoid blank flashes at typical scroll velocities,
-          // small enough that fast flicks don't pre-render a long tail.
-          drawDistance={150}
-          contentContainerStyle={listContentContainerStyleMerged}
-          onViewableItemsChanged={handleViewableItemsChanged}
-          viewabilityConfig={ANCHOR_VIEWABILITY_CONFIG}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          renderScrollComponent={renderScrollComponent}
-        />
+        <ScrollHapticsBoundary>
+          <FlashList
+            ref={listRef}
+            data={flatItems}
+            renderItem={renderListItem}
+            keyExtractor={listKeyExtractor}
+            getItemType={getItemType}
+            extraData={{ extraData, contentBottomInset }}
+            ListFooterComponent={<View style={{ height: contentBottomInset }} />}
+            // Tuned down from 250 → 150 after a stress test showed that
+            // continuous fast scroll across many sections caused 6s+ JS
+            // thread blocks: the bigger the over-render buffer, the more
+            // rows the list synchronously reconciles per scroll frame.
+            // 150px = ~4 rows ahead of the viewport at 40px row height —
+            // enough to avoid blank flashes at typical scroll velocities,
+            // small enough that fast flicks don't pre-render a long tail.
+            drawDistance={150}
+            contentContainerStyle={listContentContainerStyleMerged}
+            onViewableItemsChanged={handleViewableItemsChanged}
+            viewabilityConfig={ANCHOR_VIEWABILITY_CONFIG}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            renderScrollComponent={renderScrollComponent}
+          />
+        </ScrollHapticsBoundary>
       )}
 
       {/* Top chrome — absolute over the body. ScrollEdgeFade is the
@@ -549,44 +552,46 @@ export function SectionAnchorList<T>({
           {aboveAnchors != null && <View onLayout={handleAboveAnchorsLayout}>{aboveAnchors}</View>}
           {showAnchors && (
             <View onLayout={handleAnchorBarLayout} style={[styles.anchorBarOuter, anchorBarStyle]}>
-              <ScrollView
-                ref={tabScrollRef}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.anchorBarWrapper}
-                contentContainerStyle={styles.anchorBarContent}>
-                {sections.map((s) => {
-                  const isSelected = activeAnchor === s.id;
-                  return (
-                    <Pressable
-                      key={s.id}
-                      testID={s.anchor.testID ?? `section-anchor-${s.id}`}
-                      accessibilityRole="tab"
-                      accessibilityLabel={s.anchor.label}
-                      accessibilityState={{ selected: isSelected }}
-                      onPress={() => handleAnchorPress(s.id)}
-                      onLayout={(e) => {
-                        tabOffsets.current[s.id] = {
-                          x: e.nativeEvent.layout.x,
-                          width: e.nativeEvent.layout.width,
-                        };
-                      }}
-                      activeOpacity={0.7}
-                      style={[
-                        styles.anchorPill,
-                        { backgroundColor: isSelected ? surfaceTertiary : 'transparent' },
-                      ]}>
-                      {s.anchor.icon}
-                      <Text
-                        size={12}
-                        bold
-                        style={{ color: isSelected ? foreground : withAlpha(foreground, 0.7) }}>
-                        {s.anchor.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+              <ScrollHapticsBoundary>
+                <ScrollView
+                  ref={tabScrollRef}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.anchorBarWrapper}
+                  contentContainerStyle={styles.anchorBarContent}>
+                  {sections.map((s) => {
+                    const isSelected = activeAnchor === s.id;
+                    return (
+                      <Pressable
+                        key={s.id}
+                        testID={s.anchor.testID ?? `section-anchor-${s.id}`}
+                        accessibilityRole="tab"
+                        accessibilityLabel={s.anchor.label}
+                        accessibilityState={{ selected: isSelected }}
+                        onPress={() => handleAnchorPress(s.id)}
+                        onLayout={(e) => {
+                          tabOffsets.current[s.id] = {
+                            x: e.nativeEvent.layout.x,
+                            width: e.nativeEvent.layout.width,
+                          };
+                        }}
+                        activeOpacity={0.7}
+                        style={[
+                          styles.anchorPill,
+                          { backgroundColor: isSelected ? surfaceTertiary : 'transparent' },
+                        ]}>
+                        {s.anchor.icon}
+                        <Text
+                          size={12}
+                          bold
+                          style={{ color: isSelected ? foreground : withAlpha(foreground, 0.7) }}>
+                          {s.anchor.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </ScrollHapticsBoundary>
             </View>
           )}
         </View>

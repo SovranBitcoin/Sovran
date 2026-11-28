@@ -32,6 +32,7 @@ import {
   unitDefinition,
   type SwitchableUnit,
 } from 'wallet/units';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 // Preview unit list — broader than the wallet's live ACCOUNTS so users can
 // theme units that don't exist yet.
@@ -171,18 +172,20 @@ export function ThemePreviewScreen() {
             </BottomButtons>
           ) : null
         }>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          snapToInterval={cardWidth + CARD_GUTTER}
-          decelerationRate="fast"
-          contentContainerStyle={{
-            paddingHorizontal: (screenWidth - cardWidth) / 2,
-            gap: CARD_GUTTER,
-            paddingVertical: 16,
-          }}>
-          {cards}
-        </ScrollView>
+        <ScrollHapticsBoundary>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={cardWidth + CARD_GUTTER}
+            decelerationRate="fast"
+            contentContainerStyle={{
+              paddingHorizontal: (screenWidth - cardWidth) / 2,
+              gap: CARD_GUTTER,
+              paddingVertical: 16,
+            }}>
+            {cards}
+          </ScrollView>
+        </ScrollHapticsBoundary>
 
         <Text
           size={14}

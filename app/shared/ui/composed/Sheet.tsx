@@ -25,6 +25,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { cn } from '@/shared/lib/classNames';
 import { injectParts } from '@/shared/lib/injectParts';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 const OPEN_SPRING = { damping: 500, stiffness: 1000, mass: 3, overshootClamping: true };
 const CLOSE_TIMING = { duration: 250, easing: Easing.out(Easing.exp) };
@@ -266,5 +267,9 @@ export function SheetScrollView({ sheet, ...props }: ScrollViewProps & { sheet?:
     offset.set(event.contentOffset.y);
   });
   const list = <Animated.ScrollView {...props} onScroll={onScroll} scrollEventThrottle={16} />;
-  return sheet ? <GestureDetector gesture={sheet.gesture}>{list}</GestureDetector> : list;
+  return (
+    <ScrollHapticsBoundary>
+      {sheet ? <GestureDetector gesture={sheet.gesture}>{list}</GestureDetector> : list}
+    </ScrollHapticsBoundary>
+  );
 }

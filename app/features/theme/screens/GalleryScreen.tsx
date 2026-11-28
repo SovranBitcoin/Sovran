@@ -39,6 +39,7 @@ import {
   type AlbumListEntry,
   type AlbumAuthor,
 } from '@/features/theme/lib/useAlbumList';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 const PREVIEW_UNIT_IDS: string[] = [...SWITCHABLE_UNITS];
 const CARD_RATIO = 2.05;
@@ -83,40 +84,45 @@ export function GalleryScreen() {
     <>
       <Stack.Screen options={{ title: 'Gallery' }} />
       <Screen name="GalleryScreen" scroll="custom">
-        <ScrollView
-          contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={{ paddingBottom: bottomPadding, paddingTop: headerHeight + 8 }}
-          showsVerticalScrollIndicator={false}
-          // Android: gallery opens as a form-sheet; opt into nested scrolling so
-          // dragging the page down scrolls instead of dismissing. No-op on iOS.
-          nestedScrollEnabled>
-          {byTopic.length === 0 ? (
-            <Text size={13} className="mt-12 text-center opacity-50" style={{ color: foreground }}>
-              Loading albums…
-            </Text>
-          ) : null}
-          {byTopic.map((group) => (
-            <View key={group.key} className="mt-5">
-              <SectionHeader groupKey={group.key} topic={group.topic} author={group.author} />
-              <FlatList
-                horizontal
-                data={group.albums}
-                keyExtractor={(a) => a.slug}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: SECTION_PADDING }}
-                renderItem={({ item }) => (
-                  <AlbumCard
-                    album={item}
-                    isActive={activeAlbumSlug === item.slug}
-                    cardWidth={cardWidth}
-                    cardHeight={cardHeight}
-                    onPress={() => handlePickAlbum(item.slug)}
-                  />
-                )}
-              />
-            </View>
-          ))}
-        </ScrollView>
+        <ScrollHapticsBoundary>
+          <ScrollView
+            contentInsetAdjustmentBehavior="never"
+            contentContainerStyle={{ paddingBottom: bottomPadding, paddingTop: headerHeight + 8 }}
+            showsVerticalScrollIndicator={false}
+            // Android: gallery opens as a form-sheet; opt into nested scrolling so
+            // dragging the page down scrolls instead of dismissing. No-op on iOS.
+            nestedScrollEnabled>
+            {byTopic.length === 0 ? (
+              <Text
+                size={13}
+                className="mt-12 text-center opacity-50"
+                style={{ color: foreground }}>
+                Loading albums…
+              </Text>
+            ) : null}
+            {byTopic.map((group) => (
+              <View key={group.key} className="mt-5">
+                <SectionHeader groupKey={group.key} topic={group.topic} author={group.author} />
+                <FlatList
+                  horizontal
+                  data={group.albums}
+                  keyExtractor={(a) => a.slug}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: SECTION_PADDING }}
+                  renderItem={({ item }) => (
+                    <AlbumCard
+                      album={item}
+                      isActive={activeAlbumSlug === item.slug}
+                      cardWidth={cardWidth}
+                      cardHeight={cardHeight}
+                      onPress={() => handlePickAlbum(item.slug)}
+                    />
+                  )}
+                />
+              </View>
+            ))}
+          </ScrollView>
+        </ScrollHapticsBoundary>
       </Screen>
     </>
   );
