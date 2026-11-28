@@ -4,18 +4,18 @@
  * A receive whose mint response was lost stays `executing` until something
  * runs Coco's receive recovery. Startup runs it once; this owner runs
  * `recoverPendingPaymentRequestReceiveAttempts` (which also sweeps ordinary
- * executing receives) every 30 s while Coco has a receive in flight, and on
- * a return to the foreground or to the network. With nothing in flight it
- * schedules nothing.
+ * executing receives) every 30 s while Coco has an executing receive or an
+ * unfinished payment-request attempt, and on a return to the foreground or to
+ * the network. With no receive work it schedules nothing.
  *
- * Coco emits no event when a receive enters execution, so a receive seen being
- * prepared is watched every 5 s until it leaves `prepared` (or for at most two
- * minutes); one that went `executing` is then in flight.
+ * Coco emits no event when a receive enters execution, so while one is
+ * prepared the loop keeps looking, every 5 s at first and then every 30 s.
  */
 import type { Manager } from '@cashu/coco-core';
 import { AppState } from 'react-native';
 
 import { getOfflineStatus, subscribeOfflineStatus } from '@/runtime/connectivity';
+import { hasPendingReceiveAttempts } from '@/shared/lib/cashu/managerInternals';
 import { log, redactError } from '@/shared/lib/logger';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
@@ -24,46 +24,50 @@ import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
 const RECEIVE_RECOVERY_TICK_MS = 5_000;
 /** The least time between two recovery runs (main's cooldown). */
 const RECEIVE_RECOVERY_COOLDOWN_MS = 30_000;
-/** How long a receive seen being prepared is watched for silent execution. */
-const PREPARED_WATCH_MS = 120_000;
 
 /** Starts the loop for `manager`; returns its stop. */
 export function startReceiveRecovery(manager: Manager, isLive: () => boolean): () => void {
   let stopped = false;
   let running = false;
-  let again = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let again: { force: boolean } | null = null;
+  let timer: { handle: ReturnType<typeof setTimeout>; due: number } | null = null;
   // Startup recovery has just run.
   let lastRecoveryAt = Date.now();
-  const watched = new Map<string, number>();
+  let lastPreparedAt = Date.now();
 
   const schedule = (delay: number) => {
-    if (stopped || timer) return;
-    timer = setTimeout(() => {
+    const due = Date.now() + delay;
+    if (stopped || (timer && timer.due <= due)) return;
+    if (timer) clearTimeout(timer.handle);
+    const handle = setTimeout(() => {
       timer = null;
       void pass(false);
     }, delay);
+    timer = { handle, due };
   };
 
   const pass = async (force: boolean): Promise<void> => {
     if (stopped || !isLive()) return;
     if (running) {
-      again = true;
+      again = { force: force || !!again?.force };
       return;
     }
     if (AppState.currentState !== 'active') return; // the foreground listener resumes
     running = true;
-    let busy = false;
+    let next: number | null = null;
     try {
-      const inFlight = await manager.ops.receive.listInFlight();
-      for (const [id, since] of watched) {
-        const operation = await manager.ops.receive.get(id);
-        if (operation?.state !== 'prepared' || Date.now() - since > PREPARED_WATCH_MS)
-          watched.delete(id);
-      }
-      busy = inFlight.length > 0 || watched.size > 0;
+      const [inFlight, attempts, prepared] = await Promise.all([
+        manager.ops.receive.listInFlight(),
+        hasPendingReceiveAttempts(manager),
+        manager.ops.receive.listPrepared(),
+      ]);
+      const work = inFlight.length > 0 || attempts;
+      const recent = Date.now() - lastPreparedAt < RECEIVE_RECOVERY_COOLDOWN_MS;
+      if (work || (prepared.length > 0 && recent)) next = RECEIVE_RECOVERY_TICK_MS;
+      else if (prepared.length > 0) next = RECEIVE_RECOVERY_COOLDOWN_MS;
       if (
-        inFlight.length > 0 &&
+        work &&
+        !stopped &&
         isLive() &&
         isSafeToMint(useWalletLifecycleStore.getState().restoreStatus) &&
         (force || Date.now() - lastRecoveryAt >= RECEIVE_RECOVERY_COOLDOWN_MS)
@@ -72,19 +76,20 @@ export function startReceiveRecovery(manager: Manager, isLive: () => boolean): (
         await manager.recoverPendingPaymentRequestReceiveAttempts();
       }
     } catch (error) {
-      busy = true;
+      next = RECEIVE_RECOVERY_TICK_MS;
       log.warn('coco.receive_recovery.failed', { error: redactError(error) });
     } finally {
       running = false;
     }
     if (again) {
-      again = false;
-      void pass(force);
-    } else if (busy) schedule(RECEIVE_RECOVERY_TICK_MS);
+      const rerun = again;
+      again = null;
+      void pass(rerun.force);
+    } else if (next !== null) schedule(next);
   };
 
-  const offPrepared = manager.on('receive-op:prepared', ({ operationId }) => {
-    watched.set(operationId, Date.now());
+  const offPrepared = manager.on('receive-op:prepared', () => {
+    lastPreparedAt = Date.now();
     schedule(RECEIVE_RECOVERY_TICK_MS);
   });
   const foreground = AppState.addEventListener('change', (state) => {
@@ -100,7 +105,7 @@ export function startReceiveRecovery(manager: Manager, isLive: () => boolean): (
 
   return () => {
     stopped = true;
-    if (timer) clearTimeout(timer);
+    if (timer) clearTimeout(timer.handle);
     timer = null;
     offPrepared();
     foreground.remove();

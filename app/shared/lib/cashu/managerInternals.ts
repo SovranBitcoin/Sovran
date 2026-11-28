@@ -69,6 +69,11 @@ interface ManagerInternals {
   walletRestoreService: {
     restoreKeyset(mintUrl: string, wallet: Wallet, keysetId: string, unit?: string): Promise<void>;
   };
+  paymentRequestReceiveService: {
+    attemptRepository: {
+      getByState(state: 'received' | 'validating' | 'receiving'): Promise<unknown[]>;
+    };
+  };
   mintOperationRepository: {
     delete(id: string): Promise<void>;
   };
@@ -117,6 +122,14 @@ export async function openLocalCocoManager(config: CocoConfig): Promise<Manager>
     }
     throw new CocoInitializationError('Coco initialization failed', 'confirmed', error);
   }
+}
+
+/** Whether a payment-request receive attempt still waits for recovery. Local DB, no network. */
+export async function hasPendingReceiveAttempts(manager: Manager): Promise<boolean> {
+  const attempts = internals(manager).paymentRequestReceiveService.attemptRepository;
+  const states = ['received', 'validating', 'receiving'] as const;
+  const found = await Promise.all(states.map((state) => attempts.getByState(state)));
+  return found.some((rows) => rows.length > 0);
 }
 
 /** Start Coco's existing owners and run its startup sweeps in upstream order. */
