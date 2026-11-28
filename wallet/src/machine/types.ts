@@ -1260,6 +1260,12 @@ export interface ScanOptions {
   source?: "clipboard" | "gallery" | string;
   /** When true, resets all flow state before processing the scan input. */
   reset?: boolean;
+  /**
+   * Called once when the machine accepts the scanned payload as something it
+   * can act on: a supported input type, or the first part of a multi-part UR.
+   * Not called for unsupported input. The camera fires its "got it" tap here.
+   */
+  onRecognised?: () => void;
 }
 
 export interface ProcessResult {

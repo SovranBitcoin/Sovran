@@ -44,6 +44,14 @@ jest.mock('@react-native-async-storage/async-storage', () => {
     },
   };
 });
+const mockImpact = jest.fn(async (_style?: string) => undefined);
+jest.mock('expo-haptics', () => ({
+  impactAsync: (style?: string) => mockImpact(style),
+  selectionAsync: jest.fn(async () => undefined),
+  notificationAsync: jest.fn(async () => undefined),
+  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+}));
 jest.mock('@cashu/coco-react', () => ({ useManager: () => mockManagerHolder.current }));
 jest.mock('expo-router', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
@@ -243,6 +251,19 @@ afterEach(() => {
 });
 
 describe('a live scan', () => {
+  it('taps "recognised" once for a code the wallet accepts', async () => {
+    await mount();
+    await scan(TOKEN);
+    expect(mockImpact.mock.calls).toEqual([['medium']]);
+  });
+
+  it('does not tap "recognised" for unsupported text (its popup carries the haptic)', async () => {
+    await mount();
+    await scan('hello world');
+    expect(staticPopup).toHaveBeenCalledWith('unsupported-input', { text: 'Unsupported input' });
+    expect(mockImpact).not.toHaveBeenCalled();
+  });
+
   it('opens the receive-token screen for an ecash token and leaves the camera idle', async () => {
     await mount();
 

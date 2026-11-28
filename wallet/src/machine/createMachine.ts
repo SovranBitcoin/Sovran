@@ -198,6 +198,8 @@ interface NfcTap {
 interface ScanOrigin {
   source: string | undefined;
   nfc: NfcReadHandover | null;
+  /** The scanner's "recognised" callback (`ScanOptions.onRecognised`). */
+  onRecognised?: () => void;
 }
 
 /**
@@ -251,6 +253,8 @@ export function createPaymentMachine(
 
   let urDecoder: ReturnType<NonNullable<typeof createURDecoder>> | null =
     createURDecoder?.() ?? null;
+  /** The current UR decoder has taken a part (the scan was recognised). */
+  let urPartReceived = false;
   let processedScanInput: string | null = null;
   // The tag session and the unit belong to one NFC tap at a time, and the
   // adapter cannot tell one session from the next. `nfcRead` counts the NFC
@@ -315,6 +319,7 @@ export function createPaymentMachine(
     processedScanInput = null;
     if (createURDecoder) {
       urDecoder = createURDecoder();
+      urPartReceived = false;
     }
   }
 
@@ -1641,6 +1646,12 @@ export function createPaymentMachine(
       if (event.type === "EXECUTE") {
         const scanSource = origin?.source;
         flowCtx.source = scanSource;
+        // The classifier settled on a type the wallet handles: the scan is
+        // recognised. An `ignore` intent is the unsupported-input path.
+        if (flowCtx.intent && flowCtx.intent.type !== "ignore" && origin?.onRecognised) {
+          const recognised = origin.onRecognised;
+          tell("onRecognised", () => recognised());
+        }
         if (notifications?.onScanResolved && flowCtx.parsed) {
           const optionKinds =
             flowCtx.parsed.options.length > 0
@@ -2339,12 +2350,22 @@ export function createPaymentMachine(
     if (isUR && createURDecoder && urDecoder) {
       urDecoder.receivePart(data);
       const nextProgress = urDecoder.getProgress();
+      // A multi-part code is recognised on its first part, once.
+      const firstPart = !urPartReceived;
+      urPartReceived = true;
+      if (firstPart && origin.onRecognised) {
+        const recognised = origin.onRecognised;
+        tell("onRecognised", () => recognised());
+      }
 
       if (urDecoder.isComplete() && urDecoder.isSuccess()) {
         const decoded = urDecoder.resultUR().decodeCBOR();
         const decodedString = new TextDecoder().decode(decoded);
-        await runTurn({ type: "EXECUTE", input: decodedString }, origin);
+        // Already recognised on its first part: the assembled payload does not tap again.
+        const { onRecognised: _tapped, ...assembled } = origin;
+        await runTurn({ type: "EXECUTE", input: decodedString }, assembled);
         urDecoder = createURDecoder();
+        urPartReceived = false;
         return { urInProgress: false };
       }
 
@@ -2378,6 +2399,9 @@ export function createPaymentMachine(
           const origin: ScanOrigin = {
             source: scanSource,
             nfc: scanSource === "nfc" ? { read: ++nfcRead, taken: "no" } : null,
+            ...(options?.onRecognised
+              ? { onRecognised: options.onRecognised }
+              : {}),
           };
 
           if (hasData) {

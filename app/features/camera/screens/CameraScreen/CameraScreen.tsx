@@ -59,6 +59,10 @@ async function attemptScan(
   }
 }
 
+const recognisedHaptic = () => {
+  void EnhancedHaptics.actionHaptic();
+};
+
 export function CameraScreen() {
   useLifecycleLogger('CameraScreen');
   const params = useRouteParams(cameraRouteParamsSchema, { where: 'camera' });
@@ -154,16 +158,15 @@ export function CameraScreen() {
     if (data.data === lastScanRef.current.data && now - lastScanRef.current.t < 500) return;
     lastScanRef.current = { data: data.data, t: now };
 
-    // One "got it" tap when a code is recognised; a multi-frame UR taps on its
-    // first frame only (later frames arrive while it is still processing).
-    if (!isProcessingRef.current) void EnhancedHaptics.actionHaptic();
     log.info('camera.scan.detected', {
       type: data.type ?? 'qr',
       isUr,
       dataLength: data.data.length,
     });
+    // One "got it" tap when the wallet accepts the code (a multi-part UR on its
+    // first part); unsupported text gets the unsupported popup's haptic instead.
     await runScan('camera.scan.failed', () =>
-      machine.scan?.(data.data, { source: data.type ?? 'qr' })
+      machine.scan?.(data.data, { source: data.type ?? 'qr', onRecognised: recognisedHaptic })
     );
   };
 
