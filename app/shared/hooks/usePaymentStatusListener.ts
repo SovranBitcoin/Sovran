@@ -28,7 +28,7 @@ import {
   rotateStandingPaymentRequest,
   standingPaymentRequestKey,
 } from 'wallet';
-import { rollbackIntentOf } from 'wallet/rollbackIntent';
+import { takeRollbackIntent } from 'wallet/rollbackIntent';
 import { describeError } from '@/shared/lib/errors';
 import {
   paymentToasts,
@@ -349,7 +349,7 @@ export const UNTOLD_FAILURES = {
   'quote-expired':
     'An unpaid quote that runs out was never a payment. Coco ends no operation for it: it has no expiry event, and fails a mint operation only for a quote it cannot account for (coco packages/core/operations/mint/MintOperationService.ts:955-962).',
   'user-cancel':
-    'The person pressed Cancel on the transaction in front, and this session recorded that for this operation before asking Coco (wallet `recordRollbackIntent`). A send rolled back with no error and no such record is a failure: the app cancels a prepared send itself when executing or delivering it fails.',
+    'The person pressed Cancel on the transaction in front: this session is asking Coco for that rollback as its event arrives (wallet `withRollbackIntent`). A rollback nobody is asking for at that moment is a failure, whatever its `error` says (Coco writes the reason of a cancel there too): the app cancels a prepared send itself when executing or delivering it fails.',
   'internal-reclaim':
     'A reclaim or sweep the app ran on its own (an unredeemed AI payment, an old claim restarted, a swap leg given up): the person did not start it, and its ecash is back in the wallet.',
   'swap-leg': 'A leg of the running swap: the swap\u2019s one toast tells the swap.',
@@ -923,7 +923,7 @@ export function usePaymentStatusListener(): void {
         error: operation.error,
       });
       const key = toastKey.receive(mintUrl, operation.id);
-      if (rollbackIntentOf(operation.id) === 'internal') {
+      if (takeRollbackIntent(operation.id) === 'internal') {
         return leaveUntold(key, 'internal-reclaim');
       }
       if (!paymentToasts.get(key) && fromEarlierSession(operation)) {
@@ -947,15 +947,15 @@ export function usePaymentStatusListener(): void {
     // A send ended without being spent (coco
     // packages/core/operations/send/SendOperationService.ts): its swap failed
     // (:1553, the operation carries the error), or it was cancelled (:1566) or
-    // reclaimed (:720). Coco emits the same event, with no error, whoever
-    // asked: the person, or the app giving up a send it could not execute or
-    // deliver (wallet/src/operations/defaultOperations.ts `executeSendWithRescue`).
-    // Only a rollback this session recorded as asked for is not a failure.
+    // reclaimed (:720). Coco emits the same event whoever asked: the person,
+    // or the app giving up a send it could not execute or deliver
+    // (wallet/src/operations/defaultOperations.ts `executeSendWithRescue`).
+    // Only a rollback this session is asking for on purpose is not a failure.
     const offSendRolledBack = manager.on(
       'send:rolled-back',
       ({ mintUrl, operationId, operation }) => {
         const key = toastKey.send(mintUrl, operationId);
-        const intent = rollbackIntentOf(operationId);
+        const intent = takeRollbackIntent(operationId);
         paymentLog.info('hook.payment_status.send_rolled_back', {
           operationId,
           error: operation.error,
@@ -1024,7 +1024,7 @@ export function usePaymentStatusListener(): void {
       }
       const { quoteId } = operation;
       const key = toastKey.melt(mintUrl, quoteId);
-      const intent = rollbackIntentOf(operation.id);
+      const intent = takeRollbackIntent(operation.id);
       if (intent) return leaveUntold(key, intent === 'user' ? 'user-cancel' : 'internal-reclaim');
       if (isActiveSwapLeg(key)) return leaveUntold(key, 'swap-leg');
       if (!paymentToasts.get(key) && fromEarlierSession(operation)) {

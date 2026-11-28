@@ -20,7 +20,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import { Amount } from '@cashu/coco-core';
 import { useManagerContext } from '@cashu/coco-react';
 import { decodeAnnotation, rotateReusableMintQuote, rotateStandingPaymentRequest } from 'wallet';
-import { recordRollbackIntent } from 'wallet/rollbackIntent';
+import { withRollbackIntent } from 'wallet/rollbackIntent';
 
 import {
   UNTOLD_FAILURES,
@@ -1273,9 +1273,16 @@ describe('usePaymentStatusListener', () => {
       unmount();
     });
 
+    /**
+     * Coco's cancel or reclaim of `operationId`, asked for on purpose: its
+     * rollback event is published before the call returns.
+     */
+    const askedFor = (operationId: string, intent: 'user' | 'internal', event: () => void) =>
+      withRollbackIntent(operationId, intent, async () => event());
+
     // The app cancels a send it could not execute or deliver, and Coco emits
-    // the same event with no error as for the person's own cancel.
-    it('tells a send rolled back with no error as failed, unless this session recorded the person’s cancel', () => {
+    // the same event as for the person's own cancel.
+    it('tells a send rolled back as failed, unless this session is asking for that rollback', async () => {
       const { unmount } = mount();
       sendRolledBack('s-app-gave-up');
       expect(toasts()).toEqual(['send:s-app-gave-up:failed']);
@@ -1283,20 +1290,20 @@ describe('usePaymentStatusListener', () => {
         subtitle: 'Payment was rolled back',
       });
 
-      recordRollbackIntent('s-user-cancelled', 'user');
-      sendRolledBack('s-user-cancelled');
+      // Coco writes the reason of a cancel into `error`, as it does a failure's.
+      await askedFor('s-user-cancelled', 'user', () =>
+        sendRolledBack('s-user-cancelled', 'Rolled back by user action')
+      );
       expect(toasts()).toEqual(['send:s-app-gave-up:failed']);
       unmount();
     });
 
-    it('takes down, without a result, the toast of a send the person took back', () => {
+    it('takes down, without a result, the toast of a send the person took back', async () => {
       const { unmount } = mount();
-      // The record is by operation id and lasts the session: ids here are this test's own.
       const key = toastKey.send(MINT, 's-took-back');
       paymentToasts.start(key, payment('payment-request', 5));
       paymentToasts.report(key, 'handed-off', payment('payment-request', 5));
-      recordRollbackIntent('s-took-back', 'user');
-      sendRolledBack('s-took-back');
+      await askedFor('s-took-back', 'user', () => sendRolledBack('s-took-back'));
       expect(toasts()).toEqual([]);
       unmount();
     });
@@ -1347,33 +1354,55 @@ describe('usePaymentStatusListener', () => {
       });
 
       // user-cancel: Cancel on the melt in front.
-      it('shows nothing for a melt the person cancelled, and takes its toast down', () => {
+      it('shows nothing for a melt the person cancelled, and takes its toast down', async () => {
         const { unmount } = mount();
         paymentToasts.start(toastKey.melt(MINT, 'mq-cancelled'), payment('melt', 300));
-        recordRollbackIntent('mo-mq-cancelled', 'user');
-        meltRolledBack('mq-cancelled', 300, 'User cancelled');
+        await askedFor('mo-mq-cancelled', 'user', () =>
+          meltRolledBack('mq-cancelled', 300, 'User cancelled')
+        );
         expect(toasts()).toEqual([]);
         unmount();
       });
 
-      it('tells the rollback as failed once the cancel record was withdrawn (Coco refused the cancel)', () => {
+      it('tells a later failure of an operation whose cancel Coco refused: the cancel left no record', async () => {
         const { unmount } = mount();
-        const withdraw = recordRollbackIntent('s-refused', 'user');
-        withdraw();
-        sendRolledBack('s-refused');
+        await askedFor('s-refused', 'user', () => {
+          throw new Error(`Cannot cancel operation in state 'executing'. Expected 'prepared'.`);
+        }).catch(() => undefined);
+        sendRolledBack('s-refused', 'Swap failed');
         expect(toasts()).toEqual(['send:s-refused:failed']);
         unmount();
       });
 
-      // internal-reclaim: a sweep nobody started.
-      it('shows nothing for a reclaim or sweep the app ran on its own', () => {
+      it('tells a later failure of an operation whose cancel returned with no event', async () => {
         const { unmount } = mount();
-        recordRollbackIntent('s-ai-unredeemed', 'internal');
-        sendRolledBack('s-ai-unredeemed');
-        recordRollbackIntent('r-restarted', 'internal');
-        receiveRolledBack('Old ecash claim restarted', 'r-restarted');
-        recordRollbackIntent('mo-mq-leg', 'internal');
-        meltRolledBack('mq-leg', 300, 'Swap leg given up before it was sent');
+        await askedFor('mo-mq-quiet', 'user', () => undefined);
+        meltRolledBack('mq-quiet', 300, 'No route');
+        expect(toasts()).toEqual(['melt:mq-quiet:failed']);
+        unmount();
+      });
+
+      it('excuses one rollback per cancel: a second event of that operation is a failure', async () => {
+        const { unmount } = mount();
+        await askedFor('s-twice', 'user', () => {
+          sendRolledBack('s-twice');
+          expect(toasts()).toEqual([]);
+          sendRolledBack('s-twice', 'Swap failed');
+        });
+        expect(toasts()).toEqual(['send:s-twice:failed']);
+        unmount();
+      });
+
+      // internal-reclaim: a sweep nobody started.
+      it('shows nothing for a reclaim or sweep the app ran on its own', async () => {
+        const { unmount } = mount();
+        await askedFor('s-ai-unredeemed', 'internal', () => sendRolledBack('s-ai-unredeemed'));
+        await askedFor('r-restarted', 'internal', () =>
+          receiveRolledBack('Old ecash claim restarted', 'r-restarted')
+        );
+        await askedFor('mo-mq-leg', 'internal', () =>
+          meltRolledBack('mq-leg', 300, 'Swap leg given up before it was sent')
+        );
         expect(toasts()).toEqual([]);
         unmount();
       });

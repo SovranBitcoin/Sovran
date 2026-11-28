@@ -1,44 +1,48 @@
 /**
- * The session's record of rollbacks it asked Coco for on purpose. Whoever
+ * The record of a rollback this session is asking Coco for on purpose. Whoever
  * tells the person about a rollback reads it to tell a cancel from a failure.
  */
 import { describe, expect, it } from "vitest";
 
 import {
-  recordRollbackIntent,
-  rollbackIntentOf,
+  takeRollbackIntent,
+  withRollbackIntent,
 } from "../../src/operations/rollbackIntent";
 
 describe("rollback intent", () => {
-  it("knows nothing about an operation that was not rolled back on purpose", () => {
-    expect(rollbackIntentOf("never-recorded")).toBeUndefined();
+  it("knows nothing about an operation nobody is rolling back on purpose", () => {
+    expect(takeRollbackIntent("never-recorded")).toBeUndefined();
   });
 
-  it("answers who asked, by the operation id handed to Coco", () => {
-    recordRollbackIntent("op-user", "user");
-    recordRollbackIntent("op-sweep", "internal");
-    expect(rollbackIntentOf("op-user")).toBe("user");
-    expect(rollbackIntentOf("op-sweep")).toBe("internal");
-    expect(rollbackIntentOf("op-us")).toBeUndefined();
+  it("answers who asked while Coco's call runs, by the operation id handed to Coco, and hands its result back", async () => {
+    const seen: unknown[] = [];
+    const result = await withRollbackIntent("op-user", "user", async () => {
+      // Coco publishes the rollback's event in here.
+      seen.push(takeRollbackIntent("op-us"), takeRollbackIntent("op-user"));
+      return "rolled back";
+    });
+    expect(seen).toEqual([undefined, "user"]);
+    expect(result).toBe("rolled back");
   });
 
-  it("is withdrawn when Coco refused, so a later rollback of that operation is not excused", () => {
-    const withdraw = recordRollbackIntent("op-refused", "user");
-    withdraw();
-    expect(rollbackIntentOf("op-refused")).toBeUndefined();
+  it("is used up by the first event that asks: a second event of that operation is not excused", async () => {
+    await withRollbackIntent("op-once", "internal", async () => {
+      expect(takeRollbackIntent("op-once")).toBe("internal");
+      expect(takeRollbackIntent("op-once")).toBeUndefined();
+    });
   });
 
-  it("does not let a stale withdrawal remove a newer record", () => {
-    const withdrawFirst = recordRollbackIntent("op-twice", "internal");
-    recordRollbackIntent("op-twice", "user");
-    withdrawFirst();
-    expect(rollbackIntentOf("op-twice")).toBe("user");
+  it("is gone once the call has returned, though no event used it: a later failure is not excused", async () => {
+    await withRollbackIntent("op-quiet", "user", async () => undefined);
+    expect(takeRollbackIntent("op-quiet")).toBeUndefined();
   });
 
-  it("keeps the newest records only", () => {
-    recordRollbackIntent("op-oldest", "user");
-    for (let i = 0; i < 200; i += 1) recordRollbackIntent(`op-fill-${i}`, "user");
-    expect(rollbackIntentOf("op-oldest")).toBeUndefined();
-    expect(rollbackIntentOf("op-fill-199")).toBe("user");
+  it("is gone when Coco refused or the call threw, and the error is the caller's to handle", async () => {
+    await expect(
+      withRollbackIntent("op-refused", "user", async () => {
+        throw new Error("Cannot cancel operation in state 'executing'");
+      }),
+    ).rejects.toThrow("Cannot cancel");
+    expect(takeRollbackIntent("op-refused")).toBeUndefined();
   });
 });

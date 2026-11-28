@@ -7,7 +7,7 @@ import { useRoutstrStore } from '@/shared/stores/profile/routstrStore';
 import { isTokenSpent } from '@/shared/lib/cashu/spentProbe';
 import { activePubkey, useProfileStore } from '@/shared/stores/global/profileStore';
 import { createSdkStorageDriver } from '@/shared/lib/routstr/sdk/driver';
-import { recordRollbackIntent } from 'wallet/rollbackIntent';
+import { withRollbackIntent } from 'wallet/rollbackIntent';
 import type { RequestControls } from 'wallet/safeFetch';
 
 type WalletManager = NonNullable<ReturnType<typeof CocoManager.peekInstance>>;
@@ -195,16 +195,16 @@ async function recoverPendingPaymentsOnce(
     if (response.status === 404) {
       // The node has no record of this token, so it was never redeemed. The
       // proofs are still ours — give them back to the wallet.
-      // A sweep nobody asked for: its rollback is not a failed payment.
-      const withdrawIntent = recordRollbackIntent(payment.operationId, 'internal');
       try {
-        await manager.ops.send.reclaim(payment.operationId);
+        // A sweep nobody asked for: its rollback is not a failed payment.
+        await withRollbackIntent(payment.operationId, 'internal', () =>
+          manager.ops.send.reclaim(payment.operationId)
+        );
         if (!ownsScope()) break;
         useRoutstrStore.getState().settlePayment(id);
         outcome.recovered += 1;
         apiLog.info('routstr.payment.recovered_unspent', { operationId: payment.operationId });
       } catch (error) {
-        withdrawIntent();
         outcome.retryable += 1;
         apiLog.warn('routstr.payment.recover_reclaim_failed', {
           error: error instanceof Error ? error.message : String(error),

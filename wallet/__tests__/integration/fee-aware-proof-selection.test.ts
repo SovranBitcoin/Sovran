@@ -15,6 +15,10 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
+import {
+  takeRollbackIntent,
+  withRollbackIntent,
+} from "../../src/operations/rollbackIntent";
 
 const MINT_URL = "https://mint.test";
 const PUBKEYS = [
@@ -251,4 +255,34 @@ describe("coco v2 + cashu-ts fee-aware selection contract", () => {
       await manager.dispose();
     }
   }, 2000);
+});
+
+// What `withRollbackIntent` rests on, against the installed Coco.
+describe("coco rollback contract", () => {
+  it("publishes a cancelled send's rollback before cancel() returns, with the cancel's reason as its error", async () => {
+    const manager = await createSeededManager([proof("b-64", 64, KEYSET_B)]);
+    try {
+      const prepared = await manager.ops.send.prepare({
+        mintUrl: MINT_URL,
+        amount: 10,
+      });
+      const events: { intent: unknown; error: unknown }[] = [];
+      manager.on("send:rolled-back", ({ operationId, operation }) => {
+        events.push({
+          intent: takeRollbackIntent(operationId),
+          error: operation.error,
+        });
+      });
+
+      await withRollbackIntent(prepared.id, "user", () =>
+        manager.ops.send.cancel(prepared.id),
+      );
+
+      // The event found the record, and a cancel is not told apart by `error`.
+      expect(events).toEqual([{ intent: "user", error: expect.any(String) }]);
+      expect(takeRollbackIntent(prepared.id)).toBeUndefined();
+    } finally {
+      await manager.dispose();
+    }
+  });
 });

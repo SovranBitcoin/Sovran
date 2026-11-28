@@ -17,7 +17,7 @@ import {
 } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { rollbackIntentOf } from "../../src/operations/rollbackIntent";
+import { takeRollbackIntent } from "../../src/operations/rollbackIntent";
 import { createSubscriptionBus } from "../../src/subscriptions";
 import type { ScreenType } from "../../src/screen-actions/types";
 import {
@@ -424,11 +424,12 @@ describe("what pressing each action calls", () => {
     });
   });
 
-  it("send Cancel records the person's cancel before Coco is asked, and withdraws it when the send was not taken back", async () => {
+  it("send Cancel records the person's cancel while Coco is asked, and leaves no record once Coco has answered", async () => {
     const wallet = walletFixture();
     let recordedWhenAsked: string | undefined;
     wallet.operations.rollbackSend.mockImplementationOnce(async () => {
-      recordedWhenAsked = rollbackIntentOf("op-cancel-1");
+      // As Coco's rollback event reads it, inside the call.
+      recordedWhenAsked = takeRollbackIntent("op-cancel-1");
       return { kind: "reclaimed" as const };
     });
     const cancelled = await mount(
@@ -439,7 +440,7 @@ describe("what pressing each action calls", () => {
     await press(cancelled, "cancel");
     // Coco's rollback event fires inside the call: the record is there by then.
     expect(recordedWhenAsked).toBe("user");
-    expect(rollbackIntentOf("op-cancel-1")).toBe("user");
+    expect(takeRollbackIntent("op-cancel-1")).toBeUndefined();
 
     wallet.operations.rollbackSend.mockRejectedValueOnce(new Error("mint down"));
     const refused = await mount(
@@ -448,7 +449,7 @@ describe("what pressing each action calls", () => {
       sendEntry({ operationId: "op-cancel-2" }),
     );
     await press(refused, "cancel");
-    expect(rollbackIntentOf("op-cancel-2")).toBeUndefined();
+    expect(takeRollbackIntent("op-cancel-2")).toBeUndefined();
 
     wallet.operations.rollbackSend.mockResolvedValueOnce({
       kind: "unknown",
@@ -460,7 +461,7 @@ describe("what pressing each action calls", () => {
       sendEntry({ operationId: "op-cancel-3" }),
     );
     await press(unknown, "cancel");
-    expect(rollbackIntentOf("op-cancel-3")).toBeUndefined();
+    expect(takeRollbackIntent("op-cancel-3")).toBeUndefined();
   });
 
   it("a notification handler that rejects is caught: it cannot disturb the action that reported", async () => {
