@@ -58,7 +58,9 @@ interface ThemeDraftActions {
    * Apply the draft: it ends now and the theme it held is saved once the
    * primary wallpaper is on the phone (the others download after). Only the
    * newest Apply saves; one that finishes after a newer one, or whose
-   * download failed, saves nothing and resolves `false`.
+   * download failed, saves nothing and resolves `false`. With no draft (a
+   * second tap: the first ended it) nothing is applied, and the Apply still
+   * downloading, if any, answers.
    */
   commit: () => Promise<boolean>;
 }
@@ -117,6 +119,8 @@ function distributeFromAlbum(albumSlug: string, unitIds: UnitId[]): Record<UnitI
 
 // Bumped by every Apply: one still downloading saves only while it is newest.
 let applyToken = 0;
+/** The newest Apply; still running while the draft's `pendingApply` is set. */
+let applying = Promise.resolve(false);
 const NO_DRAFT = {
   active: false,
   activeAlbumSlug: null,
@@ -197,10 +201,12 @@ export const useThemeDraft = create<ThemeDraftStore>({ name: 'useThemeDraft', sc
     },
 
     commit: () => {
-      const { activeAlbumSlug, unitWallpapers, mode } = get();
+      const { active, pendingApply, activeAlbumSlug, unitWallpapers, mode } = get();
+      if (!active) return pendingApply ? applying : Promise.resolve(false);
       // The draft ends with the tap; nothing below touches a later one.
       set(NO_DRAFT);
-      return applyTheme({ activeAlbumSlug, unitWallpapers: { ...unitWallpapers }, mode });
+      applying = applyTheme({ activeAlbumSlug, unitWallpapers: { ...unitWallpapers }, mode });
+      return applying;
     },
   })
 );
@@ -274,7 +280,7 @@ function reportApplyFailed(token: number, snapshot: ThemeSnapshot) {
         text: 'Try again',
         testID: 'theme-apply-retry',
         onPress: () => {
-          if (token === applyToken) void applyTheme(snapshot);
+          if (token === applyToken) applying = applyTheme(snapshot);
         },
       },
       { text: 'Not now', testID: 'theme-apply-later' },

@@ -228,6 +228,44 @@ test('reopening the editor while an Apply downloads starts from what it will sav
   expect(theme().unitWallpapers).toEqual({ [PRIMARY]: 'pine' });
 });
 
+test('a second Apply while the wallpaper downloads is the first one: the chosen theme is saved once', async () => {
+  useThemeStore.setState({
+    activeAlbumSlug: 'forest',
+    unitWallpapers: { [PRIMARY]: 'oak' },
+    mode: 'dark',
+  });
+  const pending = deferred();
+  mockedDownload.mockImplementationOnce(() => pending.promise);
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'pine');
+  draft().setMode('light');
+  const saved: unknown[] = [];
+  const unsubscribe = useThemeStore.subscribe(({ unitWallpapers, mode }) =>
+    saved.push({ unitWallpapers, mode })
+  );
+
+  const first = draft().commit();
+  const second = draft().commit();
+  await Promise.resolve();
+  expect(saved).toEqual([]);
+
+  pending.resolve('file:///wallpapers/pine.jpg');
+  await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+  await expect(draft().commit()).resolves.toBe(false);
+  unsubscribe();
+  expect(saved).toEqual([{ unitWallpapers: { [PRIMARY]: 'pine' }, mode: 'light' }]);
+  expect(mockedDownload).toHaveBeenCalledTimes(1);
+});
+
+test('a discarded draft cannot be applied', async () => {
+  useThemeStore.setState({ unitWallpapers: { [PRIMARY]: 'oak' }, mode: 'light' });
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'pine');
+  draft().discard();
+  await expect(draft().commit()).resolves.toBe(false);
+  expect(theme()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'oak' }, mode: 'light' });
+});
+
 test('an older Apply that finishes after a newer one does not overwrite it', async () => {
   useWallpaperStore.setState({
     downloaded: {
