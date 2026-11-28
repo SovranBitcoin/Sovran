@@ -183,6 +183,9 @@ export const paymentCopyDefaults = {
   "send.offlineRefused.unsupportedOption.description":
     "This kind of send needs the mint. Try again once the mint can be reached.",
 
+  "melt.onchainUnitUnsupported":
+    "On-chain sends are only available from a bitcoin (sats) balance. Switch to sats to send to this address.",
+
   "history.refresh.sentWith": "Sent with",
   "history.refresh.sendingWith": "Sending with",
   "history.refresh.receivedWith": "Received with",

@@ -2,6 +2,7 @@ import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 
 import { getPaymentCopy } from '../copy';
 import {
+  AuthoredError,
   failureText,
   isMintOfflineError,
   offlineSendRefusal,
@@ -9,6 +10,7 @@ import {
 } from '../errors';
 import { t } from '../formatting/locales';
 import { errField, logger, mintUrlFields } from '../logger';
+import { extractOnchainAddress } from '../operations/defaultOperations';
 import { parseHistoryEntryOnce } from '../operations/historyEntry';
 import { isLockedSend, type P2pkLockSpec } from '../p2pk';
 import { buildChooseProofsData, buildProofSuggestions } from './amountFallback';
@@ -1416,6 +1418,28 @@ export function runConfirmMeltEffect({
     hasPrecreatedQuote: !!data.meltQuote,
     context: summarizeContext(context),
   });
+
+  // NUT-30 reads an on-chain quote's amount in the request's unit, and
+  // `executeMelt` asks for the sat equivalent under the wallet's unit (Coco
+  // sends `amountSats` as that amount): 4 cents would be quoted as 80. Refused
+  // here, before the operation asks the mint for anything.
+  if (
+    data.unit.toLowerCase() !== 'sat' &&
+    extractOnchainAddress(data.meltTarget)
+  ) {
+    logger.warn('effects.confirmMelt.refused', {
+      reason: 'onchain_non_sat_unit',
+      ...mintUrlFields(data.mintUrl),
+      amount: data.amount,
+      unit: data.unit,
+    });
+    return errAsync({
+      kind: 'failed',
+      cause: new AuthoredError(
+        getPaymentCopy('melt.onchainUnitUnsupported'),
+      ),
+    });
+  }
 
   return ResultAsync.fromThrowable(
     // No `quoteId` field when no pre-created quote exists.

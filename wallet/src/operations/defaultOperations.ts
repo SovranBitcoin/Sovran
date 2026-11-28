@@ -273,7 +273,7 @@ async function executeSendWithRescue(
 }
 
 /** Bare onchain address from a melt target (address or bitcoin:/BIP-321 URI). */
-function extractOnchainAddress(meltTarget: string): string | null {
+export function extractOnchainAddress(meltTarget: string): string | null {
   const parsed = parsePaymentInput(meltTarget, defaultDetectors);
   const option = parsed?.options.find((o) => o.kind === "onchainAddress");
   return option?.value ?? null;
