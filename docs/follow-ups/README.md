@@ -214,6 +214,6 @@ reports) keep their evidence, and link here for anything still open.
 | [F258](F258.md) | high | device | Verify the house sheets, toasts, menu popover, slider and tier ring on iPhone and Android |
 | [F259](F259.md) | medium | device | The offline send's new screens have not been run on a phone |
 | [F260](F260.md) | medium | upstream | Coco's offline selection ignores redemption fees, keyset expiry and keyset unit; revise cashubtc/coco#533 |
-| [F261](F261.md) | medium | fix | Two proof-state writes still call Coco's removed proofService |
+| [F261](F261.md) | medium | fix | The simulator's spent-proof write still calls Coco's removed proofService |
 
 <!-- list:end -->
