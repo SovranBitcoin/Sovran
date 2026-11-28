@@ -217,4 +217,12 @@ describe('isToastTarget', () => {
     expect(send({ id: 'so-9' })).toBe(true);
     expect(send({ id: 'x' })).toBe(false);
   });
+
+  // A toast's key normalises the mint, and so must finding its transaction.
+  it('finds the entry when the mint is spelled another way than the toast was given', () => {
+    const target: PaymentToastTarget = { type: 'melt', quoteId: 'mq-1' };
+    const entry = { ...base, type: 'melt', quoteId: 'mq-1', mintUrl: 'https://mint.example' };
+    expect(isToastTarget(entry as never, target, 'https://MINT.example/')).toBe(true);
+    expect(isToastTarget(entry as never, target, 'https://other.example')).toBe(false);
+  });
 });

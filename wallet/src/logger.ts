@@ -78,6 +78,26 @@ export function errField(e: unknown): string {
   }
 }
 
+/**
+ * Call a notification handler the host supplied. A handler only hears what
+ * has happened: whatever it throws, at once or from the promise it returns,
+ * is logged as `event` and goes no further, so no handler can change a
+ * payment or keep a later notification from being sent.
+ */
+export function notifyQuietly(
+  event: string,
+  fields: Record<string, unknown>,
+  call: () => unknown,
+): void {
+  const failed = (error: unknown) =>
+    logger.warn(event, { ...fields, error: errField(error) });
+  try {
+    Promise.resolve(call()).catch(failed);
+  } catch (error) {
+    failed(error);
+  }
+}
+
 export function mintUrlFields(mintUrl: string | null | undefined): Record<string, unknown> {
   return {
     hasMintUrl: !!mintUrl,

@@ -124,6 +124,25 @@ describe("createExecuteReceive", () => {
     expect(result).toMatchObject({ status: "finalized" });
   });
 
+  it("still receives, with no unhandled rejection, when the caller's operation callback is async and rejects", async () => {
+    const { manager } = receiveManager({ execute: "finalizes" });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const result = await receive(manager, async () => {})({
+      tokenString: TOKEN,
+      mintUrl: MINT_URL,
+      amount: 1,
+      // A plain async function, as a caller may pass one.
+      onPrepared: (async () => {
+        throw new Error("listener broke");
+      }) as unknown as (operationId: string) => void,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off("unhandledRejection", unhandled);
+    expect(result).toMatchObject({ status: "finalized" });
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it("checks the token offline before it asks the mint for anything", async () => {
     const { api, manager, prepared } = receiveManager();
     const verify = vi.fn().mockResolvedValue(undefined);

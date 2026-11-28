@@ -22,7 +22,7 @@ import type {
 
 import { amountToNumber, type AmountValue } from '../amount';
 import { serializeHistoryEntry } from '../history/normalize';
-import { logger, mintUrlFields } from '../logger';
+import { logger, mintUrlFields, notifyQuietly } from '../logger';
 import type { MachineOperations } from '../machine/types';
 import { proofsHaveP2PK } from '../p2pk';
 import { withTimeout } from '../safeFetch';
@@ -191,14 +191,9 @@ export function tellPrepared(
   onPrepared: ((operationId: string) => void) | undefined,
   operationId: string
 ): void {
-  try {
-    onPrepared?.(operationId);
-  } catch (error) {
-    logger.warn('payment.execute_receive.on_prepared_failed', {
-      operationId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  notifyQuietly('payment.execute_receive.on_prepared_failed', { operationId }, () =>
+    onPrepared?.(operationId)
+  );
 }
 
 export function createExecuteReceive(

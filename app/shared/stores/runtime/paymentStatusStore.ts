@@ -58,7 +58,7 @@ export type PaymentToastView = ToastView<PaymentToastContent>;
  * packages/core/utils.ts:463 `normalizeMintUrl`), so a key built from what a
  * payment flow was given equals the key built from that payment's events.
  */
-function mintOf(mintUrl: string): string {
+export function mintOf(mintUrl: string): string {
   try {
     return normalizeMintUrl(mintUrl);
   } catch {

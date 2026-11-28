@@ -16,7 +16,7 @@ import {
 import { isLockedSend } from "../p2pk";
 import { t } from "../formatting/locales";
 import { compareMintDisplayOrder } from "../mint-capabilities";
-import { errField, logger, mintUrlFields } from "../logger";
+import { errField, logger, mintUrlFields, notifyQuietly } from "../logger";
 import { buildProofSuggestions } from "./amountFallback";
 import {
   previewIdOf,
@@ -433,17 +433,7 @@ export function createPaymentMachine(
    * next step's handler or the caller's outcome.
    */
   function tell(name: string, call: () => unknown): void {
-    const failed = (err: unknown) => {
-      logger.warn("machine.notification.failed", {
-        name,
-        error: errField(err),
-      });
-    };
-    try {
-      Promise.resolve(call()).catch(failed);
-    } catch (err) {
-      failed(err);
-    }
+    notifyQuietly("machine.notification.failed", { name }, call);
   }
 
   /**

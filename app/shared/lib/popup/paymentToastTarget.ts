@@ -10,7 +10,7 @@ import { CocoManager } from '@/shared/lib/cashu/manager';
 import { popupLog } from '@/shared/lib/logger';
 import { navigateToTransactionDetail } from '@/shared/lib/nav/transactionDetailRoutes';
 import { activeAccountKey } from '@/shared/lib/account/accountRegistry';
-import type { PaymentToastTarget } from '@/shared/stores/runtime/paymentStatusStore';
+import { mintOf, type PaymentToastTarget } from '@/shared/stores/runtime/paymentStatusStore';
 
 /** How far back a toast looks for its entry: it is about a payment of just now. */
 const HISTORY_WINDOW = 100;
@@ -18,13 +18,13 @@ const HISTORY_WINDOW = 100;
 const field = (entry: HistoryEntry, name: string): unknown =>
   (entry as unknown as Record<string, unknown>)[name];
 
-/** Whether `entry` is the transaction `target` names, at `mintUrl`. */
+/** Whether `entry` is the transaction `target` names, at `mintUrl` (as a toast's key spells a mint). */
 export function isToastTarget(
   entry: HistoryEntry,
   target: PaymentToastTarget,
   mintUrl: string
 ): boolean {
-  if (entry.type !== target.type || entry.mintUrl !== mintUrl) return false;
+  if (entry.type !== target.type || mintOf(entry.mintUrl) !== mintOf(mintUrl)) return false;
   switch (target.type) {
     case 'mint':
       // A reusable quote has an entry per deposit: the operation tells them apart.

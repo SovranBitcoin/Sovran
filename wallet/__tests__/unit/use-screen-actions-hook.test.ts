@@ -484,6 +484,25 @@ describe("what pressing each action calls", () => {
     expect(unhandled).not.toHaveBeenCalled();
   });
 
+  it("a notification handler that throws at once is caught too: the action finishes what it was doing", async () => {
+    const wallet = walletFixture();
+    (wallet.notifications as Record<string, unknown>).onReceiveProcessing =
+      () => {
+        throw new Error("handler broke");
+      };
+    const mounted = await mount(wallet, "receiveToken", {
+      id: "receive-scan",
+      type: "receive",
+      mintUrl: MINT_URL,
+      amount: 8,
+      unit: "sat",
+      metadata: { rawToken: ENCODED },
+    });
+    await press(mounted, "redeem");
+    // The redeem went on to the wallet although its first notification threw.
+    expect(wallet.operations.executeReceive).toHaveBeenCalledTimes(1);
+  });
+
   it("send Cancel while offline refuses a pending send but releases a prepared one", async () => {
     const wallet = walletFixture({ offline: true });
     const pending = await mount(wallet, "sendToken", sendEntry());
