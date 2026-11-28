@@ -9,6 +9,7 @@ import type { Detectors, WalletContext } from "../types";
 import { previewStep, resolveNext, type StepResult } from "./resolveNext";
 import { buildProofSuggestions } from "./amountFallback";
 import type { FlowContext, FlowEvent, FlowStep } from "./types";
+import { heldNotes } from "../heldNotes";
 import { startSendFlow, startSendEcashFlow } from "./flows/send";
 import {
   startReceiveFlow,
@@ -608,9 +609,7 @@ function handleProofsChosen(
   enableEcashSendMemo: boolean,
 ): TransitionResult {
   const destination = currentCtx.destination ?? "sendEcash";
-  const proofAmounts = currentCtx.mintUrl
-    ? (walletCtx.proofAmounts[currentCtx.mintUrl] ?? [])
-    : [];
+  const proofAmounts = heldNotes(walletCtx, currentCtx.mintUrl, currentCtx.unit);
   // P2PK-locked sends require a mint swap — local proofs can never satisfy a
   // lock, so locked flows must not take the local-proof shortcut.
   const canSendLocally =

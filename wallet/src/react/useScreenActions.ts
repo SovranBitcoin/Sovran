@@ -39,6 +39,7 @@ import {
   mergeEntryUpdate as defaultMerge,
   shouldApplyEntryUpdate as defaultShouldApply,
 } from '../screen-actions/createManager';
+import { heldNotes } from '../heldNotes';
 import { createDefaultScreenActionHandlers } from '../screen-actions/defaultHandlers';
 import type {
   ActionState,
@@ -269,9 +270,11 @@ function buildDerivedAmountConfig(refs: {
       return walletCtx ? createAmountEntryMethodContext(walletCtx) : undefined;
     },
     getMintUrl: () => machineRef.current.getContext().mintUrl,
+    // In the payment's own unit, not the active one: the two differ once the
+    // unit is switched under an open amount screen.
     getProofAmounts: () => {
-      const mint = machineRef.current.getContext().mintUrl;
-      return mint ? (walletContextRef.current?.proofAmounts[mint] ?? []) : [];
+      const flow = machineRef.current.getContext();
+      return heldNotes(walletContextRef.current, flow.mintUrl, flow.unit);
     },
     getBtcPrice: () => getBtcPriceRef.current?.() ?? 0,
     offlineOptimization: () =>

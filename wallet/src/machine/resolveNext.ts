@@ -28,6 +28,7 @@ import {
   buildProofSuggestions,
   findFullAmountCandidates,
 } from "./amountFallback";
+import { heldNotes } from "../heldNotes";
 import { startSendEcashFlow } from "./flows/send";
 import type {
   Destination,
@@ -305,7 +306,7 @@ function checkProofComposition(
     return null;
   }
 
-  const proofAmounts = walletCtx.proofAmounts[mintUrl] ?? [];
+  const proofAmounts = heldNotes(walletCtx, mintUrl, unit);
   const proofTotal = proofAmounts.reduce((total, proof) => total + proof, 0);
   if (proofAmounts.length === 0) {
     logger.info("resolveNext.proofComposition.skipped", {

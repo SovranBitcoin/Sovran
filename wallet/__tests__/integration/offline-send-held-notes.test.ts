@@ -15,6 +15,7 @@ import {
   createWalletContextTracker,
   type WalletContextTracker,
 } from "../../src/core/walletContextTracker";
+import { heldNotes } from "../../src/heldNotes";
 import { runConfirmSendEffect } from "../../src/machine/effects";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
@@ -185,6 +186,30 @@ describe("offline send from the notes the tracker reads", () => {
         entry.suggestions.find((suggestion) => suggestion.sendAll)?.amount
           .value,
       ).toBe(100);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it("keeps a payment's own unit's notes when the active unit changes", async () => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: staleSec(),
+      keysets: { sat: { unit: "sat" }, cents: { unit: "usd" } },
+      proofs: [{ amount: 4 }, { amount: 2 }, { amount: 8, keyset: "cents" }],
+    });
+    let active = "sat";
+    const tracker = createWalletContextTracker(manager, {
+      getActiveUnit: () => active,
+    });
+    await published(tracker);
+    try {
+      active = "usd";
+      // The active view is now the cents.
+      expect(tracker.getContext().proofAmounts[MINT_URL]).toEqual([8]);
+      // A payment in sats still reads the sats.
+      expect(heldNotes(tracker.getContext(), MINT_URL, "sat")).toEqual([2, 4]);
+      expect(heldNotes(tracker.getContext(), MINT_URL, "usd")).toEqual([8]);
     } finally {
       tracker.dispose();
       await manager.dispose();

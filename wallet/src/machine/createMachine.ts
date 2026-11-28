@@ -35,6 +35,7 @@ import { previewStep } from "./resolveNext";
 import { transition } from "./transitions";
 import { meltMethodForTarget } from "../melt-target";
 import { meltQuotePreviewMatches } from "./meltQuotePreview";
+import { heldNotes } from "../heldNotes";
 import type { UnitAmount } from "../amount-actions";
 import type { MintListItem, PaymentOption } from "../types";
 import type {
@@ -1818,7 +1819,7 @@ export function createPaymentMachine(
                     walletCtxInner.mintBalances,
                   canPayLocally: (mintUrl) =>
                     buildProofSuggestions(
-                      walletCtxInner.proofAmounts[mintUrl] ?? [],
+                      heldNotes(walletCtxInner, mintUrl, flowCtx.unit),
                       amount,
                     ).exactMatch,
                 },
@@ -2037,7 +2038,8 @@ export function createPaymentMachine(
         if (step === "confirmSend") {
           const data = stepData as StepDataMap["confirmSend"];
           const walletCtx = getContext();
-          const proofAmounts = walletCtx.proofAmounts[data.mintUrl] ?? [];
+          // The flow's unit, not the active one: the debit is in the flow's.
+          const proofAmounts = heldNotes(walletCtx, data.mintUrl, flowCtx.unit);
           // Which path the send takes is decided, and logged, by the effect.
           logger.info("machine.confirmSend.start", {
             ...mintUrlFields(data.mintUrl),

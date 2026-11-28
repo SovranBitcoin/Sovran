@@ -1,4 +1,5 @@
 import { composeSatoshis } from '../offline';
+import { heldNotes } from '../heldNotes';
 import { logger } from '../logger';
 import { accountMintUrls } from '../mint-capabilities';
 import type { MintCandidate, WalletContext } from '../types';
@@ -298,7 +299,7 @@ function pickFallbackMint(
     return {
       mintUrl,
       balance,
-      proofAmounts: walletCtx.proofAmounts[mintUrl] ?? [],
+      proofAmounts: heldNotes(walletCtx, mintUrl, ctx.unit),
     };
   };
 
@@ -357,7 +358,7 @@ function pickHighestBalanceFallbackMint(
       .map((mintUrl) => ({
         mintUrl,
         balance: walletCtx.mintBalances[mintUrl] ?? 0,
-        proofAmounts: walletCtx.proofAmounts[mintUrl] ?? [],
+        proofAmounts: heldNotes(walletCtx, mintUrl, ctx.unit),
       }))
       .filter((mint) => mint.balance > 0)
       .sort((a, b) => b.balance - a.balance)[0] ?? null;
