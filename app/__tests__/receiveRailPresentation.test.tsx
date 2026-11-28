@@ -18,7 +18,21 @@ const mockQuote = jest.fn<unknown, unknown[]>(() => ({
 let mockSupports = true;
 let mockRail = 'bolt12';
 let mockActiveUnit = 'sat';
-const mockManager = {};
+const mockTrustListeners = new Map<string, Set<() => void>>();
+const mockIsTrustedMint = jest.fn(async (_mintUrl: string) => true);
+const mockManager = {
+  on: (event: string, handler: () => void) => {
+    const handlers = mockTrustListeners.get(event) ?? new Set<() => void>();
+    handlers.add(handler);
+    mockTrustListeners.set(event, handlers);
+    return () => handlers.delete(handler);
+  },
+  mint: { isTrustedMint: (mintUrl: string) => mockIsTrustedMint(mintUrl) },
+};
+const mockEmit = (event: string) => mockTrustListeners.get(event)?.forEach((handler) => handler());
+// Each focus effect registers here; `mockRefocus` runs a blur + focus.
+const mockFocusEffects = new Set<() => void>();
+const mockRefocus = () => [...mockFocusEffects].forEach((refocus) => refocus());
 jest.mock('@/features/receive/components/OnchainDepositLimitsCard', () => ({
   OnchainDepositLimitsCard: () => null,
 }));
@@ -28,6 +42,21 @@ jest.mock('expo-router', () => ({
     navigate: (...args: unknown[]) => mockNavigate(...args),
   },
   Stack: { Screen: () => null },
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    useEffect(() => {
+      let cleanup = effect();
+      const refocus = () => {
+        cleanup?.();
+        cleanup = effect();
+      };
+      mockFocusEffects.add(refocus);
+      return () => {
+        mockFocusEffects.delete(refocus);
+        cleanup?.();
+      };
+    }, [effect]);
+  },
 }));
 jest.mock('wallet/react', () => ({
   useReusableMintQuote: (...args: unknown[]) => mockQuote(...args),
@@ -485,5 +514,98 @@ describe('receive rail presentation', () => {
     expect(popup.copyPopup).not.toHaveBeenCalled();
     expect(popup.staticPopup).toHaveBeenCalledWith('copy-failed');
     act(() => renderer.unmount());
+  });
+  describe('trust while the list is open', () => {
+    const offer = {
+      key: 'offer',
+      rail: 'bolt12',
+      request: 'lno-offer',
+      status: 'reusable',
+      createdAt: 1,
+      copyTarget: 'bolt12Offer',
+      mintUrl: 'https://mint.example',
+    };
+    const loadingShown = (renderer: TestRenderer.ReactTestRenderer) =>
+      renderer.root.findAllByProps({ testID: 'receive-rail-list-loading' }).length > 0;
+
+    beforeEach(() => {
+      mockRail = 'bolt12';
+      mockLoadItems.mockReset();
+      mockLoadItems.mockResolvedValue([offer]);
+      mockIsTrustedMint.mockReset();
+      mockIsTrustedMint.mockResolvedValue(true);
+    });
+
+    it.each(['mint:trusted', 'mint:untrusted'])(
+      'reloads the list on %s, showing the spinner until it is known',
+      async (event) => {
+        let renderer!: TestRenderer.ReactTestRenderer;
+        await act(async () => {
+          renderer = TestRenderer.create(<ReceiveRailListScreen />);
+        });
+        expect(mockLoadItems).toHaveBeenCalledTimes(1);
+
+        let resolve!: (items: unknown[]) => void;
+        mockLoadItems.mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          })
+        );
+        await act(async () => mockEmit(event));
+        expect(mockLoadItems).toHaveBeenCalledTimes(2);
+        expect(loadingShown(renderer)).toBe(true);
+        await act(async () => resolve([{ ...offer, status: 'inactive' }]));
+        expect(loadingShown(renderer)).toBe(false);
+        act(() => renderer.unmount());
+        expect(mockTrustListeners.get(event)?.size ?? 0).toBe(0);
+      }
+    );
+
+    it('reloads the list each time the screen is focused again', async () => {
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      expect(mockLoadItems).toHaveBeenCalledTimes(1);
+      await act(async () => mockRefocus());
+      expect(mockLoadItems).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
+    });
+
+    it('does not copy an offer whose mint is no longer trusted when tapped', async () => {
+      const { setStringAsync } = jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
+      const popup = jest.requireMock<{ copyPopup: jest.Mock; paramPopup: jest.Mock }>(
+        '@/shared/lib/popup'
+      );
+      setStringAsync.mockClear();
+      popup.copyPopup.mockClear();
+      popup.paramPopup.mockClear();
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      const press = () =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+
+      mockIsTrustedMint.mockResolvedValueOnce(false);
+      await act(async () => press());
+      expect(mockIsTrustedMint).toHaveBeenLastCalledWith('https://mint.example');
+      expect(setStringAsync).not.toHaveBeenCalled();
+      expect(popup.copyPopup).not.toHaveBeenCalled();
+      expect(popup.paramPopup).toHaveBeenCalledWith(
+        'action-unavailable',
+        expect.objectContaining({ title: expect.any(String) })
+      );
+      // The stale row is replaced by a fresh read.
+      expect(mockLoadItems).toHaveBeenCalledTimes(2);
+
+      mockIsTrustedMint.mockRejectedValueOnce(new Error('db unavailable'));
+      await act(async () => press());
+      expect(setStringAsync).not.toHaveBeenCalled();
+
+      await act(async () => press());
+      expect(setStringAsync).toHaveBeenCalledWith('lno-offer');
+      act(() => renderer.unmount());
+    });
   });
 });
