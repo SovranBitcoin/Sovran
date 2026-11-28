@@ -104,8 +104,8 @@ interface UnreadableRecovery<TFull, TPartial> {
   owner: () => string | undefined;
 }
 
-/** Drop a save whose top-level persisted fields are the same objects as the last save's. */
-function skipUnchangedSaves<T>(storage: PersistStorage<T>): PersistStorage<T> {
+/** Drop a save whose top-level persisted fields are the same objects as the last save's or load's. */
+function skipUnchangedSaves<T>(storage: PersistStorage<T>) {
   let last: StorageValue<T> | null = null;
   const same = (a: StorageValue<T>, b: StorageValue<T>) => {
     const [x, y] = [a.state, b.state] as Record<string, unknown>[];
@@ -117,9 +117,13 @@ function skipUnchangedSaves<T>(storage: PersistStorage<T>): PersistStorage<T> {
     );
   };
   return {
-    getItem: (name) => ((last = null), storage.getItem(name)),
-    removeItem: (name) => ((last = null), storage.removeItem(name)),
-    setItem: async (name, value) => {
+    /** What a load put in the store, unless a save (a migration's) is already newer. */
+    loaded: (value: StorageValue<T>) => {
+      last ??= value;
+    },
+    getItem: (name: string) => ((last = null), storage.getItem(name)),
+    removeItem: (name: string) => ((last = null), storage.removeItem(name)),
+    setItem: async (name: string, value: StorageValue<T>) => {
       if (last && same(last, value)) return;
       last = value;
       await Promise.resolve(storage.setItem(name, value)).catch((error: unknown) => {
@@ -345,9 +349,10 @@ export function persistConfig<TFull, TPartial>(
     onRejected: turnDown,
   });
   const jsonStorage = createJSONStorage<TPartial>(() => guard?.storage ?? reported);
+  const skipping = opts.skipUnchangedSaves && jsonStorage ? skipUnchangedSaves(jsonStorage) : null;
   return {
     name: opts.name,
-    storage: opts.skipUnchangedSaves && jsonStorage ? skipUnchangedSaves(jsonStorage) : jsonStorage,
+    storage: skipping ?? jsonStorage,
     version,
     partialize: opts.partialize,
     migrate,
@@ -363,6 +368,10 @@ export function persistConfig<TFull, TPartial>(
           storeLog.warn(`store.${logKey}.rehydrate_failed`, { error: redactError(error) });
           markHydrationFailed(opts.name);
         } else markHydrationLoaded(opts.name);
+        // A turned-down blob is not what the store holds: the next save replaces it.
+        if (state && !loadTurnedDown) {
+          skipping?.loaded({ state: opts.partialize(state), version });
+        }
         opts.afterHydrate?.(state, error);
         const recovery = opts.recoverUnreadable;
         // Not after a load that was itself turned down: its own blob is the

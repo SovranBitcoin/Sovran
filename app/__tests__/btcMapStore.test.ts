@@ -4,10 +4,14 @@
  */
 
 const mockFileWrites: string[] = [];
+let mockFile: string | null = null;
 jest.mock('@/shared/lib/persist/fileCacheStorage', () => ({
   createFileCacheStorage: () => ({
-    getItem: jest.fn(async () => null),
-    setItem: jest.fn(async (_key: string, value: string) => void mockFileWrites.push(value)),
+    getItem: jest.fn(async () => mockFile),
+    setItem: jest.fn(async (_key: string, value: string) => {
+      mockFile = value;
+      mockFileWrites.push(value);
+    }),
     removeItem: jest.fn(async () => undefined),
   }),
 }));
@@ -18,16 +22,24 @@ jest.mock('@/shared/lib/apiClient', () => ({
   fetchJson: (...args: unknown[]) => mockFetchJson(...args),
 }));
 
-import {
-  BTCMAP_PLACES_URL,
-  btcMapPlaceDetailsUrl,
-  useBTCMapStore,
-} from '@/shared/stores/global/btcMapStore';
+import { BTCMAP_PLACES_URL, btcMapPlaceDetailsUrl } from '@/shared/stores/global/btcMapStore';
 
-beforeEach(() => {
+let useBTCMapStore: typeof import('@/shared/stores/global/btcMapStore').useBTCMapStore;
+
+/** A cold start: a new store that has loaded whatever the file holds, and saved nothing yet. */
+async function coldStart(file: string | null) {
+  mockFile = file;
+  jest.resetModules();
+  ({ useBTCMapStore } =
+    require('@/shared/stores/global/btcMapStore') as typeof import('@/shared/stores/global/btcMapStore'));
+  while (!useBTCMapStore.persist.hasHydrated()) await new Promise((r) => setImmediate(r));
+  expect(mockFileWrites).toHaveLength(0);
+}
+
+beforeEach(async () => {
   mockFetchJson.mockReset();
-  useBTCMapStore.getState().reset();
   mockFileWrites.length = 0;
+  await coldStart(null);
 });
 
 describe('btcMapStore BTCMap v4 field queries', () => {
@@ -109,6 +121,60 @@ describe('btcMapStore idle cost', () => {
     useBTCMapStore.getState().setError(null);
     useBTCMapStore.setState({ isLoading: false });
     expect(mockFileWrites).toHaveLength(1);
+  });
+
+  const savedFile = (data: unknown[]) =>
+    JSON.stringify({
+      state: { placesCache: { data, timestamp: 1 }, placeDetailsCache: {} },
+      version: 1,
+    });
+
+  it('writes the file once for the first fetch after loading a saved one', async () => {
+    await coldStart(savedFile(rows));
+    expect(useBTCMapStore.getState().placesCache?.data).toHaveLength(5_000);
+    serve(rows.slice(1));
+    await useBTCMapStore.getState().fetchPlaces(true);
+    expect(mockFileWrites).toHaveLength(1);
+    expect(JSON.parse(mockFileWrites[0]).state.placesCache.data).toHaveLength(4_999);
+  });
+
+  it('does not write the file when a fetch after a cold start fails', async () => {
+    await coldStart(savedFile(rows));
+    serve([{ id: 'x' }]);
+    await expect(useBTCMapStore.getState().fetchPlaces(true)).resolves.toHaveLength(5_000);
+    expect(mockFileWrites).toHaveLength(0);
+  });
+
+  it('replaces a saved file it cannot read at the next fetch', async () => {
+    await coldStart(JSON.stringify({ state: { placesCache: 'bad' }, version: 1 }));
+    serve(rows);
+    await useBTCMapStore.getState().fetchPlaces(true);
+    expect(JSON.parse(mockFile!).state.placesCache.data).toHaveLength(5_000);
+  });
+
+  it.each([
+    ['null', null],
+    ['a number', 7],
+    ['a string', 'cafe'],
+    ['an array', []],
+    ['an object with other fields', { foo: 1 }],
+  ])('replaces a saved row that is %s with the fetched places', async (_name, row) => {
+    await coldStart(savedFile([row]));
+    serve([place(1)]);
+    await expect(useBTCMapStore.getState().fetchPlaces(true)).resolves.toEqual([place(1)]);
+    expect(useBTCMapStore.getState()).toMatchObject({
+      placesCache: { data: [place(1)] },
+      isLoading: false,
+      error: null,
+    });
+  });
+
+  it('stops loading, and can fetch again, when a fetch throws', async () => {
+    mockFetchJson.mockRejectedValueOnce(new Error('unexpected'));
+    await expect(useBTCMapStore.getState().fetchPlaces(true)).rejects.toThrow('unexpected');
+    expect(useBTCMapStore.getState().isLoading).toBe(false);
+    serve(rows);
+    await expect(useBTCMapStore.getState().fetchPlaces(true)).resolves.toHaveLength(5_000);
   });
 
   it('keeps the same array when a refetch returns the same places', async () => {

@@ -161,17 +161,24 @@ async function parsePlacesInChunks(rows: unknown[]): Promise<Result<BtcMapPlace[
   return ok(places);
 }
 
-/** Same rows in the same order: a refetch that changed nothing keeps the old array. */
-function samePlaces(a: readonly BtcMapPlace[], b: readonly BtcMapPlace[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index++) {
-    const before = a[index] as Record<string, unknown>;
-    const after = b[index] as Record<string, unknown>;
-    const keys = Object.keys(after);
-    if (keys.length !== Object.keys(before).length) return false;
-    for (const key of keys) if (before[key] !== after[key]) return false;
-  }
-  return true;
+const isRow = (row: unknown): row is Record<string, unknown> =>
+  typeof row === 'object' && row !== null;
+
+/**
+ * Same rows in the same order: a refetch that changed nothing keeps the old
+ * array. `before` was loaded with only its envelope checked, so it may hold
+ * anything; a row that is not an object is simply not the same.
+ */
+function samePlaces(before: readonly unknown[], after: readonly BtcMapPlace[]): boolean {
+  return (
+    before.length === after.length &&
+    after.every((row: unknown, index) => {
+      const old = before[index];
+      if (!isRow(old) || !isRow(row)) return false;
+      const keys = Object.keys(row);
+      return keys.length === Object.keys(old).length && keys.every((key) => old[key] === row[key]);
+    })
+  );
 }
 const parsePlaceDetails = parseWith(BtcMapPlaceDetailsSchema, 'app/btcmap/places/:id');
 
@@ -325,9 +332,15 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
 
         // A fetch discarded by reset() settles after a newer one took the
         // slot: clear the slot only while it still holds this request.
-        const request: Promise<BtcMapPlace[]> = run().finally(() => {
-          if (inflightPlacesFetch === request) inflightPlacesFetch = null;
-        });
+        const request: Promise<BtcMapPlace[]> = run()
+          .catch((error: unknown) => {
+            // Whatever threw, this fetch is not loading any more.
+            if (storeEpoch === startEpoch && get().isLoading) set({ isLoading: false });
+            throw error;
+          })
+          .finally(() => {
+            if (inflightPlacesFetch === request) inflightPlacesFetch = null;
+          });
         inflightPlacesFetch = request;
         return request;
       },
