@@ -183,11 +183,29 @@ async function finalizedReceiveResult(
  * immediately, we look up its exact history row. If the read is unavailable,
  * Coco projects the same row from the finalized operation.
  */
+/**
+ * Tell the caller which operation this receive is, before it executes: from
+ * here on its wallet events can be matched to it by id. Never fails the receive.
+ */
+export function tellPrepared(
+  onPrepared: ((operationId: string) => void) | undefined,
+  operationId: string
+): void {
+  try {
+    onPrepared?.(operationId);
+  } catch (error) {
+    logger.warn('payment.execute_receive.on_prepared_failed', {
+      operationId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export function createExecuteReceive(
   deps: ReceiveDeps
 ): NonNullable<MachineOperations['executeReceive']> {
   const getOffline = deps.getOffline ?? (() => false);
-  return async ({ tokenString, mintUrl, amount: _amount }) => {
+  return async ({ tokenString, mintUrl, amount: _amount, onPrepared }) => {
     const manager = deps.getManager();
     if (!manager) {
       logger.error('payment.execute_receive.no_manager');
@@ -218,6 +236,7 @@ export function createExecuteReceive(
     });
 
     const prepared = await manager.ops.receive.prepare({ token: tokenString });
+    tellPrepared(onPrepared, prepared.id);
     // Calculate the offline verdict before any irreversible/network-facing
     // receive work. Online receives may still redeem legacy tokens without
     // DLEQ, but if this run is already offline — or later falls into pending

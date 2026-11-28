@@ -1,7 +1,8 @@
 /**
  * Subscribes to coco events and reports each payment's progress to its toast.
  * Receive (mint): mint-quote:updated (PAID) or mint-op:pending (quote PAID) → mint-op:finalized.
- * Receive (ecash): toast started on redeem → receive-op:finalized / history:updated finish it.
+ * Receive (ecash): toast started on redeem, bound to its receive operation → that
+ *   operation's receive-op:finalized / history:updated finish it.
  * Send: send:finalized finishes the send / payment-request toast of that send.
  * Melt: toast started on confirm → melt-op:finalized / melt-op:rolled-back of that melt end it.
  *
@@ -180,30 +181,6 @@ function shouldShowNpcReceivePopup(
     return false;
   }
   return nowMs - observedAtMs <= NPC_RECEIVE_POPUP_MAX_AGE_MS;
-}
-
-/**
- * The ecash receive toast an event for `mintUrl` + `amount` is about. Coco's
- * receive events carry no id the redeem flow knows, so it is matched by mint
- * and amount: one still in flight first, else one that ended without its
- * history entry yet.
- */
-function receiveEcashToast(
-  mintUrl: string,
-  amount: number
-): { key: string; content: PaymentContent } | null {
-  const candidates = paymentToasts.tracked().flatMap((toast) => {
-    const { content } = toast;
-    return content.kind === 'payment' &&
-      content.variant === 'receive-ecash' &&
-      content.mintUrl === mintUrl &&
-      content.amount === amount &&
-      toast.phase !== 'failed' &&
-      !(content.target?.type === 'receive' && content.target.entryId)
-      ? [{ key: toast.key, phase: toast.phase, content }]
-      : [];
-  });
-  return candidates.find((toast) => toast.phase !== 'done') ?? candidates[0] ?? null;
 }
 
 /**
@@ -508,54 +485,79 @@ export function usePaymentStatusListener(): void {
       }
     });
 
-    // NUT-18 payment-request claims arrive silently over Nostr (the transport
-    // plugin ingests DM payloads with no user gesture) — surface the settled
-    // receive, mirroring the standing bolt12/onchain deposit toast above.
-    const offPrReceive = manager.on('receive-op:finalized', ({ mintUrl, operation }) => {
-      const source = (operation as { source?: { type?: string } }).source;
-      if (source?.type !== 'payment-request') return;
-      if (isSwapStatusActive()) return;
-      const op = operation as unknown as { id: string; amount: unknown; unit: string };
-      const amount = amountToNumber(op.amount as never);
-      paymentLog.info('hook.payment_status.payment_request_claimed', {
-        operationId: op.id,
+    // An ecash receive finished. Its toast is the one of this receive
+    // operation (`toastKey.receive(operation.id)`), which the redeem that
+    // started it bound when the operation was prepared (coco
+    // packages/core/operations/receive/ReceiveOperationService.ts:492 emits the
+    // operation id). Another receipt of the same amount is never this one.
+    const offReceiveFinalized = manager.on('receive-op:finalized', ({ mintUrl, operation }) => {
+      const amount = amountToNumber(operation.amount);
+      const key = toastKey.receive(operation.id);
+      const own = paymentToasts.get(key);
+      paymentLog.info('hook.payment_status.receive_created', {
         ...mintUrlLogFields(mintUrl),
         amount,
-        unit: op.unit,
+        operationId: operation.id,
+        hasToast: !!own,
+      });
+      if (own?.content.kind === 'payment') {
+        // Finish the toast even if history:updated has not fired yet — the
+        // entry id for View may arrive a tick later.
+        paymentToasts.report(
+          key,
+          'done',
+          resultContent(key, {
+            ...own.content,
+            target: { type: 'receive', operationId: operation.id },
+          }),
+          { ids: [operation.id] }
+        );
+      }
+
+      // NUT-18 payment-request claims arrive silently over Nostr (the transport
+      // plugin ingests DM payloads with no user gesture) — surface the settled
+      // receive in a toast of its own, mirroring the standing bolt12/onchain
+      // deposit toast above.
+      const source = operation.source;
+      if (source?.type !== 'payment-request') return;
+      if (isSwapStatusActive()) return;
+      paymentLog.info('hook.payment_status.payment_request_claimed', {
+        operationId: operation.id,
+        ...mintUrlLogFields(mintUrl),
+        amount,
+        unit: operation.unit,
       });
 
       // Persist the payment-request linkage onto the receive so the history
       // detail presents it as a payment-request claim, not plain redeemed
       // ecash. coco's `source` only lives on the operation row — the merged
       // history entry keys off `op:<operationId>` via candidateKeys.
-      const prSource = source as {
-        requestId?: string;
-        transport?: string;
-      };
-      setTransactionAnnotation(`op:${op.id}`, {
+      setTransactionAnnotation(`op:${operation.id}`, {
         paymentRequest: {
           role: 'payee',
-          ...(prSource.requestId ? { requestId: prSource.requestId } : {}),
-          ...(prSource.transport === 'nostr' ||
-          prSource.transport === 'inband' ||
-          prSource.transport === 'post'
-            ? { transport: prSource.transport }
+          ...(source.requestId ? { requestId: source.requestId } : {}),
+          ...(source.transport === 'nostr' ||
+          source.transport === 'inband' ||
+          source.transport === 'post'
+            ? { transport: source.transport }
             : {}),
         },
       });
-      paymentToasts.report(
-        toastKey.receive(op.id),
-        'done',
-        {
-          kind: 'payment',
-          variant: 'receive',
-          mintUrl,
-          amount,
-          unit: op.unit,
-          target: { type: 'receive', operationId: op.id },
-        },
-        { ids: [op.id] }
-      );
+      if (!own) {
+        paymentToasts.report(
+          key,
+          'done',
+          {
+            kind: 'payment',
+            variant: 'receive',
+            mintUrl,
+            amount,
+            unit: operation.unit,
+            target: { type: 'receive', operationId: operation.id },
+          },
+          { ids: [operation.id] }
+        );
+      }
 
       // If this payment landed on the STANDING reusable request (the "QR Display"
       // Cashu rail), rotate to a fresh one — same chokepoint + identity-store
@@ -563,85 +565,53 @@ export function usePaymentStatusListener(): void {
       // never a request that was already paid, and rotation happens even with the
       // screen closed. Single-use "Fixed Amount" requests aren't recorded in
       // standingQuotes, so they never match and correctly skip rotation.
-      const requestOpId = (source as { requestOperationId?: string }).requestOperationId;
+      const requestOpId = source.requestOperationId;
       if (requestOpId) {
-        const standingKey = standingPaymentRequestKey(op.unit);
+        const standingKey = standingPaymentRequestKey(operation.unit);
         if (useMintStore.getState().standingQuotes[standingKey] === requestOpId) {
           paymentLog.info('hook.payment_status.creq_standing_rotation', {
             requestOpId,
-            unit: op.unit,
+            unit: operation.unit,
           });
-          void rotateStandingCreqAfterClaim({ manager, requestOpId, unit: op.unit });
+          void rotateStandingCreqAfterClaim({ manager, requestOpId, unit: operation.unit });
         }
       }
     });
 
-    // The receiveEntryId enrichment used to race a 50ms setTimeout against
-    // HistoryService.handleReceiveOperationUpdated. Subscribe to the event
-    // instead — `history:updated` fires once the entry is persisted, and
-    // we narrow to `state: 'finalized'` so a prepared-state update doesn't
-    // confirm the toast prematurely.
+    // The saved history entry of a receive: the toast of that receive's
+    // operation learns the entry to open. `history:updated` fires once the
+    // entry is persisted; narrowed to `state: 'finalized'` so a prepared-state
+    // update doesn't confirm the toast prematurely.
     const offHistoryUpdated = manager.on('history:updated', ({ mintUrl, entry }) => {
       if (entry.type !== 'receive' || entry.state !== 'finalized') return;
-      const amount = amountToNumber(entry.amount);
-      const toast = entry.id ? receiveEcashToast(mintUrl, amount) : null;
-      if (!toast) {
+      const operationId = 'operationId' in entry ? entry.operationId : undefined;
+      const key = operationId ? toastKey.receive(operationId) : null;
+      const own = key ? paymentToasts.get(key) : undefined;
+      if (!key || !operationId || !entry.id || own?.content.kind !== 'payment') {
         paymentLog.debug('hook.payment_status.receive_entry_link_skipped', {
           ...mintUrlLogFields(mintUrl),
-          amount,
           entryId: entry.id ?? null,
-          reason: entry.id ? 'no_receive_toast_without_entry' : 'entry_missing_id',
+          reason: !operationId
+            ? 'entry_without_operation'
+            : entry.id
+              ? 'no_toast_of_this_receive'
+              : 'entry_missing_id',
         });
         return;
       }
       paymentLog.info('hook.payment_status.receive_entry_linked', {
         ...mintUrlLogFields(mintUrl),
-        amount,
+        operationId,
         entryId: entry.id,
       });
       paymentToasts.report(
-        toast.key,
+        key,
         'done',
-        resultContent(toast.key, {
-          ...toast.content,
-          target: { type: 'receive', entryId: entry.id },
+        resultContent(key, {
+          ...own.content,
+          target: { type: 'receive', entryId: entry.id, operationId },
         }),
         { ids: [entry.id] }
-      );
-    });
-
-    const offReceiveCreated = manager.on('receive-op:finalized', ({ mintUrl, operation }) => {
-      const amount = amountToNumber(operation.amount);
-      paymentLog.info('hook.payment_status.receive_created', {
-        ...mintUrlLogFields(mintUrl),
-        amount,
-        operationId: operation.id,
-      });
-      // Finish the toast even if history:updated has not fired yet — the
-      // entry id for View may arrive a tick later.
-      const toast = receiveEcashToast(mintUrl, amount);
-      if (!toast) {
-        paymentLog.debug('hook.payment_status.receive_created_skipped', {
-          ...mintUrlLogFields(mintUrl),
-          amount,
-          operationId: operation.id,
-          reason: 'no_receive_toast_for_mint_and_amount',
-        });
-        return;
-      }
-      paymentLog.info('hook.payment_status.receive_created_confirm_same_toast', {
-        ...mintUrlLogFields(mintUrl),
-        amount,
-        operationId: operation.id,
-      });
-      paymentToasts.report(
-        toast.key,
-        'done',
-        resultContent(toast.key, {
-          ...toast.content,
-          target: { type: 'receive', operationId: operation.id },
-        }),
-        { ids: [operation.id] }
       );
     });
 
@@ -807,9 +777,8 @@ export function usePaymentStatusListener(): void {
       offStateChanged();
       offAdded();
       offRedeemed();
-      offPrReceive();
+      offReceiveFinalized();
       offHistoryUpdated();
-      offReceiveCreated();
       offSendFinalized();
       offMeltRolledBack();
       offMeltFinalized();

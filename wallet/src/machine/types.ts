@@ -852,6 +852,12 @@ export type NotificationHandlerMap = {
   }) => MaybeAsync;
 
   /**
+   * Called once the receive has its wallet operation, before anything is sent
+   * to the mint. Every later wallet event of this receive carries `operationId`.
+   */
+  onReceivePrepared?: (data: { id: string; operationId: string }) => MaybeAsync;
+
+  /**
    * Called when an ecash receive was accepted locally but is waiting for
    * recoverable mint/network completion. The wallet keeps the receive UI in a
    * pending state and lets wallet-core recovery finalize it later.
@@ -1178,6 +1184,8 @@ export interface MachineOperations {
     tokenString: string;
     mintUrl: string;
     amount: number;
+    /** Told the receive's operation id as soon as it exists, before it executes. */
+    onPrepared?: (operationId: string) => void;
   }) => Promise<ReceiveExecuteResult>;
 
   /**
@@ -1189,6 +1197,8 @@ export interface MachineOperations {
   executeAutoRedeem?: (request: {
     tokenString: string;
     mintUrl: string;
+    /** Told the receive's operation id as soon as it exists, before it executes. */
+    onPrepared?: (operationId: string) => void;
   }) => Promise<{ historyEntryId: string | null; historyEntry: string | null }>;
 
   /**

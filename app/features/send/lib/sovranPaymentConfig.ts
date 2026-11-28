@@ -567,12 +567,20 @@ export function createSovranNotifications(
         amount,
         unit,
       });
-      // A redeem tried again after it failed starts its toast afresh.
+      // A redeem tried again after it failed starts its toast afresh. The
+      // toast is this flow's until the receive has its operation.
       paymentToasts.start(
-        toastKey.receive(id),
+        toastKey.redeem(id),
         { kind: 'payment', variant: 'receive-ecash', mintUrl, amount, unit },
         { fromFocus: true, ids: [id] }
       );
+    },
+
+    onReceivePrepared: ({ id, operationId }) => {
+      paymentLog.info('payment.receive.prepared', { id, operationId });
+      // From here the toast is that operation's: the wallet's events about
+      // this receive carry its id, and no other receive's event reaches it.
+      paymentToasts.bind(toastKey.redeem(id), toastKey.receive(operationId), [operationId]);
     },
 
     onReceivePending: ({ id, mintUrl, amount, unit, operationId, message }) => {
@@ -584,9 +592,10 @@ export function createSovranNotifications(
         operationId,
         expectedNext: 'coco_recovery_then_success',
       });
+      paymentToasts.bind(toastKey.redeem(id), toastKey.receive(operationId), [operationId]);
       // Not a failure: the ecash is kept and redeemed once the mint answers.
       paymentToasts.report(
-        toastKey.receive(id),
+        toastKey.redeem(id),
         'slow',
         {
           kind: 'payment',
@@ -597,15 +606,19 @@ export function createSovranNotifications(
           title: RECEIVE_PENDING_TOAST_COPY.title,
           subtitle: message ?? RECEIVE_PENDING_TOAST_COPY.subtitle,
         },
-        { ids: [id] }
+        { ids: [id, operationId] }
       );
     },
 
     onReceiveConfirmed: async ({ id, historyEntry }) => {
-      const key = toastKey.receive(id);
+      const entry = parseHistoryEntryOnce(historyEntry);
+      const operationId = typeof entry?.operationId === 'string' ? entry.operationId : undefined;
+      if (operationId) {
+        paymentToasts.bind(toastKey.redeem(id), toastKey.receive(operationId), [operationId]);
+      }
+      const key = toastKey.redeem(id);
       const toast = paymentToasts.get(key);
       paymentLog.info('payment.receive.confirmed', { id, phase: toast?.phase ?? null });
-      const entry = parseHistoryEntryOnce(historyEntry);
       if (toast?.content.kind === 'payment') {
         const { title: _title, subtitle: _subtitle, ...content } = toast.content;
         paymentToasts.report(
@@ -613,7 +626,15 @@ export function createSovranNotifications(
           'done',
           {
             ...content,
-            ...(entry?.id ? { target: { type: 'receive' as const, entryId: entry.id } } : {}),
+            ...(entry?.id
+              ? {
+                  target: {
+                    type: 'receive' as const,
+                    entryId: entry.id,
+                    ...(operationId ? { operationId } : {}),
+                  },
+                }
+              : {}),
           },
           entry?.id ? { ids: [entry.id] } : {}
         );
@@ -628,7 +649,7 @@ export function createSovranNotifications(
     },
 
     onReceiveFailed: ({ id, message }) => {
-      const key = toastKey.receive(id);
+      const key = toastKey.redeem(id);
       const toast = paymentToasts.get(key);
       paymentLog.error('payment.receive.failed', { id, message, phase: toast?.phase ?? null });
       if (toast?.phase === 'working') {

@@ -22,6 +22,7 @@ export function resetFakePaymentToasts(): void {
 export const fakePaymentStatusStore = {
   toastKey: {
     receive: (id: string) => `receive:${id}`,
+    redeem: (id: string) => `redeem:${id}`,
     melt: (id: string) => `melt:${id}`,
     mint: (id: string) => `mint:${id}`,
     send: (id: string) => `send:${id}`,
@@ -36,6 +37,8 @@ export const fakePaymentStatusStore = {
       toasts.set(key, { key, phase, content });
     },
     get: (key: string) => toasts.get(key),
+    // A starter's key keeps naming its toast after `bind`, as in the machine.
+    bind: () => undefined,
     dismiss: (key: string) => void toasts.delete(key),
     dismissAll: () => toasts.clear(),
   },

@@ -396,6 +396,8 @@ export function createDefaultScreenActionHandlers(
             tokenString,
             mintUrl,
             amount: amount ?? 0,
+            onPrepared: (operationId) =>
+              void notify("onReceivePrepared", { id, operationId }),
           });
 
           const setEntry = (ctx as EntryLike).setEntry as

@@ -299,91 +299,108 @@ describe('usePaymentStatusListener', () => {
     unmount();
   });
 
+  /** A redeem its flow started for `token`, bound to its receive operation as the flow does. */
+  const startRedeem = (token: string, operationId: string, amount = 10) => {
+    paymentToasts.start(toastKey.redeem(token), payment('receive-ecash', amount));
+    paymentToasts.bind(toastKey.redeem(token), toastKey.receive(operationId), [operationId]);
+  };
+  const receiveFinalized = (operationId: string, amount = 10) =>
+    act(() =>
+      fake.emit('receive-op:finalized', {
+        mintUrl: MINT,
+        operationId,
+        operation: { id: operationId, amount, unit: 'sat' },
+      })
+    );
+  const receiveEntry = (operationId: string, amount = 10, mintUrl = MINT) =>
+    act(() =>
+      fake.emit('history:updated', {
+        mintUrl,
+        entry: {
+          type: 'receive',
+          state: 'finalized',
+          id: `receive:${operationId}`,
+          operationId,
+          amount,
+        },
+      })
+    );
+
   it('finishes a waiting ecash receive in its own toast, with the history entry to open', () => {
     const { unmount } = mount();
+    startRedeem('token-1', 'rop-1');
     paymentToasts.report(
-      toastKey.receive('token-1'),
+      toastKey.redeem('token-1'),
       'slow',
       payment('receive-ecash', 10, { title: 'Ecash ready to redeem', subtitle: 'Later' })
     );
 
-    act(() =>
-      fake.emit('history:updated', {
-        mintUrl: MINT,
-        entry: { type: 'receive', state: 'finalized', id: 'entry-9', amount: 10 },
-      })
-    );
+    receiveEntry('rop-1');
 
-    expect(toasts()).toEqual(['receive:token-1:done']);
+    expect(toasts()).toEqual(['receive:rop-1:done']);
     // The wording of the wait is gone; the entry to open is known.
-    expect(toast('receive:token-1')?.content).toEqual(
-      payment('receive-ecash', 10, { target: { type: 'receive', entryId: 'entry-9' } })
+    expect(toast('receive:rop-1')?.content).toEqual(
+      payment('receive-ecash', 10, {
+        target: { type: 'receive', entryId: 'receive:rop-1', operationId: 'rop-1' },
+      })
     );
     unmount();
   });
 
   it('finishes a working ecash receive in place when the receive finalizes, then learns its entry', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.receive('token-1'), payment('receive-ecash', 10));
+    startRedeem('token-1', 'rop-9');
 
-    act(() =>
-      fake.emit('receive-op:finalized', {
-        mintUrl: MINT,
-        operation: { id: 'rop-9', amount: 10, unit: 'sat' },
-      })
-    );
-    expect(toasts()).toEqual(['receive:token-1:done']);
-
-    act(() =>
-      fake.emit('history:updated', {
-        mintUrl: MINT,
-        entry: { type: 'receive', state: 'finalized', id: 'entry-9', amount: 10 },
-      })
-    );
-    expect(toasts()).toEqual(['receive:token-1:done']);
-    expect(toast('receive:token-1')?.content).toMatchObject({
-      target: { type: 'receive', entryId: 'entry-9' },
+    receiveFinalized('rop-9');
+    expect(toasts()).toEqual(['receive:rop-9:done']);
+    expect(toast('receive:rop-9')?.content).toMatchObject({
+      target: { type: 'receive', operationId: 'rop-9' },
     });
+
+    receiveEntry('rop-9');
+    expect(toasts()).toEqual(['receive:rop-9:done']);
+    expect(toast('receive:rop-9')?.content).toMatchObject({
+      target: { type: 'receive', entryId: 'receive:rop-9', operationId: 'rop-9' },
+    });
+    // The redeem's starter still reaches it under the key it started it with.
+    expect(toast(toastKey.redeem('token-1'))?.key).toBe('receive:rop-9');
     unmount();
   });
 
   it('does not take a receive that finishes for a redeem that already failed', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.receive('token-1'), payment('receive-ecash', 10));
+    startRedeem('token-1', 'rop-1');
     paymentToasts.report(
-      toastKey.receive('token-1'),
+      toastKey.redeem('token-1'),
       'failed',
       payment('receive-ecash', 10, { subtitle: 'Already spent' })
     );
 
     // Another receive of the same amount from the same mint.
-    act(() =>
-      fake.emit('receive-op:finalized', {
-        mintUrl: MINT,
-        operation: { id: 'rop-9', amount: 10, unit: 'sat' },
-      })
-    );
-    expect(toasts()).toEqual(['receive:token-1:failed']);
+    receiveFinalized('rop-9');
+    receiveEntry('rop-9');
+    expect(toasts()).toEqual(['receive:rop-1:failed']);
     unmount();
   });
 
-  it('leaves ecash receives of another mint or amount alone', () => {
+  it('leaves a redeem in flight alone when another receive of the same mint and amount finishes', () => {
     const { unmount } = mount();
-    paymentToasts.start(toastKey.receive('token-1'), payment('receive-ecash', 10));
+    startRedeem('token-1', 'rop-1');
 
-    act(() =>
-      fake.emit('receive-op:finalized', {
-        mintUrl: MINT,
-        operation: { id: 'rop-9', amount: 11, unit: 'sat' },
-      })
-    );
-    act(() =>
-      fake.emit('history:updated', {
-        mintUrl: 'https://other.example',
-        entry: { type: 'receive', state: 'finalized', id: 'entry-9', amount: 10 },
-      })
-    );
-    expect(toasts()).toEqual(['receive:token-1:working']);
+    receiveFinalized('rop-9');
+    receiveEntry('rop-9');
+    expect(toasts()).toEqual(['receive:rop-1:working']);
+    expect(toast('receive:rop-1')?.content).toEqual(payment('receive-ecash', 10));
+    unmount();
+  });
+
+  it('leaves a redeem that has no operation yet alone: no receipt is taken for it', () => {
+    const { unmount } = mount();
+    paymentToasts.start(toastKey.redeem('token-1'), payment('receive-ecash', 10));
+
+    receiveFinalized('rop-9');
+    receiveEntry('rop-9');
+    expect(toasts()).toEqual(['redeem:token-1:working']);
     unmount();
   });
 
@@ -641,6 +658,7 @@ describe('usePaymentStatusListener', () => {
     act(() =>
       fake.emit('receive-op:finalized', {
         mintUrl: MINT,
+        operationId: 'r1',
         operation: { id: 'r1', amount: 1, unit: 'sat', source: { type: 'payment-request' } },
       })
     );
@@ -654,10 +672,10 @@ describe('usePaymentStatusListener', () => {
     unmount();
   });
 
-  it('subscribes to nine wallet events and removes every listener on unmount', () => {
+  it('subscribes to eight wallet events and removes every listener on unmount', () => {
     const { unmount } = mount();
-    expect(fake.manager.on).toHaveBeenCalledTimes(9);
-    expect(fake.listenerCount()).toBe(9);
+    expect(fake.manager.on).toHaveBeenCalledTimes(8);
+    expect(fake.listenerCount()).toBe(8);
 
     unmount();
     expect(fake.listenerCount()).toBe(0);

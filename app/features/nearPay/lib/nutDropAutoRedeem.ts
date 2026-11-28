@@ -70,7 +70,18 @@ function getOrchestrator(): MeshRedeemOrchestrator {
       getManager: () => manager,
     }).executeAutoRedeem;
     if (!executeAutoRedeemBase) throw new Error('colada executeAutoRedeem operation missing');
-    return executeAutoRedeemBase({ tokenString: token, mintUrl });
+    return executeAutoRedeemBase({
+      tokenString: token,
+      mintUrl,
+      // The toast started for this token is this receive operation's from
+      // here: only that operation's wallet events finish it.
+      onPrepared: (operationId) =>
+        paymentToasts.bind(
+          toastKey.redeem(meshTokenDedupeKey(token)),
+          toastKey.receive(operationId),
+          [operationId]
+        ),
+    });
   };
 
   orchestrator = createMeshRedeemOrchestrator({
@@ -94,8 +105,9 @@ function getOrchestrator(): MeshRedeemOrchestrator {
         appState: AppState.currentState,
         visibleToast: AppState.currentState === 'active',
       });
-      // Same toast as a manually redeemed token: coco's receive-op:finalized /
-      // history:updated events finish it through usePaymentStatusListener.
+      // Same toast as a manually redeemed token: once the receive has its
+      // operation, coco's receive-op:finalized / history:updated events of
+      // that operation finish it through usePaymentStatusListener.
       // Only when the user can see it; backgrounded redeems surface through
       // the transaction history.
       if (AppState.currentState !== 'active') {
@@ -107,7 +119,7 @@ function getOrchestrator(): MeshRedeemOrchestrator {
         return;
       }
       paymentToasts.start(
-        toastKey.receive(tokenHash),
+        toastKey.redeem(tokenHash),
         {
           kind: 'payment',
           variant: 'receive-ecash',
@@ -126,7 +138,7 @@ function getOrchestrator(): MeshRedeemOrchestrator {
         unit: entry.unit,
         recorded,
       });
-      const key = toastKey.receive(tokenHash);
+      const key = toastKey.redeem(tokenHash);
       const toast = paymentToasts.get(key);
       if (!toast) {
         paymentLog.info('near_pay.redeem.toast_update_suppressed', {

@@ -124,6 +124,7 @@ describe('Nut Drop DLEQ receive boundary', () => {
     expect(mockExecuteAutoRedeem).toHaveBeenCalledWith({
       tokenString: 'cashu-test-token',
       mintUrl: MINT_URL,
+      onPrepared: expect.any(Function),
     });
   });
 });

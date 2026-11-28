@@ -72,6 +72,7 @@ import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
 import { parseHistoryEntryOnce } from "./historyEntry";
+import { tellPrepared } from "./receiveOperations";
 import { outcomeOfFailedMeltExecute } from "../melt-outcome";
 
 // MintInfo is the cashu-ts GetInfoResponse — coco-core re-derives but does
@@ -2099,7 +2100,7 @@ export function createDefaultOperations(
 
     // Legacy mesh tokens use an operation-bound history projection. A concurrent
     // receive from the same mint must never steal this token's annotation.
-    executeAutoRedeem: async ({ tokenString, mintUrl }) => {
+    executeAutoRedeem: async ({ tokenString, mintUrl, onPrepared }) => {
       const mgr = requireManager();
       if (
         normalizeMintUrl(getTokenMetadata(tokenString).mint) !==
@@ -2108,6 +2109,7 @@ export function createDefaultOperations(
         throw new Error("Receive mint does not match queued token");
       }
       const prepared = await mgr.ops.receive.prepare({ token: tokenString });
+      tellPrepared(onPrepared, prepared.id);
       const received = await mgr.ops.receive.execute(prepared);
       const historyEntryId = operationHistoryId("receive", received.id);
       const history = await mgr.history

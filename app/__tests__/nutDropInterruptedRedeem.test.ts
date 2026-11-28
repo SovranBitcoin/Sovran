@@ -98,7 +98,11 @@ beforeEach(() => {
 describe('a drop the app was killed in the middle of redeeming (F213, quirk)', () => {
   it('is received again, and the mint reports it spent', async () => {
     await drainNutDropRedeemQueue();
-    expect(mockExecuteAutoRedeem).toHaveBeenCalledWith({ tokenString: TOKEN, mintUrl: MINT_URL });
+    expect(mockExecuteAutoRedeem).toHaveBeenCalledWith({
+      tokenString: TOKEN,
+      mintUrl: MINT_URL,
+      onPrepared: expect.any(Function),
+    });
     expect(useNutDropRedeemQueueStore.getState().byTokenHash[HASH]).toMatchObject({
       status: 'spent',
       lastError: 'Token already spent',
@@ -109,7 +113,7 @@ describe('a drop the app was killed in the middle of redeeming (F213, quirk)', (
     await drainNutDropRedeemQueue();
     expect(toastReports).toEqual([
       {
-        key: `receive:${HASH}`,
+        key: `redeem:${HASH}`,
         phase: 'failed',
         content: expect.objectContaining({
           subtitle: describeError(new Error('Token was already redeemed'), 'cashu').text,

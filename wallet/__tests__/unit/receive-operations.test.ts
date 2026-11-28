@@ -92,6 +92,38 @@ describe("createExecuteReceive", () => {
     expect(JSON.parse((result as { historyEntry: string }).historyEntry)).toEqual(saved);
   });
 
+  it("tells which operation the receive is before it asks the mint for anything", async () => {
+    const { api, manager } = receiveManager({ execute: "finalizes" });
+    const told: string[] = [];
+    api.ops.receive.execute.mockImplementation(async (prepared: { id: string }) => {
+      // By the time the mint is asked, the caller already knows the operation.
+      expect(told).toEqual(["receive-op"]);
+      return { ...prepared, state: "finalized" };
+    });
+
+    await receive(manager, async () => {})({
+      tokenString: TOKEN,
+      mintUrl: MINT_URL,
+      amount: 1,
+      onPrepared: (operationId) => told.push(operationId),
+    });
+    expect(api.ops.receive.execute).toHaveBeenCalledTimes(1);
+    expect(told).toEqual(["receive-op"]);
+  });
+
+  it("still receives when the caller's operation callback throws", async () => {
+    const { manager } = receiveManager({ execute: "finalizes" });
+    const result = await receive(manager, async () => {})({
+      tokenString: TOKEN,
+      mintUrl: MINT_URL,
+      amount: 1,
+      onPrepared: () => {
+        throw new Error("listener broke");
+      },
+    });
+    expect(result).toMatchObject({ status: "finalized" });
+  });
+
   it("checks the token offline before it asks the mint for anything", async () => {
     const { api, manager, prepared } = receiveManager();
     const verify = vi.fn().mockResolvedValue(undefined);

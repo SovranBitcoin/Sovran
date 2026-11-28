@@ -480,6 +480,7 @@ describe("what pressing each action calls", () => {
       tokenString: ENCODED,
       mintUrl: MINT_URL,
       amount: 8,
+      onPrepared: expect.any(Function),
     });
     expect(wallet.operations.linkTransaction).toHaveBeenCalledWith({
       scannedInput: "scanned-raw",

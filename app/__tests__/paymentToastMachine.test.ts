@@ -333,6 +333,32 @@ describe('overlapping payments', () => {
     expect(machine.views()[0]!.id).toBe(id);
   });
 
+  it('still reaches a bound toast under the key its starter began it with', () => {
+    const { machine, screen } = setup();
+    machine.start('redeem:t1', 'redeem');
+    machine.bind('redeem:t1', 'receive:op1');
+    expect(machine.get('redeem:t1')).toMatchObject({ key: 'receive:op1', phase: 'working' });
+    machine.report('redeem:t1', 'failed', 'spent');
+    expect(screen()).toEqual(['receive:op1:failed:spent']);
+    // Started again, it is a new attempt: not the operation that failed.
+    machine.start('redeem:t1', 'redeem again');
+    expect(machine.get('receive:op1')).toBeUndefined();
+    expect(machine.get('redeem:t1')).toMatchObject({ key: 'redeem:t1', phase: 'working' });
+    machine.dismiss('redeem:t1');
+    expect(machine.tracked()).toEqual([]);
+  });
+
+  it('does not start a bound payment again once it was seen to succeed', () => {
+    const { machine, screen } = setup();
+    machine.start('redeem:t1', 'redeem');
+    machine.bind('redeem:t1', 'receive:op1');
+    machine.report('receive:op1', 'done', 'received');
+    advance(resultMs + 1);
+    machine.start('redeem:t1', 'redeem');
+    advance(spinnerDelayMs + 1);
+    expect(screen()).toEqual([]);
+  });
+
   it('holds a result that may belong to a toast not yet bound, and lands it there', () => {
     const { machine, screen } = setup();
     machine.start('pending:x', 'request', { unbound: { group: 'send' } });

@@ -56,6 +56,8 @@ export const TOAST_TIMING: ToastTiming = {
 const MAX_FINISHED = 50;
 /** Toasts tracked off screen, waiting for their payment's result. */
 const MAX_PARKED = 30;
+/** Starter keys remembered after `bind`, so the starter still reaches its toast. */
+const MAX_ALIASES = 100;
 
 export interface ToastView<C> {
   /** Stable for the life of the toast, across re-keying. */
@@ -168,6 +170,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     string,
     { group: string; phase: ToastPhase; content: C; ids?: readonly string[] }
   >();
+  /** The key a toast was started under → the key `bind` gave it. */
+  const aliases = new Map<string, string>();
   let focus: ToastFocus | null = null;
   let sequence = 0;
   let lastEmitted = '[]';
@@ -206,6 +210,17 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
       },
       Math.max(0, when - Date.now())
     );
+  }
+
+  /** The key the toast started under `key` has now: its own, unless `bind` moved it. */
+  function resolve(key: string): string {
+    let current = key;
+    for (let hops = 0; hops < 4; hops += 1) {
+      const next = aliases.get(current);
+      if (next === undefined) break;
+      current = next;
+    }
+    return current;
   }
 
   function remember(key: string, phase: ToastPhase): void {
@@ -334,11 +349,14 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
    * quiet starts afresh (a retry).
    */
   function start(key: string, content: C, opts: StartOptions = {}): void {
-    const existing = recs.get(key);
+    const current = resolve(key);
+    const existing = recs.get(current);
     if (existing?.phase === 'working' || existing?.phase === 'done') return;
-    if (!existing && finished.get(key) === 'done') return;
+    if (!existing && finished.get(current) === 'done') return;
     if (existing) remove(existing);
-    finished.delete(key);
+    finished.delete(current);
+    // A new attempt is a new payment: it is bound again when its id is known.
+    aliases.delete(key);
     settle(create(key, 'working', content, opts));
     emit();
   }
@@ -347,7 +365,13 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
    * What is now known about the payment `key`. Updates its toast in place; with
    * no toast, a result or a wait gets one of its own. `cancelled` dismisses.
    */
-  function report(key: string, phase: PaymentPhase, content: C, opts: ReportOptions = {}): void {
+  function report(
+    reported: string,
+    phase: PaymentPhase,
+    content: C,
+    opts: ReportOptions = {}
+  ): void {
+    const key = resolve(reported);
     if (phase === 'cancelled') return dismiss(key);
     const rec = recs.get(key);
     if (!rec) {
@@ -385,10 +409,14 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   /**
    * The toast started under `from` belongs to the payment `to`. A result that
    * arrived for `to` before this (held, or in a toast of its own) lands on it.
+   * `from` keeps reaching the toast afterwards, so its starter need not track
+   * the new key.
    */
   function bind(from: string, to: string, ids: readonly string[] = []): void {
     const rec = recs.get(from);
     if (!rec || from === to) return;
+    aliases.set(from, to);
+    for (const stale of [...aliases.keys()].slice(0, -MAX_ALIASES)) aliases.delete(stale);
     const other = recs.get(to);
     const early =
       held.get(to) ?? (other ? { phase: other.phase, content: other.content } : undefined);
@@ -416,7 +444,8 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   }
 
   /** The payment was cancelled or cleared: its toast goes, and nothing is remembered. */
-  function dismiss(key: string): void {
+  function dismiss(dismissed: string): void {
+    const key = resolve(dismissed);
     const rec = recs.get(key);
     held.delete(key);
     if (!rec) return;
@@ -430,6 +459,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
     for (const rec of [...recs.values()]) remove(rec);
     held.clear();
     finished.clear();
+    aliases.clear();
     emit();
   }
 
@@ -453,7 +483,7 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
 
   /** What is known about the payment `key`, on screen or not; undefined when it has no toast. */
   function get(key: string): { key: string; phase: ToastPhase; content: C } | undefined {
-    const rec = recs.get(key);
+    const rec = recs.get(resolve(key));
     return rec ? { key: rec.key, phase: rec.phase, content: rec.content } : undefined;
   }
 

@@ -240,7 +240,7 @@ describe('the toast for a queued token says what the queue recorded', () => {
     expect(current()).toMatchObject({ status: 'failed', attempts: 5 });
     expect(toastReports).toEqual([
       {
-        key: `receive:${HASH}`,
+        key: `redeem:${HASH}`,
         phase: 'failed',
         content: expect.objectContaining({
           subtitle: describeError(new Error('Redeem failed'), 'cashu').text,

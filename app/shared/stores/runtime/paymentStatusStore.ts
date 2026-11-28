@@ -53,7 +53,10 @@ export const toastKey = {
   melt: (quoteId: string) => `melt:${quoteId}`,
   mint: (quoteId: string) => `mint:${quoteId}`,
   send: (operationId: string) => `send:${operationId}`,
-  receive: (id: string) => `receive:${id}`,
+  /** An ecash receive, by its receive operation: the id its wallet events carry. */
+  receive: (operationId: string) => `receive:${operationId}`,
+  /** A redeem its starter began (a token's local id or hash), until `bind` gives it its operation. */
+  redeem: (localId: string) => `redeem:${localId}`,
   swap: (id: string) => `swap:${id}`,
   /** Started before the wallet issued an id: a key only its starter holds, until `bind`. */
   pending: (localId: string) => `pending:${localId}`,

@@ -697,3 +697,79 @@ describe('the transaction screen in front (T11)', () => {
     expect(transactionFocusIds(undefined)).toEqual([]);
   });
 });
+
+const startRedeem = (id: string, operationId?: string) =>
+  act(() => {
+    void notifications.onReceiveProcessing!({ id, ...BASE });
+    if (operationId) void notifications.onReceivePrepared!({ id, operationId });
+  });
+const receiveFinalized = (operationId: string, source?: Record<string, unknown>) => {
+  emit('receive-op:finalized', {
+    mintUrl: MINT,
+    operationId,
+    operation: { id: operationId, amount: 200, unit: 'sat', ...(source ? { source } : {}) },
+  });
+  emit('history:updated', {
+    mintUrl: MINT,
+    entry: {
+      type: 'receive',
+      state: 'finalized',
+      id: `receive:${operationId}`,
+      operationId,
+      amount: 200,
+    },
+  });
+};
+
+describe('a receipt confirms only its own redeem (R1)', () => {
+  it('leaves a redeem in flight alone when another receipt of the same amount arrives at the same mint', () => {
+    startRedeem('token-a', 'rop-a');
+    advance(1000);
+    expect(stages()).toEqual(['receive-processing']);
+
+    // A payment-request claim B: same mint, same amount, another operation.
+    receiveFinalized('rop-b', { type: 'payment-request', requestOperationId: 'req-1' });
+    advance(1000);
+    // B has a toast of its own; A is still being redeemed.
+    expect(stages().sort()).toEqual(['receive-confirmed', 'receive-processing']);
+
+    // A then fails: it was never shown as received.
+    act(
+      () => void notifications.onReceiveFailed!({ id: 'token-a', ...BASE, message: 'Token spent' })
+    );
+    advance(1000);
+    expect(stages().sort()).toEqual(['receive-confirmed', 'receive-failed']);
+  });
+
+  it('opens the redeem’s own transaction, not the other receipt’s', async () => {
+    mockHistory.push(
+      { type: 'receive', id: 'receive:rop-b', operationId: 'rop-b', mintUrl: MINT, amount: 200 },
+      { type: 'receive', id: 'receive:rop-a', operationId: 'rop-a', mintUrl: MINT, amount: 200 }
+    );
+    startRedeem('token-a', 'rop-a');
+    advance(1000);
+    receiveFinalized('rop-b', { type: 'payment-request', requestOperationId: 'req-1' });
+    advance(4000);
+    expect(stages()).toEqual(['receive-processing']);
+
+    receiveFinalized('rop-a');
+    advance(1000);
+    expect(stages()).toEqual(['receive-confirmed']);
+    await pressView();
+    const { params } = navigate.mock.calls[0]![0] as { params: Record<string, string> };
+    expect(JSON.parse(params.receiveHistoryEntry!).operationId).toBe('rop-a');
+  });
+
+  it('gives two redeems of the same amount in flight together a result each', () => {
+    startRedeem('token-a', 'rop-a');
+    startRedeem('token-c', 'rop-c');
+    advance(1000);
+    expect(stages()).toEqual(['receive-processing', 'receive-processing']);
+
+    receiveFinalized('rop-c');
+    advance(1000);
+    expect(stages().sort()).toEqual(['receive-confirmed', 'receive-processing']);
+    expect(paymentToasts.get('receive:rop-a')?.phase).toBe('working');
+    expect(paymentToasts.get('receive:rop-c')?.phase).toBe('done');
+  });
+});
