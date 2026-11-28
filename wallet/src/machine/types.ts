@@ -652,6 +652,8 @@ export type FlowEvent =
       type: "CONFIRM_MELT";
       /** The payment the tap was made on; any other is refused. */
       target: MeltPayTarget;
+      /** The tap asked for a new quote to approve: nothing is paid by it. */
+      requote?: boolean;
     }
   | { type: "CONFIRM_PAYMENT_REQUEST" };
 
@@ -1497,12 +1499,16 @@ export interface PaymentMachine {
   reviewMint: (mintUrl: string, token: string) => Promise<void>;
   /**
    * Confirm and execute a melt from the preview screen. Only if `target` is
-   * the payment the machine is on; otherwise nothing is paid.
+   * the payment the machine is on; otherwise nothing is paid. `requote` shows
+   * a new quote to approve, whatever the current one is worth.
    * Requires `operations.executeMelt` to be provided. On success, dispatches
    * the result handler. On failure in a BIP321 multi-option flow, transitions
    * to `chooseFallbackOption` with the failed option disabled.
    */
-  confirmMelt: (target: MeltPayTarget) => Promise<void>;
+  confirmMelt: (
+    target: MeltPayTarget,
+    options?: { requote?: boolean },
+  ) => Promise<void>;
   /**
    * Whether `confirmMelt(target)` acts on that payment: the machine is on its
    * preview, or on the mint list opened over it. False for any other payment.

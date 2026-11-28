@@ -547,7 +547,11 @@ export function createDefaultScreenActionHandlers(
       pay: async (ctx: ScreenActionContext) => {
         logger.info("screenAction.meltQuote.pay");
         // Only the payment on this screen, whatever the machine is on.
-        await getMachine()?.confirmMelt?.(meltPayTarget(ctx.entry as Record<string, unknown>));
+        await getMachine()?.confirmMelt?.(
+          meltPayTarget(ctx.entry as Record<string, unknown>),
+          // What the button said: "Get new quote" never pays.
+          { requote: ctx.requote === true },
+        );
       },
 
       cancel: async (ctx: ScreenActionContext) => {

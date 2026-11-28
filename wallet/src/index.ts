@@ -236,6 +236,7 @@ export type {
 export {
   decodePaymentRequestEntryPhase,
   meltQuotePayAvailability,
+  REQUOTE_REASON_CODE,
   shouldApplyEntryUpdate,
   mergeEntryUpdate,
   meltOperationToScreenActionEntry,

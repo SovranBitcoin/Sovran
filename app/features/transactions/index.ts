@@ -16,6 +16,7 @@ export {
   getExpiryBadgeText,
   useStatusHeaderColor,
   useTimelineModel,
+  type ResolvedTimeline,
   type TimelineInputs,
 } from './components/detail/timeline';
 export { TransactionDetailShell } from './components/detail/TransactionDetailShell';

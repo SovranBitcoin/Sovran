@@ -195,7 +195,11 @@ function offeredActions(node: TimelineSpaceNode, model: TimelineModel): string[]
   const entry = historyEntry as unknown as Record<string, unknown>;
   if (historyEntry.type === 'melt') {
     const actions = getAvailableActions('meltQuote', entry, currentTime);
-    const pay = meltQuotePayAvailability(actions.pay, model, { canRequote: false });
+    const pay = meltQuotePayAvailability(actions.pay, model, {
+      canRequote: false,
+      // A quote the wallet has no expiry for is one it could not read.
+      expiryUnknown: !!historyEntry.quoteId && !node.input.meltQuote,
+    });
     return [...(pay.available ? ['pay'] : []), ...(actions.cancel.available ? ['cancel'] : [])];
   }
   if (historyEntry.type === 'send' && tokenCreated === undefined && nostrSent === undefined) {

@@ -19,7 +19,6 @@ import { withAlpha } from '@/shared/lib/color';
 import type { MeltHistoryEntry } from '@cashu/coco-core';
 import {
   buildOnchainConfirmationProgressFromTx,
-  meltQuotePayAvailability,
   parseOutpoint,
   transactionExplorerUrlForTxid,
   type ChainOnchainConfirmationProgress,
@@ -71,6 +70,7 @@ import { openExternalUrl } from '@/shared/lib/url';
 import { log, paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
 import { MiddleEllipsisValue } from '@/shared/ui/composed/MiddleEllipsisValue';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
+import { useMeltPay } from '../hooks/useMeltPay';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { DetailsSection } from '@/shared/ui/composed/DetailsSection';
@@ -234,7 +234,14 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
         : undefined,
     onchainConfirmationProgress,
     onchainSettledInternally: settledInternally,
-    awaitingInputs: !!entry && quoteCanExpire && quote.expiry == null && !localExpiry.known,
+    awaitingInputs:
+      !!entry && quoteCanExpire && quote.expiry == null && localExpiry.status === 'reading',
+  });
+  const pay = useMeltPay({
+    pay: actions.pay,
+    timeline,
+    canRequote: !entry?.quoteId && !isHistoryView,
+    expiryUnknown: quoteCanExpire && quote.expiry == null && localExpiry.status === 'unknown',
   });
 
   if (error) {
@@ -247,16 +254,6 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
 
   const railEnabled = hasFeature('onchain');
   const anyLoading = actions.pay.loading || actions.cancel.loading;
-  const isPreview = !entry.quoteId;
-  // Pay reads the timeline's verdict on the quote, on the timeline's clock, as
-  // the Lightning send does: an expired quote is never paid as it stands. A
-  // live preview re-quotes (the payment flow shows the new fee first).
-  const pay = meltQuotePayAvailability(actions.pay, timeline?.model, {
-    canRequote: isPreview && !isHistoryView,
-  });
-  const requote = pay.reasonCode === 'quote-expired-requote';
-  // Until the expiry is known Pay holds its place, disabled.
-  const payUnknown = !!timeline?.awaitingInputs;
   const onchainAddress = discoveryAddress;
   // Settled cost when coco reported one, else the selected option's reserve
   // labeled as a maximum — NUT-30 lets the mint keep the full reserve.
@@ -305,17 +302,17 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
             },
             {
               testID: 'onchain-send-pay',
-              text: actions.pay.loading ? 'Sending...' : requote ? 'Get new quote' : 'Pay',
+              text: actions.pay.loading ? 'Sending...' : pay.requote ? 'Get new quote' : 'Pay',
               icon: actions.pay.loading
                 ? 'ri:loader-line'
-                : requote
+                : pay.requote
                   ? 'mdi:refresh'
                   : 'ri:send-plane-2-fill',
-              ...(requote && pay.reason ? { description: pay.reason } : {}),
+              ...(pay.requote && pay.reason ? { description: pay.reason } : {}),
               variant: 'primary',
-              onPress: () => actions.pay.execute(),
-              condition: railEnabled && pay.available,
-              disabled: anyLoading || payUnknown,
+              onPress: pay.press,
+              condition: railEnabled && pay.shown,
+              disabled: anyLoading || pay.disabled,
             },
           ]}
         />

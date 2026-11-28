@@ -244,14 +244,11 @@ describe('LightningSendScreen quote expiry', () => {
     const { before, after } = await acrossTheBoundary(screenActions('quote-1'));
     const all = [...before, ...after];
     for (const commit of all) {
-      expect({ outcome: commit.outcome, pay: !!commit.pay }).toEqual(
-        commit.outcome === 'expired'
-          ? { outcome: 'expired', pay: false }
-          : { outcome: commit.outcome, pay: true }
-      );
+      expect(commit.pay?.text).toBe('Pay');
+      if (commit.outcome === 'expired') expect(commit.pay?.disabled).toBe(true);
     }
-    expect(before.at(-1)?.outcome).toBe('pending');
-    expect(after.at(-1)).toMatchObject({ outcome: 'expired', pay: null });
+    expect(before.at(-1)).toMatchObject({ outcome: 'pending', pay: { disabled: false } });
+    expect(after.at(-1)).toMatchObject({ outcome: 'expired', pay: { disabled: true } });
   });
 
   it("keeps Pay to the last moment before the quote's expiry", async () => {
@@ -291,10 +288,13 @@ describe('LightningSendScreen quote expiry', () => {
     for (const commit of reading) {
       expect(commit).toMatchObject({ awaiting: true, pay: { text: 'Pay', disabled: true } });
     }
-    expect(read.at(-1)).toEqual({ outcome: 'expired', awaiting: false, pay: null });
-    for (const commit of [...reading, ...read]) {
-      expect(commit.pay === null || commit.pay.disabled === true).toBe(true);
-    }
+    // The answer is no: Pay stays in its place, so nothing beside it moves.
+    expect(read.at(-1)).toMatchObject({
+      outcome: 'expired',
+      awaiting: false,
+      pay: { text: 'Pay', disabled: true },
+    });
+    for (const commit of [...reading, ...read]) expect(commit.pay?.disabled).toBe(true);
   });
 
   it("knows a live preview's expiry on its first frame", async () => {
@@ -346,6 +346,70 @@ describe('LightningSendScreen quote expiry', () => {
     }
   });
 
+  // The read is local, and still may never settle: the screen waits a second.
+  describe('when the expiry cannot be read', () => {
+    const never = () => new Promise(() => {});
+    const { manager } = mockManagerContext;
+    afterEach(() => {
+      mockManagerContext.manager = manager;
+    });
+
+    async function openFor(actions: ReturnType<typeof screenActions>, ms: number) {
+      mockUseScreenActions.mockReturnValue(actions);
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+      return renderer;
+    }
+
+    it.each([
+      ['never settles', () => mockQuoteGet.mockImplementation(never), 1000],
+      ['has no wallet to ask', () => (mockManagerContext.manager = null as never), 1000],
+      ['fails', () => mockQuoteGet.mockRejectedValue(new Error('locked')), 0],
+      ['finds no row', () => mockQuoteGet.mockResolvedValue(null), 0],
+    ])('a read that %s names the screen and leaves no live Pay', async (_name, arrange, ms) => {
+      arrange();
+      const renderer = await openFor(screenActions('quote-1'), ms);
+      for (const commit of mockCommits) expect(commit.pay?.disabled).toBe(true);
+      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { text: 'Pay' } });
+      act(() => renderer.unmount());
+    });
+
+    it('offers a new quote where the flow can fetch one, and only that', async () => {
+      mockQuoteGet.mockImplementation(never);
+      const actions = screenActions('', { meltQuoteId: 'quote-1' });
+      const renderer = await openFor(actions, 1000);
+      expect(mockCommits.at(-1)).toMatchObject({
+        awaiting: false,
+        pay: { text: 'Get new quote', description: expect.stringMatching(/may have expired/) },
+      });
+      expect(mockCommits.at(-1)?.pay?.disabled).toBe(false);
+      await act(async () => renderer.root.findByProps({ testID: 'melt-pay' }).props.onPress());
+      // Never a plain Pay: the quote may still be good.
+      expect(actions.actions.pay.execute.mock.calls).toEqual([[{ requote: true }]]);
+      act(() => renderer.unmount());
+    });
+
+    it('waits no longer than a second, and takes a late answer', async () => {
+      let land!: (quote: unknown) => void;
+      mockQuoteGet.mockReturnValue(new Promise((resolve) => (land = resolve)));
+      jest.setSystemTime((EXPIRY_SEC - 600) * 1000);
+      const renderer = await openFor(screenActions('quote-1'), 999);
+      expect(mockCommits.at(-1)?.awaiting).toBe(true);
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: true } });
+      await act(async () => land({ quoteId: 'quote-1', expiry: EXPIRY_SEC }));
+      expect(mockCommits.at(-1)).toMatchObject({ awaiting: false, pay: { disabled: false } });
+      act(() => renderer.unmount());
+    });
+  });
+
   it('offers Pay and Cancel exactly where the state space says, in every lightning-melt state', async () => {
     const space = TIMELINE_SPACES.find(({ flow }) => flow === 'lightning-melt')!;
     const wrong: string[] = [];
@@ -372,7 +436,7 @@ describe('LightningSendScreen quote expiry', () => {
         renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
       });
       const shown = ['pay', 'cancel'].filter((name) =>
-        mockButtons.some(({ testID }) => testID === `melt-${name}`)
+        mockButtons.some(({ testID, disabled }) => testID === `melt-${name}` && !disabled)
       );
       act(() => renderer.unmount());
       if (shown.join() !== offered.join()) wrong.push(`${node.name}: ${shown} / ${offered}`);

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../src/mint-capabilities';
 import { buildTimelineModel } from '../../src/history/timeline';
-import { meltQuotePayAvailability } from '../../src/screen-actions/availability';
+import { meltQuotePayAvailability, REQUOTE_REASON_CODE } from '../../src/screen-actions/availability';
 import type { MeltQuotePreview } from '../../src/machine/types';
 import { createScreenActionManager } from '../../src/screen-actions/createManager';
 import { createDefaultScreenActionHandlers } from '../../src/screen-actions/defaultHandlers';
@@ -64,7 +64,7 @@ function screen(machine: Machine, entry: Fields) {
       return manager.inspect().pay.available;
     },
     reason: () => manager.inspect().pay.reasonCode,
-    pay: () => manager.execute('pay'),
+    pay: (params?: Fields) => manager.execute('pay', params),
   };
 }
 
@@ -386,10 +386,32 @@ describe("Pay at the quote's expiry", () => {
     const own = screen(tm.machine, entry);
     expect(own.offered()).toBe(true);
     const pay = meltQuotePayAvailability({ available: true }, model, { canRequote: true });
-    expect(pay.reasonCode === 'quote-expired-requote' ? 're-quotes' : 'pays').toBe(tap);
+    expect(pay.reasonCode === REQUOTE_REASON_CODE ? 're-quotes' : 'pays').toBe(tap);
 
     await own.pay();
     expect(paid()).toBe(tap === 'pays' ? 1 : 0);
     expect(quotes).toBe(tap === 'pays' ? 1 : 2);
+  });
+});
+
+describe('a tap that asked for a new quote', () => {
+  it('never pays, however good the quote still is', async () => {
+    let quotes = 0;
+    const { tm, paid } = await onPreview({
+      quoteMelt: async () => quoteFor({ quoteId: `quote-${++quotes}` }),
+    });
+    await screen(tm.machine, shown(tm)).pay({ requote: true });
+    expect({ quotes, paid: paid() }).toEqual({ quotes: 2, paid: 0 });
+    await screen(tm.machine, shown(tm)).pay();
+    expect({ quotes, paid: paid() }).toEqual({ quotes: 2, paid: 1 });
+  });
+
+  it('pays nothing where no quote can be fetched', async () => {
+    const { tm, paid } = await onPreview();
+    await screen(tm.machine, shown(tm)).pay({ requote: true });
+    expect(paid()).toBe(0);
+    expect(tm.machine.inspect().isExecuting).toBe(false);
+    await screen(tm.machine, shown(tm)).pay();
+    expect(paid()).toBe(1);
   });
 });

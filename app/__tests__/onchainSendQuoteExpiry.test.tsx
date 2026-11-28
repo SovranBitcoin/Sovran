@@ -23,8 +23,11 @@ const mockManagerContext = {
   manager: { quotes: { melt: { get: (...args: unknown[]) => mockLocalGet(...args) } } },
 };
 /** One row per commit: what the timeline concluded, and the Pay it sat over. */
-const mockCommits: { outcome: string | null; pay: { text: string; disabled: boolean } | null }[] =
-  [];
+const mockCommits: {
+  outcome: string | null;
+  awaiting?: boolean;
+  pay: { text: string; disabled: boolean } | null;
+}[] = [];
 let mockButtons: { testID: string; text: string; disabled?: boolean }[] = [];
 
 jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => mockManagerContext }));
@@ -41,13 +44,14 @@ jest.mock('@/features/transactions', () => {
       timeline,
     }: {
       footer: React.ReactNode;
-      timeline?: { model: { outcome: { kind: string } } } | null;
+      timeline?: { model: { outcome: { kind: string } }; awaitingInputs?: boolean } | null;
     }) => {
       // The footer's buttons commit first; this then reads them for the same commit.
       ReactActual.useLayoutEffect(() => {
         const pay = mockButtons.find((button) => button.testID === 'onchain-send-pay');
         mockCommits.push({
           outcome: timeline?.model.outcome.kind ?? null,
+          awaiting: !!timeline?.awaitingInputs,
           pay: pay ? { text: pay.text, disabled: !!pay.disabled } : null,
         });
       });
@@ -172,7 +176,7 @@ async function open(actions: ReturnType<typeof screenActions>, nowMs: number) {
     renderer = TestRenderer.create(<OnchainSendScreen onCancel={jest.fn()} />);
   });
   act(() => renderer.unmount());
-  return [...mockCommits];
+  return mockCommits.map(({ outcome, pay }) => ({ outcome, pay }));
 }
 
 describe('OnchainSendScreen quote expiry', () => {
@@ -201,8 +205,26 @@ describe('OnchainSendScreen quote expiry', () => {
     mockQuoteExpiry = null;
     const commits = await open(screenActions('quote-1'), (EXPIRY_SEC + 60) * 1000);
     expect(commits[0]).toMatchObject({ pay: { text: 'Pay', disabled: true } });
-    expect(commits.at(-1)).toEqual({ outcome: 'expired', pay: null });
-    for (const commit of commits) expect(commit.pay?.disabled ?? true).toBe(true);
+    // Pay keeps its place, so nothing beside it moves.
+    expect(commits.at(-1)).toEqual({ outcome: 'expired', pay: { text: 'Pay', disabled: true } });
+    for (const commit of commits) expect(commit.pay?.disabled).toBe(true);
+  });
+
+  it('waits a second for an answer, then goes on without a live Pay', async () => {
+    mockQuoteExpiry = null;
+    mockLocalGet.mockImplementation(() => new Promise(() => {}));
+    mockUseScreenActions.mockReturnValue(screenActions('quote-1'));
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<OnchainSendScreen onCancel={jest.fn()} />);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    act(() => renderer.unmount());
+    expect(mockCommits.at(-1)?.awaiting).toBe(false);
+    expect(mockCommits[0]?.awaiting).toBe(true);
+    for (const commit of mockCommits) expect(commit.pay).toEqual({ text: 'Pay', disabled: true });
   });
 
   it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {
@@ -245,7 +267,7 @@ describe('OnchainSendScreen quote expiry', () => {
         renderer = TestRenderer.create(<OnchainSendScreen onCancel={jest.fn()} />);
       });
       const shown = ['pay', 'cancel'].filter((name) =>
-        mockButtons.some(({ testID }) => testID === `onchain-send-${name}`)
+        mockButtons.some(({ testID, disabled }) => testID === `onchain-send-${name}` && !disabled)
       );
       act(() => renderer.unmount());
       if (shown.join() !== offered.join()) wrong.push(`${node.name}: ${shown} / ${offered}`);

@@ -404,30 +404,36 @@ function meltQuoteAvailability(
   };
 }
 
+/** `reasonCode` of a Pay that fetches a new quote instead of paying this one. */
+export const REQUOTE_REASON_CODE = "quote-requote";
+
 /**
  * Pay on a melt quote, given what the screen's timeline concluded. The
  * timeline is the one judge of a quote's expiry (its clock and its rule), so
  * a screen that says "Quote expired" never offers a live Pay under it. A
  * preview the payment flow is still holding can be re-quoted: Pay then fetches
  * a fresh quote and shows it before anything is paid. Anything else that has
- * expired cannot be paid at all.
+ * expired cannot be paid at all. A quote whose expiry could not be read may
+ * have expired, and is offered no more than one that has.
  */
 export function meltQuotePayAvailability(
   pay: ActionAvailability,
   timeline: { outcome: { kind: string } } | null | undefined,
-  options: { canRequote: boolean },
+  options: { canRequote: boolean; expiryUnknown?: boolean },
 ): ActionAvailability {
-  if (!pay.available || timeline?.outcome.kind !== "expired") return pay;
+  const expired = timeline?.outcome.kind === "expired";
+  if (!pay.available || (!expired && !options.expiryUnknown)) return pay;
+  const reason = expired ? "This quote expired" : "This quote may have expired";
   return options.canRequote
     ? {
         available: true,
-        reason: "This quote expired. Get a new one to see the fee before paying.",
-        reasonCode: "quote-expired-requote",
+        reason: `${reason}. Get a new one to see the fee before paying.`,
+        reasonCode: REQUOTE_REASON_CODE,
       }
     : {
         available: false,
-        reason: "This quote expired",
-        reasonCode: "quote-expired",
+        reason,
+        reasonCode: expired ? "quote-expired" : "quote-expiry-unknown",
       };
 }
 

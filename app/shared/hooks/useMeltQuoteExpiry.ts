@@ -4,14 +4,20 @@ import { useManagerContext } from '@cashu/coco-react';
 
 import { cashuLog } from '@/shared/lib/logger';
 
-/** A melt quote's expiry (unix seconds), and whether it is known yet. */
+/** How long the local quote row may take before the screen goes on without it. */
+const READ_TIMEOUT_MS = 1000;
+
+/** A melt quote's expiry (unix seconds), and what is known of it. */
 interface MeltQuoteExpiry {
   expiry: number | undefined;
   /**
-   * False only while the quote row is being read. Until then nothing may be
-   * said about whether the quote can still be paid: no title, no live Pay.
+   * `reading`: the quote row is being read, for READ_TIMEOUT_MS at most. Until
+   * then nothing may be said about the payment: no title, no live Pay.
+   * `unknown`: the row could not be read, so the quote may have expired: the
+   * screen is named, and offers no Pay on that quote.
+   * `known`: the expiry is `expiry`, or the quote has none.
    */
-  known: boolean;
+  status: 'reading' | 'unknown' | 'known';
 }
 
 const validExpiry = (value: unknown): number | undefined =>
@@ -20,9 +26,8 @@ const validExpiry = (value: unknown): number | undefined =>
 /**
  * The expiry of the quote a melt entry stands on. A live preview carries it
  * (`meltQuoteExpiresAt`, from the payment flow's own quote); otherwise it is
- * read once from the LOCAL quote row: no mint request. Unknown until that read
- * lands; known and undefined for a quote this wallet has no row for, or no
- * quote at all. The value belongs to the quote it was read for, never to the
+ * read once from the LOCAL quote row: no mint request. No quote at all is
+ * known to have no expiry. A read that lands late still counts. The value belongs to the quote it was read for, never to the
  * next one, so a stale expiry is not drawn on another payment.
  */
 export function useMeltQuoteExpiry(
@@ -36,7 +41,19 @@ export function useMeltQuoteExpiry(
   const { manager } = useManagerContext();
   const carriedExpiry = validExpiry(Number(carried));
   const key = carriedExpiry === undefined && mintUrl && quoteId ? `${mintUrl}|${quoteId}` : null;
-  const [read, setRead] = useState<{ key: string; expiry: number | undefined } | null>(null);
+  const [read, setRead] = useState<({ key: string } & MeltQuoteExpiry) | null>(null);
+
+  useEffect(() => {
+    if (!key) return;
+    const timer = setTimeout(
+      () =>
+        setRead((held) =>
+          held?.key === key ? held : { key, expiry: undefined, status: 'unknown' }
+        ),
+      READ_TIMEOUT_MS
+    );
+    return () => clearTimeout(timer);
+  }, [key]);
 
   useEffect(() => {
     if (!manager || !mintUrl || !quoteId || !key) return;
@@ -44,25 +61,28 @@ export function useMeltQuoteExpiry(
     manager.quotes.melt
       .get({ mintUrl, quoteId })
       .then((quote) => {
-        if (mounted) {
-          setRead({ key, expiry: validExpiry((quote as { expiry?: unknown } | null)?.expiry) });
-        }
+        if (!mounted) return;
+        setRead({
+          key,
+          expiry: validExpiry((quote as { expiry?: unknown } | null)?.expiry),
+          status: quote ? 'known' : 'unknown',
+        });
       })
       .catch((error: unknown) => {
         cashuLog.warn('send.melt_quote.expiry_read_failed', {
           error: error instanceof Error ? error.message : String(error),
         });
         // Nothing more will be learned; the screen goes on without it.
-        if (mounted) setRead({ key, expiry: undefined });
+        if (mounted) setRead({ key, expiry: undefined, status: 'unknown' });
       });
     return () => {
       mounted = false;
     };
   }, [manager, mintUrl, quoteId, key]);
 
-  if (carriedExpiry !== undefined) return { expiry: carriedExpiry, known: true };
-  if (!key) return { expiry: undefined, known: true };
+  if (carriedExpiry !== undefined) return { expiry: carriedExpiry, status: 'known' };
+  if (!key) return { expiry: undefined, status: 'known' };
   return read && read.key === key
-    ? { expiry: read.expiry, known: true }
-    : { expiry: undefined, known: false };
+    ? { expiry: read.expiry, status: read.status }
+    : { expiry: undefined, status: 'reading' };
 }

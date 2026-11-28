@@ -1252,7 +1252,14 @@ export function createPaymentMachine(
       const quoteSpent =
         data.meltQuote != null &&
         data.meltQuote.quoteId === flowCtx.spentMeltQuoteId;
-      if ((quoteExpired || quoteSpent) && operations.quoteMelt) {
+      if (event.requote && !operations.quoteMelt) {
+        finishTurn(sendGeneration, "confirmMelt.noRequote", QUIET_EXIT);
+        return;
+      }
+      if (
+        (event.requote || quoteExpired || quoteSpent) &&
+        operations.quoteMelt
+      ) {
         // The previous approval expired, or its quote went with a failed
         // attempt. Show the new quote and require a second tap, even when
         // the fee happens to be unchanged.
@@ -2627,8 +2634,15 @@ export function createPaymentMachine(
   const reviewMint = (mintUrl: string, token: string) =>
     send({ type: "REVIEW_MINT", mintUrl, token });
 
-  const confirmMelt = (target: MeltPayTarget) =>
-    send({ type: "CONFIRM_MELT", target });
+  const confirmMelt = (
+    target: MeltPayTarget,
+    options?: { requote?: boolean },
+  ) =>
+    send({
+      type: "CONFIRM_MELT",
+      target,
+      ...(options?.requote ? { requote: true } : {}),
+    });
   const confirmPaymentRequest =
     async (): Promise<PaymentRequestConfirmOutcome> => {
       const holder: { outcome: PaymentRequestConfirmOutcome } = {

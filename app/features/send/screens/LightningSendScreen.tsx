@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import type { MeltHistoryEntry } from '@cashu/coco-core';
-import { isMeltQuotePaid, isMeltQuoteReadyToPay, meltQuotePayAvailability } from 'wallet';
+import { isMeltQuotePaid, isMeltQuoteReadyToPay } from 'wallet';
 import { useScreenActions } from 'wallet/react';
 import { hasFeature } from '@/shared/config/features';
 import { MintSelector } from '@/features/wallet';
@@ -52,6 +52,7 @@ import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnn
 import { useNostrSocialStore } from '@/shared/stores/profile/nostrSocialStore';
 import { consumePendingZap, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { ZappedPostSection } from '@/features/transactions/components/detail/ZappedPostSection';
+import { useMeltPay } from '../hooks/useMeltPay';
 import { MeltDestinationFingerprintProbe } from '../components/MeltDestinationFingerprintProbe';
 import { MeltSelectedMintProbe } from '../components/MeltSelectedMintProbe';
 
@@ -93,11 +94,17 @@ export function LightningSendScreen({
           // ast-grep-ignore: double-assertion-tsx
           ({ expiry: quoteExpiry.expiry } as unknown as TimelineInputs['meltQuote'])
         : undefined,
-    awaitingInputs: quoteCanExpire && !quoteExpiry.known,
+    awaitingInputs: quoteCanExpire && quoteExpiry.status === 'reading',
   });
   const bip321 = useBip321Info(entry?.id);
   // History view (transactions list) → fixed mint, non-clickable "Sent with".
   const isHistoryView = useIsTransactionHistoryView();
+  const pay = useMeltPay({
+    pay: actions.pay,
+    timeline,
+    canRequote: !entry?.quoteId && !isHistoryView,
+    expiryUnknown: quoteCanExpire && quoteExpiry.status === 'unknown',
+  });
 
   // Recipient identity for the navigation header. The machine threads both
   // pubkey (NIP-05) and profile (kind-0) through `entry.metadata` via
@@ -216,16 +223,6 @@ export function LightningSendScreen({
   const quoteCardWidth = Math.max(0, windowWidth - QUOTE_CARD_HORIZONTAL_MARGIN * 2);
   const isPaid = isMeltQuotePaid(entry);
   const isReadyToPay = isMeltQuoteReadyToPay(entry);
-  // Pay reads the timeline's verdict on the quote, on the timeline's clock: an
-  // expired quote is never paid as it stands. A live preview re-quotes (the
-  // payment flow shows the new fee before anything is paid); otherwise Pay goes.
-  const pay = meltQuotePayAvailability(actions.pay, timeline?.model, {
-    canRequote: isPreview && !isHistoryView,
-  });
-  const requote = pay.reasonCode === 'quote-expired-requote';
-  // Until the expiry is read nobody knows whether this quote can be paid:
-  // Pay holds its place, disabled, then becomes Pay or "Get new quote".
-  const payUnknown = !!timeline?.awaitingInputs;
   // Quote-first (BTC-05): the preview carries the mint-quoted amount +
   // fee_reserve created BEFORE the Pay tap. Amount/fee/total render from the
   // quote so approved == charged; the metadata survives the preview→paid
@@ -294,17 +291,17 @@ export function LightningSendScreen({
             },
             {
               testID: 'melt-pay',
-              text: actions.pay.loading ? 'Sending...' : requote ? 'Get new quote' : 'Pay',
+              text: actions.pay.loading ? 'Sending...' : pay.requote ? 'Get new quote' : 'Pay',
               icon: actions.pay.loading
                 ? 'ri:loader-line'
-                : requote
+                : pay.requote
                   ? 'mdi:refresh'
                   : 'ri:send-plane-2-fill',
-              ...(requote && pay.reason ? { description: pay.reason } : {}),
+              ...(pay.requote && pay.reason ? { description: pay.reason } : {}),
               variant: 'primary',
-              onPress: () => actions.pay.execute(),
-              condition: railEnabled && !(isHistoryView && isPreview) && pay.available,
-              disabled: anyLoading || payUnknown,
+              onPress: pay.press,
+              condition: railEnabled && !(isHistoryView && isPreview) && pay.shown,
+              disabled: anyLoading || pay.disabled,
             },
           ]}
         />
