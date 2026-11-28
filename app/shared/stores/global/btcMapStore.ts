@@ -323,10 +323,13 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
           return data;
         };
 
-        inflightPlacesFetch = run().finally(() => {
-          inflightPlacesFetch = null;
+        // A fetch discarded by reset() settles after a newer one took the
+        // slot: clear the slot only while it still holds this request.
+        const request: Promise<BtcMapPlace[]> = run().finally(() => {
+          if (inflightPlacesFetch === request) inflightPlacesFetch = null;
         });
-        return inflightPlacesFetch;
+        inflightPlacesFetch = request;
+        return request;
       },
 
       getCachedPlaceDetails: (id: number) => {
