@@ -469,6 +469,8 @@ export function createPaymentMachine(
         switch (notification.type) {
           case "onPaymentConfirmed":
             return notifications?.onPaymentConfirmed?.(notification.data);
+          case "onPaymentCancelled":
+            return notifications?.onPaymentCancelled?.(notification.data);
           case "onTransactionCreated":
             return notifications?.onTransactionCreated?.(notification.data);
           case "onMeltQuoteCreated":

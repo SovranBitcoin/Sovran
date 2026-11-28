@@ -8,6 +8,8 @@
  * behavior.
  */
 
+import { createPaymentMachine } from 'wallet';
+
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
 import { ERROR_COPY } from '@/shared/lib/errors/catalog';
 import { paymentStatusPopup } from '@/shared/lib/popup';
@@ -429,5 +431,73 @@ describe('the payment a processing toast belongs to', () => {
       historyEntry: JSON.stringify({ id: 'h1', type: 'send', operationId: 'op-other' }),
     });
     expect(activeStatus()).toMatchObject({ owner: { kind: 'pending' } });
+  });
+});
+
+// A payment request that names no transport ends with a token nothing
+// delivered. The real machine reports that to the real notifications here:
+// the toast Pay opened must not be left spinning, and must not say "sent".
+describe('a payment request whose token is handed over', () => {
+  beforeEach(() => {
+    usePaymentStatusStore.setState({ active: null });
+    (setTransactionAnnotation as jest.Mock).mockClear();
+  });
+
+  const pay = async (outcome: { handOver?: boolean }) => {
+    let toastWhilePaying: ReturnType<typeof activeStatus> = null;
+    const historyEntry = JSON.stringify({
+      id: 'send:op-1',
+      type: 'send',
+      state: 'pending',
+      operationId: 'op-1',
+      metadata: { paymentRequest: PAYMENT_REQUEST },
+    });
+    const machine = createPaymentMachine({
+      handlers: {},
+      notifications: createSovranNotifications(),
+      getContext: () => ({
+        trustedMintUrls: [BASE.mintUrl],
+        mintBalances: { [BASE.mintUrl]: 1000 },
+        proofAmounts: {},
+      }),
+      getUnit: () => 'sat',
+      operations: {
+        executeMintQuote: async () => ({ historyEntry: '' }),
+        buildMintListItems: async () => [],
+        executePaymentRequest: async () => {
+          toastWhilePaying = activeStatus();
+          return { historyEntry, ...outcome };
+        },
+      },
+    });
+    await machine.execute(PAYMENT_REQUEST, { reset: true });
+    expect(machine.getStep()).toBe('navigateToPaymentRequest');
+    const result = await machine.confirmPaymentRequest();
+    return { result, toastWhilePaying: toastWhilePaying as ReturnType<typeof activeStatus> };
+  };
+
+  it('closes the toast Pay opened, and never calls the payment delivered', async () => {
+    const { result, toastWhilePaying } = await pay({ handOver: true });
+
+    expect(result).toEqual({ kind: 'handOver' });
+    expect(toastWhilePaying).toMatchObject({ variant: 'payment-request', state: 'processing' });
+    expect(activeStatus()).toBeNull();
+    // The send shows its token again from history: it is not recorded as a
+    // payment-request delivery.
+    expect(setTransactionAnnotation).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ paymentRequest: expect.anything() })
+    );
+  });
+
+  it('still takes a delivered request’s toast to delivered, bound to its send', async () => {
+    const { result } = await pay({});
+
+    expect(result).toEqual({ kind: 'delivered' });
+    expect(activeStatus()).toMatchObject({
+      variant: 'payment-request',
+      state: 'delivered',
+      owner: { kind: 'send', operationId: 'op-1' },
+    });
   });
 });

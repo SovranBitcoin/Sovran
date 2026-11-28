@@ -27,6 +27,9 @@ type TransactionCreatedNotificationData = Parameters<
 type PaymentConfirmedNotificationData = Parameters<
   NonNullable<NotificationHandlerMap['onPaymentConfirmed']>
 >[0];
+type PaymentCancelledNotificationData = Parameters<
+  NonNullable<NotificationHandlerMap['onPaymentCancelled']>
+>[0];
 type MeltQuoteCreatedNotificationData = Parameters<
   NonNullable<NotificationHandlerMap['onMeltQuoteCreated']>
 >[0];
@@ -41,6 +44,10 @@ export type MachineEffectNotification =
   | {
       type: 'onPaymentConfirmed';
       data: PaymentConfirmedNotificationData;
+    }
+  | {
+      type: 'onPaymentCancelled';
+      data: PaymentCancelledNotificationData;
     }
   | {
       type: 'onTransactionCreated';
@@ -661,7 +668,14 @@ function buildConfirmPaymentRequestResult(
   context: FlowContext,
 ): ConfirmPaymentRequestEffectSuccess {
   const parsed = parseHistoryEntryOnce(result.historyEntry);
-  const variant = result.handOver ? 'send' : 'paymentRequest';
+  // Pay opened the processing indicator as this payment: a payment request
+  // for this mint, amount and unit. Whatever closes it is reported the same.
+  const payment = {
+    variant: 'paymentRequest' as const,
+    mintUrl: data.mintUrl,
+    amount: data.amount,
+    unit: data.unit,
+  };
   const links: MachineEffectLink[] = parsed?.id
     ? [
         {
@@ -672,16 +686,16 @@ function buildConfirmPaymentRequestResult(
       ]
     : [];
   const notifications: MachineEffectNotification[] = [
-    {
-      type: 'onPaymentConfirmed',
-      data: {
-        variant,
-        mintUrl: data.mintUrl,
-        amount: data.amount,
-        unit: data.unit,
-        historyEntry: result.historyEntry,
-      },
-    },
+    result.handOver
+      ? // Nothing was delivered, so there is no success to show: the
+        // indicator is closed, and the token screen that follows says the
+        // token is the payer's to hand over. Not `onPaymentConfirmed`: the
+        // host reads that as a delivery ("Sent"), and records the send as one.
+        { type: 'onPaymentCancelled', data: payment }
+      : {
+          type: 'onPaymentConfirmed',
+          data: { ...payment, historyEntry: result.historyEntry },
+        },
   ];
 
   if (parsed?.id) {

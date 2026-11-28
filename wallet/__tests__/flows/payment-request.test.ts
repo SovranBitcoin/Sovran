@@ -429,9 +429,20 @@ describe('payment request — no transport', () => {
       data: { historyEntry },
     });
     expect(tm.handlerCalls.some((c) => c.step === 'sendComplete')).toBe(false);
-    const confirmed = tm.notificationCalls.filter((c) => c.key === 'onPaymentConfirmed');
-    expect(confirmed).toHaveLength(1);
-    expect(confirmed[0].data).toMatchObject({ variant: 'send', historyEntry });
+    // Pay opened a processing indicator as a payment request. The hand-over
+    // closes that same indicator (same variant, mint, amount and unit),
+    // without a success: nothing was delivered, the token screen says what to
+    // do. It is never reported as confirmed, under any variant.
+    const said = (key: string) => tm.notificationCalls.filter((c) => c.key === key);
+    const identity = { variant: 'paymentRequest', mintUrl: MINT1, amount: 100, unit: 'sat' };
+    expect(said('onPaymentProcessing').map((c) => c.data)).toEqual([identity]);
+    expect(said('onPaymentCancelled').map((c) => c.data)).toEqual([identity]);
+    expect(said('onPaymentConfirmed')).toEqual([]);
+    expect(said('onPaymentFailed')).toEqual([]);
+    // The send is still announced as a transaction, for its scan provenance.
+    expect(said('onTransactionCreated').map((c) => c.data)).toMatchObject([
+      { transactionId: 'send:op-1', type: 'send' },
+    ]);
     // The token is out: a second Pay does nothing.
     expect(await tm.machine.confirmPaymentRequest()).toEqual({ kind: 'ignored' });
     expect(tm.operationCalls.filter((c) => c.name === 'executePaymentRequest')).toHaveLength(1);

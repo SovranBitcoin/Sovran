@@ -765,9 +765,13 @@ export type NotificationHandlerMap = {
     historyEntry: string;
   }) => MaybeAsync;
   /**
-   * Called when the user deliberately backs out of a multi-step operation
-   * mid-flow (e.g. dismisses the onchain fee sheet). The wallet dismisses
-   * the processing indicator WITHOUT showing a failure.
+   * Called when a multi-step operation ends with neither a success nor a
+   * failure to show: the user deliberately backed out mid-flow (e.g.
+   * dismissed the onchain fee sheet), or a payment request that names no
+   * transport ended with its token for the payer to hand over (the
+   * `paymentRequestHandOver` step shows it). The wallet dismisses the
+   * processing indicator WITHOUT showing a failure. Carries what
+   * `onPaymentProcessing` did, so the indicator closed is the one it opened.
    */
   onPaymentCancelled?: (data: {
     variant: "melt" | "paymentRequest" | "send";
