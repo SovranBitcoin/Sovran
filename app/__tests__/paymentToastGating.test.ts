@@ -462,6 +462,7 @@ describe('a payment request whose token is handed over', () => {
       }),
       getUnit: () => 'sat',
       operations: {
+        executeSend: async () => ({ historyEntry: '' }),
         executeMintQuote: async () => ({ historyEntry: '' }),
         buildMintListItems: async () => [],
         executePaymentRequest: async () => {
