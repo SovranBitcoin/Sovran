@@ -399,7 +399,8 @@ function meltQuoteAvailability(
 
   return {
     pay: { available: !isPaid && !isPending && state === "UNPAID" },
-    cancel: { available: !isPreview && (state === "UNPAID" || isPending) },
+    // coco cancels only what it has not sent.
+    cancel: { available: !isPreview && state === "UNPAID" },
     back: { available: true },
   };
 }

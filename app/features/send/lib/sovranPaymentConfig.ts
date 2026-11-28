@@ -711,9 +711,11 @@ export function createSovranNotifications(
       paymentCancelledPopup();
     },
 
-    onMeltCancelFailed: ({ message, mintUnreachable }) => {
+    onMeltCancelFailed: ({ message, authored, mintUnreachable }) => {
       if (mintUnreachable) {
         staticPopup('mint-unreachable');
+      } else if (authored) {
+        staticPopup('could-not-cancel', { text: message });
       } else {
         staticPopup('could-not-cancel', { failure: { service: 'cashu', error: message } });
       }

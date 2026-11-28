@@ -278,8 +278,8 @@ export function LightningSendScreen({
                 // A synthetic preview has no operation or quote to roll back;
                 // Cancel simply leaves it. Prepared quotes still release their
                 // reserved proofs before navigation.
-                if (!isPreview) await actions.cancel.execute();
-                onCancel();
+                if (isPreview) onCancel();
+                else await actions.cancel.execute({ onCancelled: onCancel });
               },
               // Hidden while the pay is in flight — a disabled X mid-payment
               // reads as a broken button. Synthetic previews remain directly

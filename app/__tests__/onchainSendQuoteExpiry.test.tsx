@@ -24,6 +24,7 @@ import {
 const EXPIRY_SEC = 1_800_000_600;
 let mockWallet: MeltScreenWallet;
 let mockQuoteExpiry: number | null = EXPIRY_SEC;
+let mockQuoteState: string | null = null;
 /** One row per commit: what the timeline concluded, and the Pay it sat over. */
 const mockCommits: {
   outcome: string | null;
@@ -81,7 +82,7 @@ jest.mock('@/features/transactions', () => {
 jest.mock('@/shared/hooks/useOnchainMeltQuote', () => ({
   useOnchainMeltQuote: (_mintUrl: string, quoteId: string | undefined) => ({
     expiry: quoteId ? mockQuoteExpiry : null,
-    state: null,
+    state: mockQuoteState,
     outpoint: null,
     offchainSettled: false,
     request: 'bc1qexample',
@@ -153,11 +154,11 @@ jest.mock('@/shared/ui/primitives/View/HStack', () => ({
 }));
 jest.mock('assets/icons', () => () => null);
 
-async function open(entry: MeltEntry) {
+async function open(entry: MeltEntry, onCancel: () => void = jest.fn()) {
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = TestRenderer.create(
-      <OnchainSendScreen meltHistoryEntry={entry as never} onCancel={jest.fn()} />
+      <OnchainSendScreen meltHistoryEntry={entry as never} onCancel={onCancel} />
     );
   });
   return renderer;
@@ -179,6 +180,7 @@ describe('OnchainSendScreen quote expiry', () => {
     mockCommits.length = 0;
     mockButtons = [];
     mockQuoteExpiry = EXPIRY_SEC;
+    mockQuoteState = null;
     mockWallet = createMeltScreenWallet();
     mockWallet.coco.quotes.melt.get.mockResolvedValue({ expiry: EXPIRY_SEC });
   });
@@ -268,6 +270,31 @@ describe('OnchainSendScreen quote expiry', () => {
       await mockWallet.preview('onchain');
     });
     expect(mockCommits.at(-1)?.pay).toBeNull();
+    act(() => renderer.unmount());
+  });
+
+  it.each([
+    ['refused', "Cannot cancel operation in state 'pending'. Expected 'prepared'.", 0],
+    ['done', null, 1],
+  ])('a Cancel that was %s dismisses only what it cancelled', async (_name, message, left) => {
+    const onCancel = jest.fn();
+    const entry = { ...mockWallet.operation(), type: 'melt', state: 'UNPAID', operationId: 'op-1' };
+    const renderer = await open(entry, onCancel);
+    if (message) mockWallet.coco.ops.melt.cancel.mockRejectedValueOnce(new Error(message));
+    await act(async () => {
+      await mockButtons.find(({ testID }) => testID === 'onchain-send-cancel')?.onPress?.();
+    });
+    expect(onCancel).toHaveBeenCalledTimes(left);
+    expect(mockWallet.notifications.onMeltCancelFailed).toHaveBeenCalledTimes(1 - left);
+    act(() => renderer.unmount());
+  });
+
+  it("offers no Cancel once the mint's own quote says the payment is in flight", async () => {
+    mockQuoteState = 'PENDING';
+    // Its operation has not said so yet.
+    const entry = { ...mockWallet.operation(), type: 'melt', state: 'UNPAID', operationId: 'op-1' };
+    const renderer = await open(entry);
+    expect(mockButtons.map(({ testID }) => testID)).toEqual(['onchain-send-details']);
     act(() => renderer.unmount());
   });
 

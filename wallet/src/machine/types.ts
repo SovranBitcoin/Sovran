@@ -910,6 +910,8 @@ export type NotificationHandlerMap = {
   onMeltCancelFailed?: (data: {
     operationId: string;
     message: string;
+    /** The wallet package's own wording: shown as it is. */
+    authored?: boolean;
     mintUnreachable?: boolean;
   }) => MaybeAsync;
 

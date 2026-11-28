@@ -326,14 +326,8 @@ describe("which actions each screen offers for each entry state", () => {
       meltEntry(),
       ["back", "cancel", "pay"],
     ],
-    // QUIRK: Cancel is offered on a PENDING melt, whose payment may already be
-    // in flight at the mint.
-    [
-      "a pending melt",
-      "meltQuote",
-      meltEntry({ state: "PENDING" }),
-      ["back", "cancel"],
-    ],
+    // In flight at the mint: coco cancels only what it has not sent.
+    ["a pending melt", "meltQuote", meltEntry({ state: "PENDING" }), ["back"]],
     ["a paid melt", "meltQuote", meltEntry({ state: "PAID" }), ["back"]],
     [
       "a melt preview with no quote yet",
@@ -563,11 +557,7 @@ describe("what pressing each action calls", () => {
 
   it("melt Cancel rolls back the melt operation named in metadata", async () => {
     const wallet = walletFixture();
-    const mounted = await mount(
-      wallet,
-      "meltQuote",
-      meltEntry({ state: "PENDING" }),
-    );
+    const mounted = await mount(wallet, "meltQuote", meltEntry());
     await press(mounted, "cancel");
     expect(wallet.operations.rollbackMelt).toHaveBeenCalledExactlyOnceWith(
       "op-9",

@@ -9,7 +9,10 @@ import { LightningSendScreen } from '@/features/send/screens/LightningSendScreen
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const mockCancel = jest.fn(async () => undefined);
+// The rollback went through: the handler then leaves the screen.
+const mockCancel = jest.fn(async (params?: { onCancelled?: () => void }) =>
+  params?.onCancelled?.()
+);
 const mockUseScreenActions = jest.fn();
 
 jest.mock('expo-router', () => ({

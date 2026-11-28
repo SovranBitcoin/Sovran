@@ -192,11 +192,11 @@ jest.mock('@/shared/hooks/useVisualActivityEffect', () => ({
   },
 }));
 
-async function open(entry: MeltEntry) {
+async function open(entry: MeltEntry, onCancel: () => void = jest.fn()) {
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = TestRenderer.create(
-      <LightningSendScreen meltHistoryEntry={entry as never} onCancel={jest.fn()} />
+      <LightningSendScreen meltHistoryEntry={entry as never} onCancel={onCancel} />
     );
   });
   return renderer;
@@ -405,6 +405,16 @@ describe('LightningSendScreen quote expiry', () => {
     const deliver = (fields: Record<string, unknown>, type?: 'melt.updated' | 'history.updated') =>
       act(async () => mockWallet.deliver(operation(fields) as never, type));
     const own = { id: 'op-1', quoteId: 'quote-1', metadata: { operationId: 'op-1' } };
+    /** Reopened from history. */
+    const history = (fields: Record<string, unknown> = {}) => ({
+      ...mockWallet.operation(),
+      type: 'melt',
+      state: 'UNPAID',
+      id: 'op-9',
+      quoteId: 'quote-9',
+      ...fields,
+      operationId: 'op-9',
+    });
     const shows = (renderer: TestRenderer.ReactTestRenderer) => {
       const { entry } = renderer.root.findByProps({ screenName: 'LightningSendScreen' }).props;
       return { ...entry, mintUrl: String(entry.mintUrl) };
@@ -572,6 +582,55 @@ describe('LightningSendScreen quote expiry', () => {
       expect(shows(renderer)).toMatchObject({ id: entry.id, quoteId: '' });
       act(() => renderer.unmount());
       act(() => paying.unmount());
+    });
+
+    it.each([
+      [
+        'refused: it is in flight',
+        "Cannot cancel operation in state 'pending'. Expected 'prepared'.",
+        true,
+      ],
+      [
+        'refused: the mint says so',
+        'Cannot rollback pending operation: quote state is PENDING',
+        true,
+      ],
+      ['not possible now', 'Network request failed', false],
+    ])('a Cancel that was %s stays on the payment and says so', async (_name, message, held) => {
+      const onCancel = jest.fn();
+      const renderer = await open(history(), onCancel);
+      mockWallet.coco.ops.melt.cancel.mockRejectedValueOnce(new Error(message));
+      await act(async () => renderer.root.findByProps({ testID: 'melt-cancel' }).props.onPress());
+      expect(onCancel).not.toHaveBeenCalled();
+      expect(mockWallet.notifications.onMeltCancelFailed).toHaveBeenCalledTimes(1);
+      expect(mockWallet.notifications.onMeltCancelFailed).toHaveBeenCalledWith(
+        expect.objectContaining(
+          held
+            ? { authored: true, message: expect.stringMatching(/may still complete/) }
+            : { authored: false, message }
+        )
+      );
+      act(() => renderer.unmount());
+    });
+
+    it.each([
+      ['cancelled', null],
+      ['gone already', 'No melt operation found'],
+    ])('a Cancel of a payment that is %s leaves the screen', async (_name, message) => {
+      const onCancel = jest.fn();
+      const renderer = await open(history(), onCancel);
+      if (message) mockWallet.coco.ops.melt.cancel.mockRejectedValueOnce(new Error(message));
+      await act(async () => renderer.root.findByProps({ testID: 'melt-cancel' }).props.onPress());
+      expect(mockWallet.coco.ops.melt.cancel.mock.calls).toEqual([['op-9', 'User cancelled']]);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect(mockWallet.notifications.onMeltCancelFailed).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+    });
+
+    it('offers no Cancel on a payment in flight at the mint', async () => {
+      const renderer = await open(history({ state: 'PENDING' }));
+      expect(mockButtons.map(({ testID }) => testID)).toEqual(['melt-details']);
+      act(() => renderer.unmount());
     });
 
     it('does not follow a payment made from another preview of the same terms', async () => {

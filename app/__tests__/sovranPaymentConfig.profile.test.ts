@@ -970,6 +970,17 @@ it('tells a refused Pay that its payment is no longer open', () => {
   expect(staticPopup).toHaveBeenCalledWith('payment-not-current');
 });
 
+it("tells a refused melt Cancel in the wallet package's own words", () => {
+  const message = 'The payment may still complete.';
+  const failed = { operationId: 'op-1', message, mintUnreachable: false };
+  void createSovranNotifications().onMeltCancelFailed?.({ ...failed, authored: true });
+  expect(staticPopup).toHaveBeenLastCalledWith('could-not-cancel', { text: message });
+  void createSovranNotifications().onMeltCancelFailed?.({ ...failed, authored: false });
+  expect(staticPopup).toHaveBeenLastCalledWith('could-not-cancel', {
+    failure: { service: 'cashu', error: message },
+  });
+});
+
 describe('createSovranNotifications scan history', () => {
   const { setTransactionAnnotation } = jest.requireMock(
     '@/shared/stores/profile/transactionAnnotationStore'

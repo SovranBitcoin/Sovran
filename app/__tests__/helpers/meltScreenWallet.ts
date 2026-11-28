@@ -48,7 +48,7 @@ export function createMeltScreenWallet() {
           amount: AMOUNT,
           state: 'executing',
         })),
-        cancel: jest.fn(async () => undefined),
+        cancel: jest.fn(async (..._args: unknown[]) => undefined),
       },
     },
     history: { getHistoryEntryById: jest.fn(async () => null) },
@@ -80,7 +80,11 @@ export function createMeltScreenWallet() {
   const stub: unknown = coco;
   const operations = createDefaultOperations({ getManager: () => stub as Manager });
   const previews: StepDataMap['navigateToMeltPreview'][] = [];
-  const notifications = { onPaymentNotCurrent: jest.fn() };
+  const notifications = {
+    onPaymentNotCurrent: jest.fn(),
+    onMeltCancelled: jest.fn(),
+    onMeltCancelFailed: jest.fn(),
+  };
   const bus = createSubscriptionBus();
   const machine = createPaymentMachine({
     handlers: {

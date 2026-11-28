@@ -290,11 +290,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
               text: actions.cancel.loading ? 'Cancelling...' : 'Cancel',
               icon: actions.cancel.loading ? 'ri:loader-line' : 'ri:close-circle-line',
               variant: 'secondary',
-              onPress: async () => {
-                await actions.cancel.execute();
-                onCancel();
-              },
-              condition: railEnabled && actions.cancel.available,
+              onPress: () => actions.cancel.execute({ onCancelled: onCancel }),
+              condition: railEnabled && actions.cancel.available && meltState !== 'PENDING',
               disabled: anyLoading,
             },
             {

@@ -363,8 +363,7 @@ describe('reopening a Lightning send', () => {
     });
 
     expect(testIds()).not.toContain('melt-pay');
-    // QUIRK: a Lightning payment already in flight is offered Cancel.
-    expect(testIds()).toContain('melt-cancel');
+    expect(testIds()).not.toContain('melt-cancel');
     expect(moneyCalls()).toEqual([]);
   });
 
