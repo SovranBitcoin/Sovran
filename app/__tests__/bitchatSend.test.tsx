@@ -98,8 +98,17 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-async function mount(...args: Parameters<typeof useBitChat>) {
-  const view = renderHook(() => useBitChat(...args));
+/** What the discovery owner says is up. */
+const meshUp = (session: { publicMesh: boolean } | null) =>
+  act(() => useBLEPeerDirectory.setState({ session }));
+
+/** A chat, with the public mesh up unless `session` says otherwise. */
+async function mount(
+  options: Parameters<typeof useBitChat>[0],
+  session: { publicMesh: boolean } | null = { publicMesh: true }
+) {
+  const view = renderHook(() => useBitChat(options));
+  meshUp(session);
   await act(async () => undefined);
   return view;
 }
@@ -239,7 +248,7 @@ describe('public Bluetooth chat (ble)', () => {
   });
 
   it('is connected while the owner runs the public mesh, not the wallet one', async () => {
-    const { result } = await mount({ transport: 'ble' });
+    const { result } = await mount({ transport: 'ble' }, null);
     expect(result.current.isConnected).toBe(false);
 
     act(() => useBLEPeerDirectory.setState({ session: { publicMesh: false } }));
@@ -290,6 +299,61 @@ describe('public Bluetooth chat (ble)', () => {
     });
 
     expect(result.current.messages).toEqual([]);
+  });
+});
+
+describe('what Bluetooth chat refuses to send', () => {
+  const thread = () => useBitchatDmMessagesStore.getState().byPeer[BLE_PEER] ?? [];
+
+  it.each([
+    ['the wallet mesh is up', { publicMesh: false }],
+    ['no mesh is up', null],
+  ])('anything while %s', async (_, session) => {
+    const publicChat = await mount({ transport: 'ble' }, session);
+    const dm = await mount({ transport: 'ble-dm', peerID: BLE_PEER }, session);
+    await act(async () => {
+      await publicChat.result.current.sendMessage('hi mesh');
+      await dm.result.current.sendMessage('hi peer');
+    });
+
+    expect(mockNative.sendBLEMessage).not.toHaveBeenCalled();
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+    expect(publicChat.result.current.messages).toEqual([]);
+    expect(thread()).toEqual([
+      expect.objectContaining({
+        content: 'hi peer',
+        deliveryStatus: 'failed',
+        failureReason: 'public mesh not connected',
+      }),
+    ]);
+  });
+
+  it('a send from a chat that has let go of the public mesh', async () => {
+    const { result, unmount } = await mount({ transport: 'ble-dm', peerID: BLE_PEER });
+    unmount();
+    await act(async () => {
+      await result.current.sendMessage('hi peer');
+    });
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+  });
+
+  it('Sovran protocol text, with the mesh up', async () => {
+    const publicChat = await mount({ transport: 'ble' });
+    const dm = await mount({ transport: 'ble-dm', peerID: BLE_PEER });
+    await act(async () => {
+      await publicChat.result.current.sendMessage('sovran:nearby:1:{}');
+      await dm.result.current.sendMessage('sovran:payment:1:{}');
+    });
+
+    expect(mockNative.sendBLEMessage).not.toHaveBeenCalled();
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+    expect(publicChat.result.current.messages).toEqual([]);
+    expect(thread()[0]).toMatchObject({ deliveryStatus: 'failed' });
+
+    await act(async () => {
+      await dm.result.current.sendMessage('try sovran: it is a wallet');
+    });
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -354,7 +418,7 @@ describe('Bluetooth direct message (ble-dm)', () => {
   const thread = () => useBitchatDmMessagesStore.getState().byPeer[BLE_PEER] ?? [];
 
   it('opens the Noise handshake with the peer once per public mesh, not before one is up', async () => {
-    const { result } = await mount({ transport: 'ble-dm', peerID: BLE_PEER });
+    const { result } = await mount({ transport: 'ble-dm', peerID: BLE_PEER }, null);
     expect(result.current.isConnected).toBe(false);
     act(() => useBLEPeerDirectory.setState({ session: { publicMesh: false } }));
     expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();

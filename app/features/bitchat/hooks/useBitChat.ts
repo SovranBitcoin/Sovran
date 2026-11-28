@@ -24,7 +24,8 @@ import { useBitchatDmMessagesStore, type BleDmMessage } from '../stores/bitchatD
 import { useBLEPeerDirectory } from './useBLEPeers';
 import { useBitchatProfileScope } from '../lib/profileScope';
 import { bitchatLog } from '@/shared/lib/logger';
-import { holdPublicMesh } from '@/features/nearPay/lib/nearbyRadio';
+import { isSovranProtocolMessage } from '../lib/sovranProtocol';
+import { holdPublicMesh, isPublicMeshHeld } from '@/features/nearPay/lib/nearbyRadio';
 import { mintLocalId } from '@/shared/lib/id';
 import { asNostrPubkeyHex } from '@/shared/lib/protocolIds';
 import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
@@ -168,6 +169,13 @@ function bubbleRow(m: BleDmMessage): ChatBubbleMessage {
 interface Wiring {
   listen(append: (msg: ChatMessage) => void): { remove(): void }[];
   connect?(isCancelled: () => boolean): Promise<boolean>;
+}
+
+/** Throws unless `content` may go out now as Bluetooth chat: on the public mesh a chat holds, and not protocol. */
+function assertBleSendable(content: string): void {
+  if (isSovranProtocolMessage(content)) throw new Error('reserved message prefix');
+  if (!isPublicMeshHeld() || !useBLEPeerDirectory.getState().session?.publicMesh)
+    throw new Error('public mesh not connected');
 }
 
 /** Log a failed start and report "not connected". */
@@ -399,9 +407,10 @@ export function useBitChat({
         case 'ble': {
           // Public BLE — the mesh sends no own-echo, so the local row is the
           // only one this bubble will ever get.
-          await sendWithLocalEcho(content, false, 'bitchat.hook.ble_send_failed', () =>
-            sendBLEMessage(content)
-          );
+          await sendWithLocalEcho(content, false, 'bitchat.hook.ble_send_failed', () => {
+            assertBleSendable(content);
+            return sendBLEMessage(content);
+          });
           break;
         }
 
@@ -472,6 +481,7 @@ export function useBitChat({
           }, BLE_DM_STUCK_TIMEOUT_MS);
 
           try {
+            assertBleSendable(content);
             const startedAt = Date.now();
             const returnedID = await sendBLEPrivateMessage({
               peerID: dmPeerID,
@@ -546,7 +556,10 @@ export function useBitChat({
 
   const retryFor = useCallback(
     (message: ChatBubbleMessage) =>
-      message.deliveryStatus === 'failed' && !retried.has(message.id)
+      message.deliveryStatus === 'failed' &&
+      !retried.has(message.id) &&
+      isConnected &&
+      !isSovranProtocolMessage(message.content)
         ? () => {
             // A second tap can land before the bubble re-renders without its retry.
             if (retriedBleDmIds.has(message.id)) return;
@@ -556,7 +569,7 @@ export function useBitChat({
             void sendMessage(message.content);
           }
         : undefined,
-    [retried, sendMessage]
+    [retried, sendMessage, isConnected]
   );
 
   return { messages: rows, isConnected, sendMessage, retryFor };
