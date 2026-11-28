@@ -14,7 +14,7 @@ import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
 
 import React, { memo, useCallback, useEffect, useState } from 'react';
 
-import { Stack } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
 import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { setStringAsync } from 'expo-clipboard';
@@ -259,11 +259,25 @@ export function ReceiveRailListScreen() {
     failed: false,
     items: [],
   });
-  const [retryCount, setRetryCount] = useState(0);
+  // Bumped by Retry, by a trust change and by a copy that found its mint
+  // untrusted: each reloads the list from Coco.
+  const [reloadCount, setReloadCount] = useState(0);
+  const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
+  // An onchain address or bolt12 offer is watched only while its mint is
+  // trusted, so a trust change while the list is open reloads it.
   useEffect(() => {
+    if (!rail || rail === 'paymentRequest') return;
+    const offs = [manager.on('mint:trusted', reload), manager.on('mint:untrusted', reload)];
+    return () => offs.forEach((off) => off());
+  }, [manager, rail, reload]);
+
+  // Loaded on every focus too: trust may have changed on another screen. Until
+  // a load resolves the list shows its spinner, never a row's stale status.
+  const loadOnFocus = useCallback(() => {
     if (!rail) return;
     let cancelled = false;
+    paymentLog.debug('receive.rail_list.load', { rail, reload: reloadCount });
     setState({ loading: true, failed: false, items: [] });
     void (async () => {
       try {
@@ -280,39 +294,74 @@ export function ReceiveRailListScreen() {
     return () => {
       cancelled = true;
     };
-  }, [manager, rail, unit, retryCount]);
+  }, [manager, rail, unit, reloadCount]);
+  useFocusEffect(loadOnFocus);
 
-  const handlePress = useCallback((item: ReceiveRailItem) => {
-    if (isRailItemCopyable(item.status)) {
-      void EnhancedHaptics.copyHaptic();
-      setStringAsync(item.request).then(
-        () => {
-          copyPopup(item.copyTarget);
-          paymentLog.info('receive.rail_list.copied', { rail: item.rail, status: item.status });
-        },
-        (error: unknown) => {
+  const copyItem = useCallback(
+    async (item: ReceiveRailItem) => {
+      // The row's trust was read when the list loaded. Ask again now, so a row
+      // gone stale never hands out an address or offer Coco is not watching.
+      if (item.rail !== 'paymentRequest' && item.mintUrl) {
+        let trusted: boolean;
+        try {
+          trusted = await manager.mint.isTrustedMint(item.mintUrl);
+        } catch (error) {
           paymentLog.warn('receive.rail_list.copy_failed', {
             rail: item.rail,
             error: error instanceof Error ? error.message : String(error),
           });
           staticPopup('copy-failed');
+          return;
         }
-      );
-      return;
-    }
-    if (item.linkEntry) {
-      // Push the transaction detail into this same (receive-flow) stack — it
-      // slides in from the side, and Back returns to this list.
-      paymentLog.info('receive.rail_list.open_transaction', { rail: item.rail });
-      navigateToTransactionDetail(item.linkEntry, 'receive_rail_list');
-      return;
-    }
-    // Non-copyable with nothing to open — explain why (privacy for paid).
-    const toast =
-      NON_COPYABLE_TOAST[item.status as keyof typeof NON_COPYABLE_TOAST] ?? NON_COPYABLE_TOAST.paid;
-    paymentLog.info('receive.rail_list.copy_blocked', { rail: item.rail, status: item.status });
-    paramPopup('action-unavailable', toast);
-  }, []);
+        if (!trusted) {
+          paymentLog.info('receive.rail_list.copy_blocked', {
+            rail: item.rail,
+            status: 'inactive',
+          });
+          paramPopup('action-unavailable', NON_COPYABLE_TOAST.inactive);
+          reload();
+          return;
+        }
+      }
+      void EnhancedHaptics.copyHaptic();
+      try {
+        await setStringAsync(item.request);
+      } catch (error) {
+        paymentLog.warn('receive.rail_list.copy_failed', {
+          rail: item.rail,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        staticPopup('copy-failed');
+        return;
+      }
+      copyPopup(item.copyTarget);
+      paymentLog.info('receive.rail_list.copied', { rail: item.rail, status: item.status });
+    },
+    [manager, reload]
+  );
+
+  const handlePress = useCallback(
+    (item: ReceiveRailItem) => {
+      if (isRailItemCopyable(item.status)) {
+        void copyItem(item);
+        return;
+      }
+      if (item.linkEntry) {
+        // Push the transaction detail into this same (receive-flow) stack — it
+        // slides in from the side, and Back returns to this list.
+        paymentLog.info('receive.rail_list.open_transaction', { rail: item.rail });
+        navigateToTransactionDetail(item.linkEntry, 'receive_rail_list');
+        return;
+      }
+      // Non-copyable with nothing to open — explain why (privacy for paid).
+      const toast =
+        NON_COPYABLE_TOAST[item.status as keyof typeof NON_COPYABLE_TOAST] ??
+        NON_COPYABLE_TOAST.paid;
+      paymentLog.info('receive.rail_list.copy_blocked', { rail: item.rail, status: item.status });
+      paramPopup('action-unavailable', toast);
+    },
+    [copyItem]
+  );
 
   if (!params || !rail) return null;
 
@@ -360,7 +409,7 @@ export function ReceiveRailListScreen() {
                 testID="receive-rail-list-retry"
                 text="Try again"
                 variant="secondary"
-                onPress={() => setRetryCount((count) => count + 1)}
+                onPress={reload}
               />
             }
           />
