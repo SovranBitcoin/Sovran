@@ -402,6 +402,33 @@ function meltQuoteAvailability(
   };
 }
 
+/**
+ * Pay on a melt quote, given what the screen's timeline concluded. The
+ * timeline is the one judge of a quote's expiry (its clock and its rule), so
+ * a screen that says "Quote expired" never offers a live Pay under it. A
+ * preview the payment flow is still holding can be re-quoted: Pay then fetches
+ * a fresh quote and shows it before anything is paid. Anything else that has
+ * expired cannot be paid at all.
+ */
+export function meltQuotePayAvailability(
+  pay: ActionAvailability,
+  timeline: { outcome: { kind: string } } | null | undefined,
+  options: { canRequote: boolean },
+): ActionAvailability {
+  if (!pay.available || timeline?.outcome.kind !== "expired") return pay;
+  return options.canRequote
+    ? {
+        available: true,
+        reason: "This quote expired. Get a new one to see the fee before paying.",
+        reasonCode: "quote-expired-requote",
+      }
+    : {
+        available: false,
+        reason: "This quote expired",
+        reasonCode: "quote-expired",
+      };
+}
+
 function paymentRequestAvailability(
   entry: Record<string, unknown>,
 ): AvailabilityMap<"paymentRequest"> {

@@ -233,6 +233,7 @@ export type {
 // Screen actions (post-terminal screen action system)
 export {
   decodePaymentRequestEntryPhase,
+  meltQuotePayAvailability,
   shouldApplyEntryUpdate,
   mergeEntryUpdate,
   meltOperationToScreenActionEntry,

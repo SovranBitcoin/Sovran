@@ -1,0 +1,259 @@
+/**
+ * @jest-environment node
+ */
+
+// An expired Lightning quote cannot be paid. The screen's Pay button and its
+// timeline read one model on one clock, so in no commit does the timeline say
+// "Quote expired" over a live Pay button, nor hide Pay while the quote is good.
+
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+
+import { LightningSendScreen } from '@/features/send/screens/LightningSendScreen';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const EXPIRY_SEC = 1_800_000_600;
+const mockUseScreenActions = jest.fn();
+const mockQuoteGet = jest.fn();
+/** One row per commit: what the timeline concluded, and the footer it sat over. */
+const mockCommits: {
+  outcome: string | null;
+  pay: { text: string; description?: string } | null;
+}[] = [];
+let mockButtons: { testID: string; text: string; description?: string }[] = [];
+const mockShell = ({
+  footer,
+  timeline,
+}: {
+  footer: React.ReactNode;
+  timeline?: { model: { outcome: { kind: string } } } | null;
+}) => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  // The footer's buttons commit first; this then reads them for the same commit.
+  ReactActual.useLayoutEffect(() => {
+    const pay = mockButtons.find((button) => button.testID === 'melt-pay');
+    mockCommits.push({
+      outcome: timeline?.model.outcome.kind ?? null,
+      pay: pay ? { text: pay.text, description: pay.description } : null,
+    });
+  });
+  return ReactActual.createElement(ReactActual.Fragment, null, footer);
+};
+
+jest.mock('expo-router', () => ({
+  Stack: { Screen: () => null },
+  router: { push: jest.fn(), navigate: jest.fn(), back: jest.fn() },
+}));
+jest.mock('wallet/react', () => ({
+  useScreenActions: (...args: unknown[]) => mockUseScreenActions(...args),
+}));
+jest.mock('@/features/wallet', () => ({ MintSelector: () => null }));
+jest.mock('@/features/transactions', () => ({
+  entryDetailItems: () => [],
+  TransactionDetailShell: (props: {
+    footer: React.ReactNode;
+    timeline?: { model: { outcome: { kind: string } } } | null;
+  }) => mockShell(props),
+  useTimelineModel: jest.requireActual(
+    '@/features/transactions/components/detail/timeline/useTimelineModel'
+  ).useTimelineModel,
+  TransactionLocationSection: () => null,
+  HistoryEntryRefresh: () => null,
+  useBip321Info: jest.fn(() => ({ isBip321: false, optionKinds: null })),
+  amountDetailItem: ({ amount, unit }: { amount: unknown; unit: string }) => ({
+    title: 'Amount',
+    value: `${String(amount)} ${unit}`,
+  }),
+  stateDetailItem: (state: string) => ({ title: 'State', value: state }),
+  quoteIdDetailItem: (quoteId?: string) => (quoteId ? { title: 'Quote ID', value: quoteId } : null),
+  mintDetailItem: (mintUrl?: string | null) => (mintUrl ? { title: 'Mint', value: mintUrl } : null),
+  transactionLeadDetailItems: ({
+    source,
+    bip321,
+    usedKind,
+    createdAt,
+  }: {
+    source?: string | null;
+    bip321: { isBip321: boolean; optionKinds: string[] | null };
+    usedKind: string;
+    createdAt: string;
+  }) => [
+    source ? { title: 'Source', value: source } : null,
+    bip321.isBip321 ? { title: 'Format', value: 'BIP 321' } : null,
+    bip321.optionKinds ? { title: 'Payment Methods', value: usedKind } : null,
+    { title: 'Date', value: createdAt },
+  ],
+  useIsTransactionHistoryView: jest.fn(() => false),
+}));
+const mockManagerContext = {
+  manager: { quotes: { melt: { get: (...args: unknown[]) => mockQuoteGet(...args) } } },
+};
+jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => mockManagerContext }));
+jest.mock('@/shared/lib/logger', () => ({
+  log: { debug: jest.fn(), warn: jest.fn() },
+  cashuLog: { debug: jest.fn(), warn: jest.fn() },
+  // persistConfig's onRehydrateStorage error branch calls storeLog.warn; a
+  // hand-listed logger factory that omits it turns a rehydrate warning into a
+  // TypeError inside the store under test.
+  storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  redactError: (error: unknown) => error,
+  useLifecycleLogger: jest.fn(),
+}));
+jest.mock('@/shared/hooks/useMintInfo', () => ({ useMintInfo: jest.fn(() => null) }));
+jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
+  useNostrProfileMetadata: jest.fn(() => ({ metadata: null })),
+}));
+jest.mock('@/shared/lib/identity', () => ({ resolveIdentityName: jest.fn(() => null) }));
+jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
+  setTransactionAnnotation: jest.fn(),
+}));
+jest.mock('@/features/send/components/RecipientHeader', () => ({ RecipientHeader: () => null }));
+jest.mock('@/features/send/components/MeltDestinationFingerprintProbe', () => ({
+  MeltDestinationFingerprintProbe: () => null,
+}));
+jest.mock('@/features/send/components/MeltSelectedMintProbe', () => ({
+  MeltSelectedMintProbe: () => null,
+}));
+jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn(() => '40 sats') }));
+jest.mock('@/shared/lib/strings', () => ({ truncateMiddle: (value: string) => value }));
+jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));
+jest.mock('@/shared/ui/composed/CopyableValue', () => ({ CopyableValue: () => null }));
+jest.mock('@/shared/ui/composed/ScreenStates', () => ({
+  ScreenErrorState: () => null,
+  ScreenLoadingState: () => null,
+}));
+jest.mock('@/shared/ui/composed/BottomButtons', () => ({
+  BottomButtons: ({ children }: React.PropsWithChildren) => <>{children}</>,
+}));
+jest.mock('@/shared/ui/composed/ButtonHandler', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  return {
+    ButtonHandler: ({
+      buttons,
+    }: {
+      buttons: { testID: string; text: string; condition?: boolean; onPress: () => void }[];
+    }) => {
+      const shown = buttons.filter((button) => button.condition !== false);
+      ReactActual.useLayoutEffect(() => {
+        mockButtons = shown;
+      });
+      return ReactActual.createElement(
+        ReactActual.Fragment,
+        null,
+        ...buttons
+          .filter((button) => button.condition !== false)
+          .map((button) =>
+            ReactActual.createElement(
+              'MockButton',
+              {
+                key: button.testID,
+                testID: button.testID,
+                onPress: button.onPress,
+                description: (button as { description?: string }).description,
+              },
+              button.text
+            )
+          )
+      );
+    },
+  };
+});
+jest.mock('@/shared/ui/primitives/View/HStack', () => ({
+  HStack: ({ children }: React.PropsWithChildren) => <>{children}</>,
+}));
+
+jest.mock('@/shared/hooks/useOurP2pkPubkeys', () => ({ useOurP2pkPubkeys: () => undefined }));
+jest.mock('@/shared/hooks/useVisualActivityEffect', () => ({
+  useVisualActivityEffect: (effect: () => void | (() => void)) => {
+    const ReactActual = jest.requireActual<typeof import('react')>('react');
+    ReactActual.useEffect(effect, [effect]);
+  },
+}));
+
+function screenActions(quoteId: string, metadata: Record<string, string> = {}) {
+  return {
+    entry: {
+      id: quoteId || 'melt-preview-1',
+      type: 'melt',
+      state: 'UNPAID',
+      quoteId,
+      amount: 40,
+      unit: 'sat',
+      mintUrl: 'https://mint.sovran.money',
+      metadata,
+      createdAt: { datetime: '13 July 2026' },
+    },
+    error: null,
+    source: null,
+    mintUrl: 'https://mint.sovran.money',
+    actions: {
+      pay: { available: true, loading: false, execute: jest.fn() },
+      cancel: { available: !!quoteId, loading: false, execute: jest.fn() },
+    },
+  };
+}
+
+/** Mounts one second before the quote's last valid second ends, then lets it run out. */
+async function acrossTheBoundary(actions: ReturnType<typeof screenActions>) {
+  mockUseScreenActions.mockReturnValue(actions);
+  jest.setSystemTime(EXPIRY_SEC * 1000 + 999 - 1000);
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+  });
+  const before = [...mockCommits];
+  mockCommits.length = 0;
+  // The quote's last valid second (floor(now) === expiry), then the next one.
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  const during = [...mockCommits];
+  mockCommits.length = 0;
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  const after = [...mockCommits];
+  act(() => renderer.unmount());
+  return { before, during, after };
+}
+
+describe('LightningSendScreen quote expiry', () => {
+  beforeAll(() => jest.useFakeTimers());
+  afterAll(() => jest.useRealTimers());
+  beforeEach(() => {
+    mockCommits.length = 0;
+    mockButtons = [];
+    mockUseScreenActions.mockReset();
+    mockQuoteGet.mockReset();
+    mockQuoteGet.mockResolvedValue({ quoteId: 'quote-1', expiry: EXPIRY_SEC });
+  });
+
+  it('withdraws Pay in the same commit the timeline says the quote expired', async () => {
+    const { before, after } = await acrossTheBoundary(screenActions('quote-1'));
+    const all = [...before, ...after];
+    for (const commit of all) {
+      expect({ outcome: commit.outcome, pay: !!commit.pay }).toEqual(
+        commit.outcome === 'expired'
+          ? { outcome: 'expired', pay: false }
+          : { outcome: commit.outcome, pay: true }
+      );
+    }
+    expect(before.at(-1)?.outcome).toBe('pending');
+    expect(after.at(-1)).toEqual({ outcome: 'expired', pay: null });
+  });
+
+  it("keeps Pay through the quote's last valid second", async () => {
+    const { during } = await acrossTheBoundary(screenActions('quote-1'));
+    for (const commit of during) expect(commit).toMatchObject({ outcome: 'pending' });
+    for (const commit of during) expect(commit.pay).not.toBeNull();
+  });
+
+  it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {
+    const { after } = await acrossTheBoundary(screenActions('', { meltQuoteId: 'quote-1' }));
+    expect(after.at(-1)).toEqual({
+      outcome: 'expired',
+      pay: { text: 'Get new quote', description: expect.stringMatching(/expired/i) },
+    });
+  });
+});

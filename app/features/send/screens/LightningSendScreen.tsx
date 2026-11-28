@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import type { MeltHistoryEntry } from '@cashu/coco-core';
-import { isMeltQuotePaid, isMeltQuoteReadyToPay } from 'wallet';
+import { isMeltQuotePaid, isMeltQuoteReadyToPay, meltQuotePayAvailability } from 'wallet';
 import { useScreenActions } from 'wallet/react';
 import { hasFeature } from '@/shared/config/features';
 import { MintSelector } from '@/features/wallet';
@@ -216,6 +216,13 @@ export function LightningSendScreen({
   const quoteCardWidth = Math.max(0, windowWidth - QUOTE_CARD_HORIZONTAL_MARGIN * 2);
   const isPaid = isMeltQuotePaid(entry);
   const isReadyToPay = isMeltQuoteReadyToPay(entry);
+  // Pay reads the timeline's verdict on the quote, on the timeline's clock: an
+  // expired quote is never paid as it stands. A live preview re-quotes (the
+  // payment flow shows the new fee before anything is paid); otherwise Pay goes.
+  const pay = meltQuotePayAvailability(actions.pay, timeline?.model, {
+    canRequote: isPreview && !isHistoryView,
+  });
+  const requote = pay.reasonCode === 'quote-expired-requote';
   // Quote-first (BTC-05): the preview carries the mint-quoted amount +
   // fee_reserve created BEFORE the Pay tap. Amount/fee/total render from the
   // quote so approved == charged; the metadata survives the preview→paid
@@ -284,11 +291,16 @@ export function LightningSendScreen({
             },
             {
               testID: 'melt-pay',
-              text: actions.pay.loading ? 'Sending...' : 'Pay',
-              icon: actions.pay.loading ? 'ri:loader-line' : 'ri:send-plane-2-fill',
+              text: actions.pay.loading ? 'Sending...' : requote ? 'Get new quote' : 'Pay',
+              icon: actions.pay.loading
+                ? 'ri:loader-line'
+                : requote
+                  ? 'mdi:refresh'
+                  : 'ri:send-plane-2-fill',
+              ...(requote && pay.reason ? { description: pay.reason } : {}),
               variant: 'primary',
               onPress: () => actions.pay.execute(),
-              condition: railEnabled && !(isHistoryView && isPreview) && actions.pay.available,
+              condition: railEnabled && !(isHistoryView && isPreview) && pay.available,
               disabled: anyLoading,
             },
           ]}
