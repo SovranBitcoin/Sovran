@@ -190,6 +190,10 @@ export function useOwnEventsSync(): void {
       // looked at again, and applied, once its date has come round.
       if (event.kind === Metadata && ownProfileDatedAhead(event.created_at)) continue;
       session.seen.add(id);
+      // One whose content does not parse can never be applied. Left out here
+      // too, as the editor's load does, so it can neither be chosen over a
+      // usable profile nor move the newest-applied mark past one.
+      if (event.kind === Metadata && !parseOwnProfileSnapshot(event)) continue;
       fresh.push(event);
     }
     if (fresh.length === 0) return;
@@ -220,8 +224,10 @@ export function useOwnEventsSync(): void {
     if (!session.profileNewest) session.profileNewest = savedProfileNewest();
     if (profile && admitsProfile(session, profile)) {
       const snapshot = parseOwnProfileSnapshot(profile);
-      if (snapshot) ingestOwnProfileMetadata(snapshot, session.owner, active.accountIndex);
-      session.profileNewest = { created_at: profile.created_at, id: profile.id };
+      if (snapshot) {
+        ingestOwnProfileMetadata(snapshot, session.owner, active.accountIndex);
+        session.profileNewest = { created_at: profile.created_at, id: profile.id };
+      }
     }
 
     nostrLog.debug('nostr.ownsync.ingested', {

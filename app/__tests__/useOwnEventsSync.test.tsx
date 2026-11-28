@@ -289,6 +289,28 @@ describe('useOwnEventsSync', () => {
     expect(cachedName(0)).toBe('usable');
   });
 
+  // A newer own kind-0 whose content is not JSON parses to nothing. It must
+  // not be chosen over, or advance past, a profile that can be used.
+  it('a newer profile whose content does not parse does not hide the usable one of its batch', () => {
+    activate(A, 0);
+    const { rerender } = mount();
+    const broken = { ...profileEvent(id(2), T + 10, 'x'), content: '{not json' };
+    deliver(rerender, [profileEvent(id(1), T, 'usable'), broken]);
+    expect(latestProfileId()).toBe(id(1));
+    expect(cachedName(0)).toBe('usable');
+  });
+
+  it('a newer profile that does not parse, seen first, does not stop the usable older one that follows', () => {
+    activate(A, 0);
+    const { rerender } = mount();
+    const broken = { ...profileEvent(id(2), T + 10, 'x'), content: '{not json' };
+    deliver(rerender, [broken]);
+    expect(latestProfileId()).toBeUndefined();
+    deliver(rerender, [broken, profileEvent(id(1), T, 'usable')]);
+    expect(latestProfileId()).toBe(id(1));
+    expect(cachedName(0)).toBe('usable');
+  });
+
   it('never applies a profile without a time, even as the first one the session sees', () => {
     const { rerender, unmount } = mount();
 
