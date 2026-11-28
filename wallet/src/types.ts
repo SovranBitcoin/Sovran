@@ -581,8 +581,9 @@ export interface GuardResult {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Proof Composition — pure math primitives for subset-sum analysis.
-// The wallet uses these to power its own proof selection UX.
+// Proof Composition — which amounts the held proofs make as they are, by the
+// rule Coco's offline send selects with. The wallet uses these to power its
+// own proof selection UX.
 // ---------------------------------------------------------------------------
 
 export interface ExactOfflineAmountIndex {
@@ -595,7 +596,6 @@ export interface CompositionResult {
   target: number;
   nearestLower: number | null;
   nearestUpper: number | null;
-  strategy: 'exhaustive' | 'meet-in-the-middle' | 'bitset-dp' | 'denomination-greedy';
   elapsedMs: number;
 }
 

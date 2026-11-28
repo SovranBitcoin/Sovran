@@ -8,101 +8,31 @@
  * path is unmodified coco: stale mint data is refreshed, and an unreachable
  * mint fails before anything is reserved.
  */
-import { Amount, deriveKeysetId } from "@cashu/cashu-ts";
-import {
-  initializeCoco,
-  MemoryRepositories,
-  type CoreProof,
-  type Manager,
-} from "@cashu/coco-core";
+import type { Manager } from "@cashu/coco-core";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isMintOfflineError } from "../../src/errors";
 import { buildProofSuggestions } from "../../src/machine/amountFallback";
+import { runConfirmSendEffect } from "../../src/machine/effects";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
-
-const MINT_URL = "https://mint.test";
-const PUBKEYS = [
-  "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
-  "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
-  "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
-  "03774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
-] as const;
-const DENOMINATIONS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
-const KEYPAIRS = Object.fromEntries(
-  DENOMINATIONS.map((amount, index) => [
-    String(amount),
-    PUBKEYS[index % PUBKEYS.length]!,
-  ]),
-);
-const KEYSET_ID = deriveKeysetId(KEYPAIRS, { unit: "sat", input_fee_ppk: 0 });
-
-/** coco refreshes mint data older than this (MINT_REFRESH_TTL_S). */
-const COCO_MINT_REFRESH_TTL_S = 5 * 60;
-const STALE_SEC = () =>
-  Math.floor(Date.now() / 1000) - COCO_MINT_REFRESH_TTL_S - 60;
-
-function proof(secret: string, amount: number): CoreProof {
-  return {
-    id: KEYSET_ID,
-    amount: Amount.from(amount),
-    secret,
-    C: PUBKEYS[0],
-    mintUrl: MINT_URL,
-    unit: "sat",
-    state: "ready",
-  };
-}
+import {
+  freshSec,
+  reservedCount,
+  SEEDED_MINT_URL as MINT_URL,
+  seedCoco,
+  staleSec as STALE_SEC,
+} from "./helpers/seededCoco";
 
 async function createSeededManager(
   mintUpdatedAtSec: number,
   amounts: number[] = [64, 32, 4],
 ): Promise<Manager> {
-  const repos = new MemoryRepositories();
-  const mintInfo = {
-    name: "Offline Contract Mint",
-    pubkey: PUBKEYS[0],
-    version: "test",
-    contact: [],
-    nuts: {
-      "4": { methods: [], disabled: false },
-      "5": { methods: [], disabled: false },
-    },
-  };
-  await repos.mintRepository.addNewMint({
-    mintUrl: MINT_URL,
-    name: mintInfo.name,
-    mintInfo,
-    trusted: true,
-    createdAt: mintUpdatedAtSec,
-    updatedAt: mintUpdatedAtSec,
+  const { manager } = await seedCoco({
+    mintUpdatedAtSec,
+    keysets: { sat: { unit: "sat" } },
+    proofs: amounts.map((amount) => ({ amount })),
   });
-  await repos.keysetRepository.addKeyset({
-    mintUrl: MINT_URL,
-    id: KEYSET_ID,
-    unit: "sat",
-    keypairs: KEYPAIRS,
-    active: true,
-    feePpk: 0,
-  });
-  const manager = await initializeCoco({
-    repo: repos,
-    seedGetter: async () => new Uint8Array(64).fill(1),
-    watchers: {
-      mintOperationWatcher: { disabled: true },
-      proofStateWatcher: { disabled: true },
-      meltQuoteWatcher: { disabled: true },
-    },
-    processors: {
-      mintOperationProcessor: { disabled: true },
-      meltSettlementProcessor: { disabled: true },
-    },
-  });
-  await repos.proofRepository.saveProofs(
-    MINT_URL,
-    amounts.map((amount, index) => proof(`p-${index}-${amount}`, amount)),
-  );
   return manager;
 }
 
@@ -113,13 +43,28 @@ function tokenSecrets(historyEntry: string): string[] {
   return entry.token.proofs.map((p) => p.secret).sort();
 }
 
-/** Reserved proofs, read the way app/shared/lib/cashu/managerInternals.ts does. */
-async function reservedCount(manager: Manager): Promise<number> {
-  const internals = manager as unknown as {
-    proofRepository: { getReservedProofs(): Promise<CoreProof[]> };
-  };
-  return (await internals.proofRepository.getReservedProofs()).length;
-}
+/**
+ * Three sat keysets a wallet can hold proofs of at once: the usual powers of
+ * two, and two with denominations that do not divide one another, one of them
+ * charging an input fee. A usd keyset sits beside them and must never be
+ * drawn on.
+ */
+const KEYSETS = {
+  binary: { unit: "sat", denominations: [1, 2, 4, 8, 16, 32, 64] },
+  odd: { unit: "sat", feePpk: 100, denominations: [3, 5, 10, 25, 50] },
+  uneven: { unit: "sat", denominations: [6, 7, 9, 12, 20] },
+  cents: { unit: "usd", denominations: [1, 2, 4, 8] },
+} as const;
+const SAT_KEYSETS = ["binary", "odd", "uneven"] as const;
+
+/** A proof of any sat keyset: denominations repeat freely across a draw. */
+const anySatProof = fc
+  .constantFrom(...SAT_KEYSETS)
+  .chain((keyset) =>
+    fc
+      .constantFrom(...KEYSETS[keyset].denominations)
+      .map((amount) => ({ amount, keyset })),
+  );
 
 describe("offline exact-match send with a dead network", () => {
   const fetchSpy = vi.fn(async () => {
@@ -199,37 +144,126 @@ describe("offline exact-match send with a dead network", () => {
     }
   });
 
-  it("agrees with the amount screen about which amounts can be sent offline", async () => {
-    // The screen promises an offline send when buildProofSuggestions finds an
-    // exact composition; coco must then be able to make it.
+  it("refuses 6 from a 4 and two 3s, as the amount screen says it will", async () => {
+    // 3 + 3 exists, but selection takes the largest proof that fits first.
+    const manager = await createSeededManager(STALE_SEC(), [4, 3, 3]);
+    try {
+      const operations = createDefaultOperations({ getManager: () => manager });
+      expect(buildProofSuggestions([4, 3, 3], 6)).toMatchObject({
+        exactMatch: false,
+        suggestions: { roundDown: { amount: 4 }, roundUp: { amount: 7 } },
+      });
+      await expect(
+        operations.executeOfflineSend!({ mintUrl: MINT_URL, amount: 6, unit: "sat" }),
+      ).rejects.toMatchObject({
+        name: "OfflineSendError",
+        reason: "no_exact_match",
+      });
+      expect(await reservedCount(manager)).toBe(0);
+      // What the screen offers instead, coco sends.
+      await operations.executeOfflineSend!({ mintUrl: MINT_URL, amount: 7, unit: "sat" });
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  describe("confirming 6 with a 4 and two 3s", () => {
+    const confirm = async (manager: Manager, offline: boolean) =>
+      runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount: 6 },
+        operations: createDefaultOperations({ getManager: () => manager }) as Parameters<
+          typeof runConfirmSendEffect
+        >[0]["operations"],
+        context: { unit: "sat", offline },
+        proofAmounts: [3, 3, 4],
+        getOffline: () => offline,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+
+    it("online, is the ordinary send, which finds the two 3s", async () => {
+      // Fresh stored mint data, so the ordinary send needs no request either.
+      const manager = await createSeededManager(freshSec(), [4, 3, 3]);
+      try {
+        const result = await confirm(manager, false);
+
+        expect(result.isOk() && result.value).toMatchObject({
+          kind: "completed",
+          path: "online",
+        });
+        const sent =
+          result.isOk() && result.value.kind === "completed"
+            ? tokenSecrets(result.value.data.historyEntry)
+            : [];
+        expect(sent).toEqual(["p-1-3", "p-2-3"]);
+      } finally {
+        await manager.dispose();
+      }
+    });
+
+    it("offline, offers the amounts coco can send instead of failing", async () => {
+      const manager = await createSeededManager(STALE_SEC(), [4, 3, 3]);
+      try {
+        const result = await confirm(manager, true);
+
+        expect(result.isOk() && result.value).toMatchObject({
+          kind: "chooseProofs",
+          data: {
+            amount: 6,
+            suggestions: { roundDown: { amount: 4 }, roundUp: { amount: 7 } },
+          },
+        });
+        expect(await reservedCount(manager)).toBe(0);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        await manager.dispose();
+      }
+    });
+  });
+
+  it("agrees with the amount screen about which amounts can be sent offline, for any denominations and keysets", async () => {
+    // The screen promises an offline send when buildProofSuggestions calls the
+    // amount exact, and offers a round-down and a round-up when it does not.
+    // Coco must send exactly what was promised or offered, and nothing else.
     await fc.assert(
       fc.asyncProperty(
-        fc.array(fc.constantFrom(...DENOMINATIONS), {
-          minLength: 1,
-          maxLength: 12,
-        }),
-        fc.integer({ min: 1, max: 2048 }),
-        async (amounts, target) => {
-          const manager = await createSeededManager(STALE_SEC(), amounts);
+        fc.array(anySatProof, { minLength: 1, maxLength: 12 }),
+        fc.integer({ min: 1, max: 400 }),
+        fc.constantFrom("roundDown" as const, "roundUp" as const),
+        async (proofs, target, offer) => {
+          const { manager } = await seedCoco({
+            mintUpdatedAtSec: STALE_SEC(),
+            keysets: KEYSETS,
+            proofs: [...proofs, { amount: 8, keyset: "cents" }],
+          });
           try {
             const operations = createDefaultOperations({
               getManager: () => manager,
             });
-            const screenSaysExact = buildProofSuggestions(
-              amounts,
+            const send = (amount: number) =>
+              operations.executeOfflineSend!({ mintUrl: MINT_URL, amount, unit: "sat" }).then(
+                () => true,
+                () => false,
+              );
+            // What the wallet context hands the screen: the unit's proofs.
+            const screen = buildProofSuggestions(
+              proofs.map((p) => p.amount),
               target,
-            ).exactMatch;
-            const cocoSent = await operations.executeOfflineSend!({ mintUrl: MINT_URL, amount: target, unit: "sat" }).then(
-              () => true,
-              () => false,
             );
-            expect(cocoSent).toBe(screenSaysExact);
+
+            expect(await send(target)).toBe(screen.exactMatch);
+            if (!screen.exactMatch) {
+              // The refusal reserved nothing, so the offer starts from the same proofs.
+              expect(await reservedCount(manager)).toBe(0);
+              const offered = screen.suggestions[offer];
+              if (offered) expect(await send(offered.amount)).toBe(true);
+            }
           } finally {
             await manager.dispose();
           }
         },
       ),
-      { numRuns: 150 },
+      { numRuns: 200 },
     );
     expect(fetchSpy).not.toHaveBeenCalled();
   });

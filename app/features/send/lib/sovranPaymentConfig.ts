@@ -184,7 +184,12 @@ export function createSovranNotifications(
     },
     SEND_FAILED: ({ code: _code, message, data }) => {
       paymentLog.error('payment.notification.send_failed', { message });
-      if (data?.mintUnreachable) {
+      // The wallet refused to make this amount from the notes held, and says
+      // so in its own words: shown as they are, ahead of "mint unreachable",
+      // which leaves out why the offline send did not happen either.
+      if (typeof data?.offlineSendRefusal === 'string' && typeof data.title === 'string') {
+        paramPopup('action-unavailable', { title: data.title, message });
+      } else if (data?.mintUnreachable) {
         staticPopup('mint-unreachable');
       } else {
         staticPopup('general-error', { failure: { service: 'cashu', error: { message, data } } });

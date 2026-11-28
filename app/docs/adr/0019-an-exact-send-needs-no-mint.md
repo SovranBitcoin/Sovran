@@ -12,6 +12,15 @@ again, narrowed to the `offline` prepare option as proposed upstream in
 cashubtc/coco#533. The stale-refresh fallback, `Manager.setOffline` and the
 reachability check described below are not part of it.
 
+Amended 2026-11-28 (review of the above): Coco's offline selection takes the
+largest proof that still fits, which with denominations that do not divide one
+another misses sums that exist (a 4 and two 3s hold 6; it takes the 4). The
+amount screen now decides "exact" by the same walk (`wallet/src/offline.ts`),
+so it offers 4 or 7 there instead of promising 6. Should Coco still refuse an
+amount the screen called exact, the wallet makes the ordinary online send when
+a mint can be asked, and otherwise says the amount cannot be sent offline.
+Every send names its unit; Coco reads an amount without one as sats.
+
 Amends [ADR 0017](0017-the-wallet-core-ships-unmodified.md): the wallet core
 carries one patch, named here. Everything else in 0017 stands.
 

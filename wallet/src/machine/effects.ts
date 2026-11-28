@@ -1,6 +1,12 @@
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 
-import { failureText, isMintOfflineError } from '../errors';
+import { getPaymentCopy } from '../copy';
+import {
+  failureText,
+  isMintOfflineError,
+  offlineSendRefusal,
+  type OfflineSendRefusal,
+} from '../errors';
 import { t } from '../formatting/locales';
 import { errField, logger, mintUrlFields } from '../logger';
 import { parseHistoryEntryOnce } from '../operations/historyEntry';
@@ -911,6 +917,18 @@ function executeSendOperation(
   )();
 }
 
+/** What the person is told when Coco will not make the send from stored proofs. */
+const OFFLINE_REFUSAL_COPY = {
+  no_exact_match: {
+    title: 'send.offlineRefused.noExactMatch.title',
+    description: 'send.offlineRefused.noExactMatch.description',
+  },
+  unsupported_option: {
+    title: 'send.offlineRefused.unsupportedOption.title',
+    description: 'send.offlineRefused.unsupportedOption.description',
+  },
+} as const satisfies Record<OfflineSendRefusal, unknown>;
+
 function toConfirmSendEffectError(args: {
   cause: unknown;
   locale: string;
@@ -918,8 +936,12 @@ function toConfirmSendEffectError(args: {
   fallbackFailure?: unknown;
 }): ConfirmSendEffectError {
   const mintUnreachable = isMintOfflineError(args.cause);
+  // The local send was the last thing tried, whether first or as the
+  // fallback for an unreachable mint: its refusal is what stopped the send.
+  const refusal = offlineSendRefusal(args.fallbackFailure ?? args.cause);
   logger.warn('effects.confirmSend.error', {
     mintUnreachable,
+    offlineSendRefusal: refusal,
     contextPatched: !!args.contextPatch,
     fallbackFailed: !!args.fallbackFailure,
     error: errField(args.cause),
@@ -927,9 +949,17 @@ function toConfirmSendEffectError(args: {
       ? errField(args.fallbackFailure)
       : undefined,
   });
-  const failure = mintUnreachable
-    ? { message: t('MINT_UNREACHABLE', args.locale), authored: true }
-    : failureText(args.cause, t('SEND_FAILED', args.locale));
+  const copy = refusal ? OFFLINE_REFUSAL_COPY[refusal] : null;
+  const failure = copy
+    ? {
+        message: getPaymentCopy(copy.description, undefined, {
+          locale: args.locale,
+        }),
+        authored: true,
+      }
+    : mintUnreachable
+      ? { message: t('MINT_UNREACHABLE', args.locale), authored: true }
+      : failureText(args.cause, t('SEND_FAILED', args.locale));
   return {
     kind: 'failed',
     cause: args.cause,
@@ -941,6 +971,14 @@ function toConfirmSendEffectError(args: {
             data: {
               ...(mintUnreachable ? { mintUnreachable: true } : {}),
               ...(failure.authored ? { authored: true } : {}),
+              ...(copy && refusal
+                ? {
+                    offlineSendRefusal: refusal,
+                    title: getPaymentCopy(copy.title, undefined, {
+                      locale: args.locale,
+                    }),
+                  }
+                : {}),
             },
           }
         : {}),
@@ -984,6 +1022,11 @@ function handleConfirmSendFailure(args: {
   locale: string;
   forceLocalSend: boolean;
   shouldCreateLocalTokenFirst: boolean;
+  /**
+   * Coco already refused to make this amount from stored proofs, and the
+   * ordinary send was tried in its place: neither is tried again.
+   */
+  localRefused?: boolean;
 }): ResultAsync<ConfirmSendEffectSuccess, ConfirmSendEffectError> {
   const { config } = args;
   logger.warn('effects.confirmSend.failure', {
@@ -1028,7 +1071,61 @@ function handleConfirmSendFailure(args: {
     );
   }
 
+  // The screen called the amount exact, and Coco, which holds the proofs,
+  // did not: the screen's copy of them was out of date. Nothing was reserved,
+  // so with a mint to ask the ordinary send makes the amount, by swap if it
+  // has to. With none, the refusal is what the person is told.
+  const appOffline = config.getOffline() || config.context.offline === true;
   if (
+    !args.localRefused &&
+    args.shouldCreateLocalTokenFirst &&
+    offlineSendRefusal(args.cause) === 'no_exact_match' &&
+    !appOffline &&
+    config.context.mintUnreachableConfirmed !== true
+  ) {
+    logger.info('effects.confirmSend.localRefused.onlineFallback', {
+      ...mintUrlFields(config.data.mintUrl),
+      amount: config.data.amount,
+      unit: config.context.unit,
+    });
+    return executeSendOperation(
+      config.operations.executeSend,
+      config.data,
+      config.context.unit,
+      undefined,
+      'online',
+    )
+      .andThen((result) => {
+        if (config.isStale('executeSend.afterLocalRefusal')) {
+          logger.info('effects.confirmSend.stale', {
+            op: 'executeSend.afterLocalRefusal',
+            path: 'online',
+          });
+          return okAsync({ kind: 'stale' } as const);
+        }
+        return okAsync(
+          buildSendCompleteResult({
+            path: 'online',
+            result,
+            data: config.data,
+            context: config.context,
+            createdOffline: false,
+            mintWasOffline: false,
+          }),
+        );
+      })
+      .orElse((cause) =>
+        handleConfirmSendFailure({
+          ...args,
+          cause,
+          shouldCreateLocalTokenFirst: false,
+          localRefused: true,
+        }),
+      );
+  }
+
+  if (
+    !args.localRefused &&
     !args.shouldCreateLocalTokenFirst &&
     isMintOfflineError(args.cause) &&
     config.operations.executeOfflineSend &&

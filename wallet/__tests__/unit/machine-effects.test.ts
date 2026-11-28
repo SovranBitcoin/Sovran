@@ -1,3 +1,4 @@
+import { NetworkError, OfflineSendError } from '@cashu/coco-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1153,6 +1154,136 @@ describe('runConfirmSendEffect', () => {
         createdOffline: true,
         mintWasOffline: true,
       },
+    });
+  });
+
+  describe('when coco refuses to make the amount from stored proofs', () => {
+    // The screen's proofs say 100 is exact (64 + 32 + 4); coco, which holds
+    // the proofs, refuses, as it does before reserving anything.
+    const refuse = (reason: 'no_exact_match' | 'unsupported_option') =>
+      vi.fn(async (): Promise<{ historyEntry: string }> => {
+        throw new OfflineSendError(reason, 'Offline send requires stored proofs matching the exact amount');
+      });
+    const run = (overrides: {
+      executeSend: () => Promise<{ historyEntry: string }>;
+      executeOfflineSend: () => Promise<{ historyEntry: string }>;
+      offline?: boolean;
+      context?: Record<string, unknown>;
+      proofAmounts?: number[];
+    }) =>
+      runConfirmSendEffect({
+        data: confirmSendData,
+        operations: {
+          executeSend: overrides.executeSend,
+          executeOfflineSend: overrides.executeOfflineSend,
+        },
+        context: { ...sendContext, ...overrides.context },
+        proofAmounts: overrides.proofAmounts ?? [64, 32, 4],
+        getOffline: () => overrides.offline === true,
+        getLocale: () => 'en',
+        isStale: () => false,
+      });
+
+    it('online, makes the same send the ordinary way', async () => {
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') }));
+
+      const result = await run({ executeSend, executeOfflineSend });
+
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(executeSend).toHaveBeenCalledExactlyOnceWith({
+        mintUrl: 'https://mint.example',
+        amount: 100,
+        unit: 'sat',
+      });
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: 'completed',
+        path: 'online',
+        step: 'sendComplete',
+      });
+      // Made by the mint, so it carries no "created offline" warning.
+      expect(result.isOk() && result.value.kind === 'completed' && result.value.data).not.toHaveProperty(
+        'createdOffline',
+      );
+    });
+
+    it.each([
+      { name: 'the device is offline', offline: true, context: {} },
+      { name: 'the mint is known to be unreachable', offline: false, context: { mintUnreachableConfirmed: true } },
+    ])('when $name, says the amount cannot be sent offline and asks no mint', async ({ offline, context }) => {
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') }));
+
+      const result = await run({ executeSend, executeOfflineSend, offline, context });
+
+      expect(executeSend).not.toHaveBeenCalled();
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error.data).toEqual({
+        code: 'SEND_FAILED',
+        message:
+          "The notes you hold at this mint don't add up to this amount without the mint. Choose another amount, or send it once the mint can be reached.",
+        data: {
+          authored: true,
+          offlineSendRefusal: 'no_exact_match',
+          title: "Can't send this amount offline",
+        },
+      });
+    });
+
+    it('does not go back to the local send when the ordinary one cannot reach the mint', async () => {
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async (): Promise<{ historyEntry: string }> => {
+        throw new NetworkError('Network request failed');
+      });
+
+      const result = await run({ executeSend, executeOfflineSend });
+
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(executeSend).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error).toMatchObject({
+        kind: 'failed',
+        data: { code: 'SEND_FAILED', data: { mintUnreachable: true } },
+        // The next try stays local, and is told why it cannot be made.
+        context: { mintUnreachableConfirmed: true },
+      });
+    });
+
+    it('names the refusal when the local send was the fallback for an unreachable mint', async () => {
+      // 100 is not exact for the screen (64 + 32 + 8), so the ordinary send
+      // goes first; by the time it fails the proofs have changed and 100 is.
+      const proofAmounts = [64, 32, 8];
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async (): Promise<{ historyEntry: string }> => {
+        proofAmounts.push(4);
+        throw new NetworkError('Network request failed');
+      });
+
+      const result = await run({ executeSend, executeOfflineSend, proofAmounts });
+
+      expect(executeSend).toHaveBeenCalledTimes(1);
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: 'SEND_FAILED',
+        data: { mintUnreachable: true, offlineSendRefusal: 'no_exact_match' },
+      });
+    });
+
+    it('does not retry online a send coco refused for its options, and says so', async () => {
+      const executeOfflineSend = refuse('unsupported_option');
+      const executeSend = vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') }));
+
+      const result = await run({ executeSend, executeOfflineSend });
+
+      expect(executeSend).not.toHaveBeenCalled();
+      expect(result.isErr() && result.error.data).toEqual({
+        code: 'SEND_FAILED',
+        message: 'This kind of send needs the mint. Try again once the mint can be reached.',
+        data: {
+          authored: true,
+          offlineSendRefusal: 'unsupported_option',
+          title: "Can't send this offline",
+        },
+      });
     });
   });
 

@@ -176,6 +176,13 @@ export const paymentCopyDefaults = {
   "send.warning.mintUnreachable.description":
     "This token was created from local proofs. The mint did not respond to a quick reachability check, so redemption may wait until it is reachable.",
 
+  "send.offlineRefused.noExactMatch.title": "Can't send this amount offline",
+  "send.offlineRefused.noExactMatch.description":
+    "The notes you hold at this mint don't add up to this amount without the mint. Choose another amount, or send it once the mint can be reached.",
+  "send.offlineRefused.unsupportedOption.title": "Can't send this offline",
+  "send.offlineRefused.unsupportedOption.description":
+    "This kind of send needs the mint. Try again once the mint can be reached.",
+
   "history.refresh.sentWith": "Sent with",
   "history.refresh.sendingWith": "Sending with",
   "history.refresh.receivedWith": "Received with",

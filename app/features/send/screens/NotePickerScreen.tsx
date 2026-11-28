@@ -3,9 +3,10 @@
  * from by hand.
  *
  * It answers a question the keypad cannot: "what can I hand over exactly?"
- * Whatever is picked here is an amount the wallet already holds, so it can be
- * sent with no mint and no network. The total goes back to the keypad; the
- * picker sends nothing itself.
+ * Whatever is picked here is an amount the wallet already holds. The plane
+ * lights when the wallet can send that total with no mint and no network,
+ * which the steppers beside the total always land on. The total goes back to
+ * the keypad; the picker sends nothing itself.
  */
 
 import { useEffect, useState } from 'react';
@@ -29,6 +30,7 @@ import { View } from '@/shared/ui/primitives/View/View';
 
 import {
   groupNotes,
+  leavesWithNoMint,
   pickCount,
   pickFor,
   pickTotal,
@@ -158,6 +160,7 @@ export function NotePickerScreen() {
   };
   const down = stepTotal(denominations, total, -1, nearest);
   const up = stepTotal(denominations, total, 1, nearest);
+  const offline = leavesWithNoMint(pick, nearest);
 
   const use = () => {
     request?.onUse(total);
@@ -194,12 +197,12 @@ export function NotePickerScreen() {
               centered
             />
             <View className="flex-row items-center gap-1.5">
-              <Icon name="mdi:airplane" size={13} color={count > 0 ? success : quiet} />
+              <Icon name="mdi:airplane" size={13} color={offline ? success : quiet} />
               <Text
                 testID="note-picker-count"
                 family="mono"
                 size={12}
-                color={count > 0 ? success : quiet}>
+                color={offline ? success : quiet}>
                 {count} of {notes.length} notes
               </Text>
             </View>

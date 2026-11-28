@@ -10,7 +10,7 @@
 
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
 import { ERROR_COPY } from '@/shared/lib/errors/catalog';
-import { paymentStatusPopup } from '@/shared/lib/popup';
+import { paramPopup, paymentStatusPopup, staticPopup } from '@/shared/lib/popup';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { usePaymentStatusStore } from '@/shared/stores/runtime/paymentStatusStore';
 
@@ -429,5 +429,55 @@ describe('the payment a processing toast belongs to', () => {
       historyEntry: JSON.stringify({ id: 'h1', type: 'send', operationId: 'op-other' }),
     });
     expect(activeStatus()).toMatchObject({ owner: { kind: 'pending' } });
+  });
+});
+
+describe('a send the wallet could not make', () => {
+  beforeEach(() => {
+    (paramPopup as jest.Mock).mockClear();
+    (staticPopup as jest.Mock).mockClear();
+  });
+
+  const fail = (data?: Record<string, unknown>) =>
+    createSovranNotifications().SEND_FAILED!({
+      code: 'SEND_FAILED',
+      message: 'The notes you hold at this mint do not add up to this amount.',
+      ...(data ? { data } : {}),
+    });
+
+  it('shows the wallet\'s own words when the amount cannot be sent offline', () => {
+    void fail({
+      authored: true,
+      offlineSendRefusal: 'no_exact_match',
+      title: "Can't send this amount offline",
+    });
+
+    expect(paramPopup).toHaveBeenCalledTimes(1);
+    expect(paramPopup).toHaveBeenCalledWith('action-unavailable', {
+      title: "Can't send this amount offline",
+      message: 'The notes you hold at this mint do not add up to this amount.',
+    });
+    expect(staticPopup).not.toHaveBeenCalled();
+  });
+
+  it('prefers that reason to "mint unreachable" when both are true', () => {
+    void fail({
+      authored: true,
+      mintUnreachable: true,
+      offlineSendRefusal: 'no_exact_match',
+      title: "Can't send this amount offline",
+    });
+
+    expect(paramPopup).toHaveBeenCalledTimes(1);
+    expect(staticPopup).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing popups for every other failure', () => {
+    void fail({ mintUnreachable: true });
+    expect(staticPopup).toHaveBeenLastCalledWith('mint-unreachable');
+
+    void fail();
+    expect(staticPopup).toHaveBeenLastCalledWith('general-error', expect.anything());
+    expect(paramPopup).not.toHaveBeenCalled();
   });
 });

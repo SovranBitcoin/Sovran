@@ -63,6 +63,34 @@ export function isMintOfflineError(err: unknown): boolean {
   return result;
 }
 
+/** Why Coco refused to prepare a send from stored proofs. */
+export type OfflineSendRefusal = "no_exact_match" | "unsupported_option";
+
+const OFFLINE_SEND_REFUSALS: readonly string[] = [
+  "no_exact_match",
+  "unsupported_option",
+] satisfies OfflineSendRefusal[];
+
+/**
+ * The reason on Coco's `OfflineSendError` (app/patches/README.coco-offline-send.md),
+ * or null for any other failure. Coco throws it before reserving anything, so
+ * the send can be made another way. Read by name, like the mint errors above:
+ * the class is the patched bundle's.
+ */
+export function offlineSendRefusal(err: unknown): OfflineSendRefusal | null {
+  let current: unknown = err;
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current != null; depth += 1) {
+    if (current instanceof Error && current.name === "OfflineSendError") {
+      const reason = (current as { reason?: unknown }).reason;
+      return typeof reason === "string" && OFFLINE_SEND_REFUSALS.includes(reason)
+        ? (reason as OfflineSendRefusal)
+        : null;
+    }
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return null;
+}
+
 /**
  * An error whose message this package wrote for the person using the app.
  * Everything else that can be thrown here (a mint's reply, a library's
