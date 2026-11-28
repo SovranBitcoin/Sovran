@@ -10,7 +10,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import type { HistoryEntry } from '@cashu/coco-core';
-import type { TimelineModel } from 'wallet';
+import { buildTimelineModel, type TimelineModel } from 'wallet';
 import {
   TIMELINE_SPACES,
   walkTimelineSpace,
@@ -19,12 +19,15 @@ import {
 } from 'wallet/timeline-space';
 
 import { TransactionDetailShell } from '@/features/transactions/components/detail/TransactionDetailShell';
+import { timelineIdentityNames } from '@/features/transactions/components/detail/timeline/useTimelineModel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** One row per commit: the title the header shows and the model the card drew. */
 const mockCommits: { title: string; card: TimelineModel | null }[] = [];
 let mockCardModel: TimelineModel | null = null;
+let mockCardMounts = 0;
+let mockCardEntryId: string | null = null;
 let mockOurPubkeys: readonly string[] | undefined;
 
 jest.mock('@/shared/ui/composed/IdentityHeader', () => {
@@ -45,9 +48,17 @@ jest.mock('@/features/transactions/components/detail/timeline', () => {
     useTimelineModel: jest.requireActual(
       '@/features/transactions/components/detail/timeline/useTimelineModel'
     ).useTimelineModel,
-    ResolvedTimelineCard: ({ timeline }: { timeline: { model: TimelineModel } }) => {
+    ResolvedTimelineCard: ({
+      timeline,
+    }: {
+      timeline: { model: TimelineModel; entryId: string };
+    }) => {
+      ReactActual.useEffect(() => {
+        mockCardMounts += 1;
+      }, []);
       // Children commit first: the shell's layout effect then reads this.
       ReactActual.useLayoutEffect(() => {
+        mockCardEntryId = timeline.entryId;
         mockCardModel = timeline.model;
       });
       return null;
@@ -299,6 +310,152 @@ describe('transaction detail title', () => {
     // The card drew B's own timeline in that same commit, not A's rows.
     expect(swapped[0].card?.outcome.kind).toBe('pending');
     expect(swapped[0].card?.steps.map((step) => step.rowKey)).not.toContain('paid');
+    act(() => renderer.unmount());
+  });
+});
+
+describe('timeline identity', () => {
+  const at = 1_800_000_000_000;
+  beforeAll(() => jest.useFakeTimers());
+  afterAll(() => jest.useRealTimers());
+  beforeEach(() => {
+    jest.setSystemTime(at);
+    mockOurPubkeys = undefined;
+    mockCommits.length = 0;
+    mockCardModel = null;
+    mockCardMounts = 0;
+  });
+
+  const melt = (fields: Record<string, unknown>) =>
+    ({
+      type: 'melt',
+      amount: 50,
+      unit: 'sat',
+      mintUrl: 'https://mint-a.example.com',
+      createdAt: at - 60_000,
+      updatedAt: at - 30_000,
+      ...fields,
+    }) as unknown as HistoryEntry;
+  const shell = (entry: HistoryEntry) => (
+    <TransactionDetailShell screenName="LightningSendScreen" testID="reused" entry={entry} footer={null}>
+      {null}
+    </TransactionDetailShell>
+  );
+  const coldRows = (entry: HistoryEntry) =>
+    buildTimelineModel({ historyEntry: entry, currentTime: at, doneRowKeys: [] }).doneRowKeys;
+
+  /** Opens A, then hands the same shell B: B's card must draw only B's rows. */
+  function swap(a: HistoryEntry, b: HistoryEntry) {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(shell(a));
+    });
+    const drawnByA = mockCardModel!.doneRowKeys;
+    const commits = titlesCommittedBy(() => renderer.update(shell(b)));
+    act(() => renderer.unmount());
+    return { drawnByA, commits };
+  }
+
+  it.each([
+    [
+      'legacy quotes with one id at two mints',
+      melt({ id: 'legacy:1', source: 'legacy', legacyHistoryId: '1', quoteId: 'q', state: 'PENDING' }),
+      melt({
+        id: 'legacy:2',
+        source: 'legacy',
+        legacyHistoryId: '2',
+        quoteId: 'q',
+        state: 'UNPAID',
+        mintUrl: 'https://mint-b.example.com',
+      }),
+    ],
+    [
+      'synthetic melts with an empty quote id',
+      melt({ id: 'melt-preview-1', quoteId: '', state: 'pending' }),
+      melt({ id: 'melt-preview-2', quoteId: '', state: 'UNPAID' }),
+    ],
+  ])('keeps %s apart', (_name, a, b) => {
+    expect(timelineIdentityNames(a)[0]).not.toBe(timelineIdentityNames(b)[0]);
+    const { drawnByA, commits } = swap(a, b);
+    // A drew rows B has not: they must not appear on B.
+    expect(drawnByA.length).toBeGreaterThan(coldRows(b).length);
+    for (const commit of commits) expect(commit.card?.doneRowKeys).toEqual(coldRows(b));
+  });
+
+  it('keeps batch-mint members apart, though coco gives them one operation id', () => {
+    const member = (ordinal: number, quoteId: string) =>
+      ({
+        id: `batch-mint:batch-1:${ordinal}`,
+        type: 'mint',
+        source: 'operation',
+        operationId: 'batch-1',
+        batchMintOperationId: 'batch-1',
+        quoteId,
+        state: 'executing',
+        amount: 21,
+        unit: 'sat',
+        mintUrl: 'https://mint-a.example.com',
+        paymentRequest: '',
+        createdAt: at,
+        updatedAt: at,
+      }) as unknown as HistoryEntry;
+    const [first, second] = [member(0, 'q1'), member(1, 'q2')];
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(shell(first));
+    });
+    const firstIdentity = mockCardEntryId;
+    act(() => renderer.update(shell(second)));
+    expect(mockCardEntryId).not.toBe(firstIdentity);
+    act(() => renderer.unmount());
+  });
+
+  it('keeps one identity, its rows and its card while a preview becomes an operation', () => {
+    const preview = melt({
+      id: 'melt-preview-1',
+      source: 'legacy',
+      legacyHistoryId: 'melt-preview-1',
+      quoteId: '',
+      state: 'UNPAID',
+      metadata: { phase: 'preview', meltQuoteId: 'quote-1' },
+    });
+    // The quote row reports first (it has no operation id), then coco's
+    // operation, merged onto the preview by the screen-action merge.
+    const quoteRow = melt({
+      ...preview,
+      quoteId: 'quote-1',
+      state: 'PENDING',
+    });
+    const operation = (state: string) =>
+      melt({
+        id: 'op-1',
+        source: 'legacy',
+        legacyHistoryId: 'melt-preview-1',
+        operationId: 'op-1',
+        quoteId: 'quote-1',
+        state,
+        metadata: { phase: 'preview', meltQuoteId: 'quote-1', operationId: 'op-1' },
+      });
+    const identity = timelineIdentityNames(preview)[0];
+    expect(timelineIdentityNames(quoteRow)).toContain(identity);
+    expect(timelineIdentityNames(operation('rolled_back'))).toContain(identity);
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(shell(preview));
+    });
+    act(() => renderer.update(shell(quoteRow)));
+    const drawnInFlight = mockCardModel!.doneRowKeys;
+    expect(drawnInFlight.length).toBeGreaterThan(0);
+    act(() => renderer.update(shell(operation('rolled_back'))));
+    // `rolled_back` alone does not say how far the payment got; the rows it
+    // drew in flight stay on screen.
+    expect(mockCardModel!.doneRowKeys).toEqual(expect.arrayContaining([...drawnInFlight]));
+    expect(coldRows(operation('rolled_back'))).not.toEqual(
+      expect.arrayContaining([...drawnInFlight])
+    );
+    // One card the whole way: its entrance played once.
+    expect(mockCardMounts).toBe(1);
     act(() => renderer.unmount());
   });
 });

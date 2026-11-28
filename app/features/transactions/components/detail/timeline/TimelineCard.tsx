@@ -398,6 +398,8 @@ export function ResolvedTimelineCard({ timeline: resolved }: { timeline: Resolve
         statusColorType={statusColorType}
         badge={
           <ExpiryCountdown
+            // Its clock is its own: another payment starts it again.
+            key={entryId}
             historyEntry={historyEntry}
             meltQuote={meltQuote}
             isOnchainMint={isOnchainMint}

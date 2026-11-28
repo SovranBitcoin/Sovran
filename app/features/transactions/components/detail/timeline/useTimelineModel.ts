@@ -57,22 +57,60 @@ export interface ResolvedTimeline {
 
 const NO_ROWS: readonly string[] = [];
 
+const presentId = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 ? value : undefined;
+
 /**
- * One payment reaches a screen under more than one id: the history stream
- * calls a melt `melt:<operation>` and the operation stream calls it
- * `<operation>`, and the entry merge takes whichever spoke last. Memory of
- * what was drawn has to follow the payment, not the label.
+ * Every name this entry answers to, the strongest first. A timeline's memory
+ * (rows drawn, clocks) belongs to one payment, and one payment reaches a
+ * screen under several names: the history stream calls a melt
+ * `melt:<operation>`, the operation stream `<operation>`; a preview is its
+ * local id until coco's operation takes it over.
+ *
+ * Each name is scoped by type and mint, because a legacy quote id is only
+ * unique per mint. An empty string is never an id (every synthetic melt has
+ * `quoteId: ''`). Coco projects each member of a batch mint with the batch's
+ * own operation id, so a member's operation name carries its quote too.
  */
-function timelineIdentity(entry: HistoryEntry): string {
+export function timelineIdentityNames(entry: HistoryEntry): string[] {
   const record = entry as {
     id?: unknown;
+    mintUrl?: unknown;
     operationId?: unknown;
     quoteId?: unknown;
-    metadata?: { operationId?: unknown };
+    legacyHistoryId?: unknown;
+    batchMintOperationId?: unknown;
+    metadata?: { operationId?: unknown; meltQuoteId?: unknown };
   };
-  const identity =
-    record.operationId ?? record.metadata?.operationId ?? record.quoteId ?? record.id;
-  return `${entry.type}:${String(identity ?? 'no-id')}`;
+  const scope = `${entry.type}|${String(record.mintUrl ?? '')}|`;
+  // A quote-first preview carries its quote in metadata until the real
+  // entry takes it over.
+  const quote = presentId(record.quoteId) ?? presentId(record.metadata?.meltQuoteId);
+  const operation = presentId(record.operationId) ?? presentId(record.metadata?.operationId);
+  const localIds = [presentId(record.id), presentId(record.legacyHistoryId)];
+  const batchMember =
+    !!presentId(record.batchMintOperationId) || !!localIds[0]?.startsWith('batch-mint:');
+  const names: string[] = [];
+  if (operation) names.push(`op:${operation}${batchMember ? `/${quote ?? localIds[0] ?? ''}` : ''}`);
+  if (quote) names.push(`quote:${quote}`);
+  for (const local of localIds) if (local) names.push(`id:${local}`);
+  if (names.length === 0) names.push('no-id');
+  return [...new Set(names)].map((name) => scope + name);
+}
+
+/**
+ * The payment's identity across renders. A preview that becomes coco's
+ * operation still answers to the name it was mounted under (its quote, or its
+ * local id carried as `legacyHistoryId`), so it keeps that identity — and the
+ * rows it drew — instead of starting again. Any entry that does not answer to
+ * the held name is another payment.
+ */
+function useTimelineIdentity(entry: HistoryEntry | null | undefined): string {
+  const names = entry ? timelineIdentityNames(entry) : [];
+  const [held, setHeld] = useState(names[0] ?? '');
+  const identity = names.includes(held) ? held : (names[0] ?? '');
+  if (identity !== held) setHeld(identity);
+  return identity;
 }
 
 /**
@@ -91,7 +129,7 @@ export function useTimelineModel(
   }: TimelineInputs = {}
 ): ResolvedTimeline | null {
   const paymentCopy = usePaymentCopyResolver();
-  const entryId = historyEntry ? timelineIdentity(historyEntry) : '';
+  const entryId = useTimelineIdentity(historyEntry);
   const isOnchainMint = historyEntry?.type === 'mint' && !!getOnchainMintAddress(historyEntry);
 
   // Expiry boundary (ms epoch). Melt quotes mirror the engine's
