@@ -90,6 +90,12 @@ export interface ActionMenuItem {
    */
   keepOpen?: boolean;
   /**
+   * In the sheet lane, start `onPress` only once the sheet has finished
+   * closing: for an action that opens a native surface (an NFC session)
+   * which must not come up over a sheet still sliding away.
+   */
+  startAfterClose?: boolean;
+  /**
    * Receives close(afterClose?) to queue a successor until native close completes.
    * Unless keepOpen is set, the host starts closing before invoking onPress.
    *

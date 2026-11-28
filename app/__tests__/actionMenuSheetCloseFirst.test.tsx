@@ -40,38 +40,109 @@ function deferred() {
   return { promise, resolve };
 }
 
-function mount(
-  buttons: { testID: string; text: string; onPress: () => Promise<void>; keepOpen?: boolean }[]
-) {
-  const close = jest.fn();
+const mockStaticPopup = jest.fn();
+jest.mock('@/shared/lib/popup/popups/generalError', () => ({
+  generalErrorPopup: () => mockStaticPopup('general-error'),
+}));
+
+type Button = {
+  testID: string;
+  text: string;
+  onPress: () => Promise<void>;
+  keepOpen?: boolean;
+  startAfterClose?: boolean;
+};
+
+/** Each step in order: `close` asked for, an action `start:<id>`. */
+let steps: string[] = [];
+beforeEach(() => {
+  steps = [];
+  mockStaticPopup.mockClear();
+});
+
+function mount(buttons: Button[]) {
+  const close = jest.fn(() => void steps.push('close'));
   const onDismiss = jest.fn();
+  const closed: (() => void)[] = [];
+  const whenClosed = jest.fn((run: () => void) => void closed.push(run));
   const payload: ActionSheetPayloads['action-menu'] = { title: 'Pay', buttons, onDismiss };
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
     tree = TestRenderer.create(
-      <ActionMenuSheetContent payload={payload} close={close} setFooterConfig={jest.fn()} />
+      <ActionMenuSheetContent
+        payload={payload}
+        close={close}
+        whenClosed={whenClosed}
+        setFooterConfig={jest.fn()}
+      />
     );
   });
   const press = (testID: string) =>
     act(() => {
       tree.root.findByProps({ testID }).props.onPress();
     });
-  return { tree, close, onDismiss, press };
+  /** The sheet's exit animation lands. */
+  const finishClosing = () => act(() => closed.splice(0).forEach((run) => run()));
+  return { tree, close, onDismiss, press, finishClosing };
 }
 
-it('closes the sheet before the item action finishes', async () => {
+/** An action that records when it starts and waits for `gate`. */
+const action = (id: string, gate: Promise<void> = Promise.resolve()) =>
+  jest.fn(() => {
+    steps.push(`start:${id}`);
+    return gate;
+  });
+
+it('asks the sheet to close before the item action starts, and does not wait for it', async () => {
   const gate = deferred();
-  const onPress = jest.fn(() => gate.promise);
+  const onPress = action('redeem', gate.promise);
   const { tree, close, onDismiss, press } = mount([{ testID: 'redeem', text: 'Redeem', onPress }]);
 
   press('redeem');
-  expect(onPress).toHaveBeenCalledTimes(1);
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(steps).toEqual(['close', 'start:redeem']);
 
   await act(async () => gate.resolve());
   expect(close).toHaveBeenCalledTimes(1);
   act(() => tree.unmount());
   expect(onDismiss).not.toHaveBeenCalled();
+});
+
+it('runs at most one action per open, however many taps land while it closes', () => {
+  const redeem = action('redeem');
+  const share = action('share');
+  const { tree, press } = mount([
+    { testID: 'redeem', text: 'Redeem', onPress: redeem },
+    { testID: 'share', text: 'Share', onPress: share },
+  ]);
+  press('redeem');
+  press('redeem');
+  press('share');
+  expect(redeem).toHaveBeenCalledTimes(1);
+  expect(share).not.toHaveBeenCalled();
+  act(() => tree.unmount());
+});
+
+it('starts a startAfterClose action only once the sheet has finished closing', () => {
+  const nfc = action('nfc');
+  const { tree, press, finishClosing } = mount([
+    { testID: 'nfc', text: 'NFC', onPress: nfc, startAfterClose: true },
+  ]);
+  press('nfc');
+  expect(steps).toEqual(['close']);
+  finishClosing();
+  expect(steps).toEqual(['close', 'start:nfc']);
+  act(() => tree.unmount());
+});
+
+it('an action that fails after its sheet closed reaches the user as the error popup', async () => {
+  const onPress = jest.fn(async () => {
+    throw new Error('mint unreachable');
+  });
+  const { tree, press } = mount([{ testID: 'redeem', text: 'Redeem', onPress }]);
+  press('redeem');
+  await act(async () => Promise.resolve());
+  expect(mockStaticPopup).toHaveBeenCalledWith('general-error');
+  act(() => tree.unmount());
 });
 
 it('leaves a keepOpen item sheet up', async () => {

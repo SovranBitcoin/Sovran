@@ -253,7 +253,7 @@ describe('SendTokenScreen Copy menu', () => {
     }
   });
 
-  it('starts the NFC write in the same tick as the tap, with no fixed delay', async () => {
+  it('starts the NFC write in the same tick as the tap, with no fixed delay, and behind the dots only once the sheet has closed', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = TestRenderer.create(
@@ -265,6 +265,10 @@ describe('SendTokenScreen Copy menu', () => {
       void renderer.root.findByProps({ testID: 'send-token-nfc' }).props.onPress();
     });
     expect(mockNfc).toHaveBeenCalledTimes(1);
+    // ButtonHandler hands this to the overflow sheet, which waits for its exit.
+    expect(
+      renderer.root.findByProps({ testID: 'send-token-nfc' }).props.startsAfterSheetCloses
+    ).toBe(true);
   });
 
   it('opens its variants above the native transaction-flow modal', async () => {

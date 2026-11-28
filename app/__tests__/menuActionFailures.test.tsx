@@ -24,6 +24,11 @@ jest.mock('@/shared/lib/popup/popups/actionMenu', () => ({
   replaceActionMenuPopup: jest.fn(),
 }));
 
+const mockGeneralError = jest.fn();
+jest.mock('@/shared/lib/popup/popups/generalError', () => ({
+  generalErrorPopup: () => mockGeneralError(),
+}));
+
 jest.mock('@/shared/lib/popup/popups/actionMenuSheet', () => ({
   actionMenuSheet: (...args: unknown[]) => mockActionMenuSheet(...args),
 }));
@@ -111,6 +116,7 @@ describe('menu action failure containment', () => {
     mockLogError.mockReset();
     mockActionMenuPopup.mockReset();
     mockActionMenuSheet.mockReset();
+    mockGeneralError.mockReset();
     consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       if (String(args[0]).includes('react-test-renderer is deprecated')) return;
       throw new Error(`Unexpected console.error: ${args.map(String).join(' ')}`);
@@ -169,6 +175,40 @@ describe('menu action failure containment', () => {
       testID: 'send-token-cancel-transaction',
       error: 'cancel failed',
     });
+    // The sheet has closed by now: the failure reaches the user.
+    expect(mockGeneralError).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks the overflow sheet to start an action only after it has closed, when the action says so', async () => {
+    let renderer: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <ButtonHandler
+          buttons={[
+            { testID: 'copy', text: 'Copy', variant: 'primary', onPress: jest.fn() },
+            { testID: 'share', text: 'Share', variant: 'secondary', onPress: jest.fn() },
+            {
+              testID: 'nfc',
+              text: 'NFC',
+              variant: 'secondary',
+              onPress: jest.fn(),
+              startsAfterSheetCloses: true,
+            },
+            { testID: 'status', text: 'Check Status', variant: 'secondary', onPress: jest.fn() },
+          ]}
+        />
+      );
+    });
+    act(() => {
+      findByTestID(renderer!, 'more-button').props.onPress();
+    });
+    const payload = mockActionMenuSheet.mock.calls[0][0] as {
+      buttons: { testID?: string; startAfterClose?: boolean }[];
+    };
+    expect(payload.buttons.map((b) => [b.testID, b.startAfterClose === true])).toEqual([
+      ['nfc', true],
+      ['status', false],
+    ]);
   });
 
   it('tucks a supporting action behind the dots when two others are showing', async () => {

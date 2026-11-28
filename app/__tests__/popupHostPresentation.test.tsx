@@ -192,7 +192,7 @@ describe('PopupHost presentation', () => {
     expect(shownText(r)).toContain('Payment sent');
   });
 
-  it('mounts a custom sheet body immediately, handing it only payload, close and setFooterConfig', () => {
+  it('mounts a custom sheet body immediately, handing it only payload, close, whenClosed and setFooterConfig', () => {
     const r = mountHost();
     const payload = { title: 'Copy token', buttons: [] };
     act(() => usePopupStore.getState().open({ sheetId: 'action-menu', payload }));
@@ -200,7 +200,12 @@ describe('PopupHost presentation', () => {
       1
     );
     const props = mockCustomSheetProps.mock.calls.at(-1)![0] as Record<string, unknown>;
-    expect(Object.keys(props).sort()).toEqual(['close', 'payload', 'setFooterConfig']);
+    expect(Object.keys(props).sort()).toEqual([
+      'close',
+      'payload',
+      'setFooterConfig',
+      'whenClosed',
+    ]);
     expect(props.payload).toBe(payload);
   });
 
@@ -316,6 +321,39 @@ describe('PopupHost presentation', () => {
     expect(shownText(r)).toContain('Leaving');
     act(() => finishAnimations());
     expect(sheets(r)).toHaveLength(0);
+  });
+
+  it('runs work a sheet deferred only once its exit has landed', () => {
+    const r = mountHost();
+    act(() => usePopupStore.getState().open({ sheetId: 'action-menu', payload: { buttons: [] } }));
+    layOut(r);
+    act(() => finishAnimations());
+    const props = mockCustomSheetProps.mock.calls.at(-1)![0] as {
+      close: () => void;
+      whenClosed: (run: () => void) => void;
+    };
+    const afterClosed = jest.fn();
+    act(() => {
+      props.whenClosed(afterClosed);
+      props.close();
+    });
+    expect(sheet(r).props.open).toBe(false);
+    expect(afterClosed).not.toHaveBeenCalled();
+    act(() => finishAnimations());
+    expect(afterClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs work a sheet deferred when a newer sheet replaces it before its exit lands', () => {
+    const r = mountHost();
+    act(() => usePopupStore.getState().open({ sheetId: 'action-menu', payload: { buttons: [] } }));
+    layOut(r);
+    const props = mockCustomSheetProps.mock.calls.at(-1)![0] as {
+      whenClosed: (run: () => void) => void;
+    };
+    const afterClosed = jest.fn();
+    act(() => props.whenClosed(afterClosed));
+    act(() => usePopupStore.getState().open({ message: 'next' }));
+    expect(afterClosed).toHaveBeenCalledTimes(1);
   });
 
   it('a stale close from the sheet that was replaced mid-exit leaves the new one up', () => {

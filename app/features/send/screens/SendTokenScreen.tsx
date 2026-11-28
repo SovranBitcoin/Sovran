@@ -260,6 +260,8 @@ export function SendTokenScreen({
               icon: 'lucide:nfc',
               variant: 'secondary',
               onPress: () => actions.nfc.execute(),
+              // Behind the dots, the NFC session opens once the sheet is gone.
+              startsAfterSheetCloses: true,
               condition: hasFeature('nfc') && actions.nfc.available,
               disabled: actions.cancel.loading,
             },

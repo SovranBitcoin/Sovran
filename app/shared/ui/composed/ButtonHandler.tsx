@@ -63,6 +63,7 @@ import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { View } from '@/shared/ui/primitives/View/View';
 import Icon from '@/assets/icons';
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
+import { generalErrorPopup } from '@/shared/lib/popup/popups/generalError';
 
 /**
  * Configuration for individual buttons in ButtonHandler
@@ -100,6 +101,10 @@ interface ButtonHandlerButton {
    *  handler takes no arguments. Callers that need to dismiss a parent
    *  surface should do it explicitly inside the body. */
   onPress?: () => void | Promise<void>;
+  /** Behind the dots, start `onPress` only once the overflow sheet has
+   *  finished closing (an NFC session must not open over it). Inline, it
+   *  starts at once. */
+  startsAfterSheetCloses?: boolean;
   /** Whether the button should be visible (default: true) */
   condition?: boolean;
   /**
@@ -118,7 +123,8 @@ function buttonLabel(button: ButtonHandlerActionButton): string | undefined {
 }
 
 // Keep async action failures contained so overflow actions do not surface as
-// unhandled promise rejections on Android.
+// unhandled promise rejections on Android. The sheet has closed by the time a
+// slow action fails, so the failure reaches the user as the error popup.
 async function runMenuItemAction(button: ButtonHandlerActionButton): Promise<void> {
   if (button.disabled) return;
   try {
@@ -128,6 +134,7 @@ async function runMenuItemAction(button: ButtonHandlerActionButton): Promise<voi
       testID: button.testID,
       error: error instanceof Error ? error.message : String(error),
     });
+    generalErrorPopup();
   }
 }
 
@@ -248,13 +255,9 @@ export function ButtonHandler({
         // Only the caller's semantic testID: a fallback built from the label or
         // the menu position would shift whenever copy or order changes.
         testID: button.testID,
-        // Fire-and-forget: the sheet host defers its auto-close until the
-        // item's onPress settles, and overflow actions can be slow async ops
-        // (Check Status, Cancel transaction). Returning void keeps the sheet
-        // closing immediately on tap, matching the previous host's behavior.
-        onPress: () => {
-          void runMenuItemAction(button);
-        },
+        startAfterClose: button.startsAfterSheetCloses,
+        // The sheet closes before this runs; failures are contained here.
+        onPress: () => runMenuItemAction(button),
       })),
     });
   };

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Linking } from 'react-native';
 import { popup } from './engine';
+import { GENERAL_ERROR } from './generalError';
 import type { PopupOverrides } from './types';
 import type { PopupIcon } from '../icons';
 import type { PopupTextSegment } from '../format';
@@ -74,12 +75,7 @@ const STATIC_POPUPS = {
   },
 
   // general
-  'general-error': {
-    message: 'Something went wrong',
-    text: 'Please try again.',
-    icon: 'icon:mdi:alert-circle',
-    type: 'error',
-  },
+  'general-error': GENERAL_ERROR,
   'copy-failed': { message: 'Failed to copy', icon: ALERT_ICON, type: 'error' },
   'open-link-failed': {
     message: 'Failed to open link',
