@@ -23,13 +23,68 @@ function withoutComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
 
-it('only the discovery owner names the native Bluetooth start and stop', () => {
+/** The ways a file could command Bluetooth, or get hold of something that can. */
+const REACHES: readonly [string, RegExp][] = [
+  ['names a command', /\b(startBLE|stopBLE)\b/],
+  ['indexes a command', /\[\s*(['"`])(startBLE|stopBLE)\1\s*\]/],
+  [
+    'imports the whole module',
+    /\bimport\s*\*\s*as\s+\w+\s+from\s*(['"])[^'"]*bitchat-module(?!\/geohash)/,
+  ],
+  [
+    're-exports the whole module',
+    /\bexport\s*\*[^;'"]*\bfrom\s*(['"])[^'"]*bitchat-module(?!\/geohash)/,
+  ],
+  [
+    'loads the module by call',
+    /\b(require|import)\s*\(\s*(['"`])[^'"`]*bitchat-module(?!\/geohash)/,
+  ],
+  ['loads the native module', /\brequire(Optional)?NativeModule\b[^;]*?\(\s*(['"`])BitChat\2/],
+];
+
+function reaches(source: string): string[] {
+  const code = withoutComments(source);
+  return REACHES.filter(([, pattern]) => pattern.test(code)).map(([what]) => what);
+}
+
+it('only the discovery owner can command native Bluetooth', () => {
   const commanders = sources(ROOT)
-    .filter((path) => !relative(ROOT, path).startsWith('modules/bitchat-module/'))
-    .filter((path) => /\b(startBLE|stopBLE)\b/.test(withoutComments(readFileSync(path, 'utf8'))))
-    .map((path) => relative(ROOT, path));
+    .map((path) => relative(ROOT, path))
+    .filter((path) => !path.startsWith('modules/bitchat-module/'))
+    .filter((path) => reaches(readFileSync(join(ROOT, path), 'utf8')).length > 0);
 
   expect(commanders).toEqual([OWNER]);
+  // The owner names its commands, so nobody, the owner included, needs more.
+  expect(reaches(readFileSync(join(ROOT, OWNER), 'utf8'))).toEqual(['names a command']);
+});
+
+it.each([
+  ["import { startBLE } from 'bitchat-module';", 'names a command'],
+  ["const start = mesh['startBLE'];", 'indexes a command'],
+  ['mesh[ "stopBLE" ]();', 'indexes a command'],
+  ["import * as mesh from 'bitchat-module';", 'imports the whole module'],
+  [
+    "import * as mesh from '../../modules/bitchat-module/src/BitChatModule';",
+    'imports the whole module',
+  ],
+  ["export * from 'bitchat-module';", 're-exports the whole module'],
+  ["export * as mesh from 'bitchat-module';", 're-exports the whole module'],
+  ["const mesh = require('bitchat-module');", 'loads the module by call'],
+  ["await import('bitchat-module');", 'loads the module by call'],
+  ["requireNativeModule<Mesh>('BitChat')", 'loads the native module'],
+])('%s is caught', (source, what) => {
+  expect(reaches(source)).toContain(what);
+});
+
+it('a named import, the geohash helpers and a comment are not', () => {
+  expect(
+    reaches(`
+      // startBLE belongs to the owner
+      import { getBLEPeers, type BLEPeer } from 'bitchat-module';
+      import * as geohash from 'bitchat-module/geohash';
+      export { encodeGeohash } from 'bitchat-module/geohash';
+    `)
+  ).toEqual([]);
 });
 
 it('only nearby views hold the radio: Send opens Nut Drop instead of turning it on', () => {

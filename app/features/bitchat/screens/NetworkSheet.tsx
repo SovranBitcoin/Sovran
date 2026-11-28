@@ -1,5 +1,4 @@
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
-import {} from 'bitchat-module';
 import { Screen } from '@/shared/ui/composed/Screen';
 /**
  * @fileoverview Bluetooth mesh network / peer list
