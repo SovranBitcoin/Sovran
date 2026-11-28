@@ -18,6 +18,7 @@ import { defaultDetectors } from "../../src/detectors";
 import {
   decodePaymentRequestInfo,
   lockableMintsFromRequest,
+  nip17Transport,
   sdkPaymentRequest,
   supportedMethodsRefusal,
 } from "../../src/payment-request";
@@ -147,6 +148,38 @@ describe("NUT-18 supported methods are read at Colada's boundary", () => {
         supportedMethodsRefusal(decodePaymentRequestInfo(SPEC_VECTOR)!, outside, []),
       ).toBeNull();
     });
+  });
+});
+
+describe("NUT-18 transport tags reach the caller", () => {
+  const request = (tags?: string[][]) =>
+    new PaymentRequest(
+      [{ type: PaymentRequestTransportType.NOSTR, target: NOSTR_TARGET, ...(tags ? { tags } : {}) }],
+      "tagged",
+      100,
+      "sat",
+      MINTS,
+    ).toEncodedRequest();
+
+  it("keeps the `n` tag of a Nostr transport", () => {
+    expect(decodePaymentRequestInfo(request([["n", "17"]]))?.transports).toEqual([
+      { type: "nostr", target: NOSTR_TARGET, tags: [["n", "17"]] },
+    ]);
+    expect(decodePaymentRequestInfo(request([["n", "4"]]))?.transports).toEqual([
+      { type: "nostr", target: NOSTR_TARGET, tags: [["n", "4"]] },
+    ]);
+  });
+
+  it("tells NIP-17, an untagged transport, and another NIP apart", () => {
+    const usable = (tags?: string[][]) =>
+      nip17Transport(decodePaymentRequestInfo(request(tags))!);
+    expect(usable([["n", "17"]])).toMatchObject({ declared: true });
+    expect(usable([["n", "4", "17"]])).toMatchObject({ declared: true });
+    expect(usable(undefined)).toMatchObject({ declared: false });
+    expect(usable([["relay", "wss://relay.example"]])).toMatchObject({ declared: false });
+    expect(usable([["n", "4"]])).toBeNull();
+    expect(nip17Transport({ transports: [{ type: "post", target: "https://x" }] })).toBeNull();
+    expect(nip17Transport({})).toBeNull();
   });
 });
 
@@ -286,10 +319,12 @@ describe("NUT-18 creqA installed-codec boundary", () => {
         {
           type: PaymentRequestTransportType.POST,
           target: "https://callback.example/pay",
+          tags: [["auth", "bearer"]],
         },
         {
           type: PaymentRequestTransportType.NOSTR,
           target: NOSTR_TARGET,
+          tags: [["n", "17"]],
         },
       ],
       lockP2pkPubkey: LOCK_KEY,

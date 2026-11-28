@@ -103,6 +103,8 @@ export interface PaymentRequestSupportedMethod {
 export interface PaymentRequestTransport {
   type: string;
   target: string;
+  /** NUT-18 `g`: `[tag, value, ...]` tuples, e.g. `["n", "17"]`. */
+  tags?: string[][];
 }
 
 // ---------------------------------------------------------------------------

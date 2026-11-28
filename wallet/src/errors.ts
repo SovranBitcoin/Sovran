@@ -85,6 +85,13 @@ export class AuthoredError extends Error {
 export const LOCKED_REQUEST_UNSUPPORTED =
   "This request requires locked ecash this wallet cannot create yet.";
 
+/**
+ * A payment request's only Nostr transport names NIPs other than NIP-17 (its
+ * `n` tag), the one way this wallet sends. Said before any ecash is reserved.
+ */
+export const NOSTR_TRANSPORT_UNSUPPORTED =
+  "This request asks to be paid over a Nostr message type this wallet cannot send. Ask for one that accepts NIP-17 messages.";
+
 export interface FailureText {
   message: string;
   /** True when `message` was written by this package and can be shown as is. */

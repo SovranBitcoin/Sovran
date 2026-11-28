@@ -58,6 +58,7 @@ import {
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
   LOCKED_REQUEST_UNSUPPORTED,
+  NOSTR_TRANSPORT_UNSUPPORTED,
   PaymentRequestUndeliveredError,
   UnitRateUnavailableError,
 } from "../errors";
@@ -65,6 +66,7 @@ import { normalizeNostrPubkey, resolveRecipientPubkey } from "../recipient";
 import { amountToNumber, requireAmount, type AmountLike } from "../amount";
 import { toAccountUnit } from "../units/accounts";
 import {
+  nip17Transport,
   sdkPaymentRequest,
   supportedMethodsRefusal,
 } from "../payment-request";
@@ -1980,8 +1982,17 @@ export function createDefaultOperations(
         transportCount: info.transports?.length ?? 0,
       });
 
-      const nostrTransport = info.transports?.find((t) => t.type === "nostr");
+      // Only a Nostr transport that means NIP-17 is one this wallet can use.
+      const nostrTransport = nip17Transport(info)?.transport;
       const httpTransport = info.transports?.find((t) => t.type === "post");
+      if (
+        !nostrTransport &&
+        !httpTransport &&
+        info.transports?.some((t) => t.type === "nostr")
+      ) {
+        logger.warn("operations.executePaymentRequest.nostr.notNip17");
+        throw new AuthoredError(NOSTR_TRANSPORT_UNSUPPORTED);
+      }
 
       // The machine enforces request-unit === active unit at scan time
       // (BTC-04); assert it again at the money seam so a future caller that

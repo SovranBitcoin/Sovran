@@ -238,6 +238,77 @@ describe("payment request recipient fees", () => {
 });
 
 describe("executePaymentRequest — Nostr transport", () => {
+  // NUT-18 (nuts/18.md:132): the transport's `n` tag names the NIPs the payee
+  // reads. A NIP-17 message to a payee that reads only NIP-04 is ecash it
+  // never sees.
+  it.each([
+    ["names NIP-04 only", [["n", "4"]]],
+    ["names NIP-04 and NIP-44 only", [["n", "4", "44"]]],
+  ])("refuses a Nostr transport that %s, before reserving anything", async (_name, tags) => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1abc", tags }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+    });
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqNip04", amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/Nostr message type this wallet cannot send/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["declares NIP-17 (minibits, cashu.me, cashu-wallet, Numo)", [["n", "17"]]],
+    ["declares NIP-17 among others", [["n", "4", "17"]]],
+    ["carries no tags at all (macadamia)", undefined],
+  ])("pays over a Nostr transport that %s", async (_name, tags) => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1abc", ...(tags ? { tags } : {}) }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+    });
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqNip17", amount: 100, unit: "sat" });
+    expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
+    expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    expect(sendNostrDM.mock.calls[0][0].nprofile).toBe("nprofile1abc");
+  });
+
+  it("sends to the NIP-17 transport when the request also lists one it cannot use", async () => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [
+        { type: "nostr", target: "nprofile1nip04", tags: [["n", "4"]] },
+        { type: "nostr", target: "nprofile1nip17", tags: [["n", "17"]] },
+      ],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+    });
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqBoth", amount: 100, unit: "sat" });
+    expect(sendNostrDM.mock.calls.map(([dm]) => dm.nprofile)).toEqual(["nprofile1nip17"]);
+  });
+
   it("prepares fiat proofs in the request unit and omits an absent request id", async () => {
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
     const manager = createMockManager();

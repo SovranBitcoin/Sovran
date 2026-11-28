@@ -90,7 +90,13 @@ export function decodePaymentRequestInfo(
   }
 
   const transports: PaymentRequestTransport[] | undefined =
-    decoded.transport?.map((t) => ({ type: t.type, target: t.target ?? "" }));
+    decoded.transport?.map((t) => ({
+      type: t.type,
+      target: t.target ?? "",
+      ...(Array.isArray(t.tags) && t.tags.length > 0
+        ? { tags: t.tags.map((tag) => tag.map(String)) }
+        : {}),
+    }));
 
   const nut10 = decoded.nut10;
   const lockP2pkPubkey =
@@ -131,6 +137,35 @@ export function decodePaymentRequestInfo(
     hasLock: !!lockP2pkPubkey,
   });
   return info;
+}
+
+/**
+ * The Nostr transport this wallet can answer, which is a NIP-17 gift-wrapped
+ * DM and nothing else. NUT-18 (`nuts/18.md:132`): the transport's `n` tag
+ * names the NIPs the receiver supports.
+ *
+ * - `declared`: an `n` tag lists `17` (minibits, cashu.me, cashu-wallet, Numo
+ *   and Sovran write `["n","17"]`).
+ * - not declared: the transport has no `n` tag at all. macadamia writes its
+ *   transport without tags (`Wallet/RequestView.swift:362`) and reads NIP-17
+ *   gift wraps (`Settings/nostr/NostrService.swift:383`), so these stay
+ *   payable, as on `main`.
+ *
+ * A transport whose `n` tags name other NIPs only (`["n","4"]`) is not one
+ * this wallet can use: a NIP-17 message there is ecash the payee never reads.
+ */
+export function nip17Transport(
+  info: Pick<PaymentRequestInfo, "transports">,
+): { transport: PaymentRequestTransport; declared: boolean } | null {
+  const nostr = (info.transports ?? []).filter(({ type }) => type === "nostr");
+  const nips = (transport: PaymentRequestTransport) =>
+    (transport.tags ?? []).filter((tag) => tag[0] === "n");
+  const declared = nostr.find((transport) =>
+    nips(transport).some((tag) => tag.slice(1).includes("17")),
+  );
+  if (declared) return { transport: declared, declared: true };
+  const untagged = nostr.find((transport) => nips(transport).length === 0);
+  return untagged ? { transport: untagged, declared: false } : null;
 }
 
 /**
