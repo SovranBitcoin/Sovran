@@ -12,7 +12,7 @@ import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
  *   copying is disabled (a paid address/request is hidden for privacy).
  */
 
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Stack, useFocusEffect } from 'expo-router';
 import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
@@ -254,6 +254,8 @@ export function ReceiveRailListScreen() {
     loading: boolean;
     failed: boolean;
     items: ReceiveRailItem[];
+    /** The rail and unit `items` were loaded for. */
+    loadedFor?: string;
   }>({
     loading: true,
     failed: false,
@@ -272,17 +274,28 @@ export function ReceiveRailListScreen() {
     return () => offs.forEach((off) => off());
   }, [manager, rail, reload]);
 
-  // Loaded on every focus too: trust may have changed on another screen. Until
-  // a load resolves the list shows its spinner, never a row's stale status.
+  // Loaded on every focus too: trust may have changed on another screen. A
+  // trust change or Retry shows the spinner until the new rows are known. A
+  // plain refocus keeps the rows already drawn until the new ones arrive, so
+  // coming back from a detail screen does not flash a spinner; a copy re-checks
+  // trust itself, so a row gone stale in that moment cannot hand anything out.
+  const shownReload = useRef(reloadCount);
   const loadOnFocus = useCallback(() => {
     if (!rail) return;
     let cancelled = false;
     paymentLog.debug('receive.rail_list.load', { rail, reload: reloadCount });
-    setState({ loading: true, failed: false, items: [] });
+    const loadingFor = `${rail}:${unit}`;
+    const refocusOnly = shownReload.current === reloadCount;
+    shownReload.current = reloadCount;
+    setState((shown) =>
+      refocusOnly && shown.items.length > 0 && shown.loadedFor === loadingFor
+        ? shown
+        : { loading: true, failed: false, items: [] }
+    );
     void (async () => {
       try {
         const items = await loadRailItems(manager, rail, unit);
-        if (!cancelled) setState({ loading: false, failed: false, items });
+        if (!cancelled) setState({ loading: false, failed: false, items, loadedFor: loadingFor });
       } catch (error) {
         paymentLog.warn('receive.rail_list.load_failed', {
           rail,

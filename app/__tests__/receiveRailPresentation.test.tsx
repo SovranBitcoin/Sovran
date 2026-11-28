@@ -572,6 +572,21 @@ describe('receive rail presentation', () => {
       act(() => renderer.unmount());
     });
 
+    it('keeps the rows on screen while a refocus reloads them', async () => {
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      expect(loadingShown(renderer)).toBe(false);
+      // Refocus without letting the reload resolve: no spinner in between.
+      act(() => mockRefocus());
+      expect(mockLoadItems).toHaveBeenCalledTimes(2);
+      expect(loadingShown(renderer)).toBe(false);
+      await act(async () => undefined);
+      expect(loadingShown(renderer)).toBe(false);
+      act(() => renderer.unmount());
+    });
+
     it('does not copy an offer whose mint is no longer trusted when tapped', async () => {
       const { setStringAsync } = jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
       const popup = jest.requireMock<{ copyPopup: jest.Mock; paramPopup: jest.Mock }>(
