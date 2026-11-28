@@ -54,6 +54,56 @@ import {
  */
 const RELEASE_GRACE_MS = 400;
 
+interface RadioRun {
+  request: Parameters<typeof startBLE>[0];
+  onStarted: () => void;
+}
+
+// The one place that commands native Bluetooth. Stops are issued at once (the
+// module drops a stopped account's messages from that moment); a start waits
+// until nothing is in flight and then runs only if it is still the one wanted.
+const radio = {
+  wanted: null as RadioRun | null,
+  issued: null as RadioRun | null,
+  inFlight: 0,
+};
+
+function reportRadio(error: unknown): void {
+  bitchatLog.debug('bitchat.discovery.retry', {
+    error: error instanceof Error ? error.name : 'unknown',
+  });
+}
+
+function command(action: Promise<void>): void {
+  radio.inFlight += 1;
+  void action.catch(reportRadio).finally(() => {
+    radio.inFlight -= 1;
+    startWanted();
+  });
+}
+
+function startWanted(): void {
+  const next = radio.wanted;
+  if (radio.inFlight > 0 || !next || next === radio.issued) return;
+  radio.issued = next;
+  command(
+    startBLE(next.request).then(() => {
+      if (radio.wanted === next) next.onStarted();
+    })
+  );
+}
+
+/** Make `next` the desired radio state: a run to start, or null for off. */
+function wantRadio(next: RadioRun | null): void {
+  radio.wanted = next;
+  // A failed start still counts as issued: native may have begun one.
+  if (!next && radio.issued) {
+    radio.issued = null;
+    command(stopBLE());
+  }
+  startWanted();
+}
+
 /**
  * The account's nearby directory. Bluetooth runs only while a view holds the
  * radio (`useNearbyRadio`) and the app is in the foreground; the payment
@@ -210,10 +260,6 @@ export function useNearbyDiscovery(): void {
     };
     const wanted = () =>
       isNearbyRadioHeld() && appState === 'active' && getBitchatProfileScope() === profileScope;
-    const report = (error: unknown) =>
-      bitchatLog.debug('bitchat.discovery.retry', {
-        error: error instanceof Error ? error.name : 'unknown',
-      });
     const startRun = () => {
       const run = ++generation;
       let started = false;
@@ -257,7 +303,7 @@ export function useNearbyDiscovery(): void {
             ) {
               handshakes.set(peer.peerID, now);
               handshakeBudget--;
-              void startBLEPrivateChat(peer.peerID).catch(report);
+              void startBLEPrivateChat(peer.peerID).catch(reportRadio);
             }
             continue;
           }
@@ -286,7 +332,7 @@ export function useNearbyDiscovery(): void {
             messageID: `cap-${ourPeerID}-${now}`,
           }).catch((error) => {
             if (sent.get(peer.peerID) === record) sent.delete(peer.peerID);
-            report(error);
+            reportRadio(error);
           });
         }
         // Bound hostile discovery churn as well as work per tick.
@@ -309,18 +355,18 @@ export function useNearbyDiscovery(): void {
         refresh();
       });
       const start = () =>
-        void startBLE({
-          nickname: nickname || 'sovran',
-          profileScope,
-          identityMaterial,
-          creq: null,
-        })
-          .then(() => {
-            if (run !== generation) return;
+        wantRadio({
+          request: {
+            nickname: nickname || 'sovran',
+            profileScope,
+            identityMaterial,
+            creq: null,
+          },
+          onStarted: () => {
             started = true;
             refresh();
-          })
-          .catch(report);
+          },
+        });
       const state = addBLEStateListener((event) => {
         if (event.state === 'poweredOn' && live()) start();
       });
@@ -336,7 +382,7 @@ export function useNearbyDiscovery(): void {
         state.remove();
         clearInterval(interval);
         useBLEPeerDirectory.setState({ peers: [] });
-        void stopBLE().catch(report);
+        wantRadio(null);
       };
     };
     const settle = () => {

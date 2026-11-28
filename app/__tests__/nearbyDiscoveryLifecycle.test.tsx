@@ -426,6 +426,41 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
+  it('drops a restart nobody wants any more instead of queueing it behind a stop', async () => {
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const view = await mount();
+
+    moveApp('background');
+    moveApp('active');
+    moveApp('background');
+    starting.resolve();
+    await flush();
+
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+
+    moveApp('active');
+    await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('a start that failed is stopped again, and the next one still runs', async () => {
+    mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
+    const view = await mount();
+    await flush(10_000);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+
+    mockNative.stopBLE.mockRejectedValueOnce(new Error('not running'));
+    moveApp('background');
+    moveApp('active');
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
   it('shows and sends nothing when a start resolves after the app went to the background', async () => {
     const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
     mockNative.getBLEPeers.mockReturnValue([
