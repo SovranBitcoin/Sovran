@@ -10,6 +10,7 @@ import { useStandingPaymentRequest } from 'wallet/react';
 import {
   startBLE,
   stopBLE,
+  BLEDeadlineError,
   getBLEPeers,
   addBLEStateListener,
   addBLEPeerListener,
@@ -52,14 +53,24 @@ import {
  * restart the mesh. Going to the background ends it at once.
  */
 const RELEASE_GRACE_MS = 400;
-/** The wait before a failed start is tried again: 1, 2, 4, then every 10 s. */
+/** Failed stops tried again on a timer; after these only the next app state or hold change does. */
+const STOP_RETRIES = 8;
+/** The wait before a failed start or stop is tried again: 1, 2, 4, then every 10 s. */
 const retryMs = (failures: number) => (failures < 3 ? 1_000 * 2 ** failures : 10_000);
 
 // The one place that commands native Bluetooth. A start is issued only when
 // nothing is in flight, so it follows from the holds of that moment; a stop is
 // issued at once (the module drops a stopped account's messages from then on).
-// `settle` is the mounted owner's, run after every command.
-const radio = { inFlight: 0, settle: null as (() => void) | null };
+// All of it outlives the mounted owner: a wallet that closed still owes a stop.
+const radio = {
+  inFlight: 0,
+  /** What native may be running: set as a start is issued, cleared only by a stop that succeeded. */
+  mesh: null as { publicMesh: boolean; published: boolean } | null,
+  /** The stop that must succeed before anything starts, and how often it has failed. */
+  teardown: null as { failures: number; again(): void } | null,
+  /** The mounted owner's; run after every command. */
+  settle: null as (() => void) | null,
+};
 
 function reportRadio(error: unknown): void {
   bitchatLog.debug('bitchat.discovery.retry', {
@@ -67,18 +78,72 @@ function reportRadio(error: unknown): void {
   });
 }
 
-function command(action: Promise<void>, onFailed?: () => void): void {
+function command(action: Promise<void>, onFailed: () => void, onDone?: () => void): void {
   radio.inFlight += 1;
   void action
-    .catch((error: unknown) => {
+    .then(onDone, (error: unknown) => {
       reportRadio(error);
-      onFailed?.();
+      onFailed();
+      if (!(error instanceof BLEDeadlineError)) return;
+      // Native answered after all, so what it runs now is unknown again.
+      void error.landed.then(() => {
+        tearDown();
+        radio.settle?.();
+      }, reportRadio);
     })
     .then(() => {
       radio.inFlight -= 1;
       radio.settle?.();
     })
     .catch(reportRadio);
+}
+
+/** Stops native, trying until a stop succeeds. Nothing starts before one has. */
+function tearDown(): void {
+  if (radio.teardown) return radio.teardown.again();
+  let pending = false;
+  let repeat = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  const attempt = () => {
+    if (retry) clearTimeout(retry);
+    retry = null;
+    pending = true;
+    repeat = false;
+    command(
+      stopBLE(),
+      () => {
+        pending = false;
+        teardown.failures += 1;
+        if (teardown.failures <= STOP_RETRIES)
+          retry = setTimeout(attempt, retryMs(teardown.failures - 1));
+      },
+      () => {
+        pending = false;
+        if (repeat) return attempt();
+        holds.remove();
+        appStates.remove();
+        radio.teardown = null;
+        radio.mesh = null;
+      }
+    );
+  };
+  const teardown = {
+    failures: 0,
+    again: () => {
+      // The stop in flight may have run before what asks for another.
+      if (pending) repeat = true;
+      else attempt();
+    },
+  };
+  const changed = () => {
+    if (pending) return;
+    teardown.failures = 0;
+    attempt();
+  };
+  const holds = { remove: subscribeNearbyRadio(changed) };
+  const appStates = AppState.addEventListener('change', changed);
+  radio.teardown = teardown;
+  attempt();
 }
 
 /**
@@ -229,8 +294,6 @@ export function useNearbyDiscovery(): void {
     let appState: AppStateStatus = AppState.currentState;
     const wanted = () =>
       isNearbyRadioHeld() && appState === 'active' && getBitchatProfileScope() === profileScope;
-    /** The last native start, until it fails or is stopped; `published` while the app may use it. */
-    let native: { publicMesh: boolean; published: boolean } | null = null;
     /** Bluetooth powered on, so native is asked to start again. */
     let startAgain = false;
     /** Ends what runs alongside the mesh: its listeners and the poll. */
@@ -253,7 +316,7 @@ export function useNearbyDiscovery(): void {
     const handshakes = new Map<string, number>();
     let peerCursor = 0;
     const forgetMesh = (failed?: { startFailed: boolean }) => {
-      if (native) native.published = false;
+      if (radio.mesh) radio.mesh.published = false;
       capabilities.clear();
       sent.clear();
       handshakes.clear();
@@ -267,7 +330,7 @@ export function useNearbyDiscovery(): void {
         ? cap
         : null;
     };
-    const usable = () => wanted() && !!native?.published;
+    const usable = () => wanted() && !radio.teardown && !!radio.mesh?.published;
     const refresh = () => {
       if (!usable()) return;
       const now = Date.now();
@@ -290,7 +353,7 @@ export function useNearbyDiscovery(): void {
       peerCursor = raw.length ? (peerCursor + page.length) % raw.length : 0;
       for (const peer of page) {
         // Unknown stock clients must never receive wallet control messages.
-        if (native?.publicMesh && !verifiedWallet(peer, now)) continue;
+        if (radio.mesh?.publicMesh && !verifiedWallet(peer, now)) continue;
         const fingerprint = peer.authenticatedNoiseFingerprint;
         if (!fingerprint) {
           if (
@@ -373,15 +436,13 @@ export function useNearbyDiscovery(): void {
       startAgain = false;
       failures = 0;
       forgetMesh({ startFailed: false });
-      if (!native) return;
-      native = null;
-      command(stopBLE());
+      if (radio.mesh && !radio.teardown) tearDown();
     };
     const start = (publicMesh: boolean) => {
       startAgain = false;
       // A power-on restart finds the mesh already up and keeps its session.
-      const issued = { publicMesh, published: native?.published ?? false };
-      native = issued;
+      const issued = { publicMesh, published: radio.mesh?.published ?? false };
+      radio.mesh = issued;
       command(
         startBLE({
           nickname: nickname || 'sovran',
@@ -391,11 +452,10 @@ export function useNearbyDiscovery(): void {
           publicMesh: () => (issued.publicMesh = wanted() && isPublicMeshHeld()),
         }),
         () => {
-          if (native !== issued) return;
           // Not running, whatever a failed start or the mesh before it left up.
-          native = null;
+          if (radio.teardown) return;
           forgetMesh({ startFailed: true });
-          command(stopBLE());
+          tearDown();
           retry = setTimeout(() => {
             cancelRetry();
             settle();
@@ -417,12 +477,13 @@ export function useNearbyDiscovery(): void {
       if (!closeRun) openRun();
       const publicMesh = isPublicMeshHeld();
       // Native restarts the mesh to change its service.
-      if (native && native.publicMesh !== publicMesh) forgetMesh();
-      if (radio.inFlight > 0 || retry) return;
-      if (startAgain || native?.publicMesh !== publicMesh) {
+      if (radio.mesh && (radio.teardown || radio.mesh.publicMesh !== publicMesh)) forgetMesh();
+      if (radio.teardown?.failures) useBLEPeerDirectory.setState({ startFailed: true });
+      if (radio.inFlight > 0 || radio.teardown || retry) return;
+      if (startAgain || radio.mesh?.publicMesh !== publicMesh) {
         start(publicMesh);
-      } else if (!native.published) {
-        native.published = true;
+      } else if (!radio.mesh.published) {
+        radio.mesh.published = true;
         failures = 0;
         useBLEPeerDirectory.setState({ session: { publicMesh }, startFailed: false });
         refresh();

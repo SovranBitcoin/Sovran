@@ -254,6 +254,7 @@ beforeEach(() => {
   }
   jest.clearAllMocks();
   mockNative.startBLE.mockReset().mockResolvedValue(undefined);
+  mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
   mockScope = 'scope-a';
   mockNickname = 'alice';
   mockCocoReady = true;
@@ -506,6 +507,134 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
+  it('a rejected stop is tried again with no view open, until one succeeds', async () => {
+    const view = await mount({ viewOpen: false });
+    const release = mod.holdPublicMesh();
+    await flush();
+    mockNative.stopBLE.mockRejectedValue(new Error('refused'));
+    release();
+    await flush(GRACE);
+
+    let attempts = 1;
+    for (const seconds of [1, 2, 4, 10, 10]) {
+      await flush(seconds * 1_000 - 1);
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(attempts);
+      await flush(1);
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(++attempts);
+    }
+    mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
+    await flush(10_000);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    await flush(600_000);
+    moveApp('background');
+    moveApp('active');
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it.each(['the background', 'a hold'])(
+    'a stop that keeps failing is given up on the clock, and taken up again by %s',
+    async (how) => {
+      const view = await mount();
+      const idle = jest.getTimerCount();
+      mockNative.stopBLE.mockRejectedValue(new Error('refused'));
+      releaseRadio!();
+      await flush(600_000);
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(9);
+      expect(jest.getTimerCount()).toBeLessThan(idle);
+
+      mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
+      if (how === 'the background') moveApp('background');
+      else releaseRadio = openView();
+      await flush();
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+      expect(mockNative.startBLE).toHaveBeenCalledTimes(how === 'a hold' ? 2 : 1);
+      view.unmount();
+    }
+  );
+
+  it('a view opened over a failed stop starts nothing, and says so, until a stop succeeds', async () => {
+    const view = await mount();
+    mockNative.stopBLE.mockRejectedValue(new Error('refused'));
+    moveApp('background');
+    await flush();
+    moveApp('active');
+    await flush(8_000);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mod.useBLEPeerDirectory.getState().session).toBeNull();
+    expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(true);
+
+    mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
+    await flush(10_000);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    expect(mod.useBLEPeerDirectory.getState().session).toEqual({ publicMesh: false });
+    expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(false);
+    view.unmount();
+  });
+
+  it('an unmounted owner still owes its stop, and the next one starts nothing before it', async () => {
+    const view = await mount();
+    mockNative.stopBLE.mockRejectedValue(new Error('refused'));
+    view.unmount();
+    await flush(500);
+    const next = mod.renderHook(() => mod.useNearbyDiscovery());
+    await flush(400);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+
+    mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
+    await flush(100);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    next.unmount();
+  });
+
+  it('a stop that native never answers is tried again after its deadline', async () => {
+    const view = await mount();
+    const stopping = deferred();
+    mockNative.stopBLE.mockReturnValueOnce(stopping.promise);
+    moveApp('background');
+    await flush(14_999);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    await flush(1_001);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(2);
+
+    // Answered after all: it may have stopped the mesh started since, so both start over.
+    moveApp('active');
+    await flush();
+    expect(mod.useBLEPeerDirectory.getState().session).toEqual({ publicMesh: false });
+    const restarting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(restarting.promise);
+    stopping.resolve();
+    await flush();
+    expect(mod.useBLEPeerDirectory.getState().session).toBeNull();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(3);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(3);
+    restarting.resolve();
+    await flush();
+    expect(mod.useBLEPeerDirectory.getState().session).toEqual({ publicMesh: false });
+    view.unmount();
+  });
+
+  it('a start that native answers after its deadline is stopped, with no view open', async () => {
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const view = await mount();
+    await flush(15_000);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(true);
+    releaseRadio!();
+    await flush(60_000);
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+
+    starting.resolve();
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(2);
+    expect(mod.useBLEPeerDirectory.getState().session).toBeNull();
+    view.unmount();
+  });
+
   it.each(['closing the view', 'the background', 'an unmount'])(
     'stops trying at once on %s',
     async (how) => {
@@ -549,6 +678,7 @@ describe('starting and stopping Bluetooth', () => {
     expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
 
     moveApp('background');
+    await flush();
     mockNative.startBLE.mockRejectedValueOnce(new Error('bluetooth off'));
     mockNative.stopBLE.mockRejectedValueOnce(new Error('not running'));
     moveApp('active');

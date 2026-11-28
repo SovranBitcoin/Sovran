@@ -2,6 +2,7 @@ export {
   // BLE Mesh
   startBLE,
   stopBLE,
+  BLEDeadlineError,
   sendBLEMessage,
   startBLEPrivateChat,
   sendBLEPrivateMessage,

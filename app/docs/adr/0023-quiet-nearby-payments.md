@@ -14,7 +14,9 @@ stop: whether a start is issued, and on which mesh, follows from the holds that
 exist as native is called, so a closed chat never causes a public join, and its
 last hold's release returns a held wallet view to the wallet mesh at once. A
 mesh switch forgets every verified capability. A failed start is stopped, shown as
-Bluetooth unavailable and tried again while the hold lasts. A receiver must therefore have a nearby view in front to be found.
+Bluetooth unavailable and tried again while the hold lasts. A failed stop, or a
+command native does not answer within 15 s, is tried again too, with no view open:
+nothing starts until a stop has succeeded. A receiver must therefore have a nearby view in front to be found.
 Send does not hold the radio: its Nut Drop entry opens the view that does. The
 paragraph below describes the earlier behaviour. Payment identity, the journal
 and delivery over Nostr are unchanged.

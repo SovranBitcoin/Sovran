@@ -4,8 +4,9 @@
  * Exhaustive proof of the Bluetooth owner's state machine: `useNearbyDiscovery`
  * is driven through every possible ordering of the events below, up to a
  * bounded length, against a fake BitChat native module whose every command
- * stays pending until an event ends it. A rejected start leaves whatever mesh
- * was up before it, the worst a native module may do.
+ * stays pending until an event ends it, or is never answered, or is answered
+ * after the owner stopped waiting. A rejected command leaves whatever mesh was
+ * up before it, the worst a native module may do.
  */
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -15,29 +16,40 @@ import { act, renderHook } from '@testing-library/react-native';
 
 type Mesh = 'wallet' | 'public';
 interface Command {
-  /** What it starts; a stop has none. */
-  mesh?: Mesh;
+  since: number;
   resolve(): void;
   reject(): void;
+  /** Native does not answer; it may still, later. */
+  hang(): void;
 }
 
 const mockFake = {
   running: null as Mesh | null,
   pending: [] as Command[],
+  unanswered: [] as { since: number; answer(): void }[],
+  /** A stop was asked for, and none has succeeded since. */
+  stopOwed: false,
   publicHeld: false,
   broken: [] as string[],
 };
-function mockCommand(then: () => void, mesh?: Mesh): Promise<void> {
-  if (mockFake.pending.length > 0) mockFake.broken.push('two native commands in flight');
+function mockCommand(then: () => void): Promise<void> {
+  // Nobody waits for a command past its deadline.
+  if (mockFake.pending[0] && Date.now() - mockFake.pending[0].since >= 15_000)
+    mockFake.pending[0].hang();
+  const waitedFor = mockFake.unanswered.some(({ since }) => Date.now() - since < 15_000);
+  if (mockFake.pending.length > 0 || waitedFor)
+    mockFake.broken.push('two native commands in flight');
+  const since = Date.now();
   return new Promise((resolve, reject) => {
     const end = (finish: () => void) => {
       mockFake.pending.splice(0, 1);
       finish();
     };
     mockFake.pending.push({
-      mesh,
+      since,
       resolve: () => end(() => (then(), resolve())),
       reject: () => end(() => reject(new Error('refused'))),
+      hang: () => end(() => mockFake.unanswered.push({ since, answer: () => (then(), resolve()) })),
     });
   });
 }
@@ -47,9 +59,16 @@ const mockNative = {
     const mesh: Mesh = args[6] ? 'wallet' : 'public';
     if (mesh === 'public' && !mockFake.publicHeld)
       mockFake.broken.push('a public start with no public hold');
-    return mockCommand(() => (mockFake.running = mesh), mesh);
+    if (mockFake.stopOwed) mockFake.broken.push('a start before a stop succeeded');
+    return mockCommand(() => (mockFake.running = mesh));
   },
-  stopBLE: () => mockCommand(() => (mockFake.running = null)),
+  stopBLE: () => {
+    mockFake.stopOwed = true;
+    return mockCommand(() => {
+      mockFake.running = null;
+      mockFake.stopOwed = false;
+    });
+  },
   getBLEPeers: () => [],
   getBLEState: () => 'poweredOn',
   addListener: (name: string, listener: (event: unknown) => void) => {
@@ -122,6 +141,7 @@ afterAll(() => {
 
 const GRACE = 400;
 const LONGEST_RETRY = 10_000;
+const DEADLINE = 15_000;
 const appListeners = new Set<(state: string) => void>();
 let active = true;
 let walletHeld: (() => void) | null = null;
@@ -181,11 +201,18 @@ const EVENTS: Record<string, { can(): boolean; run(): void | Promise<void> }> = 
     can: () => mockFake.pending.length > 0,
     run: () => mockFake.pending[0]!.resolve(),
   },
-  // Neither bridge reports a failed stop, and a stop that failed would not be retried:
-  // nothing may be left pending once no view holds the radio.
-  'start rejects': {
-    can: () => mockFake.pending[0]?.mesh !== undefined,
+  'command rejects': {
+    can: () => mockFake.pending.length > 0,
     run: () => mockFake.pending[0]!.reject(),
+  },
+  'command is never answered': {
+    can: () => mockFake.pending.length > 0,
+    run: () => mockFake.pending[0]!.hang(),
+  },
+  'deadline passes': { can: () => mockFake.unanswered.length > 0, run: () => flush(DEADLINE) },
+  'late answer': {
+    can: () => mockFake.unanswered.length > 0,
+    run: () => mockFake.unanswered.shift()!.answer(),
   },
 };
 
@@ -221,6 +248,7 @@ async function reset() {
   mockFake.publicHeld = false;
   if (!active) move(true);
   await settle();
+  mockFake.unanswered = [];
   mockFake.broken = [];
 }
 
@@ -260,8 +288,8 @@ afterEach(() => {
 });
 
 it.each([
-  { how: 'one at a time', burst: false, length: 5, atLeast: 2_000 },
-  { how: 'in one tick', burst: true, length: 5, atLeast: 500 },
+  { how: 'one at a time', burst: false, length: 5, atLeast: 8_000 },
+  { how: 'in one tick', burst: true, length: 5, atLeast: 3_000 },
 ])(
   'every ordering of events, $how, leaves native as the holds ask',
   async ({ burst, length, atLeast }) => {

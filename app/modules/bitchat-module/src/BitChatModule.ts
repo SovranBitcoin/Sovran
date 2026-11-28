@@ -166,11 +166,30 @@ function startNativeBLE({
     : unavailable();
 }
 
-// Serialize ownership changes. A profile teardown cannot stop a newer start.
+/** How long a native start or stop may take before it counts as failed. */
+const COMMAND_DEADLINE_MS = 15_000;
+
+/** A start or stop that missed its deadline. `landed` settles if native ever answers it. */
+export class BLEDeadlineError extends Error {
+  override name = 'BLEDeadlineError';
+  constructor(readonly landed: Promise<void>) {
+    super('BitChat native command did not answer');
+  }
+}
+
+function withDeadline(command: Promise<void>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new BLEDeadlineError(command)), COMMAND_DEADLINE_MS);
+    command.finally(() => clearTimeout(timer)).then(resolve, reject);
+  });
+}
+
+// Serialize ownership changes. A profile teardown cannot stop a newer start, and
+// a command native never answers does not hold back the one behind it for ever.
 let lifecycle: Promise<void> = Promise.resolve();
 let currentStart: StartBLERequest | null = null;
 function enqueueLifecycle(action: () => Promise<void>): Promise<void> {
-  const next = lifecycle.catch(() => undefined).then(action);
+  const next = lifecycle.catch(() => undefined).then(() => withDeadline(action()));
   lifecycle = next;
   return next;
 }
