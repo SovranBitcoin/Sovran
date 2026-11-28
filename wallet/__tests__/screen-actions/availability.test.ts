@@ -65,6 +65,24 @@ describe("sendTokenAvailability — copy variants", () => {
   });
 });
 
+describe("sendTokenAvailability — a send being or already taken back", () => {
+  it.each(["rolling_back", "rolled_back", "rolledBack"])(
+    "offers no cancel, copy or share once %s",
+    (state) => {
+      const actions = getAvailableActions("sendToken", {
+        token: { token: [] },
+        state,
+        operationId: "op-1",
+      });
+      expect({
+        cancel: actions.cancel.available,
+        copy: actions.copy.available,
+        share: actions.share.available,
+      }).toEqual({ cancel: false, copy: false, share: false });
+    },
+  );
+});
+
 describe("receiveTokenAvailability — redeem", () => {
   it("redeem is available for a scanned/pasted entry carrying metadata.rawToken", () => {
     const actions = getAvailableActions("receiveToken", {

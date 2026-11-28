@@ -15,6 +15,7 @@ import { logger } from "../logger";
 import { LOCK_CLOCK_SKEW_MS } from "../p2pk";
 import { meltMethodForTarget } from "../melt-target";
 import { decodePaymentRequestEntryPhase } from "./paymentRequestPhase";
+import { isTerminalFailureState } from "../history/states";
 import type {
   AmountEntryMethodContext,
   MintMethodCapabilityMap,
@@ -284,7 +285,9 @@ function sendTokenAvailability(
   const token = entry.token;
   const operationId = entry.operationId;
 
-  const isPaid = state === "finalized" || state === "rolledBack";
+  // Claimed, or taken back (in either vocabulary), or being taken back: there
+  // is nothing left to share or cancel.
+  const isPaid = state === "finalized" || isTerminalFailureState(state);
   const hasToken = token != null;
   const canAct = !isPaid && hasToken;
   logger.debug("screenActions.availability.sendToken.context", {

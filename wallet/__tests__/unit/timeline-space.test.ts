@@ -116,12 +116,7 @@ describe('timeline state space', () => {
         lines.add(`${space.flow}: ${state} ${actionDisagreement}`);
       }
     }
-    expect([...lines]).toMatchInlineSnapshot(`
-      [
-        "send: rolling_back offers cancel, timeline says reversing",
-        "send: rolled_back offers cancel, timeline says rolled-back",
-      ]
-    `);
+    expect([...lines]).toMatchInlineSnapshot(`[]`);
   });
 
   it('follows the clock of the timeline, not of the device', () => {
