@@ -36,6 +36,8 @@ import { encodeTokenChecked, type TokenEncodeResult } from "../ecash";
 import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import { errField, logger } from "../logger";
+import type { JsonRecord } from "../adapters";
+import type { ColadaSubscriptionBus } from "../subscriptions";
 import type { PaymentRequestInfo } from "../types";
 import { isMeltPreviewId, meltPayTarget } from "../machine/meltPayTarget";
 import type { PaymentMachine } from "../machine/types";
@@ -690,6 +692,11 @@ export function shouldApplyEntryUpdate(
   }
 
   if (currentType === "melt") {
+    // What a preview's own Pay tap made names that preview, and is no other's.
+    const madeFrom = getStringField(updatedEntry, "localPreviewId");
+    const previewId = getStringField(currentEntry, "localPreviewId") ?? currentId;
+    if (madeFrom && madeFrom !== previewId) return false;
+
     const mintUrl = getStringField(currentEntry, "mintUrl");
     const sameMint = !!mintUrl && mintUrl === getStringField(updatedEntry, "mintUrl");
     // The quote the entry stands on: its operation's, else the one its
@@ -710,6 +717,8 @@ export function shouldApplyEntryUpdate(
       getStringField(updatedEntry, "operationId") ??
       getStringField(updatedEntry, "id");
     if (co && uo && co === uo) return true;
+
+    if (!quoteId && madeFrom) return true;
 
     // Without a quote a preview still matches by mintUrl + amount. With one,
     // never: that cross-matches same-mint same-amount operations (BTC-08).
@@ -986,4 +995,22 @@ export function meltOperationToScreenActionEntry(
     state: operation.state ? normalizeContractState("melt", operation.state) : "UNPAID",
     metadata: { operationId: operation.id },
   };
+}
+
+/**
+ * The first update a preview's payment has: it names the preview, which is all
+ * one without a quote (BTC-05) can be known by. Every later update is matched
+ * by the operation or quote it brings.
+ */
+export function publishPreparedMelt(
+  bus: ColadaSubscriptionBus,
+  localPreviewId: string,
+  operation: MeltOperationLike,
+): void {
+  const entry = meltOperationToScreenActionEntry(operation);
+  if (!entry) return;
+  bus.publish({
+    type: "melt.updated",
+    entry: { ...entry, localPreviewId } as JsonRecord,
+  });
 }

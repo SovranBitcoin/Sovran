@@ -122,6 +122,27 @@ describe("ColadaProvider reads its settings from the instance", () => {
     expect(config.enableEcashSendMemo).toBe(true);
   });
 
+  it("tells screens of a melt a preview made, by the preview's own id", async () => {
+    const { instance } = instanceFixture();
+    const seen = await mount(instance, createInMemoryAnnotationStore());
+    const updates: unknown[] = [];
+    seen.context!.subscriptionBusRef.current.subscribe(
+      { type: ["melt.updated"] },
+      (event) => updates.push(event.entry),
+    );
+    captured.config!.onMeltPrepared!("melt-preview-1", {
+      id: "op-1",
+      mintUrl: "https://mint.example",
+      createdAt: 1,
+      quoteId: "quote-1",
+      amount: 21,
+      state: "prepared",
+    });
+    expect(updates).toMatchObject([
+      { id: "op-1", type: "melt", quoteId: "quote-1", localPreviewId: "melt-preview-1" },
+    ]);
+  });
+
   it("gives screens the instance's locale, offline flag, price, currency and manager", async () => {
     const { instance, manager } = instanceFixture();
     const annotationStore = createInMemoryAnnotationStore();

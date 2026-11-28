@@ -250,6 +250,7 @@ export function createPaymentMachine(
     createURDecoder,
     scanSources,
     nfcAdapter,
+    onMeltPrepared,
   } = config;
   const currentUnit = () => getUnit?.() ?? configUnit;
   const currentLocale = () => getLocale?.() ?? "en";
@@ -1326,6 +1327,14 @@ export function createPaymentMachine(
         effect = await runConfirmMeltEffect({
           data,
           operation: operations.executeMelt,
+          ...(onMeltPrepared
+            ? {
+                onPrepared: (operation) =>
+                  tell("onMeltPrepared", () =>
+                    onMeltPrepared(data.localPreviewId, operation),
+                  ),
+              }
+            : {}),
           context: flowCtx,
           isStale: stale,
         });

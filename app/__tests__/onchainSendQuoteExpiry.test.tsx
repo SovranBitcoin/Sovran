@@ -30,7 +30,8 @@ const mockCommits: {
   awaiting?: boolean;
   pay: { text: string; disabled: boolean } | null;
 }[] = [];
-let mockButtons: { testID: string; text: string; disabled?: boolean }[] = [];
+let mockEntry: MeltEntry | null = null;
+let mockButtons: { testID: string; text: string; disabled?: boolean; onPress?: () => void }[] = [];
 
 jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => ({ manager: mockWallet.coco }) }));
 jest.mock('wallet/react', () => ({
@@ -47,7 +48,9 @@ jest.mock('@/features/transactions', () => {
     TransactionDetailShell: ({
       footer,
       timeline,
+      entry,
     }: {
+      entry: MeltEntry;
       footer: React.ReactNode;
       timeline?: { model: { outcome: { kind: string } }; awaitingInputs?: boolean } | null;
     }) => {
@@ -59,6 +62,7 @@ jest.mock('@/features/transactions', () => {
           awaiting: !!timeline?.awaitingInputs,
           pay: pay ? { text: pay.text, disabled: !!pay.disabled } : null,
         });
+        mockEntry = entry;
       });
       return ReactActual.createElement(ReactActual.Fragment, null, footer);
     },
@@ -220,6 +224,23 @@ describe('OnchainSendScreen quote expiry', () => {
       await mockWallet.preview('onchain');
     });
     expect(mockCommits.at(-1)?.pay).toBeNull();
+    act(() => renderer.unmount());
+  });
+
+  // An onchain quote is made after Pay: nothing but the preview's own id can
+  // tell its operation from another payment's.
+  it('follows its own payment from Pay on', async () => {
+    const entry = await mockWallet.preview('onchain');
+    const renderer = await open(entry);
+    mockWallet.coco.quotes.melt.create.mockImplementationOnce(async () =>
+      mockWallet.quote({ method: 'onchain', fee_options: [{ fee_index: 0, fee_reserve: 2 }] })
+    );
+    mockWallet.coco.ops.melt.prepare.mockResolvedValueOnce(mockWallet.operation({ amount: 5_003 }));
+    mockWallet.coco.ops.melt.execute.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () => {
+      mockButtons.find(({ testID }) => testID === 'onchain-send-pay')?.onPress?.();
+    });
+    expect(mockEntry).toMatchObject({ id: 'op-1', quoteId: 'quote-1', localPreviewId: entry.id });
     act(() => renderer.unmount());
   });
 

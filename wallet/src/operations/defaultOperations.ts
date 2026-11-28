@@ -73,6 +73,7 @@ import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
 import { parseHistoryEntryOnce } from "./historyEntry";
 import { outcomeOfFailedMeltExecute } from "../melt-outcome";
+import type { MeltOperationLike } from "../screen-actions/createManager";
 
 // MintInfo is the cashu-ts GetInfoResponse — coco-core re-derives but does
 // not export it as a named type, so we infer it from the manager API to
@@ -144,13 +145,15 @@ function mapMeltOperationState(state: string): string {
  */
 async function executeMeltWithRescue(
   mgr: Manager,
-  operation: { id: string },
+  operation: MeltOperationLike,
   input: {
     mockFail: boolean;
+    onPrepared: ((operation: MeltOperationLike) => void) | undefined;
     logPrefix: "executeMelt" | "executeMeltOnchain" | "executeMeltBolt12";
   },
 ): Promise<Awaited<ReturnType<Manager["ops"]["melt"]["execute"]>>> {
   const { logPrefix } = input;
+  input.onPrepared?.(operation);
   let result: Awaited<ReturnType<Manager["ops"]["melt"]["execute"]>>;
   try {
     // Mock-fail gate inside the try so the cancel-after-failure rescue runs —
@@ -293,6 +296,7 @@ interface ExecuteOnchainMeltInput {
     options: readonly OnchainMeltFeeOption[],
   ) => Promise<number | null>;
   mockFail: boolean;
+  onPrepared: ((operation: MeltOperationLike) => void) | undefined;
 }
 
 /**
@@ -374,6 +378,7 @@ async function executeOnchainMelt(
 
   const result = await executeMeltWithRescue(mgr, operation, {
     mockFail: input.mockFail,
+    onPrepared: input.onPrepared,
     logPrefix: "executeMeltOnchain",
   });
   return buildMeltEntry(result, unit, {
@@ -1504,7 +1509,7 @@ export function createDefaultOperations(
       };
     },
 
-    executeMelt: async ({ mintUrl, meltTarget, amount, unit: _unit, quoteId }) => {
+    executeMelt: async ({ mintUrl, meltTarget, amount, unit: _unit, quoteId, onPrepared }) => {
       const mgr = requireManager();
       const unit = _unit || "sat";
 
@@ -1520,6 +1525,7 @@ export function createDefaultOperations(
           unit,
           selectFeeIndex: config.selectOnchainFeeIndex,
           mockFail: mockFailEnabled("melt"),
+          onPrepared,
         });
       }
 
@@ -1569,6 +1575,7 @@ export function createDefaultOperations(
         const operation = await mgr.ops.melt.prepare({ quote });
         const result = await executeMeltWithRescue(mgr, operation, {
           mockFail: mockFailEnabled("melt"),
+          onPrepared,
           logPrefix: "executeMeltBolt12",
         });
         return buildMeltEntry(result, unit, { meltTarget, method: "bolt12" });
@@ -1628,6 +1635,7 @@ export function createDefaultOperations(
       });
       const result = await executeMeltWithRescue(mgr, operation, {
         mockFail: mockFailEnabled("melt"),
+        onPrepared,
         logPrefix: "executeMelt",
       });
       return buildMeltEntry(result, unit, { meltTarget });

@@ -1,4 +1,5 @@
 import type { MeltPayTarget } from "./meltPayTarget";
+import type { MeltOperationLike } from "../screen-actions/createManager";
 import type { P2pkLockSpec } from "../p2pk";
 import type {
   AnnotatedOption,
@@ -1102,6 +1103,8 @@ export interface MachineOperations {
     amount: number;
     unit: string;
     quoteId?: string;
+    /** Told of the operation as soon as it exists, before it is executed. */
+    onPrepared?: (operation: MeltOperationLike) => void;
   }) => Promise<{ historyEntry: string }>;
   /**
    * Create a melt quote for display BEFORE the user confirms (BTC-05).
@@ -1379,6 +1382,11 @@ export interface CreateMachineConfig {
    * option choice) without user prompts, then writes the token back to the tag.
    */
   nfcAdapter?: NfcIOAdapter;
+  /** The operation a Pay tap made, and the preview it was made from. */
+  onMeltPrepared?: (
+    localPreviewId: string,
+    operation: MeltOperationLike,
+  ) => void;
 }
 
 // ---------------------------------------------------------------------------

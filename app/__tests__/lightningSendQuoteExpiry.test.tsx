@@ -384,6 +384,10 @@ describe('LightningSendScreen quote expiry', () => {
 
   // Every melt's updates reach every melt screen; only its own may change it.
   describe('live updates', () => {
+    const unquoted = async () => {
+      mockWallet.coco.quotes.melt.create.mockRejectedValueOnce(new Error('mint down'));
+      return mockWallet.preview();
+    };
     const operation = (fields: Record<string, unknown> = {}) => ({
       id: 'op-B',
       type: 'melt',
@@ -416,6 +420,53 @@ describe('LightningSendScreen quote expiry', () => {
       expect(shows(renderer)).toMatchObject({ id: 'op-A', state: 'UNPAID' });
       await deliver({ id: 'op-A', metadata: { operationId: 'op-A' }, quoteId, state: 'PAID' });
       expect(shows(renderer)).toMatchObject({ id: 'op-A', state: 'PAID' });
+      act(() => renderer.unmount());
+    });
+
+    it('follows its own payment from Pay on, whatever that came to cost', async () => {
+      const entry = await unquoted();
+      const renderer = await open(entry);
+      // The mint's quote is not the typed amount, so no term of it names the preview.
+      mockWallet.coco.ops.melt.prepare.mockResolvedValueOnce(
+        mockWallet.operation({ amount: 5_003 })
+      );
+      let finish!: () => void;
+      mockWallet.coco.ops.melt.execute.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            finish = () => reject(new Error('Route not found'));
+          })
+      );
+      await act(async () => {
+        void renderer.root.findByProps({ testID: 'melt-pay' }).props.onPress();
+      });
+      expect(shows(renderer)).toMatchObject({
+        id: 'op-1',
+        quoteId: 'quote-1',
+        localPreviewId: entry.id,
+      });
+      const own = { id: 'op-1', quoteId: 'quote-1', metadata: { operationId: 'op-1' } };
+      await deliver({ ...own, amount: 5_003, state: 'PENDING' });
+      expect(shows(renderer).state).toBe('PENDING');
+      await deliver({ state: 'PAID' });
+      expect(shows(renderer)).toMatchObject({ id: 'op-1', state: 'PENDING' });
+      await act(async () => finish());
+      act(() => renderer.unmount());
+    });
+
+    it('does not follow a payment made from another preview of the same terms', async () => {
+      const stale = await unquoted();
+      const renderer = await open(stale);
+      await act(async () => {
+        const current = await unquoted();
+        await mockWallet.machine.confirmMelt({
+          localPreviewId: current.id,
+          mintUrl: MELT_MINT,
+          quoteIds: [],
+        });
+      });
+      expect(paid()).toBe(1);
+      expect(shows(renderer)).toMatchObject({ id: stale.id, quoteId: '' });
       act(() => renderer.unmount());
     });
   });

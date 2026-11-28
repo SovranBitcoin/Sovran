@@ -15,6 +15,7 @@ import { createDefaultOperations } from 'wallet/operations';
 
 import { INPUTS, WALLETS } from '../../../wallet/__tests__/_harness/fixtures';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../../wallet/src/mint-capabilities';
+import { publishPreparedMelt } from '../../../wallet/src/screen-actions/createManager';
 import {
   createSubscriptionBus,
   type ColadaSubscriptionBus,
@@ -38,7 +39,7 @@ export function createMeltScreenWallet() {
     },
     ops: {
       melt: {
-        prepare: jest.fn(async () => ({ id: 'op-1', quoteId: 'quote-1' })),
+        prepare: jest.fn(async (): Promise<Record<string, unknown>> => operation()),
         execute: jest.fn(async () => ({
           id: 'op-1',
           quoteId: 'quote-1',
@@ -52,6 +53,19 @@ export function createMeltScreenWallet() {
     },
     history: { getHistoryEntryById: jest.fn(async () => null) },
   };
+  /** coco's operation, as `prepare` returns it. */
+  function operation(fields: Record<string, unknown> = {}) {
+    return {
+      id: 'op-1',
+      quoteId: 'quote-1',
+      createdAt: 1_800_000_000_000,
+      mintUrl: MELT_MINT,
+      unit: 'sat',
+      amount: AMOUNT,
+      state: 'prepared',
+      ...fields,
+    };
+  }
   function quote(fields: Record<string, unknown> = {}) {
     quotes += 1;
     return {
@@ -98,6 +112,7 @@ export function createMeltScreenWallet() {
     getUnit: () => 'sat',
     operations: operations as MachineOperations,
     notifications,
+    onMeltPrepared: (...prepared) => publishPreparedMelt(bus, ...prepared),
   });
 
   /** The entry the app's preview screen is opened with (`sovranPaymentConfig`). */
@@ -136,6 +151,7 @@ export function createMeltScreenWallet() {
     machine,
     notifications,
     quote,
+    operation,
     shown,
     /** A melt update from coco, of this payment or any other. */
     deliver: (entry: JsonRecord) => bus.publish({ type: 'melt.updated', entry }),
