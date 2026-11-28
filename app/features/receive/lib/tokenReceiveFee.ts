@@ -46,7 +46,5 @@ export function amountAfterReceiveFee(
   amount: number,
   fee: number | undefined
 ): { fee: number; receives: number } | undefined {
-  return fee !== undefined && fee > 0 && fee < amount
-    ? { fee, receives: amount - fee }
-    : undefined;
+  return fee !== undefined && fee > 0 && fee < amount ? { fee, receives: amount - fee } : undefined;
 }

@@ -41,11 +41,20 @@ async function walletHolding(proofs: { amount: number; keysetId: string }[]) {
   await repo.mintRepository.addNewMint({
     mintUrl: MINT,
     name: 'Fee mint',
-    mintInfo: { name: 'Fee mint', pubkey: PUBKEYS[0], version: 'test', contact: [], nuts: {} },
+    mintInfo: {
+      name: 'Fee mint',
+      pubkey: PUBKEYS[0]!,
+      version: 'test',
+      contact: [],
+      nuts: {
+        '4': { methods: [], disabled: false },
+        '5': { methods: [], disabled: false },
+      },
+    },
     trusted: true,
     createdAt: now,
     updatedAt: now,
-  } as Parameters<typeof repo.mintRepository.addNewMint>[0]);
+  });
   for (const { id, keypairs, feePpk } of [CHARGING, FREE]) {
     await repo.keysetRepository.addKeyset({
       mintUrl: MINT,

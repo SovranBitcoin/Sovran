@@ -445,7 +445,7 @@ describe('a send the wallet could not make', () => {
       ...(data ? { data } : {}),
     });
 
-  it('shows the wallet\'s own words when the amount cannot be sent offline', () => {
+  it("shows the wallet's own words when the amount cannot be sent offline", () => {
     void fail({
       authored: true,
       offlineSendRefusal: 'no_exact_match',

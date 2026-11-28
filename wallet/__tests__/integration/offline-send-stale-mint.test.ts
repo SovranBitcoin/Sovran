@@ -190,7 +190,7 @@ describe("offline exact-match send with a dead network", () => {
       // Give the watcher time to try, and to fail, as it does in airplane mode.
       await new Promise((resolve) => setTimeout(resolve, 250));
 
-      const asked = fetchSpy.mock.calls.map(([input]) =>
+      const asked = (fetchSpy.mock.calls as unknown[][]).map(([input]) =>
         String((input as { url?: string } | undefined)?.url ?? input),
       );
       // Only ever the pending send's state, never keys, keysets or a swap.

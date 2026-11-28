@@ -116,9 +116,7 @@ describe('prepareMintQuote for bolt11', () => {
     const refused = new Error('mint refused quote');
     coco.manager.quotes.mint.create.mockRejectedValueOnce(refused);
 
-    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21, 'sat')).rejects.toBe(
-      refused
-    );
+    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21, 'sat')).rejects.toBe(refused);
 
     expect(coco.manager.ops.mint.prepare).not.toHaveBeenCalled();
     expect(reportCocoApiFailure).toHaveBeenCalledWith(
@@ -133,9 +131,7 @@ describe('prepareMintQuote for bolt11', () => {
     const refused = new Error('prepare failed');
     coco.manager.ops.mint.prepare.mockRejectedValueOnce(refused);
 
-    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21, 'sat')).rejects.toBe(
-      refused
-    );
+    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21, 'sat')).rejects.toBe(refused);
 
     expect(coco.manager.ops.mint.prepare).toHaveBeenCalledWith({
       quote: coco.mintQuote,
