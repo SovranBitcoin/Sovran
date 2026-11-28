@@ -240,7 +240,8 @@ export function SendScreen({ unit }: { unit: string }) {
   // synchronously, unlike the Paste button's async clipboard read — returns
   // early before dispatching anything (the "tap does nothing" bug). resetInternal
   // clears both guards and stale-aborts any in-flight send; `unit` survives (it's
-  // re-derived from getUnit) and the contact target lives in a separate store.
+  // re-derived from getUnit). A contact armed by an earlier tap is dropped when
+  // the scan resolves (`onScanResolved`): this destination is not theirs.
   const runDestinationScan = useCallback(
     (input: string) => {
       paymentLog.info('send.destination.scan', { length: input.length });

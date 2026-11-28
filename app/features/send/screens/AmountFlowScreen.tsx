@@ -331,11 +331,18 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   // request names its transport, a Nut Drop goes over the mesh, a contact is
   // sent a Nostr message, and anything else is shown for the other phone.
   const contactTarget = useContactSendStore((state) => state.active);
+  const routedRecipientPubkey = entryRecipientPubkey ?? liveCtx.recipientPubkey;
   const carrier = useMemo(() => {
     if (entryPaymentRequest) {
       return requestCarrierOf(decodePaymentRequestInfo(entryPaymentRequest)?.transports);
     }
-    const route = sendRouteOf({ nearby: nearPayRecipient, contact: contactTarget });
+    const route = sendRouteOf({
+      nearby: nearPayRecipient,
+      contact: contactTarget,
+      // What the send will name at `sendComplete`, so this says how the token
+      // will really travel.
+      recipientPubkey: routedRecipientPubkey,
+    });
     switch (route.kind) {
       case 'nearby':
         return 'bluetooth' as const;
@@ -348,7 +355,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         return unreachable;
       }
     }
-  }, [contactTarget, entryPaymentRequest, nearPayRecipient]);
+  }, [contactTarget, entryPaymentRequest, nearPayRecipient, routedRecipientPubkey]);
   const delivery = useMemo(
     () =>
       describeSendDelivery({

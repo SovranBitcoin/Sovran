@@ -600,6 +600,7 @@ describe('createSovranHandlers profile routing', () => {
       }),
       createdOffline: false,
       mintWasOffline: false,
+      recipientPubkey,
     });
     await deliveryStarted;
 
@@ -639,6 +640,7 @@ describe('createSovranHandlers profile routing', () => {
       }),
       createdOffline: false,
       mintWasOffline: false,
+      recipientPubkey,
     });
 
     // The rail is unchanged: the token still travels over the DM transport.
@@ -720,6 +722,7 @@ describe('createSovranHandlers profile routing', () => {
       }),
       createdOffline: false,
       mintWasOffline: false,
+      recipientPubkey,
     });
 
     expect(useContactSendStore.getState().active).toMatchObject({ pubkey: recipientPubkey });
@@ -951,6 +954,19 @@ describe('createSovranNotifications scan history', () => {
       expect.objectContaining({ raw: 'lnbc1invoice', type: 'lightning', source: 'paste' })
     );
   });
+
+  // A resolved scan is a new destination: a contact picked for an earlier,
+  // abandoned send is no longer who the next token is for. Also for input
+  // that is kept out of scan history.
+  it.each(['clipboard', 'qr', 'nfc', 'deeplink', 'search', 'gallery'])(
+    'drops an armed contact when a destination arrives by %s',
+    (source) => {
+      useContactSendStore.getState().start({ pubkey: 'ab'.repeat(32), delivery: 'nip17' });
+      const notifications = createSovranNotifications();
+      void notifications.onScanResolved?.(resolved(source, 'receiveToken'));
+      expect(useContactSendStore.getState().active).toBeNull();
+    }
+  );
 
   it('still records a token scanned or pasted on the Send screen', () => {
     const notifications = createSovranNotifications();

@@ -86,10 +86,7 @@ import { chooseProofs } from './proofSelectorPicker';
 import { chooseSendFallback } from './sendFallbackPicker';
 import { captureAndStoreLocation } from '@/shared/hooks/useTransactionLocation';
 import { useNearPaySessionStore } from '@/shared/stores/runtime/nearPayStore';
-import {
-  useContactSendStore,
-  type ContactSendTarget,
-} from '@/shared/stores/runtime/contactSendStore';
+import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 import { sendRouteOf } from '@/shared/stores/runtime/sendRoute';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useNpcMintStore } from '@/shared/stores/profile/npcMintStore';
@@ -496,6 +493,11 @@ export function createSovranNotifications(
       copyPopup(target as Parameters<typeof copyPopup>[0]);
     },
     onScanResolved: ({ rawInput, parsedType, intentType, source, container, optionKinds }) => {
+      // A resolved scan is a new destination, however it arrived (typed,
+      // pasted, scanned, tapped, a link). A contact picked for an earlier,
+      // abandoned send is not who its token is for. A contact is armed by
+      // `startSendEcash`, never by a scan, so this drops no selection in use.
+      useContactSendStore.getState().clear();
       const typeMap: Record<
         string,
         'ecash' | 'lightning' | 'npub' | 'mint' | 'paymentRequest' | 'unknown'
@@ -959,13 +961,16 @@ function getEncodedEcashTokenFromSendHistoryEntry(historyEntry: string): string 
  * rides an encrypted NIP-17 gift-wrapped DM to the contact's npub — bearer is
  * safe here because only that npub can decrypt it (unlike the public mesh).
  *
+ * `recipientPubkey` is the recipient the finished send names in its own step
+ * data, which `sendRouteOf` matched against the armed contact.
+ *
  * Returns true only when the token was handed to a relay; on any failure it
  * returns false WITHOUT clearing the target, so the caller falls back to the
  * bearer hand-off screen and the funds stay recoverable. Always clears the
  * target on success so a later ordinary send never re-DMs to a stale contact.
  */
 async function deliverContactDm(
-  target: ContactSendTarget,
+  recipientPubkey: string,
   historyEntry: string,
   deliverContactEcashDm?: CreateSovranHandlersConfig['deliverContactEcashDm']
 ): Promise<boolean> {
@@ -978,7 +983,7 @@ async function deliverContactDm(
     const encodedToken = getEncodedEcashTokenFromSendHistoryEntry(historyEntry);
     if (!encodedToken) throw new Error('Created send entry did not contain an ecash token');
 
-    await deliverContactEcashDm({ recipientPubkey: target.pubkey, token: encodedToken });
+    await deliverContactEcashDm({ recipientPubkey, token: encodedToken });
     paymentLog.info('contact_send.delivery.sent', { tokenBytes: encodedToken.length });
 
     // The recipient identity (avatar/name) is already stamped on the
@@ -1148,11 +1153,13 @@ export function createSovranHandlers({
       const route = sendRouteOf({
         nearby: useNearPaySessionStore.getState().active?.recipient ?? null,
         contact: useContactSendStore.getState().active,
+        recipientPubkey,
       });
       switch (route.kind) {
         case 'contact': {
           const delivered = await deliverContactDm(
-            route.target,
+            // Who the send names, not who the store holds (the route matched them).
+            recipientPubkey ?? route.target.pubkey,
             enrichedHistoryEntry,
             deliverContactEcashDm
           );

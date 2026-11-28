@@ -197,7 +197,12 @@ function wallet() {
       proofAmounts: { [MINT]: [1, 2, 4, 8, 16, 32, 64, 128, 256, 512] },
     }),
     getUnit: () => 'sat',
-    operations: { executePaymentRequest, executeSend },
+    operations: {
+      executePaymentRequest,
+      executeSend,
+      executeMintQuote: async () => ({ historyEntry: '' }),
+      buildMintListItems: async () => [],
+    },
     scanSources: { clipboard: async () => ({ empty: true as const }) },
   });
   handlers = createSovranHandlers({ machine, getManager: () => null, deliverContactEcashDm });
@@ -251,6 +256,15 @@ describe('a contact selection does not outlive the send it was made for', () => 
     });
   });
 
+  it('drops the armed contact as soon as another destination is entered', async () => {
+    const w = wallet();
+    await startContactSend(w.machine, contact(ALICE, 'Alice'));
+
+    await w.machine.scan?.(TRANSPORT_LESS_REQUEST, { source: 'clipboard', reset: true });
+
+    expect(useContactSendStore.getState().active).toBeNull();
+  });
+
   // The hand-over step shows the token and nothing else, whatever routing
   // context is armed when it runs.
   it('never reads the armed contact when handing a request’s token over', async () => {
@@ -260,6 +274,20 @@ describe('a contact selection does not outlive the send it was made for', () => 
 
     expect(await w.machine.confirmPaymentRequest()).toEqual({ kind: 'handOver' });
 
+    expect(w.deliverContactEcashDm).not.toHaveBeenCalled();
+    expect(tokenScreens()).toHaveLength(1);
+  });
+
+  // A contact left armed while the send on screen is addressed to someone
+  // else, or to nobody: the token is not theirs.
+  it('messages only the contact the finished send itself names', async () => {
+    const w = wallet();
+    await w.machine.startSendEcash({ reset: true, recipientPubkey: BOB });
+    useContactSendStore.getState().start({ pubkey: ALICE, delivery: 'nip17' });
+
+    await w.machine.enterAmount({ value: 21, unit: 'sat' }, MINT, { destination: 'sendEcash' });
+
+    expect(w.machine.getStep()).toBe('sendComplete');
     expect(w.deliverContactEcashDm).not.toHaveBeenCalled();
     expect(tokenScreens()).toHaveLength(1);
   });
