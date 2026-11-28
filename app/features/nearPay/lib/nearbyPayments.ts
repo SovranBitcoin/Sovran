@@ -27,6 +27,7 @@ import { readProfileRecord } from '@/shared/lib/nostr/useEntityCache';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
 import { isPayableNearbyPeer } from './nearbyCapability';
+import { isVerifiedWalletNearby } from './nearbyRadio';
 
 export const NEARBY_PAYMENT_PREFIX = 'sovran:payment:1:';
 // Every hex field the token encoder decodes must be even-length hex, or the
@@ -309,12 +310,15 @@ class NearbyPayments {
         }
         if (!this.isCurrent()) return;
         const results = await Promise.allSettled([
-          sendWithBluetoothAck(
-            delivery.peerID,
-            NEARBY_PAYMENT_PREFIX + payload,
-            nickname,
-            `pay-${operationId}-${Date.now()}`
-          ),
+          // A peer id says nothing on another mesh, or after another handshake.
+          isVerifiedWalletNearby(delivery.peerID, delivery.pubkey)
+            ? sendWithBluetoothAck(
+                delivery.peerID,
+                NEARBY_PAYMENT_PREFIX + payload,
+                nickname,
+                `pay-${operationId}-${Date.now()}`
+              )
+            : Promise.reject(new Error('Recipient is not a verified wallet nearby')),
           delivery.nostrAccepted
             ? Promise.resolve()
             : envelope

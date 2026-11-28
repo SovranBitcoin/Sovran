@@ -47,6 +47,12 @@ jest.mock('@/features/bitchat/lib/profileScope', () => ({
 jest.mock('@/features/bitchat/hooks/useBLEPeers', () => ({
   useBLEPeerDirectory: { getState: () => ({ peers: [mockPeer] }) },
 }));
+// The discovery owner's answer, pinned in nearbyDiscoveryLifecycle.test.tsx.
+const mockVerifiedNearby = jest.fn((_peerID: string, _pubkey: string) => true);
+jest.mock('@/features/nearPay/lib/nearbyRadio', () => ({
+  isVerifiedWalletNearby: (peerID: string, pubkeyHex: string) =>
+    mockVerifiedNearby(peerID, pubkeyHex),
+}));
 jest.mock('@/shared/stores/runtime/nearPayStore', () => ({
   useNearPaySessionStore: { getState: () => ({ active: mockActive, complete: mockComplete }) },
 }));
@@ -144,6 +150,7 @@ beforeEach(() => {
   }));
   mockNostr.mockReset();
   mockBle.mockReset();
+  mockVerifiedNearby.mockReset().mockReturnValue(true);
   mockComplete.mockReset();
   mockOwner = 'profile-a';
   mockManager = manager();
@@ -204,6 +211,47 @@ it('retains the same payload after transport failure and never creates a second 
     expect(mockNostr.mock.calls[1][0]).toEqual(mockNostr.mock.calls[0][0]);
   } finally {
     now.mockRestore();
+  }
+});
+
+it('skips Bluetooth while the recipient is not a verified wallet nearby, and tries it on the next attempt', async () => {
+  await captureNearbyDelivery({ manager: mockManager, mintUrl: mint, lockPubkey: `02${pubkey}` })!(
+    'send-a'
+  );
+  const drain = () =>
+    nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
+  const delivery = () =>
+    JSON.parse(mockStorage.get('profile-a:nearby-payment-journal')!).outbound['send-a'];
+  const start = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+  try {
+    mockVerifiedNearby.mockReturnValue(false);
+    await drain();
+    expect(mockVerifiedNearby).toHaveBeenCalledWith('peer-a', pubkey);
+    expect(mockBle).not.toHaveBeenCalled();
+    expect(mockNostr).toHaveBeenCalledTimes(1);
+    expect(delivery()).toMatchObject({
+      bleAccepted: false,
+      nostrAccepted: true,
+      nextAttemptAt: start + 30_000,
+    });
+
+    mockVerifiedNearby.mockReturnValue(true);
+    clock.mockReturnValue(start + 29_000);
+    await drain();
+    expect(mockBle).not.toHaveBeenCalled();
+    clock.mockReturnValue(start + 31_000);
+    await drain();
+    expect(mockBle).toHaveBeenCalledTimes(1);
+    expect(delivery()).toMatchObject({ bleAccepted: true });
+
+    // Every retry asks again.
+    mockVerifiedNearby.mockReturnValue(false);
+    clock.mockReturnValue(start + 62_000);
+    await drain();
+    expect(mockBle).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
   }
 });
 

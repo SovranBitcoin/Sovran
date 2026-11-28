@@ -1299,6 +1299,58 @@ describe('peers and wallet capabilities', () => {
     view.unmount();
   });
 
+  it('answers for a verified wallet only while it is one, on the wallet mesh', async () => {
+    const payer = 'abcdefabcdefabcd';
+    const key = mod.getPublicKey(PEER_KEY);
+    const show = (noise: string) =>
+      mockNative.getBLEPeers.mockReturnValue([
+        peer(payer, { authenticatedNoiseFingerprint: mod.nearbyNoiseIdentity(noise).fingerprint }),
+      ]);
+    const verify = () =>
+      emit(
+        'onBLEPrivateMessage',
+        privateMessage(payer, mod.createNearbyCapability(PEER_KEY, PEER_NOISE, null, Date.now()))
+      );
+    const isWallet = (peerID = payer, pubkey = key) => mod.isVerifiedWalletNearby(peerID, pubkey);
+    show(PEER_NOISE);
+    expect(isWallet()).toBe(false);
+    const view = await mount();
+    expect(isWallet()).toBe(false);
+    verify();
+    expect(isWallet()).toBe(true);
+    expect(isWallet('f'.repeat(16))).toBe(false);
+    expect(isWallet(payer, 'ee'.repeat(32))).toBe(false);
+
+    // Another handshake under the same peer id, before the directory has seen it.
+    show('04'.repeat(32));
+    expect(isWallet()).toBe(false);
+    show(PEER_NOISE);
+    expect(isWallet()).toBe(true);
+
+    // A public chat opens, and is verified there too: still not the wallet mesh.
+    const release = mod.holdPublicMesh();
+    expect(isWallet()).toBe(false);
+    await flush();
+    verify();
+    expect(mod.useBLEPeerDirectory.getState().peers[0]!.nostrPubkeyHex).toBe(key);
+    expect(isWallet()).toBe(false);
+
+    release();
+    await flush();
+    verify();
+    expect(isWallet()).toBe(true);
+    moveApp('background');
+    expect(isWallet()).toBe(false);
+    moveApp('active');
+    await flush();
+    verify();
+    expect(isWallet()).toBe(true);
+    const stopping = deferred();
+    mockNative.stopBLE.mockReturnValueOnce(stopping.promise);
+    view.unmount();
+    expect(isWallet()).toBe(false);
+  });
+
   it('ignores a capability delivered for another profile', async () => {
     const fingerprint = mod.nearbyNoiseIdentity(PEER_NOISE).fingerprint;
     mockNative.getBLEPeers.mockReturnValue([

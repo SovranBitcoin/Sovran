@@ -32,6 +32,21 @@ export function subscribeNearbyRadio(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** The mounted discovery owner's answer to `isVerifiedWalletNearby`. */
+let walletCheck: ((peerID: string, nostrPubkeyHex: string) => boolean) | null = null;
+
+/** Gives the owner's check until the returned release is called. */
+export function provideWalletCheck(check: NonNullable<typeof walletCheck>): () => void {
+  walletCheck = check;
+  return () => {
+    if (walletCheck === check) walletCheck = null;
+  };
+}
+
+/** Whether the wallet mesh is up and, right now, this device on it is that wallet. */
+export const isVerifiedWalletNearby = (peerID: string, nostrPubkeyHex: string): boolean =>
+  !!walletCheck?.(peerID, nostrPubkeyHex);
+
 /** Keeps nearby discovery running while the calling screen is in front and the app is active. */
 export function useNearbyRadio(): void {
   useVisualActivityEffect(holdNearbyRadio);

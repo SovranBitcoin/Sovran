@@ -1,7 +1,12 @@
 import { useWarmNip05Profiles } from '@/shared/hooks/useWarmNip05Profiles';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 import { NEARBY_PAYMENT_PREFIX, nearbyPayments } from '../lib/nearbyPayments';
-import { isNearbyRadioHeld, isPublicMeshHeld, subscribeNearbyRadio } from '../lib/nearbyRadio';
+import {
+  isNearbyRadioHeld,
+  isPublicMeshHeld,
+  provideWalletCheck,
+  subscribeNearbyRadio,
+} from '../lib/nearbyRadio';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { useBalanceContext, useMints } from '@cashu/coco-react';
@@ -496,6 +501,12 @@ export function useNearbyDiscovery(): void {
       }
     };
     radio.settle = settle;
+    const withdrawWalletCheck = provideWalletCheck((peerID, nostrPubkeyHex) => {
+      if (!usable() || radio.mesh?.publicMesh) return false;
+      const now = Date.now();
+      const peer = filterFreshBLEPeers(getBLEPeers(), now).find((one) => one.peerID === peerID);
+      return !!peer && verifiedWallet(peer, now)?.nostrPubkeyHex === nostrPubkeyHex;
+    });
     const holds = subscribeNearbyRadio(settle);
     const appStates = AppState.addEventListener('change', (next) => {
       appState = next;
@@ -504,6 +515,7 @@ export function useNearbyDiscovery(): void {
     settle();
     return () => {
       radio.settle = null;
+      withdrawWalletCheck();
       holds();
       appStates.remove();
       stop();
