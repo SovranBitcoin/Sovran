@@ -1275,6 +1275,11 @@ export function createSovranHandlers({
                 meltQuoteId: meltQuote.quoteId,
                 quoteAmount: String(meltQuote.quoteAmount),
                 feeReserve: String(meltQuote.feeReserve),
+                // The screen's first frame must know whether this quote can
+                // still be paid; the local quote row is read only later.
+                ...(meltQuote.expiresAt != null
+                  ? { meltQuoteExpiresAt: String(meltQuote.expiresAt) }
+                  : {}),
               }
             : {}),
           ...(recipientPubkey ? { recipientPubkey } : {}),

@@ -20,6 +20,9 @@ jest.mock('wallet', () => ({
   isMeltQuotePaid: (entry: { state: string }) => entry.state === 'PAID',
   isMeltQuoteReadyToPay: (entry: { state: string }) => entry.state === 'UNPAID',
   meltQuotePayAvailability: jest.requireActual('wallet').meltQuotePayAvailability,
+  // Whether the quote can still expire decides if the screen waits on its expiry.
+  isTerminalFailureState: jest.requireActual('wallet').isTerminalFailureState,
+  entryStateRank: jest.requireActual('wallet').entryStateRank,
 }));
 jest.mock('wallet/react', () => ({
   useScreenActions: (...args: unknown[]) => mockUseScreenActions(...args),

@@ -266,6 +266,64 @@ describe('transaction detail title', () => {
     expect(seen.size).toBeGreaterThan(100);
   });
 
+  it.each([
+    ['already expired', -60, 'Quote expired'],
+    ['still good', 600, 'Send Lightning'],
+  ])(
+    'commits one title for a quote whose expiry is read late (%s)',
+    (_name, expiresInSec, expected) => {
+      const at = 1_800_000_000_000;
+      jest.setSystemTime(at);
+      mockOurPubkeys = undefined;
+      const unpaid = {
+        id: 'melt-late',
+        type: 'melt',
+        state: 'UNPAID',
+        quoteId: 'quote-late',
+        amount: 50,
+        unit: 'sat',
+        mintUrl: 'https://mint.example.com',
+        createdAt: at - 60_000,
+        updatedAt: at - 60_000,
+      } as unknown as HistoryEntry;
+      const { useTimelineModel } = jest.requireActual<
+        typeof import('@/features/transactions/components/detail/timeline/useTimelineModel')
+      >('@/features/transactions/components/detail/timeline/useTimelineModel');
+      // The Lightning send screen's shape: the entry now, its expiry later.
+      function LateExpiry({ expiry }: { expiry: number | undefined }) {
+        const timeline = useTimelineModel(unpaid, {
+          // ast-grep-ignore: double-assertion-tsx
+          meltQuote: expiry === undefined ? undefined : ({ expiry } as never),
+          awaitingInputs: expiry === undefined,
+        });
+        return (
+          <TransactionDetailShell
+            screenName="LightningSendScreen"
+            testID="late"
+            entry={unpaid}
+            footer={null}
+            timeline={timeline}>
+            {null}
+          </TransactionDetailShell>
+        );
+      }
+      let renderer!: TestRenderer.ReactTestRenderer;
+      const commits = [
+        ...titlesCommittedBy(() => {
+          renderer = TestRenderer.create(<LateExpiry expiry={undefined} />);
+        }),
+        ...titlesCommittedBy(() =>
+          renderer.update(<LateExpiry expiry={Math.floor(at / 1000) + expiresInSec} />)
+        ),
+      ];
+      // Nothing is named while the read runs; then exactly one title.
+      const named = [...new Set(commits.map((commit) => commit.title).filter(Boolean))];
+      expect(named).toEqual([expected]);
+      expect(commits.at(-1)?.title).toBe(expected);
+      act(() => renderer.unmount());
+    }
+  );
+
   it("names entry B by B's timeline from its first commit when the shell is reused", () => {
     const at = 1_800_000_000_000;
     jest.setSystemTime(at);

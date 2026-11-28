@@ -45,6 +45,7 @@ jest.mock('wallet', () => ({
   // The real checked encoder, over this file's mocked cashu-ts encoder.
   encodeTokenChecked: (token: unknown) =>
     jest.requireActual('../../wallet/src/ecash').encodeTokenChecked(token),
+  meltMethodForTarget: () => 'bolt11',
 }));
 
 jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
@@ -98,6 +99,7 @@ jest.mock('@/shared/lib/logger', () => ({
   paymentLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   cashuLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  mintUrlLogFields: () => ({}),
 }));
 jest.mock('@/shared/lib/id', () => ({ mintLocalId: jest.fn((prefix: string) => `${prefix}-id`) }));
 jest.mock('@/shared/lib/cashu/utils', () => ({ buildReceiveHistoryEntry: jest.fn() }));
@@ -476,6 +478,43 @@ describe('createSovranHandlers profile routing', () => {
       mockMintPickerIsSheet.mockReturnValue(true);
     }
   );
+
+  it("hands the Lightning preview its quote's expiry, so its first frame knows it", async () => {
+    // @ts-expect-error navigateToMeltPreview reads only getContext.
+    const machine: PaymentMachine = { getContext: jest.fn(() => ({})) };
+    const handlers = createSovranHandlers({
+      machine,
+      getManager: () => null,
+      getRootNavigationState: () => ({
+        index: 0,
+        routes: [{ name: '(send-flow)', state: { index: 0, routes: [{ name: 'amount' }] } }],
+      }),
+    });
+    const meltTarget = 'lnbc400n1expiry';
+    await handlers.navigateToMeltPreview?.({
+      mintUrl: 'https://mint.example',
+      meltTarget,
+      unit: 'sat',
+      amount: 40,
+      phase: { kind: 'preview' } as never,
+      meltQuote: {
+        quoteId: 'quote-1',
+        expiresAt: 1_800_000_600,
+        quoteAmount: 40,
+        feeReserve: 2,
+        unit: 'sat',
+        method: 'bolt11',
+        mintUrl: 'https://mint.example',
+        meltTarget,
+        flowAmount: 40,
+      },
+    });
+    const params = mockNavigate.mock.calls.at(-1)?.[0]?.params as { meltHistoryEntry: string };
+    expect(JSON.parse(params.meltHistoryEntry).metadata).toMatchObject({
+      meltQuoteId: 'quote-1',
+      meltQuoteExpiresAt: '1800000600',
+    });
+  });
 
   it('serializes the Create Ecash entry source into the amount route', async () => {
     // @ts-expect-error enterAmount only reads no machine methods.

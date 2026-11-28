@@ -19,15 +19,20 @@ const mockQuoteGet = jest.fn();
 /** One row per commit: what the timeline concluded, and the footer it sat over. */
 const mockCommits: {
   outcome: string | null;
-  pay: { text: string; description?: string } | null;
+  awaiting: boolean;
+  pay: { text: string; description?: string; disabled?: boolean } | null;
 }[] = [];
-let mockButtons: { testID: string; text: string; description?: string }[] = [];
+let mockButtons: { testID: string; text: string; description?: string; disabled?: boolean }[] =
+  [];
 const MockShell = ({
   footer,
   timeline,
 }: {
   footer: React.ReactNode;
-  timeline?: { model: { outcome: { kind: string } } } | null;
+  timeline?: {
+    model: { outcome: { kind: string } };
+    inputs: { awaitingInputs?: boolean };
+  } | null;
 }) => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   // The footer's buttons commit first; this then reads them for the same commit.
@@ -35,7 +40,8 @@ const MockShell = ({
     const pay = mockButtons.find((button) => button.testID === 'melt-pay');
     mockCommits.push({
       outcome: timeline?.model.outcome.kind ?? null,
-      pay: pay ? { text: pay.text, description: pay.description } : null,
+      awaiting: !!timeline?.inputs.awaitingInputs,
+      pay: pay ? { text: pay.text, description: pay.description, disabled: pay.disabled } : null,
     });
   });
   return ReactActual.createElement(ReactActual.Fragment, null, footer);
@@ -53,7 +59,10 @@ jest.mock('@/features/transactions', () => ({
   entryDetailItems: () => [],
   TransactionDetailShell: (props: {
     footer: React.ReactNode;
-    timeline?: { model: { outcome: { kind: string } } } | null;
+    timeline?: {
+      model: { outcome: { kind: string } };
+      inputs: { awaitingInputs?: boolean };
+    } | null;
   }) => MockShell(props),
   useTimelineModel: jest.requireActual(
     '@/features/transactions/components/detail/timeline/useTimelineModel'
@@ -240,7 +249,7 @@ describe('LightningSendScreen quote expiry', () => {
       );
     }
     expect(before.at(-1)?.outcome).toBe('pending');
-    expect(after.at(-1)).toEqual({ outcome: 'expired', pay: null });
+    expect(after.at(-1)).toMatchObject({ outcome: 'expired', pay: null });
   });
 
   it("keeps Pay through the quote's last valid second", async () => {
@@ -251,9 +260,53 @@ describe('LightningSendScreen quote expiry', () => {
 
   it('turns Pay on an expired preview into the fresh-quote path it already runs', async () => {
     const { after } = await acrossTheBoundary(screenActions('', { meltQuoteId: 'quote-1' }));
-    expect(after.at(-1)).toEqual({
+    expect(after.at(-1)).toMatchObject({
       outcome: 'expired',
       pay: { text: 'Get new quote', description: expect.stringMatching(/expired/i) },
     });
+  });
+
+  it('never offers a live Pay on a reopened quote before its expiry is read', async () => {
+    let resolveRead!: (quote: unknown) => void;
+    mockQuoteGet.mockReturnValue(new Promise((resolve) => (resolveRead = resolve)));
+    mockUseScreenActions.mockReturnValue(screenActions('quote-1'));
+    // Long past the quote's expiry.
+    jest.setSystemTime((EXPIRY_SEC + 3600) * 1000);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+    });
+    const reading = [...mockCommits];
+    mockCommits.length = 0;
+    await act(async () => resolveRead({ quoteId: 'quote-1', expiry: EXPIRY_SEC }));
+    const read = [...mockCommits];
+    act(() => renderer.unmount());
+    // The neutral state holds Pay's place, disabled, and names nothing.
+    expect(reading.length).toBeGreaterThan(0);
+    for (const commit of reading) {
+      expect(commit).toMatchObject({ awaiting: true, pay: { text: 'Pay', disabled: true } });
+    }
+    expect(read.at(-1)).toEqual({ outcome: 'expired', awaiting: false, pay: null });
+    for (const commit of [...reading, ...read]) {
+      expect(commit.pay === null || commit.pay.disabled === true).toBe(true);
+    }
+  });
+
+  it("knows a live preview's expiry on its first frame", async () => {
+    mockUseScreenActions.mockReturnValue(
+      screenActions('', { meltQuoteId: 'quote-1', meltQuoteExpiresAt: String(EXPIRY_SEC) })
+    );
+    jest.setSystemTime((EXPIRY_SEC + 60) * 1000);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<LightningSendScreen onCancel={jest.fn()} />);
+    });
+    act(() => renderer.unmount());
+    expect(mockCommits[0]).toMatchObject({
+      outcome: 'expired',
+      awaiting: false,
+      pay: { text: 'Get new quote' },
+    });
+    expect(mockQuoteGet).not.toHaveBeenCalled();
   });
 });

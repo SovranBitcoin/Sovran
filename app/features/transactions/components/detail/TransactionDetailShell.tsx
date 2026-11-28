@@ -156,12 +156,16 @@ export function TransactionDetailShell({
     cancelling,
   });
   const timeline = screenTimeline === undefined ? ownTimeline : screenTimeline;
+  // While the screen is still reading what decides the title, it names
+  // nothing: one title is committed, once it is known.
   const title =
     headerTitle ??
-    transactionHeaderTitle(timeline?.historyEntry ?? entry, {
-      counterpartyName: namedIdentity?.name,
-      timeline: timeline?.model ?? null,
-    });
+    (timeline?.inputs.awaitingInputs
+      ? ''
+      : transactionHeaderTitle(timeline?.historyEntry ?? entry, {
+          counterpartyName: namedIdentity?.name,
+          timeline: timeline?.model ?? null,
+        }));
   const identity = namedIdentity ? { ...namedIdentity, name: title } : undefined;
   const morph = useIdentityHeader({ identity, title, collapseAt: 48 });
   useScreenOptions(

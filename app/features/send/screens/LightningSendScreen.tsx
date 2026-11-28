@@ -78,22 +78,31 @@ export function LightningSendScreen({
   );
   const mintInfo = useMintInfo(entry?.mintUrl);
   // The quote's expiry is what turns an unpaid quote into "Quote expired" and
-  // drives the countdown. The preview carries the pre-created quote's id in
-  // metadata until the real entry takes it over.
+  // drives the countdown. The preview carries the pre-created quote's id and
+  // expiry in metadata (from the payment flow's own quote, so its first frame
+  // knows); a reopened entry reads the local quote row.
   const previewQuoteId =
     typeof entry?.metadata?.meltQuoteId === 'string' ? entry.metadata.meltQuoteId : undefined;
-  const quoteExpiry = useMeltQuoteExpiry(entry?.mintUrl, entry?.quoteId || previewQuoteId);
+  const carriedExpiry = Number(entry?.metadata?.meltQuoteExpiresAt);
+  const quoteExpiry = useMeltQuoteExpiry(
+    entry?.mintUrl,
+    entry?.quoteId || previewQuoteId,
+    Number.isFinite(carriedExpiry) ? carriedExpiry : undefined
+  );
+  // Only while the quote can still expire: a paid or reversed send never
+  // shows a countdown, and needs no expiry to be named.
+  const quoteCanExpire = !!entry && canOnchainMeltQuoteExpire(String(entry.state));
   // Built here, not inside the card, so the title, the card and the Pay button
   // all read the one model, on one clock.
   const timeline = useTimelineModel(entry, {
-    // Only `expiry` is read for melts, and only while the quote can still
-    // expire: a paid or reversed send never shows a countdown.
+    // Only `expiry` is read for melts.
     meltQuote:
-      entry && quoteExpiry !== undefined && canOnchainMeltQuoteExpire(String(entry.state))
+      quoteCanExpire && quoteExpiry.expiry !== undefined
         ? // Typed for the full bolt11 quote; only `expiry` is read.
           // ast-grep-ignore: double-assertion-tsx
-          ({ expiry: quoteExpiry } as unknown as TimelineInputs['meltQuote'])
+          ({ expiry: quoteExpiry.expiry } as unknown as TimelineInputs['meltQuote'])
         : undefined,
+    awaitingInputs: quoteCanExpire && !quoteExpiry.known,
   });
   const bip321 = useBip321Info(entry?.id);
   // History view (transactions list) → fixed mint, non-clickable "Sent with".
@@ -223,6 +232,9 @@ export function LightningSendScreen({
     canRequote: isPreview && !isHistoryView,
   });
   const requote = pay.reasonCode === 'quote-expired-requote';
+  // Until the expiry is read nobody knows whether this quote can be paid:
+  // Pay holds its place, disabled, then becomes Pay or "Get new quote".
+  const payUnknown = !!timeline?.inputs.awaitingInputs;
   // Quote-first (BTC-05): the preview carries the mint-quoted amount +
   // fee_reserve created BEFORE the Pay tap. Amount/fee/total render from the
   // quote so approved == charged; the metadata survives the preview→paid
@@ -301,7 +313,7 @@ export function LightningSendScreen({
               variant: 'primary',
               onPress: () => actions.pay.execute(),
               condition: railEnabled && !(isHistoryView && isPreview) && pay.available,
-              disabled: anyLoading,
+              disabled: anyLoading || payUnknown,
             },
           ]}
         />

@@ -39,6 +39,12 @@ export interface TimelineInputs {
   /** For onchain SEND (melt) - true when the mint settled PAID internally (no
    *  outpoint / on-chain tx), so the terminal copy must not claim "on-chain". */
   onchainSettledInternally?: boolean;
+  /**
+   * An input that decides where the payment stands is still being read (a
+   * quote's expiry). The screen names nothing until it lands, so it never
+   * commits a title, or a live Pay, that the read is about to take back.
+   */
+  awaitingInputs?: boolean;
 }
 
 /** One entry's timeline, with everything the card draws beside the rows. */
@@ -126,6 +132,7 @@ export function useTimelineModel(
     nostrSent,
     onchainConfirmationProgress,
     onchainSettledInternally,
+    awaitingInputs = false,
   }: TimelineInputs = {}
 ): ResolvedTimeline | null {
   const paymentCopy = usePaymentCopyResolver();
@@ -276,6 +283,7 @@ export function useTimelineModel(
               nostrSent,
               onchainConfirmationProgress,
               onchainSettledInternally,
+              awaitingInputs,
             },
             entryId,
             model,
@@ -294,6 +302,7 @@ export function useTimelineModel(
       nostrSent,
       onchainConfirmationProgress,
       onchainSettledInternally,
+      awaitingInputs,
       entryId,
       currentTime,
       conditions,
