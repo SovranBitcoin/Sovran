@@ -7,7 +7,7 @@
 // card are both derived from the one value. Nothing waits for the card to
 // mount and report back, so no title is ever corrected after paint.
 
-import { MintQuoteState, type MeltQuoteBolt11Response } from '@cashu/cashu-ts';
+import type { MeltQuoteBolt11Response } from '@cashu/cashu-ts';
 import type { HistoryEntry } from '@cashu/coco-core';
 import { useMemo, useState } from 'react';
 import {
@@ -103,8 +103,10 @@ export function useTimelineModel(
   const meltExpiresAt =
     historyEntry?.type === 'melt' && meltQuote?.expiry ? meltQuote.expiry * 1000 : undefined;
   const mintExpiresAt = useMemo(() => {
+    // Not gated on the entry's state: the engine reads the mint's state from
+    // more than the entry (a `pending` operation over an UNPAID quote), and a
+    // boundary that turns nothing only costs one rebuild.
     if (historyEntry?.type !== 'mint' || isOnchainMint) return undefined;
-    if (String(historyEntry.state) !== MintQuoteState.UNPAID) return undefined;
     if (!historyEntry.paymentRequest) return undefined;
     const info = decodeBolt11Invoice(historyEntry.paymentRequest);
     if (!info) return undefined;
@@ -122,12 +124,18 @@ export function useTimelineModel(
       })?.unlockAt ?? undefined
     );
   }, [historyEntry, ourPubkeys]);
-  const expiresAt = meltExpiresAt ?? mintExpiresAt ?? unlockAt;
-  // Quote expiry predicates compare whole seconds, so wait one full second.
-  const expiryClock = useBoundaryClock(
-    expiresAt === undefined ? undefined : expiresAt + 1000,
-    entryId
-  );
+  // When the model next changes its answer. A melt quote's expiry compares
+  // whole seconds, so it turns one full second after `expiry`; an invoice
+  // compares milliseconds (`now > expiresAt`), so it turns the moment after.
+  const expiryBoundary =
+    meltExpiresAt !== undefined
+      ? meltExpiresAt + 1000
+      : mintExpiresAt !== undefined
+        ? mintExpiresAt
+        : unlockAt !== undefined
+          ? unlockAt + 1000
+          : undefined;
+  const expiryClock = useBoundaryClock(expiryBoundary, entryId);
   const reclaimClock = useBoundaryClock(
     unlockAt === undefined ? undefined : unlockAt + LOCK_CLOCK_SKEW_MS,
     entryId

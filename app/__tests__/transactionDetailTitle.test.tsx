@@ -210,15 +210,13 @@ describe('transaction detail title', () => {
     expect(coldNodes.length).toBeGreaterThan(100);
   });
 
-  it('commits one title per arrival, for every step the space can take', () => {
+  it('commits the title of the model it draws, for every step the space can take', () => {
     const shifted: string[] = [];
     const seen = new Set<string>();
     for (const space of TIMELINE_SPACES) {
       walkTimelineSpace(space, (frame) => {
         if (!frame.from) return;
         const from = space.nodes.find((node) => node.name === frame.from!.name)!;
-        // Time moving on is a real change of state, not a second opinion.
-        if (from.input.currentTime !== frame.node.input.currentTime) return;
         // Same screen shape on both sides, as on a real screen.
         if (usesScreenInputs(from) !== usesScreenInputs(frame.node)) return;
         const key = `${space.flow}|${from.name}|${frame.node.name}`;
@@ -229,8 +227,25 @@ describe('transaction detail title', () => {
         act(() => {
           renderer = TestRenderer.create(element(from));
         });
-        enterNode(frame.node);
-        const commits = titlesCommittedBy(() => renderer.update(element(frame.node)));
+        mockOurPubkeys = frame.node.input.ourPubkeys;
+        // Time moving on is a change of state too: the clock runs forward,
+        // with every timer the screen set firing on the way.
+        const elapsed = frame.node.input.currentTime - from.input.currentTime;
+        const commits = titlesCommittedBy(() => {
+          if (elapsed > 0) jest.advanceTimersByTime(elapsed);
+          renderer.update(element(frame.node));
+        });
+        // Every commit's title is the one its own card model names...
+        for (const commit of commits) {
+          const own = describeTimelineSurfaces({ node: frame.node, model: commit.card! }).headerTitle;
+          if (commit.title !== own) shifted.push(`${key}: committed ${commit.title}, card says ${own}`);
+        }
+        // ...and the screen settles on the model the frame itself resolves to.
+        const expected = describeTimelineSurfaces(frame).headerTitle;
+        const last = commits.at(-1);
+        if (last && last.title !== expected) {
+          shifted.push(`${key}: settled on ${last.title}, frame says ${expected}`);
+        }
         const titles = [...new Set(commits.map((commit) => commit.title))];
         if (titles.length > 1) shifted.push(`${key}: ${titles.join(' -> ')}`);
         act(() => renderer.unmount());
