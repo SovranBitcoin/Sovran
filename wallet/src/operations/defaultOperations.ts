@@ -67,7 +67,7 @@ import {
   requireUnit,
   type AmountLike,
 } from "../amount";
-import { toAccountUnit } from "../units/accounts";
+import { toAccountUnit, toRealUnit } from "../units/accounts";
 import {
   compareMintDisplayOrder,
   deriveMintMethodCapabilityMapFromTrustedMints,
@@ -1677,6 +1677,7 @@ export function createDefaultOperations(
       const readMintInfo = config.fetchMintInfo
         ? (url: string) => config.fetchMintInfo!(url).then((info) => info ?? undefined)
         : (url: string) => mgr.mint.getMintInfo(url);
+      const reviewUnit = item?.unit ?? "sat";
       const [mintInfo, balancesByMint, isTrusted] = await Promise.all([
         readMintInfo(mintUrl).catch((e) => {
           logger.warn("operations.buildMintReviewInfo.getMintInfo.failed", {
@@ -1685,7 +1686,12 @@ export function createDefaultOperations(
           });
           return undefined;
         }),
-        mgr.wallet.balances.byMint({ mintUrls: [mintUrl] }),
+        // In the unit the model is labelled with: with no unit Coco answers
+        // in sats, which read as "4 usd" beside a cents row.
+        mgr.wallet.balances.byMint({
+          mintUrls: [mintUrl],
+          units: [toRealUnit(reviewUnit)],
+        }),
         mgr.mint.isTrustedMint(mintUrl),
       ]);
 
@@ -1798,7 +1804,7 @@ export function createDefaultOperations(
         balance: amountToNumber(
           balancesByMint[mintUrl]?.total ?? item?.balance ?? 0,
         ),
-        unit: item?.unit ?? "sat",
+        unit: reviewUnit,
         isPreferred: item?.isPreferred ?? mintUrl === preferredMintUrl,
         isTrusted,
         ...enrichment,
