@@ -7,6 +7,7 @@ import {
   nearbyPayments,
   NEARBY_PAYMENT_PREFIX,
 } from '@/features/nearPay/lib/nearbyPayments';
+import { fenceDataReset } from '@/shared/lib/account/dataResetFence';
 
 const mockStorage = new Map<string, string>();
 let mockManager: Manager;
@@ -531,4 +532,40 @@ it('does not put cached payment bytes back after Delete All clears the vault', a
 
   const raw = mockStorage.get(vaultKey);
   expect(raw ? JSON.parse(raw).outbound : {}).toEqual({});
+});
+
+it('writes nothing for a service retired by the Delete All fence, even on the same manager', async () => {
+  let publishStarted!: () => void;
+  let finishPublish!: () => void;
+  const started = new Promise<void>((resolve) => {
+    publishStarted = resolve;
+  });
+  mockNostr.mockImplementationOnce(() => {
+    publishStarted();
+    return new Promise<void>((resolve) => {
+      finishPublish = resolve;
+    });
+  });
+  await captureNearbyDelivery({ manager: mockManager, mintUrl: mint, lockPubkey: `02${pubkey}` })!(
+    'send-a'
+  );
+  const drain = nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
+  await started;
+  fenceDataReset();
+  const vaultKey = 'profile-a:nearby-payment-journal';
+  mockStorage.delete(vaultKey);
+  finishPublish();
+  await drain;
+  expect(mockStorage.has(vaultKey)).toBe(false);
+  // The same manager gets a fresh service that reads the (now empty) vault.
+  expect(nearbyPayments(mockManager).hasPendingWork()).toBe(true);
+});
+
+it('shares one vault read between the receive and delivery halves of a cold drain', async () => {
+  mockStorage.set(
+    'profile-a:nearby-payment-journal',
+    JSON.stringify({ version: 1, outbound: {}, inbound: {} })
+  );
+  await nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
+  expect(mockVaultReads).toBe(1);
 });
