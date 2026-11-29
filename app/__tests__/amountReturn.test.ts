@@ -4,8 +4,8 @@ const flow = (group: string, names: string[], index = names.length - 1) => ({
   name: group,
   state: { index, routes: names.map((name) => ({ name })) },
 });
-const root = (...routes: { name: string; state?: unknown }[]) =>
-  ({ index: routes.length - 1, routes }) as Parameters<typeof mintPickerUnderlay>[0];
+type Root = NonNullable<Parameters<typeof mintPickerUnderlay>[0]>;
+const root = (...routes: Root['routes'][number][]): Root => ({ index: routes.length - 1, routes });
 
 describe('mintPickerUnderlay', () => {
   it('is the amount screen only when that is directly beneath the current picker', () => {
