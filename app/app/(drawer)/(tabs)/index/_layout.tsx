@@ -25,7 +25,6 @@ export default function HomeLayout() {
   // Transparent header so the wallpaper shows through; the MintSelector is the
   // title. Search is its own tab (ADR 0035), so the header carries no search.
   const screenOptions = buildExpoRouterHeaderOptions({
-    iconColor,
     headerLeft: () => <HeaderProfileButton onPress={openDrawer} />,
     options: {
       title: 'Wallet',

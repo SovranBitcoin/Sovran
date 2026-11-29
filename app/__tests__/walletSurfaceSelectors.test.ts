@@ -95,12 +95,6 @@ describe('wallet surface e2e selectors', () => {
     expect(read('shared/ui/composed/SearchLayout.tsx')).toContain('testID={searchTestID}');
     expect(read('app/(drawer)/(tabs)/search/_layout.tsx')).toContain('searchTestID="search-input"');
     expect(read('features/search/screens/SearchScreen.tsx')).toContain('testID="search-screen"');
-    // Liquid-glass header buttons are accessible only WITH a label; the
-    // HeaderIconButton must forward both identity props to HeaderGlassCircle.
-    const header = read('navigation/nativeTabs.tsx');
-    expect(header).toContain(
-      '<HeaderGlassCircle onPress={onPress} testID={testID} accessibilityLabel={accessibilityLabel}>'
-    );
   });
 
   it('pins the inline cashu-token bubble AX identity in chat threads', () => {

@@ -121,7 +121,6 @@ export const icons: string[] = [
   'stash:qr-code',
   'ic:round-star',
   'humbleicons:url',
-  'mdi:menu',
   'mdi:bell-off-outline',
 
   // Mint-update glyphs (Notifications → Mints, and the Mint updates screen).

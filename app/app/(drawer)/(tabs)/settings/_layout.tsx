@@ -15,7 +15,6 @@ export default function SettingsTabLayout() {
   const openDrawer = () => navigation.dispatch(DrawerActions.openDrawer());
 
   const screenOptions = buildExpoRouterHeaderOptions({
-    iconColor: foreground,
     headerLeft: () => <HeaderProfileButton onPress={openDrawer} />,
     options: {
       title: 'Settings',

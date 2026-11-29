@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Guard: every screen that puts an app-owned glass header button
- * (ScreenHeaderAction / HeaderProfileButton / HeaderGlassCircle / HeaderIconButton)
+ * (ScreenHeaderAction / HeaderProfileButton / HeaderGlassCircle)
  * into a `headerLeft`/`headerRight` option MUST route those options through
  * `withGlassHeaderItems` (directly, or via `buildExpoRouterHeaderOptions` /
  * `createFlowLayoutScreenOptions`, which both call it).
@@ -35,7 +35,7 @@ const ALLOWLIST = new Set([
 const OPAQUE_HEADER_ALLOWLIST = new Set(['shared/ui/composed/SearchLayout.tsx']);
 
 const GLASS_COMPONENTS =
-  /\b(ScreenHeaderAction|HeaderProfileButton|HeaderGlassCircle|HeaderIconButton)\b/;
+  /\b(ScreenHeaderAction|HeaderProfileButton|HeaderGlassCircle)\b/;
 const HEADER_OPTION = /header(Left|Right)\s*:/;
 const WRAPPED =
   /\b(withGlassHeaderItems|buildExpoRouterHeaderOptions|createFlowLayoutScreenOptions)\b/;
