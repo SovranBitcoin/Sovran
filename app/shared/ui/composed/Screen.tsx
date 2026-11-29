@@ -82,7 +82,6 @@ interface ScreenProps {
   headerGradient?: boolean;
   /** Pinned selectors use solid chrome; scrolling identity pages keep the fade. */
   headerAppearance?: 'gradient' | 'opaque' | 'gradient-tabs';
-  headerGradientHeight?: number;
   headerGradientStyle?: React.ComponentProps<typeof Animated.View>['style'];
   /** Override the theme background. Defaults to `useThemeColor('surface')`. */
   bgColor?: string;
@@ -91,9 +90,7 @@ interface ScreenProps {
    * measured footer height (or 16 when no footer).
    */
   bottomPadding?: number;
-  disableHeaderSpacer?: boolean;
   onHeaderHeightChange?: (height: number) => void;
-  scrollIndicatorInsets?: { top?: number; right?: number; bottom?: number; left?: number };
   /**
    * Defer mounting the content subtree until just after the first commit so the
    * native-stack present/slide can start on a cheap frame (themed background
@@ -137,13 +134,10 @@ export function Screen({
   contentPadding,
   headerGradient = true,
   headerAppearance = 'gradient',
-  headerGradientHeight,
   headerGradientStyle,
   bgColor,
   bottomPadding,
-  disableHeaderSpacer,
   onHeaderHeightChange,
-  scrollIndicatorInsets,
   safeArea = false,
   deferContent = true,
   scrollViewRef,
@@ -244,7 +238,6 @@ export function Screen({
                   contentPadding={contentPadding}
                   headerGradient={headerGradient}
                   headerAppearance={headerAppearance}
-                  headerGradientHeight={headerGradientHeight}
                   headerGradientStyle={headerGradientStyle}
                   stickyContent={stickyContent}
                   stickyContentHeight={stickyContentHeight}
@@ -254,9 +247,7 @@ export function Screen({
                   useCustomScrollView={useCustomScrollView}
                   bottomPadding={resolvedBottomPadding}
                   bottomPaddingIncludesInset={!!footer}
-                  disableHeaderSpacer={disableHeaderSpacer}
                   onHeaderHeightChange={onHeaderHeightChange}
-                  scrollIndicatorInsets={scrollIndicatorInsets}
                   bgColor={bgColor}
                   bottomContent={contentReady ? footer : undefined}>
                   {contentReady ? framedChildren : null}

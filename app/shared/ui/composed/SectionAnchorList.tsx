@@ -20,9 +20,7 @@
  *     measures synchronously, so this handles 400+ equal-cell grids
  *     (emoji picker) at 60fps even on older devices with no size hints.
  *   - Sections are flattened into a single typed data array of
- *     `{kind:'header'|'row', sectionId, ...}` rows. For grids, callers
- *     pass `rowChunkSize > 1` and `renderRow` to lay N items per row;
- *     the chunking happens inside this component.
+ *     rows of `rowChunkSize` items, which `renderRow` lays out.
  *   - Active-anchor tracking uses `onViewableItemsChanged` (smallest
  *     visible index wins) with a ~400ms suppression window after a
  *     programmatic `scrollToIndex` to avoid feedback loops.
@@ -30,27 +28,10 @@
  *     search-results mode). When non-null, the FlashList unmounts and
  *     the anchor bar hides — caller is responsible for any inner
  *     virtualization in this branch (typically another list).
- *   - `ScrollComponent` injection lets hosts pass `SheetScrollView`
- *     so the sheet's drag-to-dismiss waits for the list to reach its
- *     top. FlashList wires it via its `renderScrollComponent` prop.
  */
 
-import React, {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from 'react';
-import {
-  LayoutChangeEvent,
-  ScrollView,
-  ScrollViewProps,
-  StyleProp,
-  StyleSheet,
-  ViewStyle,
-} from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { LayoutChangeEvent, ScrollView, StyleSheet } from 'react-native';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import {
   FlashList,
@@ -77,35 +58,17 @@ const ANCHOR_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1, minimumViewT
 
 export interface AnchorSection<T> {
   id: string;
-  /** What renders in the anchor pill. `icon` is optional — label-only is fine. */
-  anchor: { icon?: ReactNode; label: string; testID?: string };
+  /** What renders in the anchor pill. */
+  anchor: { label: string; testID?: string };
   data: T[];
-  /**
-   * Optional section-header row rendered above the section's items. Use
-   * for a label, divider, or any content that should anchor the section.
-   * When omitted, the section is demarcated by the anchor pill alone
-   * (fine for emoji-style UX where the tab IS the label).
-   */
-  renderHeader?: () => ReactNode;
 }
 
 interface SectionAnchorListProps<T> {
   sections: AnchorSection<T>[];
-  /** Per-item renderer. Used when `rowChunkSize` is 1 (the default). */
-  renderItem: (item: T, sectionId: string) => ReactNode;
-  /**
-   * Per-row renderer. Required when `rowChunkSize > 1` — the caller
-   * lays out the chunk's items horizontally (e.g. a 6-cell flex row).
-   * Headers always render at full width regardless.
-   */
-  renderRow?: (items: T[], sectionId: string, rowIndex: number) => ReactNode;
-  /**
-   * Items per row. Default 1 (one item per row). For grids, set > 1
-   * so each rendered row contains N items — the *row* is the unit of
-   * virtualization, not the individual cell. Required to be paired
-   * with `renderRow`.
-   */
-  rowChunkSize?: number;
+  /** Lays out one row's items horizontally (e.g. a 6-cell flex row). */
+  renderRow: (items: T[], sectionId: string, rowIndex: number) => ReactNode;
+  /** Items per row: the *row* is the unit of virtualization, not the cell. */
+  rowChunkSize: number;
   keyExtractor: (item: T, sectionId: string) => string;
   /**
    * Content rendered above the anchor bar (HistoryEntryHeader,
@@ -123,36 +86,8 @@ interface SectionAnchorListProps<T> {
   /** Bottom footer spacer — clears a floating bottom bar. */
   contentBottomInset?: number;
   testID?: string;
-  onLayout?: (event: LayoutChangeEvent) => void;
-  /**
-   * Injected scroll container. Defaults to react-native's `ScrollView`.
-   * Pass `SheetScrollView` inside a `Sheet` so the sheet only takes a
-   * downward drag once the list is at its top; FlashList uses this as its
-   * `renderScrollComponent`.
-   */
-  ScrollComponent?: ComponentType<ScrollViewProps & { ref?: React.Ref<unknown> }>;
   /** Color the top fade tapers to. Defaults to theme `background`. */
   topFadeColor?: string;
-  /**
-   * Extra style applied to the anchor bar's outer wrapper. Useful when
-   * the component sits inside a full-bleed container and needs its own
-   * left/right/top insets.
-   */
-  anchorBarStyle?: StyleProp<ViewStyle>;
-  /**
-   * Extra style on the FlashList's `contentContainerStyle`. Useful for
-   * `paddingHorizontal` when the rendered rows shouldn't carry their
-   * own inset. Merged with this component's own paddingTop.
-   */
-  listContentContainerStyle?: StyleProp<ViewStyle>;
-  /**
-   * External state that affects how rows render but isn't part of `sections`.
-   * FlashList recycles rows and skips re-invoking `renderItem` for mounted
-   * rows when the `data` ref is unchanged. Pass anything that should force a
-   * re-render here (selection sets, filter flags, etc.) — same convention as
-   * FlatList.
-   */
-  extraData?: unknown;
 }
 
 const PROGRAMMATIC_SCROLL_SUPPRESS_MS = 400;
@@ -162,37 +97,15 @@ const HEADROOM = 12;
 /** Portion of the anchor bar used for the gradient taper. */
 const FADE_RATIO = 0.5;
 
-/**
- * Wraps a host-injected scroll container. Module-level because the
- * `displayName` assignment is a mutation the React Compiler refuses inside a
- * component body (it skipped the whole list component for it).
- */
-function makeScrollComponentWrapper(
-  Inner: ComponentType<ScrollViewProps & { ref?: React.Ref<unknown> }>
-): ComponentType<ScrollViewProps> {
-  const Component = (props: ScrollViewProps) => <Inner {...props} />;
-  Component.displayName = 'SectionAnchorListScrollComponent';
-  return Component;
-}
-
 function listKeyExtractor<T>(item: FlatRow<T>): string {
-  if (item.kind === 'header') return `header-${item.sectionId}`;
   return item.rowKey;
 }
 
-function getItemType<T>(item: FlatRow<T>): string {
-  return item.kind;
-}
-
-type FlatRow<T> =
-  | { kind: 'header'; sectionId: string; render: () => ReactNode }
-  | { kind: 'row'; sectionId: string; items: T[]; rowIndex: number; rowKey: string };
+type FlatRow<T> = { sectionId: string; items: T[]; rowIndex: number; rowKey: string };
 
 /**
- * Flatten sections into a single virtualizable row stream. Each section's
- * optional `renderHeader` becomes a `header` row; its `data` is split into
- * `rowChunkSize`-sized chunks, each becoming a `row` row. `sectionFirstIndex`
- * maps a sectionId to the index of its first row in `flatItems` — used by
+ * Flatten sections into a single virtualizable row stream: each section's
+ * `data` split into `rowChunkSize`-sized chunks. `sectionFirstIndex` maps a sectionId to the index of its first row in `flatItems` — used by
  * `scrollToIndex` on anchor-pill taps.
  */
 function flattenSections<T>(
@@ -205,19 +118,14 @@ function flattenSections<T>(
   const firstIndex: Record<string, number> = {};
   for (const section of sections) {
     let firstRowForSection: number | undefined;
-    if (section.renderHeader) {
-      firstRowForSection = items.length;
-      items.push({ kind: 'header', sectionId: section.id, render: section.renderHeader });
-    }
     const chunkSize = Math.max(1, rowChunkSize);
     for (let i = 0; i < section.data.length; i += chunkSize) {
       const chunk = section.data.slice(i, i + chunkSize);
       const rowIndex = i / chunkSize;
       const firstKey = keyExtractor(chunk[0]!, section.id);
-      const rowKey = chunkSize === 1 ? firstKey : `${section.id}-row-${rowIndex}-${firstKey}`;
+      const rowKey = `${section.id}-row-${rowIndex}-${firstKey}`;
       if (firstRowForSection === undefined) firstRowForSection = items.length;
       items.push({
-        kind: 'row',
         sectionId: section.id,
         items: chunk,
         rowIndex,
@@ -236,8 +144,6 @@ function flattenSections<T>(
   sectionListLog.debug('sectionList.flatten', {
     sectionsIn: sections.length,
     flatRowsOut: items.length,
-    headers: items.filter((it) => it.kind === 'header').length,
-    rows: items.filter((it) => it.kind === 'row').length,
     elapsedMs,
   });
   return { flatItems: items, sectionFirstIndex: firstIndex };
@@ -245,20 +151,14 @@ function flattenSections<T>(
 
 export function SectionAnchorList<T>({
   sections,
-  renderItem,
   renderRow,
-  rowChunkSize = 1,
+  rowChunkSize,
   keyExtractor,
   aboveAnchors,
   overrideContent,
   contentBottomInset = 24,
   testID,
-  onLayout,
-  ScrollComponent,
   topFadeColor,
-  anchorBarStyle,
-  listContentContainerStyle,
-  extraData,
 }: SectionAnchorListProps<T>) {
   // Track render count + per-render timing so a stress run shows up as
   // either lots of renders (state churn) or as a slow single render
@@ -349,8 +249,7 @@ export function SectionAnchorList<T>({
   );
 
   // One-shot mount log + the inverse for unmount. Captures the size of
-  // the dataset so log-doctor's `stats` mode can correlate later events
-  // to the picker config. Mount-only refire semantics + the compiler-seam
+  // the dataset, so later events can be read against the picker config. Mount-only refire semantics + the compiler-seam
   // rationale live in useMountLog (an inline exhaustive-deps suppression
   // would make the compiler skip this whole component).
   useMountLog(
@@ -438,14 +337,6 @@ export function SectionAnchorList<T>({
     }, PROGRAMMATIC_SCROLL_SUPPRESS_MS);
   };
 
-  // Merge component-managed paddingTop with caller-supplied
-  // listContentContainerStyle (the latter typically carries
-  // paddingHorizontal).
-  const listContentContainerStyleMerged = StyleSheet.flatten([
-    listContentContainerStyle,
-    { paddingTop: viewportTopOffset },
-  ]);
-
   // Counter incremented every time FlashList invokes `renderListItem`
   // — i.e. every time a row enters the recycling pool with new data.
   // Logged in a throttled effect below so we can see "recycler invokes
@@ -453,8 +344,6 @@ export function SectionAnchorList<T>({
   const recycleCount = useRef(0);
   const lastRecycleLog = useRef(0);
 
-  // Per-row renderer for FlashList. Headers render `section.renderHeader()`
-  // wholesale; rows dispatch to `renderRow` (chunked) or `renderItem` (single).
   const renderListItem = ({ item }: ListRenderItemInfo<FlatRow<T>>) => {
     recycleCount.current += 1;
     const now = Date.now();
@@ -468,34 +357,11 @@ export function SectionAnchorList<T>({
         sectionListLog.debug('sectionList.recycle.rate', { invokesLastSec: rate });
       }
     }
-    let content: ReactNode = null;
-    if (item.kind === 'header') {
-      content = item.render();
-    } else if (rowChunkSize > 1) {
-      content = renderRow ? renderRow(item.items, item.sectionId, item.rowIndex) : null;
-    } else {
-      const single = item.items[0];
-      content = single === undefined ? null : renderItem(single, item.sectionId);
-    }
-
-    return <>{content}</>;
+    return <>{renderRow(item.items, item.sectionId, item.rowIndex)}</>;
   };
 
-  // `renderScrollComponent` lets the host inject its scroll container
-  // (e.g. `SheetScrollView` inside a sheet). Default to
-  // the standard react-native ScrollView when no host wraps us.
-  // KEPT as an explicit useMemo: this creates a component type — if its
-  // identity ever changed between renders FlashList would remount its
-  // scroll container (scroll position reset). Compiler memoization is an
-  // optimization, not a contract; the explicit memo makes it one.
-  // ast-grep-ignore: no-manual-memo-tsx
-  const renderScrollComponent = useMemo(
-    () => (ScrollComponent ? makeScrollComponentWrapper(ScrollComponent) : undefined),
-    [ScrollComponent]
-  );
-
   return (
-    <View className="flex-1" testID={testID} onLayout={onLayout}>
+    <View className="flex-1" testID={testID}>
       {/* Body — virtualized FlashList for sections, or wholesale
           `overrideContent` (e.g. search-results mode). Chrome is
           absolute-positioned over the top edge regardless. */}
@@ -511,8 +377,7 @@ export function SectionAnchorList<T>({
             data={flatItems}
             renderItem={renderListItem}
             keyExtractor={listKeyExtractor}
-            getItemType={getItemType}
-            extraData={{ extraData, contentBottomInset }}
+            extraData={{ contentBottomInset }}
             ListFooterComponent={<View style={{ height: contentBottomInset }} />}
             // Tuned down from 250 → 150 after a stress test showed that
             // continuous fast scroll across many sections caused 6s+ JS
@@ -522,12 +387,11 @@ export function SectionAnchorList<T>({
             // enough to avoid blank flashes at typical scroll velocities,
             // small enough that fast flicks don't pre-render a long tail.
             drawDistance={150}
-            contentContainerStyle={listContentContainerStyleMerged}
+            contentContainerStyle={{ paddingTop: viewportTopOffset }}
             onViewableItemsChanged={handleViewableItemsChanged}
             viewabilityConfig={ANCHOR_VIEWABILITY_CONFIG}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-            renderScrollComponent={renderScrollComponent}
           />
         </ScrollHapticsBoundary>
       )}
@@ -551,7 +415,7 @@ export function SectionAnchorList<T>({
         <View pointerEvents="box-none" style={{ zIndex: zIndex.raised }}>
           {aboveAnchors != null && <View onLayout={handleAboveAnchorsLayout}>{aboveAnchors}</View>}
           {showAnchors && (
-            <View onLayout={handleAnchorBarLayout} style={[styles.anchorBarOuter, anchorBarStyle]}>
+            <View onLayout={handleAnchorBarLayout} style={styles.anchorBarOuter}>
               <ScrollHapticsBoundary>
                 <ScrollView
                   ref={tabScrollRef}
@@ -580,7 +444,6 @@ export function SectionAnchorList<T>({
                           styles.anchorPill,
                           { backgroundColor: isSelected ? surfaceTertiary : 'transparent' },
                         ]}>
-                        {s.anchor.icon}
                         <Text
                           size={12}
                           bold

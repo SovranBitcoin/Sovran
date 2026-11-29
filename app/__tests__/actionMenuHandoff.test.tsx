@@ -399,7 +399,8 @@ describe('section anchor list inside a menu sheet', () => {
     const content = (single: boolean, inset: number) => (
       <SectionAnchorList
         sections={single ? sections.slice(0, 1) : sections}
-        renderItem={(item) => item}
+        rowChunkSize={1}
+        renderRow={(items) => items[0]}
         keyExtractor={(item) => item}
         contentBottomInset={inset}
       />

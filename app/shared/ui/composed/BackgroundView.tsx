@@ -8,7 +8,7 @@ import {
   subscribeFullBlurShown,
 } from '@/shared/lib/theme/backgroundBlur';
 import { ReactNode, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, useWindowDimensions, ViewStyle } from 'react-native';
+import { Platform, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, {
   interpolateColor,
   useAnimatedStyle,
@@ -30,23 +30,12 @@ import {
 import { retainWallpaperMotion } from '@/shared/lib/theme/wallpaperMotion';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { useTheme } from '@/runtime/theme';
-import { isBackgroundImageTheme, getGradientColorScale } from '@/config/backgroundImageThemes';
+import { isBackgroundImageTheme } from '@/config/backgroundImageThemes';
 import { View } from '@/shared/ui/primitives/View/View';
 import { BlurView } from 'expo-blur';
 import { supportsBlur } from '@/shared/lib/version';
 import { Log, log, useRenderLogger } from '@/shared/lib/logger';
 import AnimatedSpriteBackground from './SpriteView';
-
-type BlurTint =
-  | 'light'
-  | 'dark'
-  | 'default'
-  | 'prominent'
-  | 'systemMaterial'
-  | 'systemThinMaterial'
-  | 'systemUltraThinMaterial'
-  | 'systemThickMaterial'
-  | 'systemChromeMaterial';
 
 const styles = StyleSheet.create({
   container: {
@@ -59,32 +48,12 @@ const styles = StyleSheet.create({
   },
 });
 
-const BACKGROUND_MESH_POINTS = [
-  [0, 0],
-  [0.5, 0],
-  [1, 0],
-  [0, 0.5],
-  [0.5, 0.5],
-  [1, 0.5],
-  [0, 1],
-  [0.5, 1],
-  [1, 1],
-];
-const BACKGROUND_MESH_RESOLUTION = { x: 48, y: 48 };
+/** Where the fade starts and reaches full opacity, as fractions of the viewport height. */
+const SCROLL_FADE_START = 0.3;
+const SCROLL_FADE_END = 0.6;
 const SCROLL_OVERLAY_MESH_COLUMNS = 3;
 const SCROLL_OVERLAY_MESH_ROWS = 4;
 const SCROLL_OVERLAY_MESH_RESOLUTION = { x: 24, y: 64 };
-
-function getMeshGradientColors(
-  gradientColors: Record<'100' | '200' | '300', string> | null | undefined,
-  fallbackColor: string
-) {
-  const light = gradientColors?.['100'] || fallbackColor;
-  const mid = gradientColors?.['200'] || fallbackColor;
-  const dark = fallbackColor;
-
-  return [mid, light, mid, dark, mid, light, dark, dark, mid];
-}
 
 function getScrollableOverlayMeshPoints(start: number, end: number) {
   const resolvedStart = Math.max(0, Math.min(start, 1));
@@ -119,16 +88,6 @@ interface ScrollableGradientOverlayProps {
    * Get this from ScrollView's onContentSizeChange callback
    */
   contentHeight: number;
-  /**
-   * Where the fade starts (0-1, percentage of viewport height)
-   * @default 0.3
-   */
-  blurGradientStart?: number;
-  /**
-   * Where the fade reaches full opacity (0-1, percentage of viewport height)
-   * @default 0.6
-   */
-  blurGradientEnd?: number;
 }
 
 /**
@@ -145,11 +104,7 @@ interface ScrollableGradientOverlayProps {
  *   </ScrollView>
  * </BackgroundView>
  */
-export function ScrollableGradientOverlay({
-  contentHeight,
-  blurGradientStart = 0.3,
-  blurGradientEnd = 0.6,
-}: ScrollableGradientOverlayProps) {
+export function ScrollableGradientOverlay({ contentHeight }: ScrollableGradientOverlayProps) {
   useRenderLogger('ScrollableGradientOverlay');
   const screenBackgroundColor = useThemeColor('surface');
   const { currentTheme } = useTheme();
@@ -168,11 +123,11 @@ export function ScrollableGradientOverlay({
   // so they always appear at the same pixel position relative to viewport
   const overlayLocations = ((): [number, number] => {
     if (contentHeight <= 0) {
-      return [blurGradientStart, blurGradientEnd];
+      return [SCROLL_FADE_START, SCROLL_FADE_END];
     }
     const ratio = viewportHeight / contentHeight;
-    const start = Math.min(blurGradientStart * ratio, 1);
-    const end = Math.min(blurGradientEnd * ratio, 1);
+    const start = Math.min(SCROLL_FADE_START * ratio, 1);
+    const end = Math.min(SCROLL_FADE_END * ratio, 1);
     return [start, end];
   })();
 
@@ -237,47 +192,12 @@ export function ScrollableGradientOverlay({
 // AnimatedBackgroundView - Layout-level background with animated blur transitions
 // ============================================================================
 
-interface AnimatedBackgroundViewProps {
-  children?: ReactNode;
-  /**
-   * Blur tint style
-   * @default 'dark'
-   */
-  blurTint?: BlurTint;
-  /**
-   * Additional style for the container
-   */
-  style?: ViewStyle;
-  /**
-   * Opacity for the gradient overlay at the top edge (0-1).
-   * @default 0 (transparent at top, matching the default behaviour)
-   */
-  gradientTopOpacity?: number;
-  /**
-   * Override the gradient overlay color. Defaults to the theme surface color.
-   */
-  gradientColor?: string;
-  /**
-   * Render the theme gradient as a native mesh. Useful for Android
-   * surfaces where linear gradients show banding.
-   * @default false
-   */
-  useMeshGradient?: boolean;
-}
-
 /**
  * An animated background component for use at the layout level.
  * Reads the shared background values (`useBackgroundConfig`) to animate
  * blur transitions when switching between tabs.
  */
-export function AnimatedBackgroundView({
-  children,
-  blurTint = 'dark',
-  style,
-  gradientTopOpacity = 0,
-  gradientColor,
-  useMeshGradient = false,
-}: AnimatedBackgroundViewProps) {
+export function AnimatedBackgroundView({ children }: { children?: ReactNode }) {
   useRenderLogger('AnimatedBackgroundView');
   const reducedMotion = useReducedMotion();
   const surface = useThemeColor('surface');
@@ -286,7 +206,6 @@ export function AnimatedBackgroundView({
   log.debug('bg.view.render', {
     theme: currentTheme,
     isImageTheme: isBackgroundImageTheme(currentTheme),
-    blurTint,
   });
 
   const { fullBlurOpacity, backgroundOpacity, backgroundColor } = getBackgroundValues();
@@ -341,7 +260,7 @@ export function AnimatedBackgroundView({
 
   return (
     <Log name="AnimatedBackgroundView">
-      <View style={[styles.container, style]}>
+      <View style={styles.container}>
         {/* Base background color */}
         <Animated.View style={[StyleSheet.absoluteFill, backgroundColorAnimatedStyle]} />
 
@@ -364,32 +283,13 @@ export function AnimatedBackgroundView({
                 pageIndex={index}
                 pageCount={carouselPages.length}
                 fallbackSurface={surface}
-                gradientColor={gradientColor}
-                gradientTopOpacity={gradientTopOpacity}
-                showImage
-                useMeshGradient={useMeshGradient}
               />
             ))
           ) : (
-            <WallpaperLayer
-              theme={currentTheme}
-              fallbackSurface={surface}
-              gradientColor={gradientColor}
-              gradientTopOpacity={gradientTopOpacity}
-              showImage
-              useMeshGradient={useMeshGradient}
-            />
+            <WallpaperLayer theme={currentTheme} fallbackSurface={surface} />
           )}
           {overlayTheme && (
-            <WallpaperLayer
-              theme={overlayTheme}
-              overlay
-              fallbackSurface={surface}
-              gradientColor={gradientColor}
-              gradientTopOpacity={gradientTopOpacity}
-              showImage
-              useMeshGradient={useMeshGradient}
-            />
+            <WallpaperLayer theme={overlayTheme} overlay fallbackSurface={surface} />
           )}
         </Animated.View>
 
@@ -397,7 +297,7 @@ export function AnimatedBackgroundView({
           <Animated.View
             style={[StyleSheet.absoluteFill, fullBlurAnimatedStyle]}
             pointerEvents="none">
-            <BlurView intensity={200} tint={blurTint} style={StyleSheet.absoluteFill} />
+            <BlurView intensity={200} tint="dark" style={StyleSheet.absoluteFill} />
           </Animated.View>
         )}
 
@@ -425,10 +325,6 @@ function WallpaperLayer({
   pageCount,
   overlay = false,
   fallbackSurface,
-  gradientColor,
-  gradientTopOpacity,
-  showImage,
-  useMeshGradient,
 }: {
   theme: string;
   /** Carousel page this layer belongs to; omit (with pageCount) for the
@@ -438,10 +334,6 @@ function WallpaperLayer({
   /** The programmatic-transition overlay layer (tracks overlayProgress). */
   overlay?: boolean;
   fallbackSurface: string;
-  gradientColor?: string;
-  gradientTopOpacity: number;
-  showImage: boolean;
-  useMeshGradient: boolean;
 }) {
   const layerSurface = surfaceOfTheme(theme) ?? fallbackSurface;
   const isPage = pageIndex !== undefined && pageCount !== undefined;
@@ -452,43 +344,24 @@ function WallpaperLayer({
         ? carouselLayerOpacity(carouselX.value, pageIndex as number, pageCount as number)
         : 1,
   }));
-  const meshColors = getMeshGradientColors(
-    isBackgroundImageTheme(theme) ? getGradientColorScale(theme) : null,
-    gradientColor || layerSurface
-  );
-  // Without an image (and with no explicit tint colour) the transparent→
+  // Without an image the transparent→
   // surface ramp composites to a flat surface fill — but `dither` still adds
   // visible noise to it. Paint the flat fill directly instead.
-  const isFlatFill = !isBackgroundImageTheme(theme) && !gradientColor;
+  const isFlatFill = !isBackgroundImageTheme(theme);
   const flatFillStyle = [StyleSheet.absoluteFill, { backgroundColor: layerSurface }];
   return (
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, layerStyle]}>
-      {showImage && (
-        <AnimatedSpriteBackground
-          themeName={theme}
-          backgroundColor={layerSurface}
-          motionEnabled={false}
-          imageTransitionMs={0}
-        />
-      )}
+      <AnimatedSpriteBackground
+        themeName={theme}
+        backgroundColor={layerSurface}
+        motionEnabled={false}
+        imageTransitionMs={0}
+      />
       {isFlatFill ? (
         <View style={flatFillStyle} pointerEvents="none" />
-      ) : useMeshGradient ? (
-        <MeshGradientView
-          columns={3}
-          rows={3}
-          colors={meshColors}
-          points={BACKGROUND_MESH_POINTS}
-          resolution={BACKGROUND_MESH_RESOLUTION}
-          smoothsColors
-          style={StyleSheet.absoluteFill}
-        />
       ) : (
         <LinearGradient
-          colors={[
-            withAlpha(gradientColor || layerSurface, gradientTopOpacity),
-            gradientColor || layerSurface,
-          ]}
+          colors={[withAlpha(layerSurface, 0), layerSurface]}
           locations={[0, 1]}
           dither
           style={StyleSheet.absoluteFill}

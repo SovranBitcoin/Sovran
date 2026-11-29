@@ -93,9 +93,7 @@ function chunkEmojis(emojis: EmojiEntry[]): EmojiEntry[][] {
 // Module-level stable callbacks. `keyExtractor` identity feeds
 // `SectionAnchorList`'s flatten step — an inline function defeated its
 // caching and rebuilt the 228-row flat array on every parent re-render.
-// `noop` covers the unused `renderItem` slot: this grid renders whole rows.
 const emojiKeyExtractor = (item: EmojiEntry): string => item.emoji;
-const noopRenderItem = (): null => null;
 
 const searchRowKeyExtractor = (row: EmojiEntry[], index: number): string => {
   const rowKey = row
@@ -231,7 +229,6 @@ export function EmojiPickerSheetScreen() {
         sections={CATEGORY_SECTIONS}
         rowChunkSize={COLS}
         renderRow={renderEmojiRow}
-        renderItem={noopRenderItem}
         keyExtractor={emojiKeyExtractor}
         overrideContent={overrideContent}
         topFadeColor={surface}
