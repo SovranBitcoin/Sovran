@@ -17,7 +17,8 @@ import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import type { MempoolAddressStats } from 'wallet';
 
 const MAX_ENTRIES = 100;
-// A read that finished this recently is not repeated: its answer is current.
+// A read that succeeded this recently is not repeated: its answer is current.
+// A failed read leaves nothing current, so it never spaces the next one.
 const MIN_READ_SPACING_MS = 5_000;
 
 interface MempoolAddressCacheEntry {
@@ -145,7 +146,7 @@ function abandonAllReads(): void {
 /**
  * Join the one read of `address` in flight, or start it. Every consumer of an
  * address shares that read; the last to `leave` abandons it. Returns null when
- * a read finished less than a few seconds ago, whose answer is already cached.
+ * a read succeeded less than a few seconds ago, whose answer is already cached.
  * A read abandoned or replaced meanwhile never writes the cache.
  */
 export function joinMempoolAddressRead(
@@ -170,12 +171,12 @@ export function joinMempoolAddressRead(
           throw new Error('mempool address read abandoned');
         }
         useMempoolAddressCache.getState().setAddressStats(key, stats);
+        if (inflightReads.get(key) === started) lastReadFinishedAt.set(key, Date.now());
         return stats;
       })
       .finally(() => {
         if (inflightReads.get(key) !== started) return;
         inflightReads.delete(key);
-        lastReadFinishedAt.set(key, Date.now());
       });
     // Consumers that left no longer listen; the failure is theirs to report.
     done.catch(() => undefined);
