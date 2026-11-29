@@ -226,7 +226,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/composed/search/SearchResultRows.tsx",
     "shared/ui/composed/search/UnifiedSearch.tsx",
     "shared/ui/primitives/AnimatedEmoji.tsx",
-    "shared/ui/primitives/ClayRobotAvatar.tsx",
     "shared/ui/primitives/ClaySilhouetteAvatar.tsx",
     "shared/ui/primitives/Field.tsx",
     "shared/ui/primitives/Haptics.tsx",
@@ -239,6 +238,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/primitives/View/Stack.tsx",
     "shared/ui/primitives/icon-symbol.tsx",
   ],
-  "total": 233,
+  "total": 232,
 }
 `;
