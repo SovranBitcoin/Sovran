@@ -106,7 +106,7 @@ describe("send fallback — Lightning address to npub.cash", () => {
     await tm.machine.enterAmount({ value: 200, unit: "sat" }, MINT1, {
       recipientPubkey: RECIPIENT,
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     tm.assertStep("chooseSendFallback");
     const data = tm.handlerCalls.at(-1)?.data as {
@@ -135,7 +135,7 @@ describe("send fallback — Lightning address to npub.cash", () => {
       meltTargetIsNpcFallback: true,
       recipientPubkey: RECIPIENT,
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.machine.getStep()).not.toBe("chooseSendFallback");
   });
@@ -148,7 +148,7 @@ describe("send fallback — Lightning address to npub.cash", () => {
       meltTarget: "alice@npub.cash",
       recipientPubkey: RECIPIENT,
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.machine.getStep()).not.toBe("chooseSendFallback");
   });
@@ -159,7 +159,7 @@ describe("send fallback — Lightning address to npub.cash", () => {
     await tm.machine.enterAmount({ value: 200, unit: "sat" }, MINT1, {
       recipientPubkey: RECIPIENT,
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     await tm.machine.chooseSendFallback("lightning-npc");
     expect(tm.machine.getContext().meltTargetIsNpcFallback).toBe(true);
   });
@@ -172,7 +172,7 @@ describe("send fallback — Lightning address to npub.cash", () => {
     await tm.machine.enterAmount({ value: 200, unit: "sat" }, MINT1, {
       recipientPubkey: RECIPIENT,
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.machine.getStep()).not.toBe("chooseSendFallback");
   });

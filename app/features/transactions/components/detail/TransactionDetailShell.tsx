@@ -17,7 +17,11 @@ import { View } from '@/shared/ui/primitives/View/View';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
 import { HistoryEntryHeader } from '@/features/transactions/components/detail/HistoryEntryHeader';
 import { HistoryEntryRefresh } from '@/features/transactions/components/detail/HistoryEntryRefresh';
-import { HistoryEntryTimeline } from '@/features/transactions/components/detail/timeline';
+import {
+  ResolvedTimelineCard,
+  useTimelineModel,
+  type ResolvedTimeline,
+} from '@/features/transactions/components/detail/timeline';
 import { TransactionProbe } from '@/features/transactions/components/detail/TransactionProbe';
 import {
   transactionIdentitySnapshot,
@@ -27,7 +31,7 @@ import { CounterpartyTransactions } from '@/features/transactions/components/Cou
 import { E2EActionMenuProbe } from '@/shared/lib/popup/E2EActionMenuProbe';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 
-type DetailEntry = React.ComponentProps<typeof HistoryEntryTimeline>['historyEntry'];
+type DetailEntry = ResolvedTimeline['historyEntry'];
 type MintInfo = React.ComponentProps<typeof HistoryEntryRefresh>['mintInfo'];
 
 interface TransactionDetailShellProps {
@@ -84,11 +88,15 @@ interface TransactionDetailShellProps {
    */
   statusRow?: React.ReactNode;
   /**
-   * Overrides the default timeline (HistoryEntryTimeline). Use when a screen
-   * needs extra timeline props (e.g. onchain confirmation progress); when
-   * omitted the standard timeline is rendered.
+   * The entry's timeline, when the screen knows more than the entry (a quote's
+   * expiry, our explorer's count, a payment request's delivery): build it with
+   * `useTimelineModel` and pass it here, so the title, the card and the
+   * screen's own buttons all read the one value. Omitted, the shell builds it
+   * from the entry and `cancelling`.
    */
-  timeline?: React.ReactNode;
+  timeline?: ResolvedTimeline | null;
+  /** Drawn right under the timeline card (explorer link, acceleration). */
+  afterTimeline?: React.ReactNode;
   /**
    * Screen-specific content rendered after the timeline — typically the
    * DetailsSection and any trailing widgets.
@@ -131,7 +139,8 @@ export function TransactionDetailShell({
   headerTitle,
   beforeStatus,
   statusRow,
-  timeline,
+  timeline: screenTimeline,
+  afterTimeline,
   children,
 }: TransactionDetailShellProps): React.ReactElement {
   const style = useAppStyle();
@@ -140,13 +149,31 @@ export function TransactionDetailShell({
   // One phrase names the screen and the person: the collapsed bar shows the
   // icon and this title beneath it, so "Paid Alex" must not become "Alex" on
   // the way into the header.
+  // The title and the card below read one timeline, built in this render
+  // before either paints, so the title never names a state the card does not
+  // show — not on the first frame, and not for one frame after a new entry.
+  const ownTimeline = useTimelineModel(screenTimeline === undefined ? entry : undefined, {
+    cancelling,
+  });
+  const timeline = screenTimeline === undefined ? ownTimeline : screenTimeline;
+  const awaitingTitle = headerTitle === undefined && !!timeline?.awaitingInputs;
+  // While the screen is still reading what decides the title, it names
+  // nothing: one title is committed, once it is known.
   const title =
-    headerTitle ?? transactionHeaderTitle(entry, { counterpartyName: namedIdentity?.name });
+    headerTitle ??
+    (awaitingTitle
+      ? ''
+      : transactionHeaderTitle(timeline?.historyEntry ?? entry, {
+          counterpartyName: namedIdentity?.name,
+          timeline: timeline?.model ?? null,
+        }));
   const identity = namedIdentity ? { ...namedIdentity, name: title } : undefined;
   const morph = useIdentityHeader({ identity, title, collapseAt: 48 });
   useScreenOptions(
-    () => (title ? { headerTitle: morph.headerTitle } : {}),
-    [title, identity?.picture, identity?.seed]
+    // An awaited title is set, blank: setting none would leave the route's own
+    // title, or the previous entry's, standing in for it.
+    () => (title || awaitingTitle ? { headerTitle: morph.headerTitle } : {}),
+    [title, awaitingTitle, identity?.picture, identity?.seed]
   );
   const scrollViewRef = useRef<ScrollView>(null);
   const scrollContentRef = useRef<NativeView>(null);
@@ -242,17 +269,14 @@ export function TransactionDetailShell({
           {entry
             ? (statusRow ?? <HistoryEntryRefresh historyEntry={entry} mintInfo={mintInfo} />)
             : statusRow}
-          {(entry || timeline) && (
+          {entry && (
             <View
               ref={timelineRef}
               collapsable={false}
               onLayout={focusTimeline}
               testID="transaction-timeline-anchor">
-              {entry
-                ? (timeline ?? (
-                    <HistoryEntryTimeline historyEntry={entry} cancelling={cancelling} />
-                  ))
-                : timeline}
+              {timeline ? <ResolvedTimelineCard timeline={timeline} /> : null}
+              {afterTimeline}
             </View>
           )}
           {entry && counterpartyPubkey ? (

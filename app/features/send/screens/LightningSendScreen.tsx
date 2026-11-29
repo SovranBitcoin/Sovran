@@ -23,6 +23,8 @@ import { log, useLifecycleLogger } from '@/shared/lib/logger';
 import {
   HistoryEntryRefresh,
   TransactionDetailShell,
+  useTimelineModel,
+  type TimelineInputs,
   TransactionLocationSection,
   useBip321Info,
   transactionLeadDetailItems,
@@ -42,12 +44,15 @@ import { formatAmount } from '@/shared/lib/currency';
 import { amountToNumber } from 'wallet/amount';
 import { MiddleEllipsisValue } from '@/shared/ui/composed/MiddleEllipsisValue';
 import { useMintInfo } from '@/shared/hooks/useMintInfo';
+import { useMeltQuoteExpiry } from '@/shared/hooks/useMeltQuoteExpiry';
+import { canOnchainMeltQuoteExpire } from '@/shared/lib/cashu/onchainMelt';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
 import { useNostrSocialStore } from '@/shared/stores/profile/nostrSocialStore';
 import { consumePendingZap, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { ZappedPostSection } from '@/features/transactions/components/detail/ZappedPostSection';
+import { useMeltPay } from '../hooks/useMeltPay';
 import { MeltDestinationFingerprintProbe } from '../components/MeltDestinationFingerprintProbe';
 import { MeltSelectedMintProbe } from '../components/MeltSelectedMintProbe';
 
@@ -73,9 +78,32 @@ export function LightningSendScreen({
     meltHistoryEntry
   );
   const mintInfo = useMintInfo(entry?.mintUrl);
+  // The quote's expiry is what turns an unpaid quote into "Quote expired" and
+  // drives the countdown.
+  const quoteExpiry = useMeltQuoteExpiry(mintUrl, entry);
+  // Only while the quote can still expire: a paid or reversed send never
+  // shows a countdown, and needs no expiry to be named.
+  const quoteCanExpire = !!entry && canOnchainMeltQuoteExpire(String(entry.state));
+  // Built here, not inside the card, so the title, the card and the Pay button
+  // all read the one model, on one clock.
+  const timeline = useTimelineModel(entry, {
+    // Only `expiry` is read for melts.
+    meltQuote:
+      quoteCanExpire && quoteExpiry.expiry !== undefined
+        ? // Typed for the full bolt11 quote; only `expiry` is read.
+          // ast-grep-ignore: double-assertion-tsx
+          ({ expiry: quoteExpiry.expiry } as unknown as TimelineInputs['meltQuote'])
+        : undefined,
+    awaitingInputs: quoteCanExpire && quoteExpiry.reading,
+  });
   const bip321 = useBip321Info(entry?.id);
   // History view (transactions list) → fixed mint, non-clickable "Sent with".
   const isHistoryView = useIsTransactionHistoryView();
+  const pay = useMeltPay({
+    pay: actions.pay,
+    timeline,
+    canRequote: !isHistoryView,
+  });
 
   // Recipient identity for the navigation header. The machine threads both
   // pubkey (NIP-05) and profile (kind-0) through `entry.metadata` via
@@ -250,8 +278,8 @@ export function LightningSendScreen({
                 // A synthetic preview has no operation or quote to roll back;
                 // Cancel simply leaves it. Prepared quotes still release their
                 // reserved proofs before navigation.
-                if (!isPreview) await actions.cancel.execute();
-                onCancel();
+                if (isPreview) onCancel();
+                else await actions.cancel.execute({ onCancelled: onCancel });
               },
               // Hidden while the pay is in flight — a disabled X mid-payment
               // reads as a broken button. Synthetic previews remain directly
@@ -262,12 +290,17 @@ export function LightningSendScreen({
             },
             {
               testID: 'melt-pay',
-              text: actions.pay.loading ? 'Sending...' : 'Pay',
-              icon: actions.pay.loading ? 'ri:loader-line' : 'ri:send-plane-2-fill',
+              text: actions.pay.loading ? 'Sending...' : pay.requote ? 'Get new quote' : 'Pay',
+              icon: actions.pay.loading
+                ? 'ri:loader-line'
+                : pay.requote
+                  ? 'mdi:refresh'
+                  : 'ri:send-plane-2-fill',
+              ...(pay.requote && pay.reason ? { description: pay.reason } : {}),
               variant: 'primary',
-              onPress: () => actions.pay.execute(),
-              condition: railEnabled && !(isHistoryView && isPreview) && actions.pay.available,
-              disabled: anyLoading,
+              onPress: pay.press,
+              condition: railEnabled && !(isHistoryView && isPreview) && pay.shown,
+              disabled: anyLoading || pay.disabled,
             },
           ]}
         />
@@ -282,6 +315,7 @@ export function LightningSendScreen({
       entry={entry}
       source={source}
       footer={bottomButtons}
+      timeline={timeline}
       headerIdentity={
         recipientPubkey && headerDisplayName
           ? {

@@ -15,6 +15,9 @@ export {
   TimelineCardView,
   getExpiryBadgeText,
   useStatusHeaderColor,
+  useTimelineModel,
+  type ResolvedTimeline,
+  type TimelineInputs,
 } from './components/detail/timeline';
 export { TransactionDetailShell } from './components/detail/TransactionDetailShell';
 export { AccelerateSection } from './components/detail/AccelerateSection';

@@ -15,12 +15,15 @@ import {
   nfcSendFailedPopup,
   paramPopup,
   sendMemoPopup,
+  staticPopup,
 } from '@/shared/lib/popup';
 import * as Clipboard from 'expo-clipboard';
 import { writeTokenToNFC } from '@/shared/lib/nfc';
 import { getEncodedToken } from '@cashu/cashu-ts';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { paymentLog } from '@/shared/lib/logger';
+import { createScreenActionManager } from '../../wallet/src/screen-actions/createManager';
+import type { ScreenActionManager } from '../../wallet/src/screen-actions/types';
 import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 
 const mockNavigate = jest.fn();
@@ -45,6 +48,7 @@ jest.mock('wallet', () => ({
   // The real checked encoder, over this file's mocked cashu-ts encoder.
   encodeTokenChecked: (token: unknown) =>
     jest.requireActual('../../wallet/src/ecash').encodeTokenChecked(token),
+  meltMethodForTarget: () => 'bolt11',
 }));
 
 jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
@@ -87,7 +91,11 @@ jest.mock('@/shared/lib/interactions', () => ({
   // The picker's dismissal is followed a frame later; here, at once.
   afterNextFrame: (callback: () => void) => callback(),
 }));
-jest.mock('@cashu/cashu-ts', () => ({ getDecodedToken: jest.fn(), getEncodedToken: jest.fn() }));
+jest.mock('@cashu/cashu-ts', () => ({
+  ...jest.requireActual('@cashu/cashu-ts'),
+  getDecodedToken: jest.fn(),
+  getEncodedToken: jest.fn(),
+}));
 jest.mock('@/features/bitchat/hooks/useBitchatNickname', () => ({
   getBitchatNickname: jest.fn(() => 'Self Sender'),
 }));
@@ -98,6 +106,7 @@ jest.mock('@/shared/lib/logger', () => ({
   paymentLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   cashuLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  mintUrlLogFields: () => ({}),
 }));
 jest.mock('@/shared/lib/id', () => ({ mintLocalId: jest.fn((prefix: string) => `${prefix}-id`) }));
 jest.mock('@/shared/lib/cashu/utils', () => ({ buildReceiveHistoryEntry: jest.fn() }));
@@ -476,6 +485,48 @@ describe('createSovranHandlers profile routing', () => {
       mockMintPickerIsSheet.mockReturnValue(true);
     }
   );
+
+  it("hands the Lightning preview its quote's expiry, so its first frame knows it", async () => {
+    // @ts-expect-error navigateToMeltPreview reads only getContext.
+    const machine: PaymentMachine = { getContext: jest.fn(() => ({})) };
+    const handlers = createSovranHandlers({
+      machine,
+      getManager: () => null,
+      getRootNavigationState: () => ({
+        index: 0,
+        routes: [{ name: '(send-flow)', state: { index: 0, routes: [{ name: 'amount' }] } }],
+      }),
+    });
+    const meltTarget = 'lnbc400n1expiry';
+    await handlers.navigateToMeltPreview?.({
+      localPreviewId: 'melt-preview-7',
+      mintUrl: 'https://mint.example',
+      meltTarget,
+      unit: 'sat',
+      amount: 40,
+      phase: { kind: 'preview' },
+      meltQuote: {
+        quoteId: 'quote-1',
+        expiresAt: 1_800_000_600,
+        quoteAmount: 40,
+        feeReserve: 2,
+        unit: 'sat',
+        method: 'bolt11',
+        mintUrl: 'https://mint.example',
+        meltTarget,
+        flowAmount: 40,
+      },
+    });
+    const params = mockNavigate.mock.calls.at(-1)?.[0]?.params as { meltHistoryEntry: string };
+    const shown = JSON.parse(params.meltHistoryEntry);
+    // What Pay on that screen is bound to.
+    expect(shown.id).toBe('melt-preview-7');
+    expect(shown.metadata).toMatchObject({
+      meltQuoteId: 'quote-1',
+      meltQuoteExpiresAt: '1800000600',
+      meltTarget,
+    });
+  });
 
   it('serializes the Create Ecash entry source into the amount route', async () => {
     // @ts-expect-error enterAmount only reads no machine methods.
@@ -920,6 +971,22 @@ it('shows the NFC unfunded-unit explanation from the wallet', () => {
   });
 });
 
+it('tells a refused Pay that its payment is no longer open', () => {
+  void createSovranNotifications().onPaymentNotCurrent?.();
+  expect(staticPopup).toHaveBeenCalledWith('payment-not-current');
+});
+
+it("tells a refused melt Cancel in the wallet package's own words", () => {
+  const message = 'The payment may still complete.';
+  const failed = { operationId: 'op-1', message, mintUnreachable: false };
+  void createSovranNotifications().onMeltCancelFailed?.({ ...failed, authored: true });
+  expect(staticPopup).toHaveBeenLastCalledWith('could-not-cancel', { text: message });
+  void createSovranNotifications().onMeltCancelFailed?.({ ...failed, authored: false });
+  expect(staticPopup).toHaveBeenLastCalledWith('could-not-cancel', {
+    failure: { service: 'cashu', error: message },
+  });
+});
+
 describe('createSovranNotifications scan history', () => {
   const { setTransactionAnnotation } = jest.requireMock(
     '@/shared/stores/profile/transactionAnnotationStore'
@@ -1003,6 +1070,67 @@ describe('send token export actions', () => {
     expect(copyPopup).toHaveBeenCalledWith('token');
     await send().copy!(context({}, 'emoji') as never);
     expect(copyTokenAsEmoji).toHaveBeenCalledWith('cashuBencoded');
+  });
+
+  // The button was pressed while the token could be handed over: NFC starts
+  // 400 ms later, and a copy menu can stay open for as long as it likes.
+  describe('once the token may no longer be handed over', () => {
+    const shareContent = jest.fn(async () => undefined);
+    function screen(cancel = async () => {}) {
+      const manager: ScreenActionManager<'sendToken'> = createScreenActionManager({
+        screenType: 'sendToken',
+        handlers: { ...send(), cancel },
+        getContext: () => ({
+          ...context(),
+          entry: manager.getEntry() ?? {},
+          setEntry: () => {},
+          shareContent,
+        }),
+      });
+      manager.setEntry({ ...context().entry, type: 'send', state: 'pending' });
+      return manager;
+    }
+    const handOver = async (manager: ScreenActionManager<'sendToken'>) => {
+      await manager.execute('nfc');
+      await manager.execute('copy');
+      await manager.execute('copy', { variantId: 'emoji' });
+      await manager.execute('share');
+    };
+    const handedOver = () => ({
+      nfc: jest.mocked(writeTokenToNFC).mock.calls.length,
+      copy: jest.mocked(Clipboard.setStringAsync).mock.calls.length,
+      emoji: jest.mocked(copyTokenAsEmoji).mock.calls.length,
+      share: shareContent.mock.calls.length,
+    });
+    beforeEach(() => shareContent.mockClear());
+
+    it('hands a pending token over', async () => {
+      await handOver(screen());
+      expect(handedOver()).toEqual({ nfc: 1, copy: 1, emoji: 1, share: 1 });
+    });
+
+    it.each(['rolling_back', 'rolled_back', 'rolledBack', 'finalized'])(
+      'hands nothing over in %s',
+      async (state) => {
+        const manager = screen();
+        manager.setEntry({ ...manager.getEntry(), state });
+        await handOver(manager);
+        expect(handedOver()).toEqual({ nfc: 0, copy: 0, emoji: 0, share: 0 });
+      }
+    );
+
+    it('hands nothing over from the Cancel tap on, before coco says so', async () => {
+      let finish!: () => void;
+      const manager = screen(() => new Promise<void>((resolve) => (finish = resolve)));
+      const cancelling = manager.execute('cancel');
+      await handOver(manager);
+      expect(handedOver()).toEqual({ nfc: 0, copy: 0, emoji: 0, share: 0 });
+      finish();
+      await cancelling;
+      // Not cancelled after all: the token is the sender's to hand over again.
+      await handOver(manager);
+      expect(handedOver()).toEqual({ nfc: 1, copy: 1, emoji: 1, share: 1 });
+    });
   });
 
   it.each([

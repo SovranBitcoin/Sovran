@@ -548,6 +548,15 @@ export function useScreenActions(
     return walletContextSource.subscribeWalletContext(() => session.refresh());
   }, [isAmountEntry, walletContextSource, session]);
 
+  // Pay on a melt is offered for the payment the machine is on, so the screen
+  // has to be told when the machine moves.
+  useEffect(() => {
+    if (screenType !== 'meltQuote') return;
+    // It may have moved between the first render and this.
+    session.refresh();
+    return machine.subscribe(() => session.refresh());
+  }, [screenType, machine, session]);
+
   const snapshot = useSyncExternalStore(
     session.subscribe,
     session.inspect,

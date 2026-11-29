@@ -115,19 +115,6 @@ export function getMintHistoryEntryTimeUntilExpiry(
 }
 
 /**
- * Accepts an optional `currentTimeMs` for ticker-driven UIs (e.g. countdown timers).
- * Falls back to Date.now() when omitted.
- */
-export function meltQuoteExpired(
-  meltQuote: MeltQuoteBolt11Response,
-  currentTimeMs?: number
-): boolean {
-  if (!meltQuote.expiry) return false;
-  const nowSec = Math.floor((currentTimeMs ?? Date.now()) / 1000);
-  return nowSec > meltQuote.expiry;
-}
-
-/**
  * Returns a human-readable countdown string like "expires in 14m 32s",
  * or null if no expiry or already expired.
  * Accepts an optional `currentTimeMs` for ticker-driven UIs.

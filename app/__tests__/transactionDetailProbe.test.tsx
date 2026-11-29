@@ -7,6 +7,7 @@ import { InteractionManager, Dimensions, Keyboard } from 'react-native';
 import { PaymentInfo } from '@/shared/blocks/PaymentInfo';
 import { QRCodeFrame } from '@/shared/ui/composed/QRCodeFrame';
 import TestRenderer, { act } from 'react-test-renderer';
+import type { TimelineModel } from 'wallet';
 
 import { PaymentIdentity } from '@/shared/ui/composed/Nip05Identity';
 import { TransactionDetailShell } from '@/features/transactions/components/detail/TransactionDetailShell';
@@ -20,6 +21,7 @@ const mockInnerContent = {};
 let mockReducedMotion = false;
 const mockAfterInteractions: (() => void)[] = [];
 const mockNavigateToProfile = jest.fn();
+const mockHeaderTitle = jest.fn((..._args: unknown[]) => 'Sent Lightning');
 jest.mock('@/shared/hooks/useNip05Verification', () => ({
   useNip05Verification: () => ({ state: { status: 'none' }, retry: jest.fn() }),
 }));
@@ -78,7 +80,7 @@ jest.mock('wallet', () => ({
   getCounterparty: () => mockCounterparty,
   // The title resolver is covered by wallet's own unit tests; this probe only
   // needs the shell to get A title so the header renders.
-  transactionHeaderTitle: () => 'Sent Lightning',
+  transactionHeaderTitle: (...args: unknown[]) => mockHeaderTitle(...args),
 }));
 // The shared identity resolver reaches the whole nostr data layer; this probe
 // only cares about the scroll/timeline spine, so it stands in for the answer.
@@ -169,8 +171,11 @@ jest.mock('@/features/transactions/components/detail/HistoryEntryHeader', () => 
 jest.mock('@/features/transactions/components/detail/HistoryEntryRefresh', () => ({
   HistoryEntryRefresh: () => null,
 }));
+let mockTimelineModel: TimelineModel | null = null;
 jest.mock('@/features/transactions/components/detail/timeline', () => ({
-  HistoryEntryTimeline: () => null,
+  ResolvedTimelineCard: () => null,
+  useTimelineModel: (entry: unknown) =>
+    entry && mockTimelineModel ? { historyEntry: entry, model: mockTimelineModel } : null,
 }));
 jest.mock('@/features/transactions/components/CounterpartyTransactions', () => ({
   CounterpartyTransactions: () => <view data-testid="related-transactions" />,
@@ -237,12 +242,19 @@ describe('TransactionDetailShell device probe', () => {
       mockReducedMotion = reducedMotion;
       mockScrollTo.mockClear();
       let timelineY = 540;
+      const pendingSend = {
+        id: 'send-1',
+        type: 'send' as const,
+        amount: 50,
+        unit: 'sat',
+        state: 'pending',
+      };
       const detail = (key?: string, cancelling = false) => (
         <TransactionDetailShell
           screenName="SendTokenScreen"
           testID="scroll-fixture"
+          entry={pendingSend as never}
           footer={null}
-          timeline={<view />}
           timelineFocusKey={key}
           cancelling={cancelling}>
           <view />
@@ -286,6 +298,44 @@ describe('TransactionDetailShell device probe', () => {
       mockReducedMotion = false;
     }
   );
+
+  it('names the screen from the timeline built in the same render, from the first call', () => {
+    const entry = { id: 'melt-1', type: 'melt' as const, amount: 50, unit: 'sat', state: 'UNPAID' };
+    mockTimelineModel = {
+      steps: [
+        {
+          id: 'expired',
+          rowKey: 'submitted',
+          state: 'expired',
+          displayLabel: 'Quote expired',
+          stepType: 'expired',
+        },
+      ],
+      outcome: { kind: 'expired' },
+      doneRowKeys: [],
+      flow: 'lightning-melt',
+    };
+    mockHeaderTitle.mockClear();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <TransactionDetailShell
+          screenName="LightningSendScreen"
+          testID="title-follows-timeline"
+          entry={entry as never}
+          footer={null}>
+          <view />
+        </TransactionDetailShell>
+      );
+    });
+    // No call ever reads the entry alone: there is nothing to wait for.
+    for (const call of mockHeaderTitle.mock.calls) {
+      expect(call[1]).toMatchObject({ timeline: mockTimelineModel });
+    }
+    expect(mockHeaderTitle).toHaveBeenCalled();
+    act(() => renderer.unmount());
+    mockTimelineModel = null;
+  });
 
   it('commits the known detail and exact blank QR frame before deferred work or payload resolution', () => {
     mockCounterparty = { pubkey: 'fixture-counterparty' };

@@ -42,8 +42,6 @@ interface PaymentInfoProps {
   unit: string;
   /** Hidden receive rails preload data without encoding or animating a QR. */
   active?: boolean;
-  /** Keep the QR visible while temporarily disabling its copy gesture. */
-  copyDisabled?: boolean;
   data: string | { name: string; value: string }[];
   copyTarget: CopyTarget;
   animated?: boolean;
@@ -58,7 +56,6 @@ interface PaymentInfoProps {
 export function PaymentInfo({
   unit,
   active = true,
-  copyDisabled = false,
   data,
   copyTarget,
   animated = false,
@@ -185,13 +182,12 @@ export function PaymentInfo({
           accessible
           accessibilityRole="imagebutton"
           accessibilityLabel="Sensitive payment visual"
-          accessibilityHint={copyDisabled ? undefined : 'Copies the payment details'}
-          accessibilityState={{ disabled: copyDisabled }}
-          accessibilityActions={copyDisabled ? undefined : ACTIVATE_ACTIONS}
-          onAccessibilityAction={copyDisabled ? undefined : handleAccessibilityAction}
+          accessibilityHint="Copies the payment details"
+          accessibilityActions={ACTIVATE_ACTIONS}
+          onAccessibilityAction={handleAccessibilityAction}
           importantForAccessibility="yes"
           collapsable={false}>
-          <Pressable accessible={false} disabled={copyDisabled} onPress={handleCopyPress}>
+          <Pressable accessible={false} onPress={handleCopyPress}>
             <AnimatedQRCode
               padding={PAYMENT_QR_PADDING}
               unit={unit}

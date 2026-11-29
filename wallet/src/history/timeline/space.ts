@@ -11,8 +11,15 @@
 // every frame. It is fixture data, imported only through `wallet/timeline-space`.
 
 import type { PaymentCopyResolver } from '../../copy';
+import {
+  getAvailableActions,
+  meltQuotePayAvailability,
+  payForCurrentPayment,
+} from '../../screen-actions/availability';
+import { canHandOverSendToken } from '../filters';
 import { transactionHeaderPhase, transactionHeaderTitle } from '../header-title';
 import { getCardLabel, getStatusColorType, getStatusHeader } from './classify';
+import { DEFAULT_PAYMENT_COPY } from './context';
 import { buildTimelineModel } from './engine';
 import type { BuildTimelineInput, TimelineModel } from './types';
 
@@ -91,14 +98,36 @@ interface TimelineSurfaces {
   cardLabel: string;
   statusHeader: string;
   statusColor: ReturnType<typeof getStatusColorType>;
+  /** The title the detail screen shows: read with the timeline it draws. */
   headerTitle: string;
   headerPhase: string;
   /**
    * Set when the screen title and the timeline tell different stories, as
-   * "title says X, timeline says Y". The title reads only the entry; the
-   * timeline also reads the clock, the quote and the error.
+   * "title says X, timeline says Y".
    */
   disagreement: string | null;
+  /**
+   * The same check for the title read off the entry alone: what a caller
+   * without the timeline would show. No detail screen does: they build the
+   * timeline before the title. The entry cannot know the quote's expiry, our
+   * explorer's count or a cancel tap.
+   */
+  entryOnlyDisagreement: string | null;
+  /** Set when the card's label and the timeline under it disagree. */
+  cardDisagreement: string | null;
+  /**
+   * Set when the screen offers Pay, Cancel or the token itself (QR, copy,
+   * share, NFC) on a payment the timeline says has ended or is being reversed,
+   * as "offers X, timeline says Y". Read for both screens below.
+   */
+  actionDisagreement: string | null;
+  /**
+   * What the screen a history entry opens offers: no live payment flow behind
+   * it, so never Pay. Each screen's own test holds it to this list.
+   */
+  offered: readonly string[];
+  /** The same on the screen the payment is being made from, and can retry on. */
+  offeredLive: readonly string[];
 }
 
 // The title's phases for each way a timeline can end. An open timeline is
@@ -113,27 +142,135 @@ const TITLE_PHASES: Record<TimelineModel['outcome']['kind'], readonly string[]> 
   empty: [],
 };
 
+function titleDisagreement(phase: string, model: TimelineModel): string | null {
+  const { steps, outcome } = model;
+  // A reversed melt with a recorded failure ends in the rolled-back kind, but
+  // it is a failed payment, not a cancellation: the row says "Payment failed".
+  const paymentFailed = steps.some((step) => step.id === 'payment-failed');
+  // A reversal in flight has not ended yet: the title may not call it done.
+  const reversing = steps.some((step) => step.id === 'cancelling');
+  const expected = paymentFailed
+    ? ['failed']
+    : reversing
+      ? ['reversing']
+      : TITLE_PHASES[outcome.kind];
+  return expected.length > 0 && !expected.includes(phase)
+    ? `title says ${phase}, timeline says ${outcome.kind}`
+    : null;
+}
+
+// Which endings each card status may sit over. "Ready" is the one open
+// status with a claim about the open row: nothing is under way yet.
+const CARD_STATUS_OUTCOMES: Record<string, readonly TimelineModel['outcome']['kind'][]> = {
+  complete: ['settled'],
+  failed: ['failed', 'already-spent'],
+  expired: ['expired'],
+  cancelled: ['rolled-back'],
+  alreadySpent: ['already-spent'],
+  notAdded: ['already-spent'],
+  ready: ['pending'],
+  inProgress: ['pending'],
+  waiting: ['pending'],
+  awaitingPayment: ['pending'],
+  pending: ['pending'],
+};
+
+function cardDisagreement(cardLabel: string, model: TimelineModel): string | null {
+  const status = cardLabel.split(' • ')[1];
+  if (status === undefined) return null;
+  const key = Object.keys(CARD_STATUS_OUTCOMES).find(
+    (candidate) => DEFAULT_PAYMENT_COPY.text(`timeline.status.${candidate}` as never) === status
+  );
+  if (!key) return `card says ${status}, which no ending explains`;
+  const { steps, outcome } = model;
+  const paymentFailed = steps.some((step) => step.id === 'payment-failed');
+  const kind = paymentFailed ? 'failed' : outcome.kind;
+  if (!CARD_STATUS_OUTCOMES[key].includes(kind)) return `card says ${key}, timeline says ${kind}`;
+  const open = steps[steps.length - 1];
+  if (key === 'ready' && (open?.stepType === 'current' || open?.stepType === 'waiting')) {
+    return 'card says ready, timeline is working';
+  }
+  return null;
+}
+
+/**
+ * The primary actions and hand-over surfaces a detail screen offers for this
+ * node, from the same availability rules the screen uses. Payment-request sends have a screen of
+ * their own and are not read here.
+ */
+function offeredActions(
+  node: TimelineSpaceNode,
+  model: TimelineModel,
+  live: boolean
+): string[] {
+  const { historyEntry, currentTime, tokenCreated, nostrSent, cancelling } = node.input;
+  const entry = historyEntry as unknown as Record<string, unknown>;
+  if (historyEntry.type === 'melt') {
+    const actions = getAvailableActions('meltQuote', entry, currentTime);
+    const pay = meltQuotePayAvailability(payForCurrentPayment(actions.pay, live), model, {
+      canRequote: false,
+    });
+    return [...(pay.available ? ['pay'] : []), ...(actions.cancel.available ? ['cancel'] : [])];
+  }
+  if (historyEntry.type === 'send' && tokenCreated === undefined && nostrSent === undefined) {
+    const actions = getAvailableActions('sendToken', entry, currentTime);
+    return [
+      // From the Cancel tap on, the footer's buttons are all disabled.
+      ...(['copy', 'share', 'nfc', 'cancel'] as const).filter(
+        (name) => actions[name].available && !cancelling
+      ),
+      // The QR card above the timeline: scanned, or tapped to copy.
+      ...(canHandOverSendToken(historyEntry, { cancelling }) ? ['the token QR'] : []),
+    ];
+  }
+  return [];
+}
+
+function actionDisagreement(node: TimelineSpaceNode, model: TimelineModel): string | null {
+  const { outcome, steps } = model;
+  const reversing = steps.some((step) => step.id === 'cancelling');
+  const ended = outcome.kind !== 'pending' && outcome.kind !== 'empty';
+  const all = [false, true].flatMap((live) => offeredActions(node, model, live));
+  const wrong = [...new Set(all)].filter((action) =>
+    reversing
+      ? true
+      : // Cancelling an expired quote is how its reserved ecash comes back.
+        ended && !(action === 'cancel' && outcome.kind === 'expired')
+  );
+  return wrong.length > 0
+    ? `offers ${wrong.join(' and ')}, timeline says ${reversing ? 'reversing' : outcome.kind}`
+    : null;
+}
+
 export function describeTimelineSurfaces(
   frame: Pick<TimelineFrame, 'node' | 'model'>,
   paymentCopy?: PaymentCopyResolver
 ): TimelineSurfaces {
   const { historyEntry, tokenCreated, nostrSent } = frame.node.input;
-  const { steps, outcome } = frame.model;
-  const headerPhase = transactionHeaderPhase(historyEntry);
-  const expected = TITLE_PHASES[outcome.kind];
-  // The title decides a mint invoice's expiry by the device clock, the fixture
+  const { model } = frame;
+  const { steps, outcome } = model;
+  const headerPhase = transactionHeaderPhase(historyEntry, model);
+  const entryPhase = transactionHeaderPhase(historyEntry);
+  // The entry decides a mint invoice's expiry by the device clock, the fixture
   // by its own; an open timeline under an "expired" title is that difference.
-  const clockArtefact = headerPhase === 'expired' && outcome.kind === 'pending';
+  const clockArtefact = entryPhase === 'expired' && outcome.kind === 'pending';
+  const cardLabel = getCardLabel(historyEntry, steps, tokenCreated, nostrSent, paymentCopy);
   return {
-    cardLabel: getCardLabel(historyEntry, steps, tokenCreated, nostrSent, paymentCopy),
+    cardLabel,
     statusHeader: getStatusHeader(steps),
     statusColor: getStatusColorType(steps),
-    headerTitle: transactionHeaderTitle(historyEntry, paymentCopy ? { paymentCopy } : {}),
+    headerTitle: transactionHeaderTitle(historyEntry, {
+      timeline: model,
+      ...(paymentCopy ? { paymentCopy } : {}),
+    }),
     headerPhase,
-    disagreement:
-      expected.length > 0 && !expected.includes(headerPhase) && !clockArtefact
-        ? `title says ${headerPhase}, timeline says ${outcome.kind}`
-        : null,
+    disagreement: titleDisagreement(headerPhase, model),
+    entryOnlyDisagreement: clockArtefact ? null : titleDisagreement(entryPhase, model),
+    // Only with the default wording: the check matches the label's words.
+    cardDisagreement: paymentCopy ? null : cardDisagreement(cardLabel, model),
+    actionDisagreement: actionDisagreement(frame.node, model),
+    offered: offeredActions(frame.node, model, false),
+    offeredLive: offeredActions(frame.node, model, true),
   };
 }
 
@@ -315,6 +452,8 @@ const MELT_STATES: StateValue[] = [
   { state: 'rolled_back', rank: 9, terminal: true, extra: { error: 'Recovered: payment failed' } },
   { state: 'rolled_back', rank: 9, terminal: true, extra: { error: 'User cancelled' } },
   { state: 'rolled_back', rank: 9, terminal: true, extra: { error: 'Rollback requested by handler' } },
+  // A legacy record with no date of its own.
+  { state: 'rolling_back', rank: 8, reversing: true, extra: { updatedAt: undefined } },
 ];
 
 function meltNodes(onchain: boolean): TimelineSpaceNode[] {
@@ -338,15 +477,33 @@ function meltNodes(onchain: boolean): TimelineSpaceNode[] {
         [false, true].forEach((offchain) => {
           // Off-chain settlement is only ever asserted on a PAID quote.
           if (offchain && value.rank !== 2) return;
-          nodes.push({
-            name: `${value.state}#${stateIndex}/${key}${offchain ? '/offchain' : ''}`,
-            input: {
-              historyEntry: melt,
-              currentTime: CREATED_AT,
-              onchainConfirmationProgress: PROGRESS[key],
-              onchainSettledInternally: offchain,
-            },
-            at: { stateIndex, progress: key, offchain },
+          // The screen hands the quote over only while it can still expire:
+          // before anything is broadcast. Whatever else can happen can also
+          // happen after that moment (an expired quote is cancelled; one paid
+          // in its last second settles), seen or not by our explorer.
+          const clocks: (keyof typeof CLOCK_RANK)[] =
+            value.rank === 0 && !offchain && !PROGRESS[key]?.hasPayment
+              ? ['no-quote', 'in-time', 'past-expiry']
+              : value.rank > 0 && (key === 'unseen' || key === 'mempool')
+                ? ['no-quote', 'much-later']
+                : ['no-quote'];
+          clocks.forEach((clock) => {
+            nodes.push({
+              name: `${value.state}#${stateIndex}/${key}${offchain ? '/offchain' : ''}${clock === 'no-quote' ? '' : `/${clock}`}`,
+              input: {
+                historyEntry: melt,
+                currentTime:
+                  clock === 'past-expiry'
+                    ? (expiry + 5) * 1000
+                    : clock === 'much-later'
+                      ? CREATED_AT + 3_600_000
+                      : CREATED_AT,
+                onchainConfirmationProgress: PROGRESS[key],
+                onchainSettledInternally: offchain,
+                ...(clock === 'no-quote' || clock === 'much-later' ? {} : { meltQuote: quote }),
+              },
+              at: { stateIndex, progress: key, offchain, clock },
+            });
           });
         });
       });
@@ -384,9 +541,9 @@ const meltSpace = (onchain: boolean): TimelineSpace => ({
     stateEdge(MELT_STATES[from.at.stateIndex as number], MELT_STATES[to.at.stateIndex as number], {
       backwards: true,
     }) &&
-    (onchain ||
-      CLOCK_RANK[to.at.clock as keyof typeof CLOCK_RANK] >=
-        CLOCK_RANK[from.at.clock as keyof typeof CLOCK_RANK]) &&
+    // The clock only runs forwards.
+    CLOCK_RANK[to.at.clock as keyof typeof CLOCK_RANK] >=
+      CLOCK_RANK[from.at.clock as keyof typeof CLOCK_RANK] &&
     // The off-chain verdict is withdrawn only by an outpoint turning up, and
     // the send screen then reports that transaction as seen (its own count, or
     // the mint's PAID standing in for it). It is never withdrawn into nothing.

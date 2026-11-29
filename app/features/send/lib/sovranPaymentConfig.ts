@@ -492,6 +492,9 @@ export function createSovranNotifications(
     onMissingMintForAmount: () => {
       staticPopup('no-mint-selected');
     },
+    onPaymentNotCurrent: () => {
+      staticPopup('payment-not-current');
+    },
     onCopied: (target) => {
       copyPopup(target as Parameters<typeof copyPopup>[0]);
     },
@@ -708,9 +711,11 @@ export function createSovranNotifications(
       paymentCancelledPopup();
     },
 
-    onMeltCancelFailed: ({ message, mintUnreachable }) => {
+    onMeltCancelFailed: ({ message, authored, mintUnreachable }) => {
       if (mintUnreachable) {
         staticPopup('mint-unreachable');
+      } else if (authored) {
+        staticPopup('could-not-cancel', { text: message });
       } else {
         staticPopup('could-not-cancel', { failure: { service: 'cashu', error: message } });
       }
@@ -1220,6 +1225,7 @@ export function createSovranHandlers({
     },
 
     navigateToMeltPreview: ({
+      localPreviewId,
       mintUrl,
       meltTarget,
       amount,
@@ -1243,7 +1249,8 @@ export function createSovranHandlers({
       // in `@cashu/coco-core`, so the resolved profile is flattened into
       // individual string keys instead of stored as a nested object.
       // `LightningSendScreen` re-assembles them on read.
-      const id = mintLocalId('melt-preview');
+      // The machine's own id for this preview: what Pay is bound to.
+      const id = localPreviewId;
       const now = Date.now();
       // A bitcoin-address target melts onchain (NUT-30) — route to the onchain
       // send screen (its own timeline + "Send onchain" title) and stamp the
@@ -1275,6 +1282,11 @@ export function createSovranHandlers({
                 meltQuoteId: meltQuote.quoteId,
                 quoteAmount: String(meltQuote.quoteAmount),
                 feeReserve: String(meltQuote.feeReserve),
+                // The screen's first frame must know whether this quote can
+                // still be paid; the local quote row is read only later.
+                ...(meltQuote.expiresAt != null
+                  ? { meltQuoteExpiresAt: String(meltQuote.expiresAt) }
+                  : {}),
               }
             : {}),
           ...(recipientPubkey ? { recipientPubkey } : {}),

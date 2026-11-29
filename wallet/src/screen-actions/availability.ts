@@ -15,6 +15,7 @@ import { logger } from "../logger";
 import { LOCK_CLOCK_SKEW_MS } from "../p2pk";
 import { meltMethodForTarget } from "../melt-target";
 import { decodePaymentRequestEntryPhase } from "./paymentRequestPhase";
+import { canHandOverSendToken } from "../history/filters";
 import type {
   AmountEntryMethodContext,
   MintMethodCapabilityMap,
@@ -284,7 +285,8 @@ function sendTokenAvailability(
   const token = entry.token;
   const operationId = entry.operationId;
 
-  const isPaid = state === "finalized" || state === "rolledBack";
+  // Claimed, taken back or being taken back: nothing left to share or cancel.
+  const isPaid = !canHandOverSendToken({ state });
   const hasToken = token != null;
   const canAct = !isPaid && hasToken;
   logger.debug("screenActions.availability.sendToken.context", {
@@ -382,24 +384,64 @@ function mintQuoteAvailability(
 function meltQuoteAvailability(
   entry: Record<string, unknown>,
 ): AvailabilityMap<"meltQuote"> {
-  const state = entry.state as string | undefined;
-  const quoteId = entry.quoteId as string | undefined;
-  const isPaid = state === "PAID";
-  const isPending = state === "PENDING";
-  const isPreview = !quoteId;
-  logger.debug("screenActions.availability.meltQuote.context", {
-    state: state ?? null,
-    hasQuoteId: !!quoteId,
-    isPaid,
-    isPending,
-    isPreview,
-  });
-
+  const unpaid = entry.state === "UNPAID";
+  const hasQuoteId = !!entry.quoteId;
+  logger.debug("screenActions.availability.meltQuote.context", { state: entry.state, hasQuoteId });
   return {
-    pay: { available: !isPaid && !isPending && state === "UNPAID" },
-    cancel: { available: !isPreview && (state === "UNPAID" || isPending) },
+    pay: { available: unpaid },
+    // coco cancels only what it has not sent.
+    cancel: { available: unpaid && hasQuoteId },
     back: { available: true },
   };
+}
+
+/**
+ * A melt is paid from its own preview only. Pay is offered when that is what
+ * the payment machine is on, and not for any other payment on screen.
+ */
+export function payForCurrentPayment(
+  pay: ActionAvailability,
+  isCurrent: boolean,
+): ActionAvailability {
+  if (!pay.available || isCurrent) return pay;
+  return {
+    available: false,
+    reason: "This payment is no longer open to pay",
+    reasonCode: "not-current-payment",
+  };
+}
+
+/** `reasonCode` of a Pay that fetches a new quote instead of paying this one. */
+export const REQUOTE_REASON_CODE = "quote-requote";
+
+/**
+ * Pay on a melt quote, given what the screen's timeline concluded. The
+ * timeline is the one judge of a quote's expiry (its clock and its rule), so
+ * a screen that says "Quote expired" never offers a live Pay under it. A
+ * preview the payment flow is still holding can be re-quoted: Pay then fetches
+ * a fresh quote and shows it before anything is paid. Anything else that has
+ * expired cannot be paid at all. An expiry nobody could read is left to the
+ * payment flow, which re-quotes an expired quote instead of paying it.
+ */
+export function meltQuotePayAvailability(
+  pay: ActionAvailability,
+  timeline: { outcome: { kind: string } } | null | undefined,
+  options: { canRequote: boolean },
+): ActionAvailability {
+  const expired = timeline?.outcome.kind === "expired";
+  if (!pay.available || !expired) return pay;
+  const reason = "This quote expired";
+  return options.canRequote
+    ? {
+        available: true,
+        reason: `${reason}. Get a new one to see the fee before paying.`,
+        reasonCode: REQUOTE_REASON_CODE,
+      }
+    : {
+        available: false,
+        reason,
+        reasonCode: "quote-expired",
+      };
 }
 
 function paymentRequestAvailability(

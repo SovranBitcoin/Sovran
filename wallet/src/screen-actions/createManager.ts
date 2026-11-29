@@ -32,13 +32,17 @@ import {
   resolveEntryState,
 } from "../history/states";
 import { defaultDetectors } from "../detectors";
+import { canHandOverSendToken } from "../history/filters";
 import { encodeTokenChecked, type TokenEncodeResult } from "../ecash";
 import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import { errField, logger } from "../logger";
 import type { PaymentRequestInfo } from "../types";
-import { getAvailableActions } from "./availability";
+import { isMeltPreviewId, meltPayTarget } from "../machine/meltPayTarget";
+import type { PaymentMachine } from "../machine/types";
+import { getAvailableActions, payForCurrentPayment } from "./availability";
 import type {
+  ActionAvailability,
   ActionState,
   ScreenActionContext,
   ScreenActionHandlerMap,
@@ -143,6 +147,26 @@ export function createScreenActionManager<S extends ScreenType>(
     return entry;
   }
 
+  function boundToMachine<A extends Record<ScreenActionName[S], ActionAvailability>>(
+    availability: A,
+    effectiveEntry: Record<string, unknown>,
+  ): A {
+    if (screenType !== "meltQuote") return availability;
+    const { pay } = availability as Record<string, ActionAvailability>;
+    const machine = getContext().paymentMachine as
+      Pick<PaymentMachine, "canConfirmMelt"> | undefined;
+    if (!machine?.canConfirmMelt) return availability;
+    return {
+      ...availability,
+      pay: payForCurrentPayment(
+        pay,
+        // Its own tap keeps Pay here while it runs, to say so.
+        loadingActions.has("pay") ||
+          machine.canConfirmMelt(meltPayTarget(effectiveEntry)),
+      ),
+    };
+  }
+
   function buildState(): Record<ScreenActionName[S], ActionState> {
     const effectiveEntry = getEffectiveEntry();
     if (!effectiveEntry) {
@@ -155,7 +179,10 @@ export function createScreenActionManager<S extends ScreenType>(
       return empty;
     }
 
-    const availability = getAvailableActions(screenType, effectiveEntry);
+    const availability = boundToMachine(
+      getAvailableActions(screenType, effectiveEntry),
+      effectiveEntry,
+    );
     const result = {} as Record<ScreenActionName[S], ActionState>;
 
     for (const [name, avail] of Object.entries(availability) as [
@@ -204,6 +231,19 @@ export function createScreenActionManager<S extends ScreenType>(
         notify();
         return;
       }
+    }
+
+    // The token was offered earlier: an NFC tap waits, and a copy menu stays
+    // open. Whatever hands it over asks again, here, as it is dispatched.
+    if (
+      screenType === "sendToken" &&
+      (action === "copy" || action === "share" || action === "nfc") &&
+      !canHandOverSendToken(getEffectiveEntry(), {
+        cancelling: loadingActions.has("cancel"),
+      })
+    ) {
+      logger.warn("screenActionManager.execute.tokenNotHandedOver", { action });
+      return;
     }
 
     const handlerMap = handlers as
@@ -666,9 +706,21 @@ export function shouldApplyEntryUpdate(
   }
 
   if (currentType === "melt") {
-    const cq = getStringField(currentEntry, "quoteId");
-    const uq = getStringField(updatedEntry, "quoteId");
-    if (cq && uq && cq === uq) return true;
+    // What a preview's own Pay tap made names that preview, and is no other's.
+    const madeFrom = getStringField(updatedEntry, "localPreviewId");
+    const previewId = getStringField(currentEntry, "localPreviewId") ?? currentId;
+    if (madeFrom && madeFrom !== previewId) return false;
+
+    const mintUrl = getStringField(currentEntry, "mintUrl");
+    const sameMint = !!mintUrl && mintUrl === getStringField(updatedEntry, "mintUrl");
+    // The quote the entry stands on: its operation's, else the one its
+    // preview was made with (BTC-05). A mint gives out its own quote ids.
+    const quoteId =
+      getStringField(currentEntry, "quoteId") ||
+      getStringField(getMetadata(currentEntry), "meltQuoteId");
+    if (quoteId && sameMint && quoteId === getStringField(updatedEntry, "quoteId")) {
+      return true;
+    }
 
     const co =
       getStringField(getMetadata(currentEntry), "operationId") ??
@@ -680,27 +732,8 @@ export function shouldApplyEntryUpdate(
       getStringField(updatedEntry, "id");
     if (co && uo && co === uo) return true;
 
-    // Preview entries (no quoteId yet) match by mintUrl + amount
-    const isPreview = currentId?.startsWith("melt-preview-") ?? false;
-    if (!isPreview) return false;
-
-    // Quote-first previews (BTC-05) carry the pre-created quote's id in
-    // metadata — a unique correlation id. Match updates by it and NEVER
-    // fall back to mintUrl+amount, which cross-matches same-mint
-    // same-amount operations (BTC-08).
-    const previewQuoteId = getStringField(
-      getMetadata(currentEntry),
-      "meltQuoteId",
-    );
-    if (previewQuoteId) {
-      return uq === previewQuoteId;
-    }
-
-    const cm = getStringField(currentEntry, "mintUrl");
-    const um = getStringField(updatedEntry, "mintUrl");
-    const ca = getNumberField(currentEntry, "amount");
-    const ua = getNumberField(updatedEntry, "amount");
-    return !!cm && cm === um && typeof ca === "number" && ca === ua;
+    // Without a quote, only what the preview's own Pay tap made is its payment.
+    return !quoteId && !!madeFrom;
   }
 
   if (currentType === "receive") {
@@ -738,6 +771,9 @@ export function shouldApplyEntryUpdate(
 // Entry merging — deep-merges metadata on update
 // ---------------------------------------------------------------------------
 
+const isLocalPreviewId = (id: string): boolean =>
+  isMeltPreviewId(id) || isPaymentRequestPreviewId(id);
+
 export function mergeEntryUpdate(
   currentEntry: EntryRecord | null,
   updatedEntry: EntryRecord,
@@ -750,6 +786,15 @@ export function mergeEntryUpdate(
     ...updatedEntry,
     ...((cm || um) && { metadata: { ...(cm ?? {}), ...(um ?? {}) } }),
   };
+
+  // coco's operation takes the entry's id over from the local preview it was
+  // paid from. Keep that id as an alias, so a screen mounted on the preview
+  // still knows this as the same payment. In memory only: no history row
+  // carries it.
+  const previewId = getStringField(currentEntry, "id");
+  if (previewId && isLocalPreviewId(previewId) && getStringField(merged, "id") !== previewId) {
+    (merged as Record<string, unknown>).localPreviewId = previewId;
+  }
 
   // Rank guard: live events arrive on independent streams (quote row vs
   // operation lifecycle) with no ordering guarantee, so a late lower-rank

@@ -15,12 +15,17 @@
 
 import { MintQuoteState, MeltQuoteState } from "@cashu/cashu-ts";
 
-import { isTerminalFailureState, receiveFailedAsSpent } from "../states";
+import { isMeltQuoteExpired } from "../../meltQuoteExpiry";
+import {
+  isTerminalFailureState,
+  meltReversalFailed,
+  mintNothingRestored as mintRestoredNothing,
+  receiveFailedAsSpent,
+} from "../states";
 import {
   EXPIRED_STATE,
   FAILED_STATE,
   getOnchainConfirmationInfo,
-  meltQuoteExpired,
   mintHistoryEntryExpired,
   onchainPaidStepType,
 } from "./context";
@@ -82,12 +87,9 @@ const mintPaid = (ctx: TimelineContext) =>
   ctx.mintState === MintQuoteState.ISSUED;
 const mintIssued = (ctx: TimelineContext) =>
   ctx.mintState === MintQuoteState.ISSUED;
-/** coco's own verdict that an issued quote left nothing in the wallet. Matched
- *  on its wording because nothing else marks it, and matched narrowly: a
- *  live entry can still be carrying an error from an attempt that later
- *  succeeded, and any-error-at-all would call that success a failure. */
+/** coco's own verdict that an issued quote left nothing in the wallet. */
 const mintNothingRestored = (ctx: TimelineContext) =>
-  /no proofs could be restored/i.test(entryError(ctx) ?? "");
+  mintRestoredNothing((ctx.entry as { error?: unknown }).error);
 /** Issued AND in the wallet (see `mintUnrestoredOutcome`). */
 const mintCredited = (ctx: TimelineContext) =>
   mintIssued(ctx) && !mintNothingRestored(ctx);
@@ -348,21 +350,22 @@ const meltPaid = (ctx: TimelineContext) =>
 
 /** `rolling_back` is the reversal in flight, not its result. */
 const meltReversing = (ctx: TimelineContext) => ctx.state === ROLLING_BACK;
+/** A reversal in flight says what is happening and nothing about why: coco
+ *  2.0.0 (which Sovran shipped) wrote `rolling_back` before the reason when
+ *  the user cancelled a prepared melt, and today's coco leaves such a record
+ *  alone while the quote is PENDING or PAID. The ending row has the reason. */
+const meltReversalCopy: FlowDef["reversalCopy"] = (ctx) => ({
+  label: ctx.paymentCopy.text("timeline.melt.returning.label"),
+  info: ctx.paymentCopy.text("timeline.melt.returning.info"),
+});
 const meltReversed = (ctx: TimelineContext) =>
   ctx.state !== ROLLING_BACK && isTerminalFailureState(ctx.state);
 
 // A reversed melt returns the ecash to the balance. Whether the user backed
-// out or the payment failed is not in the state; it is in the reason. The
-// wallet writes exactly one reason itself when the user backs out, and coco
-// has several for a payment that did not go through ("Recovered: …",
-// "Rollback requested by handler", whatever a later version adds). So the
-// known thing is the cancellation, and every other reason is a failure:
-// guessing the other way round calls a failed payment a choice the user made.
-const USER_CANCELLED = /user cancel|rolled back by user/i;
-const meltPaymentFailed = (ctx: TimelineContext) => {
-  const reason = entryError(ctx);
-  return reason !== undefined && !USER_CANCELLED.test(reason);
-};
+// out or the payment failed is not in the state; it is in the reason
+// (`meltReversalFailed`, shared with the screen title).
+const meltPaymentFailed = (ctx: TimelineContext) =>
+  meltReversalFailed(ctx.state, (ctx.entry as { error?: unknown }).error);
 
 const meltRolledBackOutcome: OutcomeDef = {
   id: "rolled-back",
@@ -400,7 +403,7 @@ const meltExpiredOutcome: OutcomeDef = {
     !!ctx.meltQuote &&
     ctx.meltState === MeltQuoteState.UNPAID &&
     !meltReversing(ctx) &&
-    meltQuoteExpired(ctx.meltQuote, ctx.currentTime),
+    isMeltQuoteExpired(ctx.meltQuote.expiry, ctx.currentTime),
   row: (ctx) => ({
     state: EXPIRED_STATE,
     label: ctx.copy.MELT_COPY.expired.label,
@@ -441,6 +444,7 @@ const lightningMeltFlow: FlowDef = {
   variant: "lightning-melt",
   known: meltKnown,
   reversing: meltReversing,
+  reversalCopy: meltReversalCopy,
   outcomes: [meltRolledBackOutcome, meltPaymentFailedOutcome, meltExpiredOutcome],
   milestones: [
     meltCreatedMilestone,
@@ -525,6 +529,7 @@ const onchainMeltFlow: FlowDef = {
   known: (ctx) =>
     meltKnown(ctx) || onchainBroadcast(ctx) || !!ctx.onchainSettledInternally,
   reversing: meltReversing,
+  reversalCopy: meltReversalCopy,
   outcomes: [
     meltRolledBackOutcome,
     meltPaymentFailedOutcome,

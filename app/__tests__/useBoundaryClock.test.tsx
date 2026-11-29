@@ -31,3 +31,12 @@ it('clears a future boundary on unmount', () => {
   unmount();
   expect(jest.getTimerCount()).toBe(0);
 });
+
+it('treats a boundary that is not a moment as none', () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(1_800_000_000_000);
+  const { result, unmount } = renderHook(() => useBoundaryClock(Number.NaN));
+  expect(result.current).toBe(1_800_000_000_000);
+  expect(jest.getTimerCount()).toBe(0);
+  unmount();
+});

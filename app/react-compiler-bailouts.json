@@ -14,9 +14,6 @@
     "features/nearPay/screens/NearPayScreen.tsx": [
       "Support value blocks (conditional, logical, optional chaining, etc) within a try/catch statement"
     ],
-    "features/receive/screens/OnchainReceiveScreen.tsx": [
-      "Existing memoization could not be preserved"
-    ],
     "features/send/screens/OnchainSendScreen.tsx": ["Existing memoization could not be preserved"],
     "features/settings/design-system/fadeRevealStress.tsx": [
       "Hooks must be the same function on every render, but this value may change over time to a different function. See https://react.dev/reference/rules/react-calls-"

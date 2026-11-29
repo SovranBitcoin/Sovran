@@ -8,7 +8,7 @@
 // input into the TimelineContext the flow definitions read, including the
 // flow-variant dispatch that used to be the switch's branching.
 
-import { MintQuoteState, type MeltQuoteBolt11Response } from "@cashu/cashu-ts";
+import { MintQuoteState } from "@cashu/cashu-ts";
 import type { HistoryEntry } from "@cashu/coco-core";
 import { decodeBolt11Invoice } from "../../bolt11";
 import { defaultDetectors } from "../../detectors";
@@ -226,27 +226,6 @@ export function mintHistoryEntryExpired(
     expired,
     expirySec,
     paymentRequestLength: historyEntry.paymentRequest.length,
-  });
-  return expired;
-}
-
-export function meltQuoteExpired(
-  meltQuote: MeltQuoteBolt11Response,
-  currentTimeMs?: number,
-): boolean {
-  if (!meltQuote.expiry) {
-    logger.debug("history.timeline.meltExpired.result", {
-      reason: "missing-expiry",
-      expired: false,
-    });
-    return false;
-  }
-  const nowSec = Math.floor((currentTimeMs ?? Date.now()) / 1000);
-  const expired = nowSec > meltQuote.expiry;
-  logger.debug("history.timeline.meltExpired.result", {
-    reason: "expiry-compared",
-    expired,
-    expiry: meltQuote.expiry,
   });
   return expired;
 }

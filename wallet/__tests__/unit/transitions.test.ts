@@ -1644,7 +1644,10 @@ describe('transition — OPTION_CHOSEN', () => {
 describe('transition — unhandled events', () => {
   it('returns current state for CONFIRM_MELT in transition (handled by createMachine)', () => {
     const ctx: FlowContext = { ...idle, mintUrl: MINT1 };
-    const result = txOutcome('navigateToMeltPreview', ctx, { type: 'CONFIRM_MELT' });
+    const result = txOutcome('navigateToMeltPreview', ctx, {
+      type: 'CONFIRM_MELT',
+      target: { localPreviewId: 'melt-preview-1', mintUrl: MINT1, quoteIds: [] },
+    });
     // Not handled at this level: step, data and context stay as they are
     expect(result).toEqual({ kind: 'unchanged' });
   });

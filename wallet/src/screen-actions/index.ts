@@ -6,6 +6,7 @@ export {
   type MeltOperationLike,
 } from './createManager';
 export { decodePaymentRequestEntryPhase } from './paymentRequestPhase';
+export { meltQuotePayAvailability, REQUOTE_REASON_CODE } from './availability';
 export {
   startNewEcashSendIfFinished,
   type NavigationCallbacks,

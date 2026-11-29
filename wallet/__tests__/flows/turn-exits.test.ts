@@ -25,6 +25,7 @@ import type {
   StepHandlerMap,
 } from "../../src/machine/types";
 import type { WalletContext } from "../../src/types";
+import { shownMelt } from "../_harness/createTestMachine";
 import { createMockOperations, resetTxCounter } from "../_harness/mockOperations";
 import { INPUTS, MINT1, MINT2, WALLETS } from "../_harness/fixtures";
 import type { OperationCall } from "../_harness/types";
@@ -114,7 +115,8 @@ function build(
     operationCalls.filter((call) => call.name === name).length;
   const handled = (step: string) =>
     handlerCalls.filter((call) => call.step === step).length;
-  return { machine, handlerCalls, operationCalls, notificationCalls, calls, handled };
+  const confirmMelt = () => machine.confirmMelt(shownMelt(handlerCalls));
+  return { machine, confirmMelt, handlerCalls, operationCalls, notificationCalls, calls, handled };
 }
 
 type Machine = ReturnType<typeof build>["machine"];
@@ -257,7 +259,7 @@ describe("a turn's early returns", () => {
   it("refuses the mint list from a paid melt preview and stays free", async () => {
     const tm = build();
     await toMeltPreview(tm.machine);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     const selectors = tm.handled("selectMint");
 
     await tm.machine.requestMintSelector();
@@ -271,9 +273,9 @@ describe("a turn's early returns", () => {
   it("ignores Pay on a paid melt preview and stays free", async () => {
     const tm = build();
     await toMeltPreview(tm.machine);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.calls("executeMelt")).toBe(1);
     expect(isExecuting(tm.machine)).toBe(false);
@@ -300,10 +302,12 @@ describe("a turn's early returns", () => {
     await toMintListWithoutMint(tm.machine);
     const selectors = tm.handled("selectMint");
 
-    await tm.machine.confirmMelt();
+    // A melt's Pay names its preview; no preview is under this list.
+    await tm.confirmMelt();
+    expect(tm.handled("selectMint")).toBe(selectors);
     expect(await tm.machine.confirmPaymentRequest()).toEqual({ kind: "ignored" });
 
-    expect(tm.handled("selectMint")).toBe(selectors + 2);
+    expect(tm.handled("selectMint")).toBe(selectors + 1);
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
   });
@@ -320,7 +324,6 @@ describe("a turn's early returns", () => {
     await toMintListWithoutMint(tm.machine);
     throwing = true;
 
-    await expect(tm.machine.confirmMelt()).rejects.toThrow("navigation failed");
     await expect(tm.machine.confirmPaymentRequest()).rejects.toThrow("navigation failed");
 
     expect(isExecuting(tm.machine)).toBe(false);
@@ -363,7 +366,7 @@ describe("a turn superseded by fresh intent", () => {
     await older;
     expect(isExecuting(tm.machine)).toBe(true);
     expect(await isFree(tm.machine)).toBe(false);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.calls("executeMelt")).toBe(0);
 
     second.resolve(meltQuote({ quoteId: "quote-2", quoteAmount: 300, flowAmount: 300 }));
@@ -414,7 +417,7 @@ describe("a turn superseded by fresh intent", () => {
       },
     });
     await toMeltPreview(tm.machine);
-    const pay = tm.machine.confirmMelt();
+    const pay = tm.confirmMelt();
     const newer = tm.machine.enterAmount({ value: 300, unit: "sat" }, MINT1);
     expect(quotes).toBe(3);
 
@@ -444,7 +447,7 @@ describe("a turn superseded by fresh intent", () => {
     await toMintListWithoutMint(tm.machine);
     holdSelector = true;
 
-    const pay = tm.machine.confirmMelt();
+    const pay = tm.machine.confirmPaymentRequest();
     const newer = tm.machine.enterAmount({ value: 200, unit: "sat" }, MINT1);
     expect(tm.machine.getStep()).toBe("navigateToMeltPreview");
     expect(isExecuting(tm.machine)).toBe(true);
@@ -454,7 +457,7 @@ describe("a turn superseded by fresh intent", () => {
     await pay;
     expect(isExecuting(tm.machine)).toBe(true);
     expect(await isFree(tm.machine)).toBe(false);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.calls("executeMelt")).toBe(0);
 
     quote.resolve(meltQuote());
@@ -495,7 +498,7 @@ describe("Pay on a melt preview", () => {
   it("is free and not executing after a paid melt", async () => {
     const tm = build();
     await toMeltPreview(tm.machine);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.machine.getStep()).toBe("navigateToMeltPreview");
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
@@ -510,7 +513,7 @@ describe("Pay on a melt preview", () => {
       },
     });
     await toMeltPreview(tm.machine);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.machine.getStep()).toBe("navigateToMeltPreview");
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
@@ -529,7 +532,7 @@ describe("Pay on a melt preview", () => {
     await tm.machine.enterAmount({ value: 200, unit: "sat" }, MINT1, {
       recipientPubkey: "cd".repeat(32),
     });
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.machine.getStep()).toBe("chooseSendFallback");
     expect(tm.handled("chooseSendFallback")).toBe(1);
     expect(isExecuting(tm.machine)).toBe(false);
@@ -554,7 +557,7 @@ describe("Pay on a melt preview", () => {
     await tm.machine.enterAmount({ value: 200, unit: "sat" }, MINT1, {
       recipientPubkey: "cd".repeat(32),
     });
-    await expect(tm.machine.confirmMelt()).rejects.toThrow("sheet failed");
+    await expect(tm.confirmMelt()).rejects.toThrow("sheet failed");
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
   });
@@ -572,12 +575,12 @@ describe("Pay on a melt preview", () => {
     });
     await toMeltPreview(tm.machine);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(quotes).toBe(2);
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(quotes).toBe(3);
     expect(tm.calls("executeMelt")).toBe(0);
     expect(isExecuting(tm.machine)).toBe(false);
@@ -596,7 +599,7 @@ describe("Pay on a melt preview", () => {
     });
     await toMeltPreview(tm.machine);
     throwing = true;
-    await expect(tm.machine.confirmMelt()).rejects.toThrow("render failed");
+    await expect(tm.confirmMelt()).rejects.toThrow("render failed");
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
   });
@@ -608,13 +611,13 @@ describe("Pay on a melt preview", () => {
     await toMeltPreview(tm.machine);
     const unsubscribe = throwWhileExecuting(tm.machine);
 
-    await expect(tm.machine.confirmMelt()).rejects.toThrow("render failed");
+    await expect(tm.confirmMelt()).rejects.toThrow("render failed");
 
     expect(tm.calls("executeMelt")).toBe(0);
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
     unsubscribe();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.calls("executeMelt")).toBe(1);
   });
 
@@ -631,13 +634,13 @@ describe("Pay on a melt preview", () => {
     await toMeltPreview(tm.machine);
     const unsubscribe = throwWhileExecuting(tm.machine);
 
-    await expect(tm.machine.confirmMelt()).rejects.toThrow("render failed");
+    await expect(tm.confirmMelt()).rejects.toThrow("render failed");
 
     expect(quotes).toBe(1);
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
     unsubscribe();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(quotes).toBe(2);
   });
 
@@ -653,12 +656,12 @@ describe("Pay on a melt preview", () => {
     });
     await toMeltPreview(tm.machine);
 
-    await expect(tm.machine.confirmMelt()).resolves.toBeUndefined();
+    await expect(tm.confirmMelt()).resolves.toBeUndefined();
 
     expect(tm.notificationCalls.some((c) => c.key === "onPaymentConfirmed")).toBe(true);
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.calls("executeMelt")).toBe(1);
   });
 
@@ -672,11 +675,11 @@ describe("Pay on a melt preview", () => {
     });
     await toMeltPreview(tm.machine);
 
-    await expect(tm.machine.confirmMelt()).resolves.toBeUndefined();
+    await expect(tm.confirmMelt()).resolves.toBeUndefined();
 
     expect(isExecuting(tm.machine)).toBe(false);
     expect(await isFree(tm.machine)).toBe(true);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     expect(tm.calls("executeMelt")).toBe(1);
   });
 
@@ -691,7 +694,7 @@ describe("Pay on a melt preview", () => {
       },
     });
     await toMeltPreview(tm.machine);
-    const pay = tm.machine.confirmMelt();
+    const pay = tm.confirmMelt();
     expect(await isFree(tm.machine)).toBe(false);
 
     tm.machine.reset();
@@ -884,8 +887,8 @@ describe("a notification that throws", () => {
     const tm = build({ notifications: { onPaymentProcessing: notify } });
     await toMeltPreview(tm.machine);
 
-    await expect(tm.machine.confirmMelt()).resolves.toBeUndefined();
-    await tm.machine.confirmMelt();
+    await expect(tm.confirmMelt()).resolves.toBeUndefined();
+    await tm.confirmMelt();
     await settle();
 
     expect(tm.calls("executeMelt")).toBe(1);
@@ -946,10 +949,10 @@ describe("a notification that throws", () => {
     });
     await toMeltPreview(tm.machine);
 
-    await expect(tm.machine.confirmMelt()).resolves.toBeUndefined();
+    await expect(tm.confirmMelt()).resolves.toBeUndefined();
     expect(tm.machine.getStep()).toBe("navigateToMeltPreview");
     expect(await isFree(tm.machine)).toBe(true);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     await settle();
 
     expect(tm.calls("executeMelt")).toBe(2);
@@ -1215,7 +1218,7 @@ describe("the order of a turn's bookkeeping", () => {
   it("settles Pay on a melt preview in the microtask after its last announcement", async () => {
     const tm = build();
     await toMeltPreview(tm.machine);
-    expect(await ticksFromLastAnnouncement(tm.machine, () => tm.machine.confirmMelt())).toBe(1);
+    expect(await ticksFromLastAnnouncement(tm.machine, () => tm.confirmMelt())).toBe(1);
     expect(tm.calls("executeMelt")).toBe(1);
   });
 

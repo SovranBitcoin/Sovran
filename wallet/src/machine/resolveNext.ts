@@ -29,6 +29,7 @@ import {
   findFullAmountCandidates,
 } from "./amountFallback";
 import { startSendEcashFlow } from "./flows/send";
+import { mintMeltPreviewId } from "./meltPayTarget";
 import type {
   Destination,
   ErrorCode,
@@ -402,7 +403,15 @@ export function previewStep(
     const meltTarget = ctx.meltTarget!;
     return {
       step: "navigateToMeltPreview",
-      data: { mintUrl, meltTarget, unit, amount, ...recipient, phase },
+      data: {
+        localPreviewId: mintMeltPreviewId(),
+        mintUrl,
+        meltTarget,
+        unit,
+        amount,
+        ...recipient,
+        phase,
+      },
     };
   }
   const paymentRequest = ctx.paymentRequest!;

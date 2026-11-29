@@ -73,6 +73,7 @@ import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
 import { parseHistoryEntryOnce } from "./historyEntry";
 import { outcomeOfFailedMeltExecute } from "../melt-outcome";
+import type { MeltOperationLike } from "../screen-actions/createManager";
 
 // MintInfo is the cashu-ts GetInfoResponse — coco-core re-derives but does
 // not export it as a named type, so we infer it from the manager API to
@@ -144,13 +145,15 @@ function mapMeltOperationState(state: string): string {
  */
 async function executeMeltWithRescue(
   mgr: Manager,
-  operation: { id: string },
+  operation: MeltOperationLike,
   input: {
     mockFail: boolean;
+    onPrepared: ((operation: MeltOperationLike) => void) | undefined;
     logPrefix: "executeMelt" | "executeMeltOnchain" | "executeMeltBolt12";
   },
 ): Promise<Awaited<ReturnType<Manager["ops"]["melt"]["execute"]>>> {
   const { logPrefix } = input;
+  input.onPrepared?.(operation);
   let result: Awaited<ReturnType<Manager["ops"]["melt"]["execute"]>>;
   try {
     // Mock-fail gate inside the try so the cancel-after-failure rescue runs —
@@ -293,6 +296,7 @@ interface ExecuteOnchainMeltInput {
     options: readonly OnchainMeltFeeOption[],
   ) => Promise<number | null>;
   mockFail: boolean;
+  onPrepared: ((operation: MeltOperationLike) => void) | undefined;
 }
 
 /**
@@ -374,6 +378,7 @@ async function executeOnchainMelt(
 
   const result = await executeMeltWithRescue(mgr, operation, {
     mockFail: input.mockFail,
+    onPrepared: input.onPrepared,
     logPrefix: "executeMeltOnchain",
   });
   return buildMeltEntry(result, unit, {
@@ -740,8 +745,11 @@ export function createDefaultOperations(
   // Pre-created melt quotes (BTC-05 quote-first): the machine creates the
   // quote before the confirm screen renders so the user sees fee + total;
   // Pay then executes against THAT quote, so the displayed fee is the
-  // charged fee. Keyed by quoteId; consumed on use. An abandoned preview's
+  // charged fee. Keyed by mint and quoteId (a quote id is its own mint's:
+  // two mints can give out the same one); consumed on use. An abandoned preview's
   // quote is never prepared (no proofs reserved) and expires at the mint.
+  const precreatedKey = (mintUrl: string, quoteId: string) =>
+    JSON.stringify([mintUrl, quoteId]);
   const precreatedMeltQuotes = new Map<
     string,
     {
@@ -1444,7 +1452,7 @@ export function createDefaultOperations(
           },
           unit,
         });
-        precreatedMeltQuotes.set(quote.quoteId, { quote });
+        precreatedMeltQuotes.set(precreatedKey(mintUrl, quote.quoteId), { quote });
         logger.info("operations.quoteMelt.bolt12.created", {
           ...mintUrlFields(mintUrl),
           quoteId: quote.quoteId,
@@ -1481,7 +1489,7 @@ export function createDefaultOperations(
         methodData: { invoice: bolt11 },
         unit,
       });
-      precreatedMeltQuotes.set(quote.quoteId, { quote, bolt11 });
+      precreatedMeltQuotes.set(precreatedKey(mintUrl, quote.quoteId), { quote, bolt11 });
       logger.info("operations.quoteMelt.bolt11.created", {
         ...mintUrlFields(mintUrl),
         quoteId: quote.quoteId,
@@ -1501,7 +1509,7 @@ export function createDefaultOperations(
       };
     },
 
-    executeMelt: async ({ mintUrl, meltTarget, amount, unit: _unit, quoteId }) => {
+    executeMelt: async ({ mintUrl, meltTarget, amount, unit: _unit, quoteId, onPrepared }) => {
       const mgr = requireManager();
       const unit = _unit || "sat";
 
@@ -1517,6 +1525,7 @@ export function createDefaultOperations(
           unit,
           selectFeeIndex: config.selectOnchainFeeIndex,
           mockFail: mockFailEnabled("melt"),
+          onPrepared,
         });
       }
 
@@ -1525,10 +1534,10 @@ export function createDefaultOperations(
       // (quote creation failed at preview, or a legacy caller) a fresh quote
       // is created below as before.
       const precreated = quoteId
-        ? precreatedMeltQuotes.get(quoteId)
+        ? precreatedMeltQuotes.get(precreatedKey(mintUrl, quoteId))
         : undefined;
       if (quoteId) {
-        precreatedMeltQuotes.delete(quoteId);
+        precreatedMeltQuotes.delete(precreatedKey(mintUrl, quoteId));
       }
 
       // BOLT-12 offer (`lno1…` or bitcoin:?lno=) — quote-first via coco's
@@ -1566,6 +1575,7 @@ export function createDefaultOperations(
         const operation = await mgr.ops.melt.prepare({ quote });
         const result = await executeMeltWithRescue(mgr, operation, {
           mockFail: mockFailEnabled("melt"),
+          onPrepared,
           logPrefix: "executeMeltBolt12",
         });
         return buildMeltEntry(result, unit, { meltTarget, method: "bolt12" });
@@ -1625,6 +1635,7 @@ export function createDefaultOperations(
       });
       const result = await executeMeltWithRescue(mgr, operation, {
         mockFail: mockFailEnabled("melt"),
+        onPrepared,
         logPrefix: "executeMelt",
       });
       return buildMeltEntry(result, unit, { meltTarget });

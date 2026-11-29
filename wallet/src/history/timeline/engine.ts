@@ -141,18 +141,25 @@ function buildSteps(
   if (ctx.cancelling || flow.reversing?.(ctx)) {
     // coco does not retry a reversal that threw; the entry just stays here.
     // After a while the row has to stop implying it is about to finish.
-    const slowAt =
-      ctx.since === null ? null : ctx.since + REVERSAL_SLOW_AFTER_MS;
+    // A melt record with no date of its own is measured from the payment's:
+    // the reversal is no older than that, and it must not claim progress for
+    // good. (Every melt reversal coco writes today is dated.)
+    const since =
+      ctx.since ?? (ctx.entry.type === "melt" ? Number(ctx.createdAt) : null);
+    const slowAt = since === null ? null : since + REVERSAL_SLOW_AFTER_MS;
     const slow =
       !ctx.cancelling && slowAt !== null && ctx.currentTime >= slowAt;
+    // The user's tap is a cancel; a flow reversing itself may say why.
+    const copy = (!ctx.cancelling && flow.reversalCopy?.(ctx)) || {
+      label: ctx.paymentCopy.text("timeline.cancelling.label"),
+      info: ctx.paymentCopy.text("timeline.cancelling.info"),
+    };
     steps.push({
       id: "cancelling",
       rowKey: open.id,
       state: "rolling_back",
-      displayLabel: ctx.paymentCopy.text("timeline.cancelling.label"),
-      info: ctx.paymentCopy.text(
-        slow ? "timeline.cancelling.slowInfo" : "timeline.cancelling.info",
-      ),
+      displayLabel: copy.label,
+      info: slow ? ctx.paymentCopy.text("timeline.cancelling.slowInfo") : copy.info,
       stepType: slow ? "waiting" : "current",
     });
     return {
@@ -190,7 +197,7 @@ function buildModel(ctx: TimelineContext): TimelineModel {
   // Quote expiry when cheaply known (melt quote row). Mint bolt11 expiry is
   // deliberately not re-decoded here; the expired OUTCOME still covers it.
   const expiresAt =
-    ctx.entry.type === "melt" && ctx.meltQuote?.expiry
+    ctx.entry.type === "melt" && ctx.meltQuote?.expiry != null
       ? ctx.meltQuote.expiry * 1000
       : undefined;
 

@@ -1,3 +1,5 @@
+import type { MeltPayTarget } from "./meltPayTarget";
+import type { MeltOperationLike } from "../screen-actions/createManager";
 import type { P2pkLockSpec } from "../p2pk";
 import type {
   AnnotatedOption,
@@ -286,6 +288,11 @@ export interface StepDataMap {
     p2pkLock?: P2pkLockSpec;
   };
   navigateToMeltPreview: {
+    /**
+     * This preview's own identity, new for every preview the machine creates.
+     * The screen gives it back with Pay (`MeltPayTarget`).
+     */
+    localPreviewId: string;
     mintUrl: string;
     meltTarget: string;
     unit: string;
@@ -642,7 +649,13 @@ export type FlowEvent =
   | { type: "START_RECEIVE" }
   | { type: "SHOW_RECEIVE_QR" }
   | { type: "REVIEW_MINT"; mintUrl: string; token: string }
-  | { type: "CONFIRM_MELT" }
+  | {
+      type: "CONFIRM_MELT";
+      /** The payment the tap was made on; any other is refused. */
+      target: MeltPayTarget;
+      /** The tap asked for a new quote to approve: nothing is paid by it. */
+      requote?: boolean;
+    }
   | { type: "CONFIRM_PAYMENT_REQUEST" };
 
 // ---------------------------------------------------------------------------
@@ -683,6 +696,11 @@ export type NotificationHandlerMap = {
    * Wallet should prompt to select a mint; machine stays on enterAmount.
    */
   onMissingMintForAmount?: () => MaybeAsync;
+  /**
+   * Called when Pay was tapped on a payment the machine is not on: a screen
+   * left behind by another payment. Nothing was paid.
+   */
+  onPaymentNotCurrent?: () => MaybeAsync;
   /**
    * Called when a built-in copy action succeeds. The wallet decides how to
    * present the feedback (toast, haptic, etc.).
@@ -892,6 +910,8 @@ export type NotificationHandlerMap = {
   onMeltCancelFailed?: (data: {
     operationId: string;
     message: string;
+    /** The wallet package's own wording: shown as it is. */
+    authored?: boolean;
     mintUnreachable?: boolean;
   }) => MaybeAsync;
 
@@ -1085,6 +1105,8 @@ export interface MachineOperations {
     amount: number;
     unit: string;
     quoteId?: string;
+    /** Told of the operation as soon as it exists, before it is executed. */
+    onPrepared?: (operation: MeltOperationLike) => void;
   }) => Promise<{ historyEntry: string }>;
   /**
    * Create a melt quote for display BEFORE the user confirms (BTC-05).
@@ -1362,6 +1384,11 @@ export interface CreateMachineConfig {
    * option choice) without user prompts, then writes the token back to the tag.
    */
   nfcAdapter?: NfcIOAdapter;
+  /** The operation a Pay tap made, and the preview it was made from. */
+  onMeltPrepared?: (
+    localPreviewId: string,
+    operation: MeltOperationLike,
+  ) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -1481,12 +1508,23 @@ export interface PaymentMachine {
    */
   reviewMint: (mintUrl: string, token: string) => Promise<void>;
   /**
-   * Confirm and execute a melt from the preview screen.
+   * Confirm and execute a melt from the preview screen. Only if `target` is
+   * the payment the machine is on; otherwise nothing is paid. `requote` shows
+   * a new quote to approve, whatever the current one is worth.
    * Requires `operations.executeMelt` to be provided. On success, dispatches
    * the result handler. On failure in a BIP321 multi-option flow, transitions
    * to `chooseFallbackOption` with the failed option disabled.
    */
-  confirmMelt: () => Promise<void>;
+  confirmMelt: (
+    target: MeltPayTarget,
+    options?: { requote?: boolean },
+  ) => Promise<void>;
+  /**
+   * Whether `confirmMelt(target)` acts on that payment: the machine is on its
+   * preview, or on the mint list opened over it, and awaits Pay. False for any
+   * other payment, and once this one is being sent or went out.
+   */
+  canConfirmMelt: (target: MeltPayTarget) => boolean;
   /**
    * Confirm and execute a payment request from the preview screen.
    * Requires `operations.executePaymentRequest` to be provided. On success,

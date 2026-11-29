@@ -78,7 +78,13 @@ function walletFixture(options: { offline?: boolean } = {}) {
     })),
     linkTransaction: vi.fn(),
   };
+  const machineListeners = new Set<() => void>();
   const machine = {
+    canConfirmMelt: vi.fn((_target: unknown) => true),
+    subscribe: vi.fn((listener: () => void) => {
+      machineListeners.add(listener);
+      return () => machineListeners.delete(listener);
+    }),
     getContext: vi.fn(() => ({ rawInput: "scanned-raw", source: "scan" })),
     reviewMint: vi.fn(async () => {}),
     confirmMelt: vi.fn(async () => {}),
@@ -138,6 +144,8 @@ function walletFixture(options: { offline?: boolean } = {}) {
     writeClipboard,
     shareContent,
     unsubscribeEntryUpdates,
+    moveMachine: () => machineListeners.forEach((listener) => listener()),
+    machineListeners,
     pushEntryUpdate: (entry: Record<string, unknown>) => {
       for (const listener of [...entryUpdateListeners]) listener(entry);
     },
@@ -318,14 +326,8 @@ describe("which actions each screen offers for each entry state", () => {
       meltEntry(),
       ["back", "cancel", "pay"],
     ],
-    // QUIRK: Cancel is offered on a PENDING melt, whose payment may already be
-    // in flight at the mint.
-    [
-      "a pending melt",
-      "meltQuote",
-      meltEntry({ state: "PENDING" }),
-      ["back", "cancel"],
-    ],
+    // In flight at the mint: coco cancels only what it has not sent.
+    ["a pending melt", "meltQuote", meltEntry({ state: "PENDING" }), ["back"]],
     ["a paid melt", "meltQuote", meltEntry({ state: "PAID" }), ["back"]],
     [
       "a melt preview with no quote yet",
@@ -538,13 +540,24 @@ describe("what pressing each action calls", () => {
     expect(wallet.machine.confirmMelt).toHaveBeenCalledTimes(1);
   });
 
+  it("offers melt Pay only while the machine is on this payment", async () => {
+    const wallet = walletFixture();
+    const mounted = await mount(wallet, "meltQuote", meltEntry());
+    expect(offered(mounted)).toContain("pay");
+    // Another payment's preview takes the machine over, under this screen.
+    wallet.machine.canConfirmMelt.mockReturnValue(false);
+    await act(async () => wallet.moveMachine());
+    expect(offered(mounted)).not.toContain("pay");
+    wallet.machine.canConfirmMelt.mockReturnValue(true);
+    await act(async () => wallet.moveMachine());
+    expect(offered(mounted)).toContain("pay");
+    await act(async () => mounted.root.unmount());
+    expect(wallet.machineListeners.size).toBe(0);
+  });
+
   it("melt Cancel rolls back the melt operation named in metadata", async () => {
     const wallet = walletFixture();
-    const mounted = await mount(
-      wallet,
-      "meltQuote",
-      meltEntry({ state: "PENDING" }),
-    );
+    const mounted = await mount(wallet, "meltQuote", meltEntry());
     await press(mounted, "cancel");
     expect(wallet.operations.rollbackMelt).toHaveBeenCalledExactlyOnceWith(
       "op-9",

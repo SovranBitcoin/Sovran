@@ -1,6 +1,7 @@
 import type { HistoryEntry, SendHistoryEntry } from "@cashu/coco-core";
 
 import { getOnchainMelt } from "../annotations/selectors";
+import { isTerminalFailureState } from "./states";
 import {
   getHistoryEntryOnchainMeltAddress,
   getHistoryEntryOnchainMintAddress,
@@ -91,6 +92,23 @@ export function isSendTokenCancelled(
 ): boolean {
   const state = String(entry?.state ?? "");
   return state === "rolledBack" || state === "rolled_back";
+}
+
+/**
+ * Whether a send's token may still be presented as something to hand over:
+ * not once it was claimed, taken back (in either vocabulary), or is being
+ * taken back, from the Cancel tap on (`cancelling`, the flag the timeline
+ * reads: coco publishes `rolling_back` only later). Every surface that offers the token reads this one answer: the
+ * footer's actions, the QR card and the Details row.
+ */
+export function canHandOverSendToken(
+  entry: { state?: unknown } | null | undefined,
+  { cancelling = false }: { cancelling?: boolean } = {},
+): boolean {
+  const state = String(entry?.state ?? "");
+  return (
+    !cancelling && !isSendTokenComplete(entry) && !isTerminalFailureState(state)
+  );
 }
 
 export function isSettledSpendHistoryEntry(

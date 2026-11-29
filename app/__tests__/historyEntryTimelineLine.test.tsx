@@ -33,9 +33,13 @@ jest.mock('@/shared/lib/color', () => ({
   withAlpha: jest.fn((color: string) => color),
 }));
 
+const mockMeltCountdown = jest.fn(
+  (_quote: { expiry: number }, _now: number): string | null => null
+);
 jest.mock('@/shared/lib/utils', () => ({
   meltQuoteExpired: () => false,
-  getMeltQuoteTimeUntilExpiry: () => null,
+  getMeltQuoteTimeUntilExpiry: (quote: { expiry: number }, now: number) =>
+    mockMeltCountdown(quote, now),
   getTimeUntilUnlock: () => null,
   mintHistoryEntryExpired: jest.fn(() => false),
   getMintHistoryEntryTimeUntilExpiry: () => null,
@@ -461,5 +465,51 @@ describe('HistoryEntryTimeline connector rail', () => {
     act(() => {
       renderer.unmount();
     });
+  });
+
+  it("starts the countdown's clock again for another payment on the same card", () => {
+    jest.useFakeTimers();
+    const at = 1_800_000_000_000;
+    jest.setSystemTime(at);
+    // The badge reads the countdown's own clock.
+    mockMeltCountdown.mockImplementation(
+      (quote, now) => `${Math.round((quote.expiry * 1000 - now) / 60_000)}m`
+    );
+    const melt = (id: string) =>
+      ({
+        id,
+        type: 'melt',
+        source: 'operation',
+        operationId: id,
+        quoteId: `quote-${id}`,
+        state: 'UNPAID',
+        amount: 40,
+        unit: 'sat',
+        mintUrl: 'https://mint.example',
+        createdAt: at,
+        updatedAt: at,
+      }) as unknown as HistoryEntry;
+    const quote = (expiresInMin: number) => {
+      const row: unknown = { expiry: Math.floor(Date.now() / 1000) + expiresInMin * 60 };
+      return row as React.ComponentProps<typeof HistoryEntryTimeline>['meltQuote'];
+    };
+    const badge = (renderer: TestRenderer.ReactTestRenderer) =>
+      JSON.stringify(renderer.toJSON()).match(/"(\d+m)"/)?.[1];
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <HistoryEntryTimeline historyEntry={melt('a')} meltQuote={quote(30)} />
+      );
+    });
+    expect(badge(renderer)).toBe('30m');
+    // Ten minutes on, with no tick in between, the card is handed payment B.
+    jest.setSystemTime(at + 10 * 60_000);
+    act(() => {
+      renderer.update(<HistoryEntryTimeline historyEntry={melt('b')} meltQuote={quote(5)} />);
+    });
+    expect(badge(renderer)).toBe('5m');
+    act(() => renderer.unmount());
+    mockMeltCountdown.mockReset();
+    jest.useRealTimers();
   });
 });

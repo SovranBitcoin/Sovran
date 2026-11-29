@@ -49,6 +49,7 @@ import type {
   StepHandlerMap,
   NotificationHandlerMap,
 } from '../../src/machine/types';
+import type { MeltPayTarget } from '../../src/machine/meltPayTarget';
 import type { Detectors, WalletContext } from '../../src/types';
 
 import { WALLETS } from './fixtures';
@@ -151,6 +152,19 @@ function createRecordingNotifications(calls: NotificationCall[]): NotificationHa
   });
 }
 
+/** The melt preview last put on screen, as its screen names it with Pay. */
+export function shownMelt(
+  handlerCalls: readonly { step: string; data: unknown }[]
+): MeltPayTarget {
+  const shown = handlerCalls.filter((call) => call.step === 'navigateToMeltPreview').at(-1)
+    ?.data as StepDataMap['navigateToMeltPreview'] | undefined;
+  return {
+    localPreviewId: shown?.localPreviewId ?? '',
+    mintUrl: shown?.mintUrl ?? '',
+    quoteIds: shown?.meltQuote ? [shown.meltQuote.quoteId] : [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // createTestMachine
 // ---------------------------------------------------------------------------
@@ -211,6 +225,7 @@ export function createTestMachine(config?: TestMachineConfig): TestMachine {
 
   return {
     machine,
+    confirmMelt: () => machine.confirmMelt(shownMelt(handlerCalls)),
     handlerCalls,
     notificationCalls,
     operationCalls,
@@ -274,7 +289,10 @@ export function createTestMachine(config?: TestMachineConfig): TestMachine {
  * machine's current context — this is needed because the option object
  * must be the exact reference from the parsed options array.
  */
-async function executeAction(machine: PaymentMachine, action: FlowAction): Promise<void> {
+async function executeAction(
+  { machine, confirmMelt }: TestMachine,
+  action: FlowAction
+): Promise<void> {
   switch (action.type) {
     case 'execute':
       await machine.execute(action.input, { reset: true });
@@ -336,7 +354,7 @@ async function executeAction(machine: PaymentMachine, action: FlowAction): Promi
       await machine.startReceive();
       break;
     case 'confirmMelt':
-      await machine.confirmMelt();
+      await confirmMelt();
       break;
     case 'confirmPaymentRequest':
       await machine.confirmPaymentRequest();
@@ -373,7 +391,7 @@ export async function runScenario(
   });
 
   for (let i = 0; i < scenario.steps.length; i++) {
-    await executeAction(tm.machine, scenario.steps[i]);
+    await executeAction(tm, scenario.steps[i]);
 
     // Check waypoint assertions (intermediate state checks)
     const waypoint = scenario.waypoints?.find((w) => w.afterStep === i);

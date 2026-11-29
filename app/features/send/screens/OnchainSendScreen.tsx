@@ -12,7 +12,7 @@
  * the detail is instant.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { withAlpha } from '@/shared/lib/color';
 
@@ -32,8 +32,9 @@ import {
 import {
   AccelerateSection,
   transactionLeadDetailItems,
-  HistoryEntryTimeline,
   TransactionDetailShell,
+  useTimelineModel,
+  type TimelineInputs,
   useBip321Info,
   amountDetailItem,
   stateDetailItem,
@@ -55,6 +56,7 @@ import {
 import { hasFeature } from '@/shared/config/features';
 import { useMempoolAcceleration } from '@/shared/hooks/useMempoolAcceleration';
 import { useMempoolTxConfirmations } from '@/shared/hooks/useMempoolTxConfirmations';
+import { useMeltQuoteExpiry } from '@/shared/hooks/useMeltQuoteExpiry';
 import { useMintInfo } from '@/shared/hooks/useMintInfo';
 import { useOnchainMeltOutpointDiscovery } from '@/shared/hooks/useOnchainMeltOutpointDiscovery';
 import { useOnchainMeltQuote } from '@/shared/hooks/useOnchainMeltQuote';
@@ -67,6 +69,7 @@ import { openExternalUrl } from '@/shared/lib/url';
 import { log, paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
 import { MiddleEllipsisValue } from '@/shared/ui/composed/MiddleEllipsisValue';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
+import { useMeltPay } from '../hooks/useMeltPay';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { DetailsSection } from '@/shared/ui/composed/DetailsSection';
@@ -161,6 +164,11 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
         : buildOnchainRequiredConfirmationProgress(requiredConfirmations)),
     [observedProgress, isPaid, hasOnchainTx, requiredConfirmations]
   );
+  // The poll asks the mint; what this wallet already knows of the quote does
+  // not wait for it.
+  const localExpiry = useMeltQuoteExpiry(mintUrl, entry);
+  const quoteExpiry = quote.expiry ?? localExpiry.expiry;
+  const quoteCanExpire = canOnchainMeltQuoteExpire(meltState);
   const timelineEntry = useMemo(
     () => (entry ? { ...entry, state: meltState ?? entry.state } : null),
     [entry, meltState]
@@ -207,6 +215,31 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     }
     void machine.scan?.(bolt11, { source: 'paste', reset: true });
   }, [acceleration, machine]);
+
+  // The screen knows more than the entry: the quote's state and expiry, the
+  // explorer's count, an off-chain settlement. Built here, before the title
+  // and the card both read it.
+  const timeline = useTimelineModel(timelineEntry ? asHistoryEntry(timelineEntry) : undefined, {
+    // Only `expiry` is read for melts: it drives the countdown badge while
+    // UNPAID and flips the timeline to "Expired" once passed. Gated on the
+    // RESOLVED state so a settled/in-flight send never shows a countdown or
+    // regresses to "Expired" off a stale expiry.
+    meltQuote:
+      quoteExpiry != null && quoteCanExpire
+        ? // Typed for the bolt11 quote; only `expiry` is read for melts.
+          // ast-grep-ignore: double-assertion-tsx
+          ({ expiry: quoteExpiry } as unknown as TimelineInputs['meltQuote'])
+        : undefined,
+    onchainConfirmationProgress,
+    onchainSettledInternally: settledInternally,
+    awaitingInputs: !!entry && quoteCanExpire && quote.expiry == null && localExpiry.reading,
+  });
+  const pay = useMeltPay({
+    pay: actions.pay,
+    timeline,
+    // The fee is picked at execution (NUT-30): there is no quote to refresh.
+    canRequote: false,
+  });
 
   if (error) {
     log.warn('send.onchain.error', { error });
@@ -257,11 +290,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
               text: actions.cancel.loading ? 'Cancelling...' : 'Cancel',
               icon: actions.cancel.loading ? 'ri:loader-line' : 'ri:close-circle-line',
               variant: 'secondary',
-              onPress: async () => {
-                await actions.cancel.execute();
-                onCancel();
-              },
-              condition: railEnabled && actions.cancel.available,
+              onPress: () => actions.cancel.execute({ onCancelled: onCancel }),
+              condition: railEnabled && actions.cancel.available && meltState !== 'PENDING',
               disabled: anyLoading,
             },
             {
@@ -269,9 +299,9 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
               text: actions.pay.loading ? 'Sending...' : 'Pay',
               icon: actions.pay.loading ? 'ri:loader-line' : 'ri:send-plane-2-fill',
               variant: 'primary',
-              onPress: () => actions.pay.execute(),
-              condition: railEnabled && actions.pay.available,
-              disabled: anyLoading,
+              onPress: pay.press,
+              condition: railEnabled && pay.shown,
+              disabled: anyLoading || pay.disabled,
             },
           ]}
         />
@@ -287,28 +317,9 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
       mintInfo={mintInfo}
       source={source}
       footer={bottomButtons}
-      timeline={
+      timeline={timeline}
+      afterTimeline={
         <>
-          <HistoryEntryTimeline
-            historyEntry={asHistoryEntry(timelineEntry ?? entry)}
-            // Only `expiry` is read for melts: it drives the countdown badge
-            // while UNPAID and flips the timeline to "Expired" once passed.
-            // Gated on the RESOLVED state so a settled/in-flight send never
-            // shows a countdown or regresses to "Expired" off a stale expiry.
-            // (Prop is typed for bolt11; redesign will retype it.)
-            meltQuote={
-              quote.expiry != null && canOnchainMeltQuoteExpire(meltState)
-                ? // Prop is typed for the bolt11 quote; only `expiry` is read
-                  // for melts (retype queued).
-                  // ast-grep-ignore: double-assertion-tsx
-                  ({ expiry: quote.expiry } as unknown as React.ComponentProps<
-                    typeof HistoryEntryTimeline
-                  >['meltQuote'])
-                : undefined
-            }
-            onchainConfirmationProgress={onchainConfirmationProgress}
-            onchainSettledInternally={settledInternally}
-          />
           {explorerLinkUrl && (
             <OpenInExplorerLink url={explorerLinkUrl} inferred={outpointIsHeuristic} />
           )}

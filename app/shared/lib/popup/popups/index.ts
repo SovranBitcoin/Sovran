@@ -215,6 +215,11 @@ const STATIC_POPUPS = {
     icon: 'icon:mdi:information',
     type: 'info',
   },
+  'payment-not-current': {
+    message: 'This payment is no longer open to pay',
+    icon: 'icon:mdi:information',
+    type: 'info',
+  },
   'transaction-cancelled': {
     message: 'Transaction cancelled successfully',
     icon: 'icon:mdi:check-circle-outline',

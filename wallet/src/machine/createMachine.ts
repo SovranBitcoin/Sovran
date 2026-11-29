@@ -33,7 +33,13 @@ import {
 import type { MachineEffectLink, MachineEffectNotification } from "./effects";
 import { previewStep } from "./resolveNext";
 import { transition } from "./transitions";
+import { isMeltQuoteExpired } from "../meltQuoteExpiry";
 import { meltMethodForTarget } from "../melt-target";
+import {
+  meltPreviewIsFor,
+  mintMeltPreviewId,
+  type MeltPayTarget,
+} from "./meltPayTarget";
 import { meltQuotePreviewMatches } from "./meltQuotePreview";
 import type { UnitAmount } from "../amount-actions";
 import type { MintListItem, PaymentOption } from "../types";
@@ -244,6 +250,7 @@ export function createPaymentMachine(
     createURDecoder,
     scanSources,
     nfcAdapter,
+    onMeltPrepared,
   } = config;
   const currentUnit = () => getUnit?.() ?? configUnit;
   const currentLocale = () => getLocale?.() ?? "en";
@@ -270,11 +277,14 @@ export function createPaymentMachine(
   let flowCtx: FlowContext = { unit: configUnit };
   const idleData: StepDataMap["idle"] = {};
   let stepData: StepDataMap[FlowStep] = idleData;
-  // Whether the open mint list was opened over a preview, which then still
-  // awaited Pay (a settled preview is final). Pay with the list dismissed
-  // restores that preview, and only that one. Opening the list again while
-  // it is open keeps it. Cleared whenever the step leaves selectMint.
-  let mintListOverPreview = false;
+  // The preview the open mint list was opened over, which then still awaited
+  // Pay (a settled preview is final). Pay with the list dismissed restores
+  // that preview, and only that one. Opening the list again while it is open
+  // keeps it. Cleared whenever the step leaves selectMint.
+  let previewUnderMintList:
+    | StepDataMap["navigateToMeltPreview"]
+    | StepDataMap["navigateToPaymentRequest"]
+    | null = null;
   // Counts the mint lists begun loading. Each open list begins one, so only
   // the latest belongs to the list now open: a flow's generation outlives a
   // picker, and an earlier picker's list can finish loading under a later one.
@@ -302,7 +312,7 @@ export function createPaymentMachine(
   ): void {
     step = nextStep;
     stepData = data as StepDataMap[FlowStep];
-    if (nextStep !== "selectMint") mintListOverPreview = false;
+    if (nextStep !== "selectMint") previewUnderMintList = null;
   }
 
   let cachedSnapshot: ExecutionState = deriveExecutionState("idle", idleData);
@@ -1063,6 +1073,33 @@ export function createPaymentMachine(
     return !isStaleGeneration(generation, "nfc.tap.end");
   }
 
+  function isCurrentMelt(target: MeltPayTarget): boolean {
+    if (step === "navigateToMeltPreview") {
+      return meltPreviewIsFor(
+        stepData as StepDataMap["navigateToMeltPreview"],
+        target,
+      );
+    }
+    // The mint list over a preview still on screen: Pay restores that preview,
+    // or, with no mint chosen, asks for one (BTC-09).
+    if (
+      step !== "selectMint" ||
+      !previewUnderMintList ||
+      !("localPreviewId" in previewUnderMintList) ||
+      !meltPreviewIsFor(previewUnderMintList, target)
+    ) {
+      return false;
+    }
+    if (!flowCtx.mintUrl || !flowCtx.amount) return true;
+    // What Pay restores comes from the context: only as it was shown.
+    return (
+      previewUnderMintList.mintUrl === flowCtx.mintUrl &&
+      previewUnderMintList.meltTarget === flowCtx.meltTarget &&
+      previewUnderMintList.amount === flowCtx.amount &&
+      previewUnderMintList.unit === flowCtx.unit
+    );
+  }
+
   // Every exit of a turn goes through `finishTurn`, except a stale
   // continuation, which returns: it owns nothing. `origin` is set for the
   // EXECUTE of a scan, `confirm` for a `confirmPaymentRequest` call: where
@@ -1074,6 +1111,17 @@ export function createPaymentMachine(
     origin: ScanOrigin | null,
     confirm: { outcome: PaymentRequestConfirmOutcome } | null = null,
   ): Promise<void> => {
+    // A Pay tap belongs to the payment on its screen. A detail screen can be
+    // open while the machine is on another payment's preview: never that one.
+    if (event.type === "CONFIRM_MELT" && !isCurrentMelt(event.target)) {
+      logger.warn("machine.confirmMelt.refused", {
+        currentStep: step,
+        reason: "notCurrentPayment",
+      });
+      tell("onPaymentNotCurrent", () => notifications?.onPaymentNotCurrent?.());
+      return;
+    }
+
     const sendGeneration = beginTurn(event.type);
     if (sendGeneration === null) {
       if (origin?.nfc) origin.nfc.taken = "dropped";
@@ -1125,7 +1173,7 @@ export function createPaymentMachine(
       step === "selectMint" &&
       (event.type === "CONFIRM_MELT" ||
         event.type === "CONFIRM_PAYMENT_REQUEST") &&
-      mintListOverPreview &&
+      previewUnderMintList &&
       flowCtx.mintUrl &&
       flowCtx.amount
     ) {
@@ -1143,6 +1191,10 @@ export function createPaymentMachine(
         if (preview.step === "navigateToMeltPreview") {
           setStep(preview.step, {
             ...preview.data,
+            // The same preview, still on screen: it keeps its identity.
+            ...("localPreviewId" in previewUnderMintList
+              ? { localPreviewId: previewUnderMintList.localPreviewId }
+              : {}),
             // Carry the pre-created quote (BTC-05) so Pay still executes
             // against the quote whose fee the user saw.
             ...(meltQuotePreviewMatches(flowCtx.meltQuotePreview, preview.data)
@@ -1194,16 +1246,21 @@ export function createPaymentMachine(
       // so Pay after a failure still retries: at once when
       // the preview showed no quote, after showing a new one when it did.
       const data = stepData as StepDataMap["navigateToMeltPreview"];
-      const quoteExpired =
-        data.meltQuote?.expiresAt != null &&
-        data.meltQuote.expiresAt <= Date.now() / 1000;
+      const quoteExpired = isMeltQuoteExpired(data.meltQuote?.expiresAt);
       // A failed attempt used the quote up: paying again would run under a
       // new quote, and for a Lightning address a new invoice, at a fee the
       // preview never showed.
       const quoteSpent =
         data.meltQuote != null &&
         data.meltQuote.quoteId === flowCtx.spentMeltQuoteId;
-      if ((quoteExpired || quoteSpent) && operations.quoteMelt) {
+      if (event.requote && !operations.quoteMelt) {
+        finishTurn(sendGeneration, "confirmMelt.noRequote", QUIET_EXIT);
+        return;
+      }
+      if (
+        (event.requote || quoteExpired || quoteSpent) &&
+        operations.quoteMelt
+      ) {
         // The previous approval expired, or its quote went with a failed
         // attempt. Show the new quote and require a second tap, even when
         // the fee happens to be unchanged.
@@ -1221,8 +1278,10 @@ export function createPaymentMachine(
               meltQuotePreview: refreshed.value.quote,
               spentMeltQuoteId: undefined,
             };
+            // New terms to approve: a preview of its own.
             setStep("navigateToMeltPreview", {
               ...data,
+              localPreviewId: mintMeltPreviewId(),
               meltQuote: refreshed.value.quote,
             });
           } else {
@@ -1268,6 +1327,12 @@ export function createPaymentMachine(
         effect = await runConfirmMeltEffect({
           data,
           operation: operations.executeMelt,
+          ...(onMeltPrepared
+            ? {
+                onPrepared: (operation) =>
+                  tell("onMeltPrepared", () => onMeltPrepared(data.localPreviewId, operation)),
+              }
+            : {}),
           context: flowCtx,
           isStale: stale,
         });
@@ -1567,6 +1632,7 @@ export function createPaymentMachine(
           : undefined;
 
       const prevStep = step;
+      const prevData = stepData;
       // Capture recipient-identity ctx snapshot *before* the transition so the
       // post-transition resolver only fires when something actually changed.
       const prevMeltTarget = flowCtx.meltTarget;
@@ -1599,9 +1665,11 @@ export function createPaymentMachine(
       // A list opened while the list is already open keeps what it was
       // opened over.
       if (event.type === "REQUEST_MINT_SELECTOR" && prevStep !== "selectMint") {
-        mintListOverPreview =
+        previewUnderMintList =
           prevStep === "navigateToMeltPreview" ||
-          prevStep === "navigateToPaymentRequest";
+          prevStep === "navigateToPaymentRequest"
+            ? (prevData as StepDataMap[typeof prevStep])
+            : null;
       }
       if (step !== prevStep) {
         logger.info("machine.transition", {
@@ -2573,7 +2641,15 @@ export function createPaymentMachine(
   const reviewMint = (mintUrl: string, token: string) =>
     send({ type: "REVIEW_MINT", mintUrl, token });
 
-  const confirmMelt = () => send({ type: "CONFIRM_MELT" });
+  const confirmMelt = (
+    target: MeltPayTarget,
+    options?: { requote?: boolean },
+  ) =>
+    send({
+      type: "CONFIRM_MELT",
+      target,
+      ...(options?.requote ? { requote: true } : {}),
+    });
   const confirmPaymentRequest =
     async (): Promise<PaymentRequestConfirmOutcome> => {
       const holder: { outcome: PaymentRequestConfirmOutcome } = {
@@ -2606,6 +2682,13 @@ export function createPaymentMachine(
     showReceiveQr,
     reviewMint,
     confirmMelt,
+    // Not once its payment is being sent, or went out: a screen opened then
+    // must not offer the Pay the settled guard would drop.
+    canConfirmMelt: (target) =>
+      isCurrentMelt(target) &&
+      commitGeneration !== flowGeneration &&
+      (step !== "navigateToMeltPreview" ||
+        awaitsPay((stepData as StepDataMap["navigateToMeltPreview"]).phase)),
     confirmPaymentRequest,
     reset,
     inspect: () => cachedSnapshot,

@@ -356,7 +356,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
     tm.assertStep('navigateToMeltPreview');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     // onPaymentProcessing should fire with variant 'melt'
     const processing = tm.notificationCalls.find((c) => c.key === 'onPaymentProcessing');
@@ -417,7 +417,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
     tm.assertStep('navigateToMeltPreview');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const processing = tm.notificationCalls.find((c) => c.key === 'onPaymentProcessing');
     expect(processing).toBeTruthy();
@@ -436,7 +436,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
     tm.assertStep('navigateToMeltPreview');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const processing = tm.notificationCalls.find((c) => c.key === 'onPaymentProcessing');
     expect(processing).toBeTruthy();
@@ -458,7 +458,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const meltCall = tm.operationCalls.find((c) => c.name === 'executeMelt');
     expect(meltCall).toBeTruthy();
@@ -473,7 +473,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const confirmed = tm.notificationCalls.find((c) => c.key === 'onPaymentConfirmed');
     expect(confirmed).toBeTruthy();
@@ -495,7 +495,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     // Clear notifications from the routing phase (onScanResolved fires during execute)
     tm.notificationCalls.length = 0;
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const keys = tm.notificationCalls.map((c) => c.key);
     expect(keys).toEqual([
@@ -510,7 +510,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     const tm = createTestMachine();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const txCreated = tm.notificationCalls.find((c) => c.key === 'onTransactionCreated');
     expect(txCreated!.data).toMatchObject({
@@ -526,7 +526,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
     const tm = createTestMachine();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const meltQuote = tm.notificationCalls.find((c) => c.key === 'onMeltQuoteCreated');
     expect(meltQuote!.data).toMatchObject({
@@ -551,7 +551,7 @@ describe('lightning melt — confirmMelt notification sequence', () => {
 
     tm.notificationCalls.length = 0;
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     const keys = tm.notificationCalls.map((c) => c.key);
     expect(keys).toEqual(['onPaymentProcessing', 'onPaymentFailed']);
@@ -573,9 +573,9 @@ describe('lightning melt — Pay after the melt settled', () => {
     const tm = createTestMachine();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.operationCalls.filter((c) => c.name === 'executeMelt')).toHaveLength(1);
     tm.assertStep('navigateToMeltPreview');
@@ -585,10 +585,10 @@ describe('lightning melt — Pay after the melt settled', () => {
     const tm = createTestMachine();
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     await tm.machine.requestMintSelector();
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(tm.operationCalls.filter((c) => c.name === 'executeMelt')).toHaveLength(1);
     tm.assertStep('navigateToMeltPreview');
@@ -607,10 +607,10 @@ describe('lightning melt — Pay after the melt settled', () => {
     });
     await tm.machine.execute(INPUTS.lightningAddress, { reset: true });
     await tm.machine.enterAmount({ value: 200, unit: 'sat' }, MINT1);
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
     tm.assertStep('navigateToMeltPreview');
 
-    await tm.machine.confirmMelt();
+    await tm.confirmMelt();
 
     expect(attempts).toBe(2);
     const confirmed = tm.notificationCalls.filter((c) => c.key === 'onPaymentConfirmed');

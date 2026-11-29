@@ -50,6 +50,7 @@ import type {
   ScreenActionsBridge,
 } from "../screen-actions/types";
 import type { NavigationCallbacks } from "../screen-actions/defaultHandlers";
+import { publishPreparedMelt } from "../screen-actions/preparedMelts";
 import { createSubscriptionBus } from "../subscriptions";
 import type { ColadaSubscriptionBus } from "../subscriptions";
 import type { Detectors, WalletContext } from "../types";
@@ -245,6 +246,7 @@ function buildProviderMachine(
     scanSources: ScanSources | undefined;
     nfcAdapter: NfcAdapter | undefined;
     handlersFactory: ColadaProviderProps["handlers"];
+    subscriptionBus: ColadaSubscriptionBus;
   },
   refs: {
     handlersRef: React.MutableRefObject<StepHandlerMap>;
@@ -267,6 +269,7 @@ function buildProviderMachine(
     scanSources,
     nfcAdapter,
     handlersFactory,
+    subscriptionBus,
   } = config;
   const enableEcashSendMemo = instance.config.enableEcashSendMemo ?? false;
   const {
@@ -309,6 +312,7 @@ function buildProviderMachine(
     createURDecoder,
     scanSources,
     nfcAdapter,
+    onMeltPrepared: (...melt) => publishPreparedMelt(subscriptionBus, ...melt),
   });
 
   handlersRef.current = handlersFactory(machine, {
@@ -505,6 +509,7 @@ export function ColadaProvider({
         scanSources,
         nfcAdapter,
         handlersFactory,
+        subscriptionBus,
       },
       {
         handlersRef,

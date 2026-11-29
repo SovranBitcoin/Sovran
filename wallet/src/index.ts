@@ -82,6 +82,7 @@ export {
   isPendingTransaction,
   isReceiveTokenPending,
   isReceiveTokenRedeemed,
+  canHandOverSendToken,
   isSendTokenCancelled,
   isSendTokenComplete,
   isSettledReceiveHistoryEntry,
@@ -94,6 +95,7 @@ export type {
   AiRequestGroup,
   AiRequestState,
   TimelineFlowVariant,
+  TimelineModel,
   TimelineStep,
   TimelineStepType,
   TransactionDirection,
@@ -101,6 +103,7 @@ export type {
 } from "./history";
 
 export { meltMethodForTarget } from "./melt-target";
+export { isMeltQuoteExpired } from "./meltQuoteExpiry";
 
 // Transaction annotations (per-transaction side-data: counterparty, scan
 // source, P2PK lock, distribution, location, swap grouping). colada owns the
@@ -232,6 +235,8 @@ export type {
 // Screen actions (post-terminal screen action system)
 export {
   decodePaymentRequestEntryPhase,
+  meltQuotePayAvailability,
+  REQUOTE_REASON_CODE,
   shouldApplyEntryUpdate,
   mergeEntryUpdate,
   meltOperationToScreenActionEntry,

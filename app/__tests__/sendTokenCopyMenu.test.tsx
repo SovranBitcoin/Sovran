@@ -13,11 +13,14 @@ const mockCopy = jest.fn(async () => undefined);
 const mockActionMenuPopup = jest.fn();
 const mockActionMenuSheet = jest.fn();
 let mockCancelLoading = false;
+let mockState = 'pending';
+let mockDetailTitles: string[] = [];
 
 jest.mock('wallet', () => ({
   getSendTokenReachabilityWarning: jest.fn(() => null),
-  isSendTokenCancelled: jest.fn(() => false),
-  isSendTokenComplete: jest.fn(() => false),
+  isSendTokenCancelled: jest.requireActual('wallet').isSendTokenCancelled,
+  isSendTokenComplete: jest.requireActual('wallet').isSendTokenComplete,
+  canHandOverSendToken: jest.requireActual('wallet').canHandOverSendToken,
   // This suite's token is unlocked, so the conditions card renders nothing.
   describeSendLock: jest.fn(() => null),
 }));
@@ -28,7 +31,7 @@ jest.mock('wallet/react', () => ({
     entry: {
       id: 'send:1',
       type: 'send',
-      state: 'pending',
+      state: mockState,
       amount: 63,
       unit: 'sat',
       mintUrl: 'https://mint.sovran.money',
@@ -154,7 +157,12 @@ jest.mock('@/shared/blocks/PaymentInfo', () => {
       ReactActual.createElement('MockPaymentInfo', { ...props, testID: 'mock-payment-info' }),
   };
 });
-jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));
+jest.mock('@/shared/ui/composed/DetailsSection', () => ({
+  DetailsSection: ({ items }: { items: ({ title: string } | false | null | undefined)[] }) => {
+    mockDetailTitles = items.flatMap((item) => (item ? [item.title] : []));
+    return null;
+  },
+}));
 jest.mock('@/shared/ui/composed/Surface', () => ({ Surface: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({
   ScreenErrorState: () => null,
@@ -195,6 +203,7 @@ jest.mock('@/shared/ui/primitives/Text', () => ({ Text: () => null }));
 describe('SendTokenScreen Copy menu', () => {
   beforeEach(() => {
     mockCancelLoading = false;
+    mockState = 'pending';
     mockActionMenuPopup.mockReset();
     mockActionMenuSheet.mockReset();
     mockCopy.mockClear();
@@ -209,10 +218,10 @@ describe('SendTokenScreen Copy menu', () => {
       );
     });
     expect(renderer.root.findAllByProps({ testID: 'send-token-cancelling' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ testID: 'mock-payment-info' }).props.copyDisabled).toBe(
-      true
-    );
-    expect(renderer.root.findByProps({ testID: 'mock-payment-info' }).props.active).toBeUndefined();
+    // Coco still says `pending`; the timeline says "Cancelling", and the token
+    // is no longer shown to scan or to copy.
+    expect(renderer.root.findAllByType('MockPaymentInfo' as never)).toHaveLength(0);
+    expect(mockDetailTitles).not.toContain('Token');
     expect(renderer.root.findByProps({ testID: 'timeline-feedback' }).props.cancelling).toBe(true);
     expect(renderer.root.findByProps({ testID: 'timeline-feedback' }).props.focusKey).toBeDefined();
     for (const id of ['cancel-transaction', 'copy', 'share', 'nfc', 'check-status']) {
@@ -223,12 +232,34 @@ describe('SendTokenScreen Copy menu', () => {
       renderer.update(<SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />)
     );
     expect(renderer.root.findAllByProps({ testID: 'send-token-cancelling' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ testID: 'mock-payment-info' }).props.copyDisabled).toBe(
-      false
-    );
+    // The cancel ended without taking it back: the token is there again.
+    expect(renderer.root.findAllByType('MockPaymentInfo' as never)).toHaveLength(1);
+    expect(mockDetailTitles).toContain('Token');
     expect(
       renderer.root.findByProps({ testID: 'send-token-cancel-transaction' }).props.disabled
     ).toBe(false);
+  });
+
+  // The same rule the footer's Copy, Share and NFC read: a token being taken
+  // back, or taken back, is not something to hand over.
+  it.each([
+    ['pending', true, true],
+    ['rolling_back', false, false],
+    ['rolled_back', false, false],
+    ['rolledBack', false, false],
+    // Claimed: no QR, but the record of what was sent stays in Details.
+    ['finalized', false, true],
+  ])('presents the token of a %s send: QR %s, Details row %s', async (state, qr, row) => {
+    mockState = state;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+      );
+    });
+    const cards = renderer.root.findAllByType('MockPaymentInfo' as never);
+    expect(cards).toHaveLength(qr ? 1 : 0);
+    expect(mockDetailTitles.includes('Token')).toBe(row);
   });
 
   it('opens its variants above the native transaction-flow modal', async () => {

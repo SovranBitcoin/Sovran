@@ -10,6 +10,7 @@ export {
   isPendingTransaction,
   isReceiveTokenPending,
   isReceiveTokenRedeemed,
+  canHandOverSendToken,
   isSendTokenCancelled,
   isSendTokenComplete,
   isSettledReceiveHistoryEntry,

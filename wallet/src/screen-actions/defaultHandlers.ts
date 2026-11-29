@@ -26,6 +26,8 @@ import type {
   PaymentMachine,
 } from "../machine/types";
 import { parseHistoryEntryOnce } from "../operations/historyEntry";
+import { getPaymentCopy } from "../copy";
+import { meltPayTarget } from "../machine/meltPayTarget";
 import { getAvailableActions } from "./availability";
 import { withPaymentRequestSendOutcome } from "./paymentRequestPhase";
 import type { ScreenActionContext, ScreenActionHandlerMap } from "./types";
@@ -543,12 +545,14 @@ export function createDefaultScreenActionHandlers(
     meltQuote: {
       back: goBack,
 
-      pay: async (_ctx: ScreenActionContext) => {
+      pay: async (ctx: ScreenActionContext) => {
         logger.info("screenAction.meltQuote.pay");
-        const machine = getMachine();
-        if (machine?.confirmMelt) {
-          await machine.confirmMelt();
-        }
+        // Only the payment on this screen, whatever the machine is on.
+        await getMachine()?.confirmMelt?.(
+          meltPayTarget(ctx.entry as Record<string, unknown>),
+          // What the button said: "Get new quote" never pays.
+          { requote: ctx.requote === true },
+        );
       },
 
       cancel: async (ctx: ScreenActionContext) => {
@@ -564,6 +568,10 @@ export function createDefaultScreenActionHandlers(
         if (!ops?.rollbackMelt) return;
 
         const rollbackId = operationId ?? quoteId!;
+        // The screen goes only with its payment.
+        const leave = () => {
+          if (typeof ctx.onCancelled === "function") ctx.onCancelled();
+        };
         logger.info("screenAction.meltQuote.cancel.start", {
           operationId: rollbackId,
         });
@@ -574,23 +582,25 @@ export function createDefaultScreenActionHandlers(
             operationId: rollbackId,
           });
           notify("onMeltCancelled", { operationId: rollbackId });
+          leave();
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          // Silently ignore "not found" errors — the operation may have
-          // already been finalized or rolled back.
+          // Nothing left to cancel: the operation has already ended.
           if (
-            msg.includes("Cannot rollback") ||
-            msg.includes("not found") ||
-            msg.includes("No melt operation")
+            /not found|No melt operation|in state '?(finalized|rolled_back|failed)/.test(msg)
           ) {
             logger.warn("screenAction.meltQuote.cancel.expected", {
               message: msg,
             });
+            leave();
             return;
           }
+          // coco refused: the payment is out, and its ecash is still held.
+          const refused = /^Cannot (rollback|cancel)/.test(msg);
           notify("onMeltCancelFailed", {
             operationId: rollbackId,
-            message: msg,
+            message: refused ? getPaymentCopy("melt.outcomeUnknown") : msg,
+            authored: refused,
             mintUnreachable: isMintOfflineError(err),
           });
         }

@@ -317,6 +317,7 @@ interface RunConfirmSendEffectConfig {
 interface RunConfirmMeltEffectConfig {
   data: StepDataMap['navigateToMeltPreview'];
   operation: NonNullable<MachineOperations['executeMelt']>;
+  onPrepared?: Parameters<NonNullable<MachineOperations['executeMelt']>>[0]['onPrepared'];
   context: FlowContext;
   isStale: (op: string) => boolean;
 }
@@ -1300,6 +1301,7 @@ export function runPaymentRequestReceiveEffect({
 export function runConfirmMeltEffect({
   data,
   operation,
+  onPrepared,
   context,
   isStale,
 }: RunConfirmMeltEffectConfig): ResultAsync<
@@ -1324,6 +1326,7 @@ export function runConfirmMeltEffect({
         amount: data.amount,
         unit: data.unit,
         ...(data.meltQuote ? { quoteId: data.meltQuote.quoteId } : {}),
+        ...(onPrepared ? { onPrepared } : {}),
       }),
     (cause): ConfirmMeltEffectError => {
       logger.warn('effects.confirmMelt.threw', {
