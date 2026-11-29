@@ -36,6 +36,20 @@ that can be sent now are offered; the refusal stays the message if the online
 fallback cannot reach the mint. An amount whose notes would cost the recipient
 all of it to redeem is not offered, although Coco would send it.
 
+Amended 2026-11-28 (third review): the amount screen approves an amount from
+a snapshot of the notes, and Coco selects at Send from what is free then, by
+face value only. So after the offline prepare and before a token exists, the
+wallet reads back the proofs Coco selected and holds them to the amount
+screen's own rule; if they fail it, the prepared send is cancelled, which
+needs no mint, and the send is refused like any other local refusal. The rule
+has two parts beyond "the largest-first walk lands on the amount": redeeming
+the notes must leave the recipient something, and none of them may belong to a
+keyset the wallet has no record of or knows to be past its NUT-02
+`final_expiry`. Coco checks neither; both are suggested for the upstream
+patch, which is unchanged here. Exact bearer sends take this local path even
+when the mint is reachable (ADR 0020): nothing the mint could add changes the
+token, and a send that cannot be made locally still goes to the mint.
+
 Amends [ADR 0017](0017-the-wallet-core-ships-unmodified.md): the wallet core
 carries one patch, named here. Everything else in 0017 stands.
 
