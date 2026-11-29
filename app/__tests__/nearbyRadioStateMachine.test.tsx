@@ -355,6 +355,9 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+// Also for the cleanup hooks, which a slow machine runs late after this much work.
+jest.setTimeout(300_000);
+
 it.each([
   { how: 'one at a time', burst: false, length: 5, atLeast: 60_000 },
   { how: 'in one tick', burst: true, length: 5, atLeast: 40_000 },
@@ -383,6 +386,5 @@ it.each([
     owner.unmount();
     await settle();
     expect(mockFake.running).toBeNull();
-  },
-  300_000
+  }
 );
