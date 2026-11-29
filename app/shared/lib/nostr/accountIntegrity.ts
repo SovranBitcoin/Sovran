@@ -150,9 +150,10 @@ export async function verifyStoredAccount(
     const rootSeed = await rootSeedOf(phrase, byReference);
     usedNative ||= !root?.byReference;
     let expectedWalletSeed: Uint8Array | null = null;
+    let walletPhrase: string | null = null;
     try {
       // Only stretched when there is a current seed cache to compare it with.
-      const walletPhrase = expectedWalletPhrase(rootSeed, row);
+      walletPhrase = expectedWalletPhrase(rootSeed, row);
       if (walletSeedIsCurrent(hashes, walletPhrase)) {
         const native = byReference ? null : await stretchPhraseNative(walletPhrase);
         usedNative ||= !!native;
@@ -168,6 +169,7 @@ export async function verifyStoredAccount(
       ...hashes,
       rootSeed,
       expectedWalletSeed,
+      expectedWalletPhrase: walletPhrase,
       session: options.session,
     });
   };

@@ -71,6 +71,28 @@ function anchorsEqual(a: QRButtonAnchor | null, b: QRButtonAnchor | null): boole
   );
 }
 
+/** Growth a real move does not cause: 1 px of scale error over a 400 px screen. */
+const SCALE_EPSILON = 0.1;
+
+/**
+ * Where a docking splash should head, given a new measurement. The wallet grows
+ * in (`BootEntrance`, 1.08 → 1) while the splash docks, and `measureInWindow`
+ * includes that scale, so a measurement whose size is not the button's own is
+ * not its position either: it is left until the wallet has settled, which is
+ * before the splash has docked. A button that has not moved keeps the same
+ * target object, so the tween is not started again.
+ */
+export function dockTarget(
+  target: QRButtonAnchor | null,
+  measured: QRButtonAnchor | null
+): QRButtonAnchor | null {
+  if (!target || !measured) return measured;
+  const scaled =
+    Math.abs(measured.width - target.width) > SCALE_EPSILON ||
+    Math.abs(measured.height - target.height) > SCALE_EPSILON;
+  return scaled || anchorsEqual(target, measured) ? target : measured;
+}
+
 function nearlyEqual(a: number, b: number): boolean {
   return Math.abs(a - b) <= ANCHOR_EPSILON;
 }

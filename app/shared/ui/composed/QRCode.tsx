@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Svg, { Path } from 'react-native-svg';
 import Animated, {
   useAnimatedStyle,
@@ -24,6 +24,7 @@ import { QRCodeFrame, QrDecodeOverlay, qrCodeGeometry } from '@/shared/ui/compos
 import { INVARIANT_BLACK, INVARIANT_WHITE } from '@/shared/lib/brandColors';
 import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { ANIMATE_THRESHOLD, MAX_QR_DATA_LENGTH } from '@/shared/lib/qr';
+import { createQrPathCache } from '@/shared/lib/qrPlaceholderFrames';
 
 export { SPEED_PRESETS, DENSITY_PRESETS, DEFAULT_SPEED_INDEX, DEFAULT_DENSITY_INDEX };
 
@@ -124,6 +125,7 @@ export const AnimatedQRCode = memo(function AnimatedQRCode({
     fragmentSize: activeFragmentSize,
     intervalMs: activeIntervalMs,
   });
+  const encodePart = useMemo(() => createQrPathCache(parts), [parts]);
   const showLoading = encodingPending;
   const showError = needsAnimation && encodingError && parts.length === 0;
   const canRenderQR = !showLoading && !showError && qrData && qrData.length <= MAX_QR_DATA_LENGTH;
@@ -214,6 +216,7 @@ export const AnimatedQRCode = memo(function AnimatedQRCode({
       backgroundColor={useBlurCard ? 'transparent' : QR_LIGHT}
       value={qrData}
       size={qrSize}
+      encode={encodePart}
     />
   ) : (
     <View
