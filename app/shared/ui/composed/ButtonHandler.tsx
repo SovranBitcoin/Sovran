@@ -1,59 +1,3 @@
-/**
- * @fileoverview ButtonHandler Component - Multi-button layout with overflow handling
- *
- * @module shared/ui/composed/ButtonHandler
- *
- * @description
- * **Advanced button layout component with intelligent overflow management**
- * - Displays up to 2 buttons directly, with overflow handling for more
- * - Integrates with SheetManager for additional button actions
- * - Supports conditional button visibility
- * - Theme-aware gradient backgrounds
- * - Context-aware styling (tab vs sheet)
- * - Loading state management across all buttons
- *
- * **Features:**
- * - Smart button overflow (2 visible + "More" button)
- * - Sheet integration for additional actions
- * - Conditional button rendering
- * - Gradient background support
- * - Context-aware spacing and styling
- * - Global loading state management
- *
- * **Usage:**
- * ```typescript
- * // Basic button handler
- * <ButtonHandler
- *   buttons={[
- *     { text: 'Save', variant: 'primary', onPress: handleSave },
- *     { text: 'Cancel', variant: 'secondary', onPress: handleCancel }
- *   ]}
- * />
- *
- * // With context and gradient
- * <ButtonHandler
- *   context="sheet"
- *   gradientColor={color}
- *   buttons={[
- *     { text: 'Confirm', variant: 'primary', onPress: handleConfirm },
- *     { text: 'Close', variant: 'secondary', onPress: handleClose },
- *     { text: 'Delete', variant: 'dangerous', onPress: handleDelete }
- *   ]}
- * />
- *
- * // With conditional buttons
- * <ButtonHandler
- *   buttons={[
- *     { text: 'Save', variant: 'primary', onPress: handleSave, condition: hasChanges },
- *     { text: 'Reset', variant: 'secondary', onPress: handleReset, condition: hasChanges }
- *   ]}
- * />
- * ```
- *
- * @see {@link ./Button}
- * @see {@link ./View}
- */
-
 import React, { useMemo, useState } from 'react';
 import { StyleProp, ViewStyle } from 'react-native';
 import { Log, log } from '@/shared/lib/logger';
@@ -66,14 +10,6 @@ import Icon from '@/assets/icons';
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
 import { generalErrorPopup } from '@/shared/lib/popup/popups/generalError';
 
-/**
- * Configuration for individual buttons in ButtonHandler
- *
- * @interface ButtonHandlerButton
- * @description
- * Defines the properties for each button in the ButtonHandler component.
- * Supports conditional rendering, loading states, and async operations.
- */
 interface ButtonHandlerButton {
   /** Test identifier for automated testing */
   testID: string;
@@ -165,14 +101,6 @@ async function runButtonAction(
   }
 }
 
-/**
- * Props for the ButtonHandler component
- *
- * @interface ButtonHandlerProps
- * @description
- * Configuration object for the ButtonHandler component supporting
- * multiple buttons, context-aware styling, and overflow handling.
- */
 export interface ButtonHandlerProps {
   /** Context for styling adjustments ('tab' or 'sheet') */
   context?: 'tab' | 'sheet';
@@ -185,34 +113,8 @@ export interface ButtonHandlerProps {
 }
 
 /**
- * ButtonHandler component with intelligent overflow management
- *
- * @component
- * @param {ButtonHandlerProps} props - Component props
- * @returns {JSX.Element}
- *
- * @description
- * **Process:** Filter visible buttons → render first 2 buttons → handle overflow → apply gradient background
- * **Effects:** Renders button layout with overflow handling and gradient background
- *
- * @example
- * // Basic two-button layout
- * <ButtonHandler
- *   buttons={[
- *     { text: 'Save', variant: 'primary', onPress: handleSave },
- *     { text: 'Cancel', variant: 'secondary', onPress: handleCancel }
- *   ]}
- * />
- *
- * // Sheet context with overflow
- * <ButtonHandler
- *   context="sheet"
- *   buttons={[
- *     { text: 'Confirm', variant: 'primary', onPress: handleConfirm },
- *     { text: 'Close', variant: 'secondary', onPress: handleClose },
- *     { text: 'Delete', variant: 'dangerous', onPress: handleDelete }
- *   ]}
- * />
+ * A footer's actions: the first two side by side, a third as an icon, and the
+ * rest behind a three-dots menu.
  */
 export function ButtonHandler({
   context: _context,

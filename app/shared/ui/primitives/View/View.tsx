@@ -1,56 +1,9 @@
-/**
- * @fileoverview View Component - Enhanced React Native View with blur effects
- *
- * @module shared/ui/primitives/View/View
- *
- * @description
- * **Enhanced View component with advanced blur effects and background handling**
- * - Native React Native View with additional blur capabilities
- * - Automatic background class stripping when blur is enabled
- * - Support for custom blur intensity and tint
- * - Color blur overlay support for enhanced visual effects
- *
- * **Features:**
- * - Blur effects using expo-blur
- * - Background class filtering for blur compatibility
- * - Custom blur intensity and tint configuration
- * - Color blur overlay support
- *
- * **Usage:**
- * ```typescript
- * // Basic usage
- * <View className="p-4 bg-surface-secondary">
- *   <Text>Content</Text>
- * </View>
- *
- * // With blur effect
- * <View blur blurIntensity={70} blurTint="prominent">
- *   <Text>Blurred content</Text>
- * </View>
- *
- * // With color blur overlay
- * <View blur colorBlur="rgba(255,0,0,0.3)">
- *   <Text>Red-tinted blur</Text>
- * </View>
- * ```
- *
- * @see {@link ./Spacer}
- * @see {@link ./VStack}
- * @see {@link ./HStack}
- */
-
 import { BlurTint, BlurView } from 'expo-blur';
 import React from 'react';
 import { View as RNView, ViewProps as RNViewProps, StyleSheet } from 'react-native';
 import { supportsBlur } from '@/shared/lib/version';
 import { useColorScheme } from '@/shared/hooks/useColorScheme';
 
-/**
- * Props for the View component
- *
- * @interface ViewProps
- * @extends RNViewProps
- */
 export interface ViewProps extends RNViewProps {
   /** Enable blur effect on the view */
   blur?: boolean;
@@ -66,23 +19,7 @@ export interface ViewProps extends RNViewProps {
   className?: string;
 }
 
-/**
- * Strips background-related Tailwind classes from className string
- *
- * This utility function removes background color and image classes that
- * would conflict with blur effects. It's used internally when blur is enabled
- * to ensure proper visual rendering.
- *
- * @param className - The className string to process
- * @returns Cleaned className string with background classes removed
- *
- * @example
- * stripBackgroundClasses('p-4 bg-surface-secondary bg-gradient-to-r') // 'p-4'
- * stripBackgroundClasses('text-white') // 'text-white'
- * stripBackgroundClasses(undefined) // ''
- *
- * @private
- */
+/** Drops `bg-*` classes, which would paint over the blur. */
 const stripBackgroundClasses = (className?: string): string => {
   if (!className) return '';
 
@@ -98,33 +35,7 @@ const stripBackgroundClasses = (className?: string): string => {
   return classes.join(' ');
 };
 
-/**
- * Enhanced View component with blur effects and background handling
- *
- * @component
- * @param {ViewProps} props - Component props
- * @returns {JSX.Element}
- *
- * @description
- * **Process:** Check blur prop → strip background classes if needed → render with/without blur
- * **Effects:** Applies blur effects, manages background class conflicts
- *
- * @example
- * // Standard view
- * <View className="p-4 bg-surface-secondary">
- *   <Text>Normal content</Text>
- * </View>
- *
- * // Blurred view
- * <View blur blurIntensity={70} blurTint="prominent">
- *   <Text>Blurred content</Text>
- * </View>
- *
- * // Blur with color overlay
- * <View blur colorBlur="rgba(255,0,0,0.3)" blurIntensity={50}>
- *   <Text>Red-tinted blur</Text>
- * </View>
- */
+/** A `View` that can draw a blur (and a colour) behind its children. */
 const View = React.forwardRef<RNView, ViewProps>((props, ref) => {
   const {
     blur = false,
