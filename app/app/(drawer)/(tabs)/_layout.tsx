@@ -70,8 +70,7 @@ const TAB_DEFS: readonly TabDef[] = [
     title: 'Search',
     testID: 'tab-search',
     role: 'search',
-    // Open, the Search tab is the way out of Search.
-    sf: { default: 'magnifyingglass', selected: 'xmark' },
+    sf: { default: 'magnifyingglass', selected: 'magnifyingglass' },
     monicon: { default: 'mingcute:search-3-line', selected: 'mingcute:search-3-fill' },
   },
 ];
@@ -80,82 +79,54 @@ export default function TabLayout() {
   const [foreground, muted] = useThemeColor(['foreground', 'muted'] as const);
   const [focusedTab, setFocusedTab] = useState<TabName>('index');
   const focusedTabRef = useRef<TabName>('index');
-  // The last tab other than Search: pressing the open Search tab goes back there.
+  // The last tab other than Search: closing Search goes back there.
   const [returnTab, setReturnTab] = useState<ReturnTab>('index');
   const searchOpen = focusedTab === 'search';
-  // The deferred close of an open Search tab (native tabs only).
-  const closeFrame = useRef<number | null>(null);
-  // The Search header's close button leaves the same way the open Search tab does.
-  // Skip if another tab gained focus while iOS dismissed the search controller.
-  const searchClose = {
-    close: () => {
-      if (focusedTabRef.current !== 'search') return;
-      guardedRouter.raw.navigate(RETURN_TABS[returnTab].href);
-    },
-    accessibilityLabel: `${SEARCH_CLOSE_LABEL}. ${RETURN_TABS[returnTab].hint}`,
-  };
+  const [closedCount, setClosedCount] = useState(0);
+  const closeLabel = `${SEARCH_CLOSE_LABEL}. ${RETURN_TABS[returnTab].hint}`;
 
   const onTabFocus = (name: string) => {
     if (!isTabName(name)) return;
+    if (name !== 'search') {
+      setReturnTab(name);
+      if (focusedTabRef.current === 'search') setClosedCount((count) => count + 1);
+    }
     focusedTabRef.current = name;
     setFocusedTab(name);
-    if (name === 'search') return;
-    setReturnTab(name);
-    // A tab picked before the deferred close ran is where the person is going.
-    if (closeFrame.current !== null) {
-      cancelAnimationFrame(closeFrame.current);
-      closeFrame.current = null;
-    }
   };
 
   // iOS 26+ uses native liquid-glass tabs.
   if (isExpo55NativeTabsSupported()) {
     return (
       <TabBarInsetsProvider mode="native">
-        <SearchCloseProvider value={searchClose}>
+        <SearchCloseProvider value={{ close: null, closedCount }}>
           <View className="flex-1">
             <Expo55NativeTabs
               labelStyle={{ default: { color: muted }, selected: { color: foreground } }}
               iconColor={{ default: muted, selected: foreground }}
               tintColor={foreground}
               disableTransparentOnScrollEdge
-              screenListeners={({ route }) => ({
-                focus: () => onTabFocus(route.name),
-                tabPress: () => {
-                  if (route.name !== 'search' || !searchOpen) return;
-                  // The navigator re-selects Search right after this event, so
-                  // leave on the next frame or the re-select would win. Unguarded:
-                  // the double-tap cooldown would swallow a quick open-then-close
-                  // (the tab bar itself is the only caller, once per press).
-                  if (closeFrame.current !== null) cancelAnimationFrame(closeFrame.current);
-                  closeFrame.current = requestAnimationFrame(() => {
-                    closeFrame.current = null;
-                    guardedRouter.raw.navigate(RETURN_TABS[returnTab].href);
-                  });
-                },
-              })}>
+              screenListeners={({ route }) => ({ focus: () => onTabFocus(route.name) })}>
               {TAB_DEFS.map((tab) => {
-                const closes = tab.name === 'search' && searchOpen;
+                // Search collapses the bar to this tab; pressing it selects it again.
+                const closes = searchOpen && tab.name === returnTab;
                 return (
                   <Expo55NativeTabs.Trigger
                     disableAutomaticContentInsets
                     key={tab.name}
                     name={tab.name}
                     role={tab.role}
-                    // Pressing the open Search tab closes it; it never pops or scrolls.
                     disablePopToTop={tab.name === 'search'}
                     disableScrollToTop={tab.name === 'search'}
                     unstable_nativeProps={{
                       tabBarItemTestID: tab.testID,
-                      tabBarItemAccessibilityLabel: closes
-                        ? `${SEARCH_CLOSE_LABEL}. ${RETURN_TABS[returnTab].hint}`
-                        : tab.title,
+                      tabBarItemAccessibilityLabel: closes ? closeLabel : tab.title,
                     }}>
                     {/* A `role` item takes the system's own title. */}
                     {tab.role ? null : (
                       <Expo55NativeTabs.Trigger.Label>{tab.title}</Expo55NativeTabs.Trigger.Label>
                     )}
-                    <Expo55NativeTabs.Trigger.Icon sf={tab.sf} />
+                    <Expo55NativeTabs.Trigger.Icon sf={closes ? 'xmark' : tab.sf} />
                   </Expo55NativeTabs.Trigger>
                 );
               })}
@@ -170,7 +141,18 @@ export default function TabLayout() {
   // Everything else (pre-iOS-26 + Android) uses the custom JS tab bar.
   return (
     <TabBarInsetsProvider mode="docked">
-      <SearchCloseProvider value={searchClose}>
+      <SearchCloseProvider
+        value={{
+          close: {
+            // Skip if another tab gained focus while the search field was let go.
+            run: () => {
+              if (focusedTabRef.current !== 'search') return;
+              guardedRouter.raw.navigate(RETURN_TABS[returnTab].href);
+            },
+            accessibilityLabel: closeLabel,
+          },
+          closedCount,
+        }}>
         <View className="flex-1">
           <Tabs
             initialRouteName="index"
