@@ -178,29 +178,25 @@ interface Flight {
  *  and later saves fold into the waiting one, so the newest edit is always
  *  the last published and none is dropped. */
 const queues = new Map<string, { running?: Flight; queued?: Flight }>();
-/** Edits signed and shown but never accepted by a relay, kept per pubkey so
- *  the user can send them again and the reopened editor shows them. */
+/** Edits signed and shown but refused by every relay, kept per pubkey only for
+ *  the user to send again; no other save carries them. */
 const unsent = new Map<string, Omit<OwnProfilePublishArgs, 'onCommitted' | 'pubkey'>>();
 
 const samePatch = (a: OwnProfilePatch, b: OwnProfilePatch) =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
-/** The edits for this pubkey not yet confirmed by a relay, newest last. */
-export function unsentOwnProfilePatch(pubkey: string): OwnProfilePatch | null {
-  const queue = queues.get(pubkey);
-  const patches = [unsent.get(pubkey)?.patch, queue?.running?.patch, queue?.queued?.patch].filter(
-    (patch): patch is OwnProfilePatch => patch !== undefined
-  );
-  return patches.length ? Object.assign({}, ...patches) : null;
-}
+/** `patch` without the fields `newer` sets. */
+const without = (patch: OwnProfilePatch, newer: OwnProfilePatch = {}): OwnProfilePatch =>
+  Object.fromEntries(Object.entries(patch).filter(([field]) => !(field in newer)));
 
-/** Send the last unsent edit again, under any newer save still on its way;
- *  null when there is none (or a newer save already took it over), so an old
- *  popup cannot publish an older edit. */
+/** Send the unsent edits again, less any field saved again since; null when
+ *  none are left, so an old popup cannot publish an older edit. */
 export function retryUnsentOwnProfile(pubkey: string): OwnProfilePublish | null {
   const draft = unsent.get(pubkey);
   if (!draft) return null;
-  const patch = unsentOwnProfilePatch(pubkey) ?? draft.patch;
+  const { running, queued } = queues.get(pubkey) ?? {};
+  const patch = without(without(draft.patch, running?.patch), queued?.patch);
+  if (Object.keys(patch).length === 0) return null;
   return publishOwnProfileMetadata({ ...draft, patch, pubkey });
 }
 
@@ -236,13 +232,10 @@ export function publishOwnProfileMetadata(args: OwnProfilePublishArgs): OwnProfi
   };
   const running = queue.running;
   flight.result = ResultAsync.fromPromise(
-    Promise.resolve(running?.result).then((result) => {
+    Promise.resolve(running?.result).then(() => {
       // Only now is this the running publish; its fields are final.
       if (queue.queued === flight) queue.queued = undefined;
       queue.running = flight;
-      // Only an earlier save that did not land goes out under these edits.
-      const failed = result?.isErr() ? running?.patch : null;
-      flight.patch = { ...unsent.get(pubkey)?.patch, ...failed, ...flight.patch };
       return runFlight(pubkey, flight);
     }),
     (cause): OwnProfilePublishError => ({ type: 'unexpected', cause })
@@ -353,9 +346,8 @@ async function runFlight(
     useOwnProfileMetadataStore
       .getState()
       .setOptimistic({ ...patch, createdAt: event.created_at, eventId });
-    // The editor opens on any unsent edit, so this newer one carries it: an
-    // old Try again must not republish it over this edit.
-    unsent.delete(pubkey);
+    const kept = unsent.get(pubkey);
+    if (kept) kept.patch = without(kept.patch, patch);
     flight.didCommit = true;
     for (const committed of flight.committed) committed();
     nostrLog.info('nostr.profile.publish.start', {
@@ -386,7 +378,12 @@ async function runFlight(
     useOwnProfileMetadataStore.getState().clearOptimistic(eventId);
     // Signed and shown, then refused by every relay: keep the edit to retry.
     if (result.isErr())
-      unsent.set(pubkey, { client, accountIndex, patch: { ...patch }, initialLoad });
+      unsent.set(pubkey, {
+        client,
+        accountIndex,
+        patch: { ...unsent.get(pubkey)?.patch, ...patch },
+        initialLoad,
+      });
   }
   unsubscribe();
   return result;

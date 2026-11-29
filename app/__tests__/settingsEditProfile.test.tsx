@@ -10,7 +10,6 @@ import {
   publishOwnProfileMetadata,
   ingestOwnProfileMetadata,
   retryUnsentOwnProfile,
-  unsentOwnProfilePatch,
   type OwnProfileLoadResult,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
@@ -28,8 +27,13 @@ let mockLatest: { content: Record<string, unknown>; createdAt: number; eventId: 
   null;
 jest.mock('@/shared/stores/profile/ownProfileMetadataStore', () => ({
   useOwnProfileMetadataStore: Object.assign(
-    (selector: (state: { history: typeof mockHistory; latest: typeof mockLatest }) => unknown) =>
-      selector({ history: mockHistory, latest: mockLatest }),
+    (
+      selector: (state: {
+        history: typeof mockHistory;
+        latest: typeof mockLatest;
+        optimistic: null;
+      }) => unknown
+    ) => selector({ history: mockHistory, latest: mockLatest, optimistic: null }),
     { getState: () => ({ latest: mockLatest }) }
   ),
 }));
@@ -70,7 +74,6 @@ jest.mock('@/shared/lib/nostr/profile/publishOwnProfileMetadata', () => ({
   publishOwnProfileMetadata: jest.fn(),
   ingestOwnProfileMetadata: jest.fn(),
   retryUnsentOwnProfile: jest.fn(),
-  unsentOwnProfilePatch: jest.fn(() => null),
 }));
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({ guardedRouter: { back: jest.fn() } }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => 'white' }));
@@ -137,7 +140,6 @@ beforeEach(() => {
   mockLatest = null;
   jest.mocked(loadOwnProfileMetadata).mockResolvedValue({ status: 'absent' });
   jest.mocked(publishOwnProfileMetadata).mockReturnValue(errAsync({ type: 'base-unavailable' }));
-  jest.mocked(unsentOwnProfilePatch).mockReturnValue(null);
   jest.mocked(ingestOwnProfileMetadata).mockImplementation((snapshot) => {
     mockLatest = snapshot;
   });
@@ -251,27 +253,6 @@ it('closes as soon as the edit is committed and reports a later publish failure 
   jest.mocked(retryUnsentOwnProfile).mockReturnValue(okAsync(accepted));
   failed.buttons!.find((button) => button.text === 'Try again')!.onPress!();
   expect(retryUnsentOwnProfile).toHaveBeenCalledWith('a'.repeat(64));
-});
-
-it('reopens on an edit that is still sending or that every relay refused', async () => {
-  jest.mocked(unsentOwnProfilePatch).mockReturnValue({ name: 'Unsent', about: null });
-  mockLatest = { content: { name: 'Old', about: 'Bio' }, createdAt: 10, eventId: 'b'.repeat(64) };
-  jest.mocked(loadOwnProfileMetadata).mockResolvedValue({ status: 'found', snapshot: mockLatest });
-  await act(async () => {
-    renderer = TestRenderer.create(<SettingsEditProfileScreen />);
-  });
-  const control = (testID: string) => renderer.root.findByProps({ testID });
-  expect(control('edit-profile-name').props.value).toBe('Unsent');
-  expect(control('edit-profile-about').props.value).toBe('');
-  // Saving it sends the kept edit against the confirmed profile.
-  jest.mocked(publishOwnProfileMetadata).mockReturnValue(okAsync(accepted));
-  await act(async () => {
-    await control('edit-profile-save').props.onPress();
-  });
-  expect(jest.mocked(publishOwnProfileMetadata).mock.calls[0][0].patch).toEqual({
-    name: 'Unsent',
-    about: null,
-  });
 });
 
 it('validates the addresses, fills npub.cash in one tap, and publishes normalised values', async () => {

@@ -47,7 +47,6 @@ import {
   loadOwnProfileMetadata,
   publishOwnProfileMetadata,
   retryUnsentOwnProfile,
-  unsentOwnProfilePatch,
   type OwnProfileLoadResult,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { uploadMedia } from '@/shared/lib/nostr/media/mediaUpload';
@@ -77,23 +76,20 @@ function draftFromContent(content: Record<string, unknown>): ProfileDraft {
     about: textValue(content.about),
   };
 }
-/** The fields edited away from `shown`, as `next` spells them; an untouched
- *  field is never in it. Empty string → key removed (`null`). */
-function patchBetween(shown: ProfileDraft, draft: ProfileDraft, next = draft): OwnProfilePatch {
-  const edited = (field: keyof ProfileDraft) =>
-    draft[field] !== shown[field] && next[field] !== shown[field];
+/** The touched fields, as `next` spells them. Empty string → key removed (`null`). */
+function patchOf(edits: Partial<ProfileDraft>, next: ProfileDraft): OwnProfilePatch {
   const text = (field: 'lud16' | 'nip05' | 'about') =>
-    edited(field) ? { [field]: next[field] || null } : {};
+    field in edits ? { [field]: next[field] || null } : {};
   return {
-    ...(edited('name') ? { name: next.name } : {}),
-    ...(edited('picture') ? { picture: next.picture } : {}),
+    ...('name' in edits ? { name: next.name } : {}),
+    ...('picture' in edits ? { picture: next.picture } : {}),
     ...text('lud16'),
     ...text('nip05'),
     ...text('about'),
   };
 }
-/** The editor's fields with edits not yet accepted by a relay on top. */
-function withUnsent(draft: ProfileDraft, patch: OwnProfilePatch | null): ProfileDraft {
+/** The confirmed fields with a save still sending on top. */
+function withSending(draft: ProfileDraft, patch: OwnProfilePatch | null): ProfileDraft {
   if (!patch) return draft;
   const text = (field: 'lud16' | 'nip05' | 'about') =>
     patch[field] === undefined ? draft[field] : (patch[field] ?? '');
@@ -106,13 +102,13 @@ function withUnsent(draft: ProfileDraft, patch: OwnProfilePatch | null): Profile
   };
 }
 
-/** A relay publish failed after the editor closed: the edit is kept, and
- *  Try again sends it once more (failing again asks again). */
+/** A relay publish failed after the editor closed: Try again sends it once
+ *  more (failing again asks again). */
 function reportUnsentProfile(pubkey: string) {
   if (activePubkey() !== pubkey) return;
   popup({
     message: 'Unable to update profile right now',
-    text: 'Your changes were kept. Try again, or open Edit profile to change them.',
+    text: 'Your changes weren’t saved. Try again, or make them again in Edit profile.',
     icon: 'icon:mdi:alert-circle',
     type: 'error',
     buttons: [
@@ -127,20 +123,6 @@ function reportUnsentProfile(pubkey: string) {
       { text: 'Not now', testID: 'edit-profile-publish-later' },
     ],
   });
-}
-
-/** A newer kind-0 arrived while the editor was open: fields the user has not
- *  touched follow it, fields they already edited keep their draft. */
-function rebaseDraft(base: ProfileDraft, draft: ProfileDraft, next: ProfileDraft): ProfileDraft {
-  const pick = <K extends keyof ProfileDraft>(field: K) =>
-    draft[field] === base[field] ? next[field] : draft[field];
-  return {
-    name: pick('name'),
-    picture: pick('picture'),
-    lud16: pick('lud16'),
-    nip05: pick('nip05'),
-    about: pick('about'),
-  };
 }
 
 /** Previous values of one field as one-tap chips (newest first). */
@@ -239,18 +221,19 @@ function ProfileEditor({
   // The last confirmed kind-0 stored for this profile (persisted per profile,
   // kept fresh by useOwnEventsSync). The editor opens on it, unlocked, while
   // the relay load below refreshes it in the background.
-  const [stored] = useState(() => useOwnProfileMetadataStore.getState().latest);
-  const initialDraft: ProfileDraft = stored
-    ? draftFromContent(stored.content)
+  const latest = useOwnProfileMetadataStore((s) => s.latest);
+  const sending = useOwnProfileMetadataStore((s) => s.optimistic);
+  const [stored] = useState(latest);
+  const confirmed: ProfileDraft = latest
+    ? draftFromContent(latest.content)
     : { name: cachedName ?? '', picture: cachedPicture ?? null, lud16: '', nip05: '', about: '' };
-  // A save still sending, or one every relay refused, opens as a draft. Only
-  // edits to what is shown are saved: the queue carries a pending save itself.
-  const [pending] = useState(() => unsentOwnProfilePatch(pubkey));
-  const [shown, setShown] = useState(() => withUnsent(initialDraft, pending));
-  const [draft, setDraft] = useState(shown);
+  // Fields changed here stay as typed and are exactly what Save sends; the
+  // others follow the confirmed profile, under a save still sending.
+  const [edits, setEdits] = useState<Partial<ProfileDraft>>({});
+  const draft: ProfileDraft = { ...withSending(confirmed, sending), ...edits };
   const { name, picture, lud16, nip05, about } = draft;
   const setField = <K extends keyof ProfileDraft>(field: K, value: ProfileDraft[K]) =>
-    setDraft((previous) => ({ ...previous, [field]: value }));
+    setEdits((previous) => ({ ...previous, [field]: value }));
   const setName = (value: string) => setField('name', value);
   const setPicture = (value: string | null) => setField('picture', value);
   const [ready, setReady] = useState(stored !== null);
@@ -270,7 +253,6 @@ function ProfileEditor({
   const isOwner = () => mounted.current && activePubkey() === pubkey;
 
   const cached = useLatestRef({ name: cachedName, picture: cachedPicture });
-  const shownRef = useLatestRef(shown);
   useEffect(() => {
     mounted.current = true;
     nostrLog.info('nostr.profile.edit.open');
@@ -299,16 +281,6 @@ function ProfileEditor({
     };
     // Through a ref: a cached display update must not load again.
   }, [client, pubkey, isInitialized, accountIndex, cached]);
-  // The confirmed profile moved (this load, a sync, a pending save landing):
-  // untouched fields follow it. Not while saving: a failed save keeps its edits.
-  const latest = useOwnProfileMetadataStore((s) => s.latest);
-  useEffect(() => {
-    if (!latest || saving) return;
-    const previous = shownRef.current;
-    const next = withUnsent(draftFromContent(latest.content), unsentOwnProfilePatch(pubkey));
-    setShown(next);
-    setDraft((edited) => rebaseDraft(previous, edited, next));
-  }, [latest, saving, pubkey, shownRef]);
 
   const retryBase = useSingleFlight(async () => {
     if (!client || saving || !isOwner()) return;
@@ -451,7 +423,7 @@ function ProfileEditor({
     about: checkAbout(about),
   };
   const needsVerification =
-    !!nip05.trim() && nip05 !== shown.nip05 && nip05Check.state.status !== 'verified';
+    !!nip05.trim() && 'nip05' in edits && nip05Check.state.status !== 'verified';
   const invalid = Object.values(checks).some((check) => !check.ok);
   const npub = nip19.npubEncode(pubkey);
   const npcAddress = getNpcAddress(undefined, npub);
@@ -465,10 +437,6 @@ function ProfileEditor({
       nip05: checks.nip05.ok ? checks.nip05.value : nip05,
       about: checks.about.ok ? checks.about.value : about,
     };
-    const edits = patchBetween(shown, draft, normalized);
-    // No edits: send a save still unsent again, if it is.
-    const patch = Object.keys(edits).length ? edits : unsentOwnProfilePatch(pubkey);
-    if (!patch) return router.back();
     setIdentityError(null);
     setSaving(true);
     // Close once signed and shown; inline (base, identity) errors come before
@@ -479,7 +447,7 @@ function ProfileEditor({
       pubkey,
       accountIndex,
       initialLoad,
-      patch,
+      patch: patchOf(edits, normalized),
       onCommitted: () => {
         if (!isOwner()) return;
         closed = true;
@@ -529,7 +497,7 @@ function ProfileEditor({
     }
   });
   const preview = upload?.uri ?? picture ?? undefined;
-  const dirty = pending !== null || Object.keys(patchBetween(shown, draft)).length > 0;
+  const dirty = Object.keys(edits).length > 0;
   const fieldsLocked = !ready || saving || npcLoading;
   return (
     <Screen

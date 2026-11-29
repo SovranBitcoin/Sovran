@@ -6,7 +6,6 @@ import { err, errAsync, okAsync, ResultAsync, ok, type Result } from 'neverthrow
 import {
   publishOwnProfileMetadata,
   retryUnsentOwnProfile,
-  unsentOwnProfilePatch,
   ingestOwnProfileMetadata,
   loadOwnProfileMetadata,
   type OwnProfileLoadResult,
@@ -311,7 +310,7 @@ describe('saves made while one is still sending', () => {
     answers[1](err({ type: 'all-failed', relayResults: [] }));
     expect((await a).isOk()).toBe(true);
     expect((await b).isErr()).toBe(true);
-    expect(unsentOwnProfilePatch(pubkey)).toEqual({ about: 'B' });
+    expect(retryUnsentOwnProfile(pubkey)).not.toBeNull();
   });
 
   it('later edits waiting behind a send fold into one publish, newest value last', async () => {
@@ -329,32 +328,12 @@ describe('saves made while one is still sending', () => {
     expect(sent()[1]).toEqual({ display_name: 'C', name: 'C', about: 'B' });
   });
 
-  it('an edit that failed before it was signed is carried by the save waiting behind it', async () => {
-    const identifier = 'a@example.com';
-    let verify!: () => void;
-    jest
-      .mocked(verifyNip05)
-      .mockReturnValueOnce(
-        new Promise((resolve) => (verify = () => resolve({ status: 'mismatch', identifier })))
-      )
-      .mockResolvedValue({ status: 'verified', identifier });
-    const a = save({ name: 'A', nip05: identifier });
-    const b = save({ about: 'B' });
-    await until(() => jest.mocked(verifyNip05).mock.calls.length === 1);
-    verify();
-    expect((await a).isErr()).toBe(true);
-    expect((await b).isOk()).toBe(true);
-    expect(sent()).toEqual([{ display_name: 'A', name: 'A', nip05: identifier, about: 'B' }]);
-  });
-
-  it('keeps an edit every relay refused, shows it, and Try again sends it once more', async () => {
+  it('keeps an edit every relay refused, and Try again sends it once more', async () => {
     jest.mocked(publishEvent).mockReturnValue(errAsync({ type: 'all-failed', relayResults: [] }));
     expect((await save({ name: 'Lost?' })).isErr()).toBe(true);
-    expect(unsentOwnProfilePatch(pubkey)).toEqual({ name: 'Lost?' });
     jest.mocked(publishEvent).mockReturnValue(okAsync(accepted));
     expect((await retryUnsentOwnProfile(pubkey)!).isOk()).toBe(true);
     expect(sent().at(-1)).toEqual({ display_name: 'Lost?', name: 'Lost?' });
-    expect(unsentOwnProfilePatch(pubkey)).toBeNull();
     expect(retryUnsentOwnProfile(pubkey)).toBeNull();
   });
 

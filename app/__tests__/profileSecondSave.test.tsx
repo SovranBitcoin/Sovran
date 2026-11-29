@@ -240,13 +240,14 @@ it.each([
 it.each([
   ['succeeds', ok<PublishResult, PublishError>(accepted)],
   ['fails', refused],
-])('a pending name left alone is kept under a new bio when that save %s', async (_, first) => {
+])('a pending name left alone stands only if that save lands: it %s', async (_, first) => {
   await open();
   await type('about', 'New bio');
   await save();
   await answer(0, first);
   await answer(1, ok(accepted));
-  expect(sent()[1]).toEqual({ name: 'Alicia', display_name: 'Alicia', about: 'New bio' });
+  const name = first.isOk() ? 'Alicia' : 'Alice';
+  expect(sent()[1]).toEqual({ name, display_name: name, about: 'New bio' });
 });
 
 it('changing the pending name back is a change on its own: Save is offered', async () => {
@@ -396,18 +397,73 @@ describe('once the pending save is confirmed', () => {
   });
 });
 
-it('Save on a refused edit left as it is sends it again', async () => {
-  await answer(0, refused);
-  await open();
-  expect(control('edit-profile-save').props.disabled).toBe(false);
-  await save();
-  expect(sent()[1]).toMatchObject({ name: 'Alicia', display_name: 'Alicia' });
-});
+describe('a save every relay refused', () => {
+  const sync = (id: string, name: string, secondsLater: number) =>
+    act(async () => {
+      relayEvent = asVerified({
+        ...relayEvent,
+        id: id.repeat(64),
+        created_at: Math.floor(Date.now() / 1000) + secondsLater,
+        content: JSON.stringify({ name, display_name: name, about: 'Old bio' }),
+      });
+      ingestOwnProfileMetadata(parseOwnProfileSnapshot(relayEvent)!, mockPubkey, 0);
+    });
+  const tryAgain = async () => {
+    const failed = jest.mocked(popup).mock.calls.at(-1)![0];
+    act(() => void failed.buttons!.find((button) => button.text === 'Try again')!.onPress!());
+    await settle();
+  };
 
-it('a refused edit is carried by the next save, whatever else that changes', async () => {
-  await answer(0, refused);
-  await open();
-  await type('about', 'New bio');
-  await save();
-  expect(sent()[1]).toEqual({ name: 'Alicia', display_name: 'Alicia', about: 'New bio' });
+  it('is not shown by a reopened editor, nor sent with another edit over a newer name', async () => {
+    await answer(0, refused);
+    await sync('d', 'Bob', 5);
+    await open();
+    expect(control('edit-profile-name').props.value).toBe('Bob');
+    expect(control('edit-profile-save').props.disabled).toBe(true);
+    await type('about', 'New bio');
+    await save();
+    await answer(1, ok(accepted));
+    expect(sent()[1]).toEqual({ name: 'Bob', display_name: 'Bob', about: 'New bio' });
+  });
+
+  it('leaves the fields of an editor opened while it was sending', async () => {
+    await open();
+    expect(control('edit-profile-name').props.value).toBe('Alicia');
+    await answer(0, refused);
+    expect(control('edit-profile-name').props.value).toBe('Alice');
+    expect(control('edit-profile-save').props.disabled).toBe(true);
+  });
+
+  it('is sent again by Try again, under what was saved since', async () => {
+    await answer(0, refused);
+    await open();
+    await type('about', 'New bio');
+    await save();
+    await answer(1, ok(accepted));
+    await tryAgain();
+    await answer(2, ok(accepted));
+    expect(sent()[2]).toEqual({ name: 'Alicia', display_name: 'Alicia', about: 'New bio' });
+  });
+
+  it('is sent again with one refused after it', async () => {
+    await answer(0, refused);
+    await open();
+    await type('about', 'New bio');
+    await save();
+    await answer(1, refused);
+    await tryAgain();
+    expect(sent()[2]).toEqual({ name: 'Alicia', display_name: 'Alicia', about: 'New bio' });
+  });
+
+  it('refreshes never overwrite a field edited here, even through an equal value', async () => {
+    await answer(0, ok(accepted));
+    await open();
+    await type('name', 'Bob');
+    await sync('d', 'Bob', 5);
+    await sync('f', 'Carol', 6);
+    expect(control('edit-profile-name').props.value).toBe('Bob');
+    await save();
+    await answer(1, ok(accepted));
+    expect(sent()[1]).toEqual({ name: 'Bob', display_name: 'Bob', about: 'Old bio' });
+  });
 });
