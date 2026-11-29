@@ -53,15 +53,14 @@ import {
 } from '../lib/nearbyCapability';
 
 /**
- * How long Bluetooth outlives the last hold, so moving between two nearby
- * views or a brief `inactive` (control centre, a system dialog) does not
- * restart the mesh. Going to the background ends it at once.
+ * How long Bluetooth outlives the last hold, so moving between two nearby views or a
+ * brief `inactive` does not restart the mesh. Going to the background ends it at once.
  */
 const RELEASE_GRACE_MS = 400;
-/** Failed stops tried again on a timer; after these only the next app state or hold change does. */
-const STOP_RETRIES = 8;
 /** The wait before a failed start or stop is tried again: 1, 2, 4, then every 10 s. */
 const retryMs = (failures: number) => (failures < 3 ? 1_000 * 2 ** failures : 10_000);
+/** Failed stops tried again like that; then every minute, in the foreground only. */
+const STOP_RETRIES = 8;
 
 // The one place that commands native Bluetooth. A start is issued only when
 // nothing is in flight, so it follows from the holds of that moment; a stop is
@@ -122,8 +121,9 @@ function tearDown(): void {
       () => {
         pending = false;
         teardown.failures += 1;
-        if (teardown.failures <= STOP_RETRIES)
-          retry = setTimeout(attempt, retryMs(teardown.failures - 1));
+        const soon = teardown.failures <= STOP_RETRIES;
+        if (soon || AppState.currentState !== 'background')
+          retry = setTimeout(attempt, soon ? retryMs(teardown.failures - 1) : 60_000);
       },
       () => {
         pending = false;

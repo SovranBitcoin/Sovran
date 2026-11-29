@@ -540,26 +540,59 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
-  it.each(['the background', 'a hold'])(
-    'a stop that keeps failing is given up on the clock, and taken up again by %s',
+  it.each(['the clock', 'the background', 'a hold'])(
+    'a stop that keeps failing is tried every minute in the foreground, or at once by %s',
     async (how) => {
       const view = await mount();
-      const idle = jest.getTimerCount();
       mockNative.stopBLE.mockRejectedValue(new Error('refused'));
       releaseRadio!();
-      await flush(600_000);
+      await flush(GRACE + 57_000);
       expect(mockNative.stopBLE).toHaveBeenCalledTimes(9);
-      expect(jest.getTimerCount()).toBeLessThan(idle);
+      const timers = jest.getTimerCount();
+      for (let tries = 9; tries < 12; tries += 1) {
+        await flush(59_999);
+        expect(mockNative.stopBLE).toHaveBeenCalledTimes(tries);
+        await flush(1);
+        expect(mockNative.stopBLE).toHaveBeenCalledTimes(tries + 1);
+        expect(jest.getTimerCount()).toBe(timers);
+      }
 
       mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
-      if (how === 'the background') moveApp('background');
+      if (how === 'the clock') await flush(60_000);
+      else if (how === 'the background') moveApp('background');
       else releaseRadio = openView();
       await flush();
       expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
       expect(mockNative.startBLE).toHaveBeenCalledTimes(how === 'a hold' ? 2 : 1);
+      releaseRadio!();
+      await flush(600_000);
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(how === 'a hold' ? 2 : 1);
       view.unmount();
     }
   );
+
+  it('a stop that keeps failing is not tried every minute in the background', async () => {
+    const view = await mount();
+    mockNative.stopBLE.mockRejectedValue(new Error('refused'));
+    releaseRadio!();
+    await flush(GRACE + 57_000);
+    moveApp('background');
+    const timers = jest.getTimerCount();
+    await flush(57_000);
+    // The background's own series, and then nothing until the app is back.
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(18);
+    expect(jest.getTimerCount()).toBe(timers);
+    await flush(600_000);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(18);
+
+    moveApp('active');
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(19);
+    mockNative.stopBLE.mockReset().mockResolvedValue(undefined);
+    await flush(1_000);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
 
   it('a view opened over a failed stop starts nothing, and says so, until a stop succeeds', async () => {
     const view = await mount();
