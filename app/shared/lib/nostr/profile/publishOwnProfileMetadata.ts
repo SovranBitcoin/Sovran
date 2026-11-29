@@ -234,12 +234,15 @@ export function publishOwnProfileMetadata(args: OwnProfilePublishArgs): OwnProfi
     didCommit: false,
     result: undefined as never,
   };
-  const ahead = queue.running?.result;
+  const running = queue.running;
   flight.result = ResultAsync.fromPromise(
-    (ahead ? ahead.then(() => undefined) : Promise.resolve()).then(() => {
+    Promise.resolve(running?.result).then((result) => {
       // Only now is this the running publish; its fields are final.
       if (queue.queued === flight) queue.queued = undefined;
       queue.running = flight;
+      // Only an earlier save that did not land goes out under these edits.
+      const failed = result?.isErr() ? running?.patch : null;
+      flight.patch = { ...unsent.get(pubkey)?.patch, ...failed, ...flight.patch };
       return runFlight(pubkey, flight);
     }),
     (cause): OwnProfilePublishError => ({ type: 'unexpected', cause })
@@ -253,7 +256,7 @@ export function publishOwnProfileMetadata(args: OwnProfilePublishArgs): OwnProfi
     if (queue.running === flight) queue.running = undefined;
     if (!queue.running && !queue.queued && queues.get(pubkey) === queue) queues.delete(pubkey);
   });
-  if (ahead) queue.queued = flight;
+  if (running) queue.queued = flight;
   else queue.running = flight;
   return flight.result;
 }

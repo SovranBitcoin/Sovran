@@ -28,8 +28,8 @@ let mockLatest: { content: Record<string, unknown>; createdAt: number; eventId: 
   null;
 jest.mock('@/shared/stores/profile/ownProfileMetadataStore', () => ({
   useOwnProfileMetadataStore: Object.assign(
-    (selector: (state: { history: typeof mockHistory }) => unknown) =>
-      selector({ history: mockHistory }),
+    (selector: (state: { history: typeof mockHistory; latest: typeof mockLatest }) => unknown) =>
+      selector({ history: mockHistory, latest: mockLatest }),
     { getState: () => ({ latest: mockLatest }) }
   ),
 }));
@@ -138,6 +138,9 @@ beforeEach(() => {
   jest.mocked(loadOwnProfileMetadata).mockResolvedValue({ status: 'absent' });
   jest.mocked(publishOwnProfileMetadata).mockReturnValue(errAsync({ type: 'base-unavailable' }));
   jest.mocked(unsentOwnProfilePatch).mockReturnValue(null);
+  jest.mocked(ingestOwnProfileMetadata).mockImplementation((snapshot) => {
+    mockLatest = snapshot;
+  });
 });
 afterEach(() => {
   act(() => renderer?.unmount());
@@ -172,7 +175,11 @@ it('shows save-time base failure inline and retries the shared loader without lo
   expect(control('edit-profile-name').props.value).toBe('My draft');
   expect(control('edit-profile-base-retry').props.disabled).toBe(false);
 
-  const recovered = { ...snapshot, content: { name: 'Remote', lud16: 'keep' }, createdAt: 20 };
+  const recovered = {
+    ...snapshot,
+    content: { name: 'Remote', lud16: 'keep@ln.example' },
+    createdAt: 20,
+  };
   jest
     .mocked(loadOwnProfileMetadata)
     .mockResolvedValueOnce({ status: 'found', snapshot: recovered });

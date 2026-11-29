@@ -12,6 +12,10 @@ import { err, ok, ResultAsync, type Result } from 'neverthrow';
 
 import { SettingsEditProfileScreen } from '@/features/settings/screens/SettingsEditProfileScreen';
 import { accountHolders } from '@/shared/lib/account/accountRegistry';
+import {
+  ingestOwnProfileMetadata,
+  parseOwnProfileSnapshot,
+} from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { publishEvent } from '@/shared/lib/nostr/publish/publishEvent';
 import type { PublishError, PublishResult } from '@/shared/lib/nostr/publish/types';
 import { forgetSilentRelays } from '@/shared/lib/nostr/ownReplaceableEvent';
@@ -26,6 +30,7 @@ import { asVerified, fakeClient, fakeSigned, fakeSigner } from './helpers/fakeNo
 
 const mockPubkey = 'a'.repeat(64);
 const mockRelay = 'wss://relay.example/';
+const mockSigner: { current: unknown } = { current: null };
 const mockClient: { current: unknown } = { current: null };
 jest.mock('wallet', () => ({ verifyNip05: jest.fn() }));
 jest.mock('@/runtime/nostrClient', () => ({
@@ -190,6 +195,7 @@ beforeEach(async () => {
   signer.sign.mockImplementation((template: UnsignedNostrEvent) =>
     fakeSigned(template, mockPubkey)
   );
+  mockSigner.current = signer;
   mockClient.current = fakeClient({
     signer,
     relays: [mockRelay],
@@ -284,4 +290,124 @@ it('Try again on the refused first save cannot bring its name back over the newe
     display_name: 'Alice',
     about: 'New bio',
   });
+});
+
+describe('once the pending save is confirmed', () => {
+  /** Another device renames the profile after this device's save landed. */
+  const renameElsewhere = (content: Record<string, unknown> = {}) => {
+    relayEvent = asVerified({
+      ...relayEvent,
+      id: 'd'.repeat(64),
+      created_at: relayEvent.created_at + 5,
+      content: JSON.stringify({ ...JSON.parse(relayEvent.content), ...bob, ...content }),
+    });
+  };
+  const bob = { name: 'Bob', display_name: 'Bob' };
+  const releaseReads = async () => {
+    const reads = holdReads ?? [];
+    holdReads = null;
+    await act(async () => reads.forEach((reply) => reply()));
+    await settle();
+  };
+  const signedFields = () => {
+    const {
+      createdAt: _at,
+      eventId: _id,
+      ...patch
+    } = useOwnProfileMetadataStore.getState().optimistic!;
+    return patch;
+  };
+
+  it('a refresh shows the newer name, and saving only the bio keeps it', async () => {
+    holdReads = [];
+    await open();
+    expect(control('edit-profile-name').props.value).toBe('Alicia');
+    await answer(0, ok(accepted));
+    renameElsewhere();
+    await releaseReads();
+    expect(control('edit-profile-name').props.value).toBe('Bob');
+    await type('about', 'New bio');
+    await save();
+    expect(signedFields()).toEqual({ about: 'New bio' });
+    await answer(1, ok(accepted));
+    expect(useOwnProfileMetadataStore.getState().latest?.content).toEqual({
+      ...bob,
+      about: 'New bio',
+    });
+  });
+
+  it('a newer name the editor has not seen yet is kept too', async () => {
+    await open();
+    await answer(0, ok(accepted));
+    renameElsewhere();
+    await type('about', 'New bio');
+    await save();
+    expect(signedFields()).toEqual({ about: 'New bio' });
+    expect(sent()[1]).toEqual({ ...bob, about: 'New bio' });
+  });
+
+  it('a newer name that arrives while the bio waits behind the pending save is kept', async () => {
+    await open();
+    await type('about', 'New bio');
+    await save();
+    holdReads = [];
+    await answer(0, ok(accepted));
+    renameElsewhere();
+    await releaseReads();
+    expect(signedFields()).toEqual({ about: 'New bio' });
+    expect(sent()[1]).toEqual({ ...bob, about: 'New bio' });
+  });
+
+  it('a profile synced while the editor is open is followed by the untouched fields', async () => {
+    await open();
+    await type('about', 'New bio');
+    await answer(0, ok(accepted));
+    renameElsewhere({ about: 'Their bio' });
+    await act(async () =>
+      ingestOwnProfileMetadata(parseOwnProfileSnapshot(relayEvent)!, mockPubkey, 0)
+    );
+    expect(control('edit-profile-name').props.value).toBe('Bob');
+    expect(control('edit-profile-about').props.value).toBe('New bio');
+  });
+
+  it('a lightning address left alone is not republished in another spelling', async () => {
+    await answer(0, ok(accepted));
+    renameElsewhere({ lud16: 'Bob@LN.Example' });
+    await open();
+    await type('about', 'New bio');
+    await save();
+    expect(signedFields()).toEqual({ about: 'New bio' });
+    expect(sent()[1].lud16).toBe('Bob@LN.Example');
+  });
+
+  it('a save that failed behind it keeps its edits in the editor', async () => {
+    await open();
+    await type('name', 'Alice');
+    await save();
+    // The second save cannot be signed once the first lands: no signer.
+    const signer = mockSigner.current;
+    (mockClient.current as { signer: unknown }).signer = null;
+    await answer(0, ok(accepted));
+    (mockClient.current as { signer: unknown }).signer = signer;
+    expect(control('edit-profile-name').props.value).toBe('Alice');
+    expect(control('edit-profile-save').props.disabled).toBe(false);
+    await save();
+    expect(sent().at(-1)).toMatchObject({ name: 'Alice', display_name: 'Alice' });
+  });
+});
+
+it('Save on a refused edit left as it is sends it again', async () => {
+  await answer(0, refused);
+  await open();
+  expect(control('edit-profile-save').props.disabled).toBe(false);
+  await save();
+  expect(sent()[1]).toMatchObject({ name: 'Alicia', display_name: 'Alicia' });
+});
+
+it('a refused edit is carried by the next save, whatever else that changes', async () => {
+  await answer(0, refused);
+  await open();
+  await type('about', 'New bio');
+  await save();
+  expect(sent()[1]).toEqual({ name: 'Alicia', display_name: 'Alicia', about: 'New bio' });
 });

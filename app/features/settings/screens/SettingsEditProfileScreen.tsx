@@ -77,13 +77,16 @@ function draftFromContent(content: Record<string, unknown>): ProfileDraft {
     about: textValue(content.about),
   };
 }
-/** Empty string → key removed (`null`); unchanged fields are left out. */
-function patchBetween(base: ProfileDraft, next: ProfileDraft) {
+/** The fields edited away from `shown`, as `next` spells them; an untouched
+ *  field is never in it. Empty string → key removed (`null`). */
+function patchBetween(shown: ProfileDraft, draft: ProfileDraft, next = draft): OwnProfilePatch {
+  const edited = (field: keyof ProfileDraft) =>
+    draft[field] !== shown[field] && next[field] !== shown[field];
   const text = (field: 'lud16' | 'nip05' | 'about') =>
-    next[field] !== base[field] ? { [field]: next[field] || null } : {};
+    edited(field) ? { [field]: next[field] || null } : {};
   return {
-    ...(next.name !== base.name ? { name: next.name } : {}),
-    ...(next.picture !== base.picture ? { picture: next.picture } : {}),
+    ...(edited('name') ? { name: next.name } : {}),
+    ...(edited('picture') ? { picture: next.picture } : {}),
     ...text('lud16'),
     ...text('nip05'),
     ...text('about'),
@@ -240,17 +243,11 @@ function ProfileEditor({
   const initialDraft: ProfileDraft = stored
     ? draftFromContent(stored.content)
     : { name: cachedName ?? '', picture: cachedPicture ?? null, lud16: '', nip05: '', about: '' };
-  const [base, setBase] = useState<ProfileDraft>(initialDraft);
-  // A save still sending, or one every relay refused, opens as a draft. An
-  // edit is whatever differs from what that showed, or from the confirmed
-  // profile: a field put back to its confirmed value must undo that save.
+  // A save still sending, or one every relay refused, opens as a draft. Only
+  // edits to what is shown are saved: the queue carries a pending save itself.
   const [pending] = useState(() => unsentOwnProfilePatch(pubkey));
-  const shown = withUnsent(base, pending);
+  const [shown, setShown] = useState(() => withUnsent(initialDraft, pending));
   const [draft, setDraft] = useState(shown);
-  const editsIn = (next: ProfileDraft) => ({
-    ...patchBetween(base, next),
-    ...patchBetween(shown, next),
-  });
   const { name, picture, lud16, nip05, about } = draft;
   const setField = <K extends keyof ProfileDraft>(field: K, value: ProfileDraft[K]) =>
     setDraft((previous) => ({ ...previous, [field]: value }));
@@ -291,19 +288,6 @@ function ProfileEditor({
       setInitialLoad(loaded);
       const snapshot = loaded.status === 'found' ? loaded.snapshot : null;
       if (snapshot) ingestOwnProfileMetadata(snapshot, pubkey, accountIndex);
-      const next: ProfileDraft = snapshot
-        ? draftFromContent(snapshot.content)
-        : {
-            name: cached.current.name ?? '',
-            picture: cached.current.picture ?? null,
-            lud16: '',
-            nip05: '',
-            about: '',
-          };
-      // The fields may already be open on the stored copy and edited.
-      const previousShown = shownRef.current;
-      setBase(next);
-      setDraft((previous) => rebaseDraft(previousShown, previous, withUnsent(next, pending)));
       setMissingBase(
         loaded.status === 'unavailable' ||
           (!snapshot && (cached.current.name !== undefined || cached.current.picture !== undefined))
@@ -313,9 +297,18 @@ function ProfileEditor({
     return () => {
       canceled = true;
     };
-    // Cached display updates must not overwrite an in-progress draft, so the
-    // effect reads them through a ref instead of depending on them.
-  }, [client, pubkey, isInitialized, accountIndex, cached, shownRef, pending]);
+    // Through a ref: a cached display update must not load again.
+  }, [client, pubkey, isInitialized, accountIndex, cached]);
+  // The confirmed profile moved (this load, a sync, a pending save landing):
+  // untouched fields follow it. Not while saving: a failed save keeps its edits.
+  const latest = useOwnProfileMetadataStore((s) => s.latest);
+  useEffect(() => {
+    if (!latest || saving) return;
+    const previous = shownRef.current;
+    const next = withUnsent(draftFromContent(latest.content), unsentOwnProfilePatch(pubkey));
+    setShown(next);
+    setDraft((edited) => rebaseDraft(previous, edited, next));
+  }, [latest, saving, pubkey, shownRef]);
 
   const retryBase = useSingleFlight(async () => {
     if (!client || saving || !isOwner()) return;
@@ -457,23 +450,27 @@ function ProfileEditor({
     nip05: checkNip05(nip05),
     about: checkAbout(about),
   };
-  const nip05Edited = nip05 !== base.nip05 || nip05 !== shown.nip05;
-  const needsVerification = !!nip05.trim() && nip05Edited && nip05Check.state.status !== 'verified';
+  const needsVerification =
+    !!nip05.trim() && nip05 !== shown.nip05 && nip05Check.state.status !== 'verified';
   const invalid = Object.values(checks).some((check) => !check.ok);
   const npub = nip19.npubEncode(pubkey);
   const npcAddress = getNpcAddress(undefined, npub);
   const save = useSingleFlight(async () => {
     if (!client || !ready || upload || invalid || needsVerification || npcLoading || !isOwner())
       return;
-    setIdentityError(null);
-    setSaving(true);
     const normalized: ProfileDraft = {
       ...draft,
       name: name.trim(),
       lud16: checks.lud16.ok ? checks.lud16.value : lud16,
-      nip05: nip05Edited && checks.nip05.ok ? checks.nip05.value : nip05,
+      nip05: checks.nip05.ok ? checks.nip05.value : nip05,
       about: checks.about.ok ? checks.about.value : about,
     };
+    const edits = patchBetween(shown, draft, normalized);
+    // No edits: send a save still unsent again, if it is.
+    const patch = Object.keys(edits).length ? edits : unsentOwnProfilePatch(pubkey);
+    if (!patch) return router.back();
+    setIdentityError(null);
+    setSaving(true);
     // Close once signed and shown; inline (base, identity) errors come before
     // that, and a later publish failure takes the same popup.
     let closed = false;
@@ -482,7 +479,7 @@ function ProfileEditor({
       pubkey,
       accountIndex,
       initialLoad,
-      patch: editsIn(normalized),
+      patch,
       onCommitted: () => {
         if (!isOwner()) return;
         closed = true;
@@ -532,7 +529,7 @@ function ProfileEditor({
     }
   });
   const preview = upload?.uri ?? picture ?? undefined;
-  const dirty = Object.keys(editsIn(draft)).length > 0;
+  const dirty = pending !== null || Object.keys(patchBetween(shown, draft)).length > 0;
   const fieldsLocked = !ready || saving || npcLoading;
   return (
     <Screen
