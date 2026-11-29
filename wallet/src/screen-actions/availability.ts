@@ -384,23 +384,13 @@ function mintQuoteAvailability(
 function meltQuoteAvailability(
   entry: Record<string, unknown>,
 ): AvailabilityMap<"meltQuote"> {
-  const state = entry.state as string | undefined;
-  const quoteId = entry.quoteId as string | undefined;
-  const isPaid = state === "PAID";
-  const isPending = state === "PENDING";
-  const isPreview = !quoteId;
-  logger.debug("screenActions.availability.meltQuote.context", {
-    state: state ?? null,
-    hasQuoteId: !!quoteId,
-    isPaid,
-    isPending,
-    isPreview,
-  });
-
+  const unpaid = entry.state === "UNPAID";
+  const hasQuoteId = !!entry.quoteId;
+  logger.debug("screenActions.availability.meltQuote.context", { state: entry.state, hasQuoteId });
   return {
-    pay: { available: !isPaid && !isPending && state === "UNPAID" },
+    pay: { available: unpaid },
     // coco cancels only what it has not sent.
-    cancel: { available: !isPreview && state === "UNPAID" },
+    cancel: { available: unpaid && hasQuoteId },
     back: { available: true },
   };
 }
