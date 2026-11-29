@@ -77,7 +77,7 @@ async function coldStart() {
     string,
     Record<'warn' | 'error', (event: string) => void>
   >;
-  for (const channel of ['log', 'storeLog', 'aiLog']) {
+  for (const channel of ['log', 'storeLog']) {
     for (const level of ['warn', 'error'] as const) {
       jest.spyOn(logger[channel], level).mockImplementation((event) => {
         problems.push(String(event));

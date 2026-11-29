@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { withAlpha } from '@/shared/lib/color';
-import Icon from '@/assets/icons';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Text } from '@/shared/ui/primitives/Text';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
@@ -18,13 +17,11 @@ const postInk = { primary: 0.9, secondary: alpha.disabled } as const;
 export function FeedTabButton({
   label,
   active,
-  showChevron = false,
   onPress,
   testID,
 }: {
   label: string;
   active: boolean;
-  showChevron?: boolean;
   onPress?: () => void;
   testID?: string;
 }) {
@@ -49,7 +46,6 @@ export function FeedTabButton({
         <Text family={POST_FONT_FAMILY} semibold={active} size={fontSize.xl} color={labelColor}>
           {label}
         </Text>
-        {showChevron ? <Icon name="mdi:chevron-down" size={16} color={labelColor} /> : null}
       </View>
     </Pressable>
   );

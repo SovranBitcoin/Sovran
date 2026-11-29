@@ -88,12 +88,6 @@ jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
   setTransactionAnnotation: jest.fn(),
 }));
 jest.mock('@/features/send/components/RecipientHeader', () => ({ RecipientHeader: () => null }));
-jest.mock('@/features/send/components/MeltDestinationFingerprintProbe', () => ({
-  MeltDestinationFingerprintProbe: () => null,
-}));
-jest.mock('@/features/send/components/MeltSelectedMintProbe', () => ({
-  MeltSelectedMintProbe: () => null,
-}));
 jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn(() => '40 sats') }));
 jest.mock('@/shared/lib/strings', () => ({ truncateMiddle: (value: string) => value }));
 jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));

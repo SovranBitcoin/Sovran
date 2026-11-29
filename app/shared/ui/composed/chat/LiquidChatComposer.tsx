@@ -16,7 +16,7 @@ import { chatLog } from '@/shared/lib/logger';
 import { INVARIANT_WHITE } from '@/shared/lib/brandColors';
 
 import { LiquidChatComposerGlass } from './LiquidChatComposerGlass';
-import { plusA11yLabel } from './LiquidChatComposerGlass.types';
+import { PLUS_A11Y_LABEL } from './LiquidChatComposerGlass.types';
 import { BUTTON_SIZE, GAP, ICON_SIZE } from './liquidChatComposerMetrics';
 
 interface LiquidChatComposerProps {
@@ -25,26 +25,10 @@ interface LiquidChatComposerProps {
   onSend: () => void;
   disabled?: boolean;
   placeholder?: string;
-  /**
-   * Tap handler for the leading [+] glass button. The glyph is fixed
-   * (`mdi:plus` / SF `plus`) — the action varies per surface (UserMessages
-   * can open an attachment picker; BitChat / WhiteNoise can attach a Cashu
-   * token, etc.). When omitted the button still renders so the visual stays
-   * consistent across surfaces, but pressing it is a no-op.
-   */
-  onPlusPress?: () => void;
-  /**
-   * Renders the [+] button dimmed and inert while keeping it mounted (the
-   * three-shape glass layout must not reflow). Used by the AI surface when
-   * the resolved model lacks vision input — a dimmed affordance reads as
-   * "exists, unavailable here", where unmounting would read as a layout
-   * bug and a silent no-op reads as broken.
-   */
-  plusDisabled?: boolean;
   /** Bottom padding below the bubble. Defaults to 12 (matches horizontal margin). */
   bottomPadding?: number;
   testID?: string;
-  /** log-doctor surface tag, threaded into `chat.composer.*` events. */
+  /** Names the surface in `chat.composer.*` events. */
   surface?: string;
 }
 
@@ -81,8 +65,6 @@ export function LiquidChatComposer({
   onSend,
   disabled,
   placeholder = 'Write here',
-  onPlusPress,
-  plusDisabled,
   bottomPadding = 12,
   testID,
   surface,
@@ -146,10 +128,8 @@ export function LiquidChatComposer({
   }, [surface, value.length, disabled, onSend]);
 
   const handlePlusPress = useCallback(() => {
-    chatLog.info('chat.composer.plus_tap', { surface: surface ?? 'unknown', plusDisabled });
-    if (plusDisabled) return;
-    onPlusPress?.();
-  }, [surface, onPlusPress, plusDisabled]);
+    chatLog.info('chat.composer.plus_tap', { surface: surface ?? 'unknown' });
+  }, [surface]);
 
   if (useNativeGlass) {
     return (
@@ -160,7 +140,6 @@ export function LiquidChatComposer({
         onPlusPress={handlePlusPress}
         onLayout={handleLayout}
         disabled={disabled}
-        plusDisabled={plusDisabled}
         placeholder={placeholder}
         bottomPadding={bottomPadding}
         hasText={trimmedHasText}
@@ -176,7 +155,6 @@ export function LiquidChatComposer({
   // reanimated. The RN multiline TextInput drives `fallbackRowHeight` so the
   // bubble grows with content.
   const useBlur = frostedSurface;
-  const insideIcons = null;
 
   return (
     <View
@@ -189,10 +167,10 @@ export function LiquidChatComposer({
       <HStack align="flex-end" gap={GAP}>
         <Pressable
           onPress={disabled ? undefined : handlePlusPress}
-          disabled={disabled || plusDisabled}
-          accessibilityLabel={plusA11yLabel(plusDisabled)}
+          disabled={disabled}
+          accessibilityLabel={PLUS_A11Y_LABEL}
           testID={testID ? `${testID}-plus` : undefined}
-          accessibilityState={{ disabled: !!(disabled || plusDisabled) }}
+          accessibilityState={{ disabled: !!disabled }}
           accessibilityRole="button">
           <View
             blur={useBlur}
@@ -205,7 +183,6 @@ export function LiquidChatComposer({
               alignItems: 'center',
               justifyContent: 'center',
               overflow: 'hidden',
-              opacity: plusDisabled ? 0.35 : 1,
               backgroundColor: useBlur ? undefined : surfaceSecondary,
             }}>
             <Icon name="mdi:plus" size={ICON_SIZE} color={useBlur ? INVARIANT_WHITE : foreground} />
@@ -265,7 +242,6 @@ export function LiquidChatComposer({
               }}
               testID={testID}
             />
-            {insideIcons}
           </HStack>
         </View>
 

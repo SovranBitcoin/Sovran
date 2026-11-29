@@ -3,7 +3,6 @@ import { selectActivePubkey, useProfileStore } from '@/shared/stores/global/prof
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { getMockProfileMetadata } from '@/shared/stores/runtime/mockDataStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { facade } from 'nostr';
 import {
   NOSTR_METADATA_STALE_TTL_MS,
   cachedProfileToMetadata,
@@ -16,64 +15,9 @@ import {
   useProfileFetchSettlements,
 } from '@/shared/lib/nostr/useEntityCache';
 import { ensureProfilesViaFacade, fetchProfilesViaFacade } from '@/shared/lib/nostr/fetchProfiles';
-import { newReadId, readEvents, readKeyHash } from '@/shared/lib/read/readLog';
-import { useQueryResultLogger } from '@/shared/lib/logger';
 
 /** A pubkey that missed is retried after this long (a tier may have been momentarily down). */
 const RETRY_ATTEMPT_WINDOW_MS = 60_000;
-
-/** One `read.profiles.*` request/done/failed triple around a facade profile fetch. */
-async function fetchProfilesLogged(
-  pubkeys: string[],
-  cached: number,
-  stale: number,
-  trigger: 'mount' | 'poll'
-): Promise<Record<string, facade.ProfileMetadata>> {
-  const readId = newReadId('profiles');
-  const keyHash = readKeyHash(pubkeys.join(','));
-  const t0 = Date.now();
-  readEvents.request({
-    readId,
-    surface: 'profiles',
-    keyHash,
-    mode: trigger === 'poll' ? 'revalidate' : 'initial',
-    trigger,
-    action: 'fetch',
-    strategy: 'aggregate',
-    cached: cached > 0,
-    stale: stale > 0,
-    coldStart: cached === 0,
-    gen: 0,
-  });
-  try {
-    const profiles = await fetchProfilesViaFacade(pubkeys);
-    const count = Object.keys(profiles).length;
-    readEvents.done({
-      readId,
-      surface: 'profiles',
-      keyHash,
-      gen: 0,
-      durationMs: Date.now() - t0,
-      source: 'network',
-      count,
-      empty: count === 0,
-      degraded: count < pubkeys.length,
-      complete: true,
-    });
-    return profiles;
-  } catch (error) {
-    readEvents.failed({
-      readId,
-      surface: 'profiles',
-      keyHash,
-      gen: 0,
-      durationMs: Date.now() - t0,
-      errorType: error instanceof Error ? error.name : typeof error,
-      retained: cached > 0,
-    });
-    return {};
-  }
-}
 
 interface UseNostrProfileMetadataResult {
   metadata: NostrProfileMetadata | undefined;
@@ -132,32 +76,6 @@ export function useNostrProfileMetadata(pubkey: string | undefined): UseNostrPro
   // profile is in, or every source has answered without it.
   const isResolving = !!pubkey && !fixture && cached.isResolving;
   const isLoading = isMissing && isResolving;
-
-  // Logged in the hook, not per screen: ~30 call sites consume this, and each
-  // one re-renders when a kind-0 lands. `source` is the same for all of them, so
-  // log-doctor's DATA HOOK UPDATES row is the total churn this one cache
-  // inflicts on the app — the number a screen-level probe can never show.
-  useQueryResultLogger({
-    source: 'useNostrProfileMetadata',
-    status: !pubkey
-      ? 'idle'
-      : optimistic
-        ? 'optimistic'
-        : isLoading
-          ? 'loading'
-          : isResolving
-            ? 'resolving'
-            : metadata
-              ? 'ready'
-              : 'empty',
-    count: metadata ? 1 : 0,
-    extra: {
-      nameKnown: !!metadata?.name,
-      pictureKnown: !!metadata?.picture,
-      nip05Known: !!metadata?.nip05,
-      isMissing,
-    },
-  });
 
   return { metadata, isLoading: !optimistic && isLoading, isResolving: !optimistic && isResolving };
 }
@@ -263,8 +181,7 @@ export function useNostrProfileMetadataMany(
         return remaining;
       });
     };
-    const cachedCount = batch.filter((pk) => records.has(pk)).length;
-    void fetchProfilesLogged(batch, cachedCount, cachedCount, 'mount').then(finish, finish);
+    void fetchProfilesViaFacade(batch).then(finish, finish);
     // `toFetchKey` is the serialized form of `toFetch`; depending on the array
     // itself would refire the fetch on every render that rebuilds it unchanged.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -273,23 +190,6 @@ export function useNostrProfileMetadataMany(
   const isLoading =
     pubkeys.some((pk) => pendingPubkeys.has(pk)) ||
     toFetch.some((pk) => !attempted.current.has(pk));
-
-  // The batched form is the one that redraws a whole list: every arriving batch
-  // rebuilds `metadata`, so `resolved` climbing toward `asked` one batch at a
-  // time is the signal that a list is repainting per batch instead of once.
-  // Pair it with the `<List>/row` render.count rollups.
-  useQueryResultLogger({
-    source: 'useNostrProfileMetadataMany',
-    status: isLoading ? 'loading' : 'ready',
-    count: metadata.size,
-    extra: {
-      asked: pubkeys.length,
-      resolved: metadata.size,
-      missing: pubkeys.length - metadata.size,
-      pending: pendingPubkeys.size,
-      toFetch: toFetch.length,
-    },
-  });
 
   const loadingPubkeys = useMemo(
     () =>

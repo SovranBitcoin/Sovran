@@ -22,9 +22,7 @@ import {
 import { Log, useLifecycleLogger, walletLog } from '@/shared/lib/logger';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { withoutNoAddressClaim } from '@/features/send/lib/npcFallbackWording';
-import { hasP2PKLock } from '@/features/send/lib/p2pkLock';
 import type { SendDelivery } from '@/features/send/lib/sendDelivery';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 
 import type { ButtonHandlerProps } from '@/shared/ui/composed/ButtonHandler';
 
@@ -214,8 +212,6 @@ interface AmountSelectorProps {
    * nothing to say. A locked send takes its terms from `confirmLock`.
    */
   lockChoice?: null;
-  /** Short line under the amount when the lock is worth a caveat. */
-  lockWarning?: string | null;
   /** See `useSendLock().askLock`: "as Ecash" asks "Lock to <name>" first. */
   askLock?: () => Promise<P2pkLockSpec | null | undefined>;
   /**
@@ -246,7 +242,6 @@ export function AmountSelector({
   recipientPubkey,
   recipientProfile,
   lockChoice,
-  lockWarning = null,
   confirmLock,
   askLock,
   suppressNextVariants = false,
@@ -384,10 +379,6 @@ export function AmountSelector({
   // The amount still reads as a problem (red) when the entry exceeds balance.
   const exceedsBalance = actions.next.exceedsBalance === true;
   const transactionTypeForView: AmountEntryTransactionType = transactionType;
-  // The flow's own lock, plus the one just chosen on this screen — which the
-  // entry will not know about until the send is on its way. The header shows
-  // the lock itself; this only decides whether a lock caveat is worth a line.
-  const p2pkLocked = hasP2PKLock(entry) || !!confirmLock;
 
   // When the recipient header is in play, surface the mint as a 50/50
   // bottom-bar pill — same component the header uses, so balance, icon,
@@ -430,7 +421,6 @@ export function AmountSelector({
           the root-layout probe, so toast evidence (mint-unreachable /
           general-error on quote failures) must be mirrored in-surface for the
           mint-fault scenarios — same rule as ReceiveScreen. */}
-      <E2EToastProbe />
       <AmountEntryView
         rawInput={rawInput}
         numericValue={numericValue}
@@ -450,15 +440,7 @@ export function AmountSelector({
         secondaryDisplay={secondaryDisplay}
         onToggleMode={handleToggle}
         unitIndicator={unitIndicator}
-        warningText={
-          // An amount problem is about to block the send; a lock caveat is
-          // only worth saying while nothing else is wrong.
-          clampNoticeText ??
-          minNoticeText ??
-          (p2pkLocked ? lockWarning : null) ??
-          delivery?.caution ??
-          null
-        }
+        warningText={clampNoticeText ?? minNoticeText ?? delivery?.caution ?? null}
         suggestions={suggestions}
         onSuggestionTap={handleSuggestionTap}
         extraButtons={extraButtons}

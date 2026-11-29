@@ -3,7 +3,6 @@ import { clearNutzapProfileCache } from '@/shared/lib/nostr/nutzapProfileDiscove
 import { useAmountDraftStore } from './amountDraftStore';
 import { useContactSendStore } from './contactSendStore';
 import { useNearPaySessionStore } from './nearPayStore';
-import { clearPendingZaps } from './pendingZapStore';
 import { useSendLockStore } from './sendLockStore';
 
 let token: string | undefined;
@@ -44,9 +43,6 @@ export function clearPaymentContext(reason: string): void {
   // A lock is a decision about one payment. Left behind, it would lock the
   // next send to the same person on terms nobody chose for it.
   useSendLockStore.getState().clear();
-  // An abandoned zap must never attach its 9734 to a later unrelated payment
-  // that happens to target the same lightning address.
-  clearPendingZaps();
   // Where someone wants ecash locked is payment routing, not profile
   // metadata: carrying one account's lookups into another's flow would leak
   // payment intent across identities.

@@ -17,7 +17,6 @@ import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { buildReceiveHistoryEntry } from '@/shared/lib/cashu/utils';
 import { formatAmount } from '@/shared/lib/currency';
 import { formatDate } from '@/shared/lib/date';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { paymentLog, redactError } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import { staticPopup } from '@/shared/lib/popup';
@@ -160,12 +159,6 @@ export function MessageEcashMintScreen() {
         </BottomButtons>
       }>
       <Stack.Screen options={{ title: mintName }} />
-      {__DEV__ && unclaimed.length === 0 ? (
-        <E2EAccessibilityProbe
-          testID="message-ecash-mint-empty"
-          accessibilityLabel="No unclaimed ecash at this mint"
-        />
-      ) : null}
       <View className="gap-2">
         {unclaimed.length === 0 ? (
           <Text size={14} color={paint.text.secondary} className="py-8 text-center">

@@ -1,16 +1,3 @@
-/**
- * @fileoverview Coco Cashu utility functions for ecash operations
- *
- * @module shared/lib/cashu/utils
- *
- * @description
- * **Utility functions for Coco Cashu operations**
- * - Ecash token validation and spendability checks
- * - Receive history entry construction
- *
- * @see {@link https://github.com/bitcoinvault/coco-cashu-core} Coco Cashu Core
- */
-
 import { type Manager } from '@cashu/coco-core';
 import { decodeEcashTokenMetadata } from 'wallet';
 import { withRollbackIntent } from 'wallet/rollbackIntent';

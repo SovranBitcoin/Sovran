@@ -87,11 +87,23 @@ function message(index: number): RoutstrMessage {
   };
 }
 
+let sessionSeq = 0;
+/** Adds a session at the front of the list, as 0.1.x builds did. */
+function createSession(): void {
+  const id = `session-${++sessionSeq}`;
+  useRoutstrStore.setState((state) => ({
+    sessions: [
+      { id, title: 'New Session', createdAt: sessionSeq, messages: [] },
+      ...state.sessions,
+    ],
+    currentSessionId: id,
+  }));
+}
+
 beforeEach(() => {
   useRoutstrStore.setState({
     apiKey: 'sk-test',
     sessions: [],
-    conversationHistory: [],
     currentSessionId: null,
   });
 });
@@ -99,7 +111,7 @@ beforeEach(() => {
 describe('routstr store capacity', () => {
   it('still parses after one more session than the schema allows', () => {
     const { sessions: cap } = schemaLimits();
-    for (let i = 0; i < cap + 1; i++) useRoutstrStore.getState().createSession();
+    for (let i = 0; i < cap + 1; i++) createSession();
 
     // The store keeps them all in memory — only the projection is bounded.
     expect(useRoutstrStore.getState().sessions).toHaveLength(cap + 1);
@@ -113,11 +125,10 @@ describe('routstr store capacity', () => {
 
   it('still parses after one more message in a session than the schema allows', () => {
     const { messages: cap } = schemaLimits();
-    useRoutstrStore.getState().createSession();
+    createSession();
     const id = useRoutstrStore.getState().currentSessionId as string;
     const overflowing = Array.from({ length: cap + 1 }, (_, i) => message(i));
     useRoutstrStore.setState((state) => ({
-      conversationHistory: overflowing,
       sessions: state.sessions.map((s) => (s.id === id ? { ...s, messages: overflowing } : s)),
     }));
 
@@ -133,7 +144,7 @@ describe('routstr store capacity', () => {
     // Trimming the newest 1024 would otherwise drop the one they are typing
     // into: the turns stay visible until relaunch and then are simply gone.
     const { sessions: cap } = schemaLimits();
-    for (let i = 0; i < cap + 1; i++) useRoutstrStore.getState().createSession();
+    for (let i = 0; i < cap + 1; i++) createSession();
     const oldest = useRoutstrStore.getState().sessions[cap].id;
     useRoutstrStore.setState({ currentSessionId: oldest });
 
@@ -146,11 +157,10 @@ describe('routstr store capacity', () => {
 
   it('leaves no branch pointer aimed at a message the truncation dropped', () => {
     const { messages: cap } = schemaLimits();
-    useRoutstrStore.getState().createSession();
+    createSession();
     const id = useRoutstrStore.getState().currentSessionId as string;
     const overflowing = Array.from({ length: cap + 2 }, (_, i) => message(i));
     useRoutstrStore.setState((state) => ({
-      conversationHistory: overflowing,
       sessions: state.sessions.map((s) =>
         s.id === id
           ? {
@@ -185,13 +195,13 @@ describe('routstr store capacity', () => {
   it('hands persist the same array when nothing exceeds a ceiling', () => {
     // `partialize` runs on every state change, including each streamed chunk.
     const partialize = registered(STORE_NAME).partialize as (s: unknown) => { sessions: unknown };
-    useRoutstrStore.getState().createSession();
+    createSession();
     const state = useRoutstrStore.getState();
     expect(partialize(state as never).sessions).toBe(state.sessions);
   });
 
   it('leaves a store inside both ceilings untouched', () => {
-    useRoutstrStore.getState().createSession();
+    createSession();
     const before = projection();
     expect(parsed().success).toBe(true);
     expect(projection()).toEqual(before);

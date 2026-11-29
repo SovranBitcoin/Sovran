@@ -15,11 +15,6 @@ jest.mock('react-native-web/dist/exports/View', () => ({
   default: (props: Record<string, unknown>) =>
     jest.requireActual<typeof import('react')>('react').createElement('RNView', props),
 }));
-jest.mock('@/shared/lib/contentShiftLog', () => ({
-  useVisualLayoutLogger: () => ({}),
-  visualLayoutScopePart: (key: string) => key,
-}));
-jest.mock('@/shared/lib/e2e/isAndroidE2E', () => ({ IS_ANDROID_E2E: false }));
 
 function classOf(element: React.ReactElement) {
   let r!: TestRenderer.ReactTestRenderer;

@@ -34,12 +34,6 @@ import Svg, { Circle, Defs, Mask, Path, Rect } from 'react-native-svg';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { useLatestRef } from '@/shared/hooks/useLatestRef';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
-import {
-  useVisualLayoutLogger,
-  visualLayoutScopePart,
-  type VisualLayoutConfig,
-} from '@/shared/lib/contentShiftLog';
 
 import {
   CIRC,
@@ -72,17 +66,7 @@ interface SegmentedProgress {
   segmentCount: number;
 }
 
-type LoadingIndicatorVisualProps = {
-  visualScope?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualComponent?: string;
-  visualPhase?: string;
-  visualExtra?: VisualLayoutConfig['extra'];
-  visualDisabled?: boolean;
-};
-
-interface LoadingIndicatorProps extends LoadingIndicatorVisualProps {
+interface LoadingIndicatorProps {
   phase?: Phase;
   result?: Result;
   size?: number;
@@ -433,7 +417,7 @@ function ConfirmationSegment({
     useCallback(() => {
       // Under Android e2e the perpetual breathe keeps the window from idling, so
       // uiautomator can't dump a screen with an in-progress segment. Leave it flat.
-      if (active && !completed && !IS_ANDROID_E2E) {
+      if (active && !completed) {
         wasBreathingRef.current = true;
         debugEventRef.current?.('dot.segment_breathe', {
           segmentIndex: debugMetaRef.current.index,
@@ -523,13 +507,6 @@ export function LoadingIndicator({
   strokeWidthPx,
   pendingColor,
   onDebugEvent,
-  visualScope = 'loading.status_indicator',
-  visualKey,
-  visualSurface = 'shared',
-  visualComponent = 'LoadingIndicator',
-  visualPhase,
-  visualExtra,
-  visualDisabled,
 }: LoadingIndicatorProps): React.ReactElement {
   const [themeFg, themeSuccess, themeDanger, themeWarning] = useThemeColor([
     'foreground',
@@ -639,27 +616,6 @@ export function LoadingIndicator({
     playOnMount,
     rawPhaseProp: phase,
     rawResultProp: result,
-  });
-
-  const { ref: attachVisualLayoutNode, onLayout: reportVisualLayout } = useVisualLayoutLogger({
-    enabled: visualDisabled !== true,
-    scope: visualScope,
-    surface: visualSurface,
-    component: visualComponent,
-    itemKey: visualKey ? visualLayoutScopePart(visualKey) : undefined,
-    itemType: 'status-indicator',
-    phase: visualPhase ?? effectivePhase,
-    extra: () => ({
-      size,
-      phase: effectivePhase,
-      result: effectiveResult,
-      transitionDelayMs,
-      playOnMount,
-      segmented: isSegmentedMode,
-      completedSegments: normalizedSegmentedProgress?.completedSegments ?? null,
-      segmentCount: normalizedSegmentedProgress?.segmentCount ?? null,
-      ...(typeof visualExtra === 'function' ? visualExtra() : (visualExtra ?? {})),
-    }),
   });
 
   // Mount in terminal state when phase='done': skip the ring/fill/icon
@@ -779,7 +735,6 @@ export function LoadingIndicator({
       return () => spinFrame.setActive(false);
     }, [spinFrame]),
     !isSegmentedMode &&
-      !IS_ANDROID_E2E &&
       effectivePhase !== 'idle' &&
       !settledStatic &&
       !(startedDone && shouldShowResult)
@@ -833,7 +788,7 @@ export function LoadingIndicator({
     // idle, so uiautomator can't dump any screen showing an in-progress
     // indicator (e.g. a pending send's timeline dot). Freeze the arc — the
     // phase/result semantics stay intact for assertions; only the rotation stops.
-    const nextSpeed = isSegmentedMode || IS_ANDROID_E2E ? 0 : SPEED[effectivePhase];
+    const nextSpeed = isSegmentedMode ? 0 : SPEED[effectivePhase];
 
     // Segmented rings are anchored: segment 0 starts at 12 o'clock and fills
     // clockwise (the segment dash geometry pairs with rotate(-90)). A leftover
@@ -1003,11 +958,7 @@ export function LoadingIndicator({
   // mask — with zero animated nodes left to go stale.
   if (settledStatic && shouldShowResult) {
     return (
-      <View
-        ref={attachVisualLayoutNode}
-        collapsable={false}
-        style={{ width: size, height: size }}
-        onLayout={reportVisualLayout}>
+      <View collapsable={false} style={{ width: size, height: size }}>
         <Svg width={size} height={size} viewBox="0 0 100 100">
           <Defs>
             <Mask id="iconMaskStatic">
@@ -1095,11 +1046,7 @@ export function LoadingIndicator({
   }
 
   return (
-    <View
-      ref={attachVisualLayoutNode}
-      collapsable={false}
-      style={{ width: size, height: size }}
-      onLayout={reportVisualLayout}>
+    <View collapsable={false} style={{ width: size, height: size }}>
       {/* Disc + glyphs (mask cut-out). Scales/fades via outer Animated.View. */}
       <Animated.View style={[StyleSheet.absoluteFill, fillWrapStyle]}>
         <Svg width={size} height={size} viewBox="0 0 100 100">

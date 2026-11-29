@@ -27,7 +27,7 @@ import { withAlpha } from '@/shared/lib/color';
 
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 
-import { Avatar, AvatarState, type AvatarFallbackKind } from '@/shared/ui/primitives/Avatar';
+import { Avatar, AvatarState } from '@/shared/ui/primitives/Avatar';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
@@ -45,16 +45,12 @@ export interface ListRowAvatar {
   seed?: string;
   name?: string;
   size?: 40 | 44 | 52;
-  /** Which silhouette the seeded fallback draws. `'robot'` for a service with
-   *  no picture of its own, so the fallback does not claim to be somebody. */
-  fallbackKind?: AvatarFallbackKind;
 }
 
 export interface ListRowIconCircle {
   icon: string;
   color: string;
   size?: 40 | 44 | 52;
-  backgroundColor?: string;
 }
 
 /** Plain leading icon — no circle chrome, settings-row style. */
@@ -75,8 +71,7 @@ interface ListRowProps {
   leading?: ReactNode;
 
   /** Primary line. String → 16/600 ellipsize. ReactNode → caller owns layout.
-   *  May be nullish when `titleFallback` is provided (so Text can render the
-   *  fallback). */
+   */
   title?: string | ReactNode;
 
   /** Secondary line. String → 14 @ 0.5 opacity. */
@@ -123,8 +118,6 @@ interface ListRowProps {
   titlePlaceholder?: string;
   /** Subtitle placeholder text for loading-bar sizing. */
   subtitlePlaceholder?: string;
-  /** Fallback rendered in the title slot when title is nullish and not loading. */
-  titleFallback?: ReactNode;
 
   testID?: string;
 
@@ -175,7 +168,6 @@ export function ListRow({
   loading = false,
   titlePlaceholder = 'Display name',
   subtitlePlaceholder = 'Secondary line',
-  titleFallback,
   wrapSubtitle = false,
   testID,
   padding = 'default',
@@ -229,7 +221,7 @@ export function ListRow({
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: iconCircle.backgroundColor ?? withAlpha(iconCircle.color, 0.12),
+            backgroundColor: withAlpha(iconCircle.color, 0.12),
           },
         ]}>
         <Icon name={iconCircle.icon} size={iconSize} color={iconCircle.color} />
@@ -245,7 +237,6 @@ export function ListRow({
         seed={avatar.seed}
         name={avatar.name}
         size={avatar.size ?? DEFAULT_AVATAR_SIZE}
-        fallbackKind={avatar.fallbackKind}
       />
     );
   }
@@ -262,8 +253,7 @@ export function ListRow({
       numberOfLines={1}
       color={foreground}
       loading={loading}
-      placeholder={titlePlaceholder}
-      fallback={titleFallback}>
+      placeholder={titlePlaceholder}>
       {title as string | undefined}
     </Text>
   );

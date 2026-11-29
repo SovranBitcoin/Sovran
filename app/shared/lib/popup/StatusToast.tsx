@@ -46,19 +46,6 @@ type StatusToastProps = {
   /** Stable marker for the caller's current lifecycle state. */
   statusTestID?: string;
   /**
-   * Optional segmented ring. When set, the indicator fills `completedSegments`
-   * of `segmentCount` arcs instead of an indeterminate spinner — used by the
-   * post Delete toast to show per-image + per-relay progress. Omitted by the
-   * swap/payment toasts, which keep the plain spinner.
-   */
-  segmentedProgress?: { completedSegments: number | null; segmentCount: number };
-  /** Override the indicator stroke (pending segments / spinner). */
-  ringColor?: string;
-  /** Override the filled-segment / success color (e.g. red for delete). */
-  ringSuccessColor?: string;
-  /** Indicator diameter; defaults to ICON_SIZE (32). */
-  indicatorSize?: number;
-  /**
    * From `ToastHost` — `hide` (this toast) and its id; `testID` lands on the frame.
    */
   toastProps: Record<string, unknown> & { hide: (ids?: string | string[] | 'all') => void };
@@ -80,10 +67,6 @@ export function StatusToast({
   subtitle,
   action,
   statusTestID,
-  segmentedProgress,
-  ringColor,
-  ringSuccessColor,
-  indicatorSize,
   onPress,
   toastProps,
 }: StatusToastProps) {
@@ -131,12 +114,10 @@ export function StatusToast({
       onPress={onPress}
       tint={<Animated.View style={[StyleSheet.absoluteFill, backgroundStyle]} />}>
       <LoadingIndicator
-        size={indicatorSize ?? ICON_SIZE}
+        size={ICON_SIZE}
         phase={indicatorPhase}
         result={indicatorResult}
-        color={ringColor ?? surfaceFg}
-        {...(ringSuccessColor ? { successColor: ringSuccessColor } : {})}
-        {...(segmentedProgress ? { segmentedProgress } : {})}
+        color={surfaceFg}
       />
       <View style={{ flex: 1, gap: 2 }}>
         <RNText

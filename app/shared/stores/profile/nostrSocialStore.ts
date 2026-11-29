@@ -16,11 +16,7 @@ import { tolerantRecord } from '@/shared/lib/persist/tolerant';
 type EngagementAction = { ownEventId?: string };
 
 /**
- * Our viewer-state for a single target event: which of like / repost / reply we
- * did, each with our own event id. ONE record per target replaces the former
- * three parallel maps — adding a new engagement type (e.g. zap, bookmark) is a
- * field here, not a whole new map. Confirmed state only; the optimistic overlay
- * lives in the `optimistic*` maps and is merged by readers.
+ * What we did to a post (feed builds only). Saved; nothing reads it any more.
  */
 type EngagementRecord = {
   liked?: EngagementAction;
@@ -30,13 +26,7 @@ type EngagementRecord = {
   updatedAt: number;
 };
 
-/**
- * Recency cap on the canonical own-engagement map. The global own-events sync
- * (`useOwnEventsSync`) can backfill thousands of our likes/reposts/replies; cap
- * the map to the most-recent N records by `updatedAt` so the persisted blob and
- * rehydrate stay bounded. Engagement older than the cap simply won't highlight
- * (rare, and the post would have to be re-encountered).
- */
+/** Recency cap the v2 migration applies to the folded engagement map. */
 const MAX_ENGAGEMENT_ENTRIES = 5000;
 
 /**
@@ -78,13 +68,7 @@ type EngagementOptimisticState = {
   updatedAt: number;
 };
 
-/**
- * Optimistic zap overlay for one target event. Unlike likes/reposts a zap is
- * additive sats, not a boolean toggle: `deltaSats` accumulates across multiple
- * zaps on the same post, `expectedSats` is the base `satsZapped` at zap time
- * plus the delta (the entry clears only once the aggregated 9735 counts catch
- * up — never age-out, which would visibly DECREASE the display).
- */
+/** An unsettled zap a released build recorded. Saved; nothing reads it any more. */
 type ZapOptimisticState = {
   deltaSats: number;
   pending: boolean;
@@ -92,21 +76,11 @@ type ZapOptimisticState = {
   updatedAt: number;
 };
 
-/**
- * Durable "I zapped this post" record — drives the amber lightning highlight.
- * Separate from the optimistic count overlay, which is deliberately cleared
- * once nagg's aggregated `satsZapped` catches up: without this record the
- * highlight would vanish at that moment (and never appear at all for zaps
- * whose sat amount couldn't be attributed). `totalSats` accumulates across
- * repeat zaps on the same post.
- */
+/** A post a released build zapped. Saved; nothing reads it any more. */
 type ZappedRecord = {
   totalSats: number;
   updatedAt: number;
 };
-
-/** Recency cap for the durable zapped map (mirrors the engagement cap idea). */
-const MAX_ZAPPED_ENTRIES = 2000;
 
 interface NostrSocialState {
   contactsTags: string[][];
@@ -122,19 +96,9 @@ interface NostrSocialState {
    */
   contactsEvent: { id: string; tags: string[][] } | null;
 
-  /**
-   * Target event id → our engagement record (liked / reposted / replied). One
-   * unified map; the `replied` field drives the "you replied" highlight.
-   */
   engagementByEventId: Record<string, EngagementRecord>;
   deletedRepostOriginalIds: Record<string, number>;
-  /**
-   * Note ids for which WE published a kind:5 deletion request (value =
-   * requestedAt ms). Drives the greyed "Delete requested" tombstone in our own
-   * feed — NIP-09 is a request, not a guarantee, so the note may still be
-   * served by some relays and we keep showing the placeholder rather than
-   * silently hiding it.
-   */
+  /** Notes we asked relays to delete (value = requestedAt ms). */
   deletedNoteIds: Record<string, number>;
 
   optimisticFollowsByPubkey: Record<string, FollowOptimisticState>;
@@ -166,63 +130,6 @@ interface NostrSocialActions {
   /** Drop the given intents, each only if no newer tap replaced it. */
   settleFollowIntents: (intents: Record<string, FollowOptimisticState>) => void;
   clearSettledFollowOptimistic: () => void;
-
-  markRepostDeleted: (originalEventId: string) => void;
-  unmarkRepostDeleted: (originalEventId: string) => void;
-
-  /** Record that we requested deletion of our own note (NIP-09 kind:5 sent). */
-  markDeleteRequested: (noteId: string) => void;
-
-  /**
-   * Global upsert of our own likes from the own-events sync. Unlike the legacy
-   * scoped `syncLikesFromRelay`, this never deletes (no on-screen target set):
-   * it merges newer entries and recency-caps. Deletions arrive via
-   * {@link applyOwnDeletions}.
-   */
-  ingestOwnLikes: (
-    likes: { targetEventId: string; reactionEventId: string; createdAtSec: number }[]
-  ) => void;
-  ingestOwnReposts: (
-    reposts: { targetEventId: string; repostEventId: string; createdAtSec: number }[]
-  ) => void;
-  ingestOwnReplies: (
-    replies: { targetEventId: string; replyEventId: string; createdAtSec: number }[]
-  ) => void;
-  /** Apply our own kind:5 deletions: drop any like/repost/reply whose own event id was deleted. */
-  applyOwnDeletions: (deletedEventIds: string[]) => void;
-
-  setLikeOptimistic: (
-    eventId: string,
-    params: {
-      value: boolean;
-      pending: boolean;
-      delta: number;
-      expectedCount?: number;
-      relatedEventId?: string;
-    }
-  ) => void;
-  setRepostOptimistic: (
-    eventId: string,
-    params: {
-      value: boolean;
-      pending: boolean;
-      delta: number;
-      expectedCount?: number;
-      relatedEventId?: string;
-    }
-  ) => void;
-  clearLikeOptimistic: (eventId: string) => void;
-  clearRepostOptimistic: (eventId: string) => void;
-
-  /**
-   * A zap melt was confirmed paid. Sets the durable zapped record (highlight)
-   * and — when `sats > 0` — an already-settled optimistic count bump that
-   * clears once nagg's aggregated `satsZapped` reaches `expectedSats`.
-   * `sats: 0` (fiat-unit melt whose sat value is unknown app-side) records
-   * the highlight only; the public count self-heals via the 9735 aggregate.
-   */
-  recordZapPaid: (eventId: string, sats: number, baseSats?: number) => void;
-  clearZapOptimistic: (eventId: string) => void;
 }
 
 type NostrSocialStore = NostrSocialState & NostrSocialActions;
@@ -293,14 +200,6 @@ function capByRecency<V extends { updatedAt: number }>(
   return next;
 }
 
-type EngagementActionKind = 'liked' | 'reposted' | 'replied';
-
-/**
- * Merge one action type's own-engagement rows into the unified map: set the
- * action on each target's record (preserving the record's other actions) and
- * advance `updatedAt`. Recency-caps by record. Replaces the former per-map
- * `upsertByTarget` — the merge is now additive across action types.
- */
 // --- persisted-shape migration (v1 → v2) -----------------------------------
 
 type LegacyEngagementAction = {
@@ -364,23 +263,6 @@ export function migrateNostrSocialStore(state: unknown, version: number): unknow
   let s = state;
   if (version < 2) s = v1ToV2(s);
   return s;
-}
-
-function ingestEngagementAction(
-  base: Record<string, EngagementRecord>,
-  action: EngagementActionKind,
-  rows: { targetEventId: string; ownEventId: string; createdAtSec: number }[]
-): Record<string, EngagementRecord> {
-  const next = { ...base };
-  for (const { targetEventId, ownEventId, createdAtSec } of rows) {
-    const existing = next[targetEventId];
-    next[targetEventId] = {
-      ...existing,
-      [action]: { ownEventId },
-      updatedAt: Math.max(existing?.updatedAt ?? 0, createdAtSec),
-    };
-  }
-  return capByRecency(next, MAX_ENGAGEMENT_ENTRIES);
 }
 
 // ---------------------------------------------------------------------------
@@ -592,206 +474,6 @@ export const useNostrSocialStore = create<NostrSocialStore>({
           return { optimisticFollowsByPubkey: next };
         });
       },
-
-      // ---- repost deletion tracking ----
-
-      markRepostDeleted: (originalEventId) => {
-        storeLog.debug('social.repost.markDeleted', {
-          originalEventId: originalEventId.slice(0, 8),
-        });
-        set((state) => ({
-          deletedRepostOriginalIds: {
-            ...state.deletedRepostOriginalIds,
-            [originalEventId]: Date.now(),
-          },
-        }));
-      },
-
-      unmarkRepostDeleted: (originalEventId) => {
-        storeLog.debug('social.repost.unmarkDeleted', {
-          originalEventId: originalEventId.slice(0, 8),
-        });
-        set((state) => ({
-          deletedRepostOriginalIds: omitKey(state.deletedRepostOriginalIds, originalEventId),
-        }));
-      },
-
-      markDeleteRequested: (noteId) => {
-        storeLog.info('social.note.markDeleteRequested', { noteId: noteId.slice(0, 8) });
-        set((state) => ({
-          deletedNoteIds: { ...state.deletedNoteIds, [noteId]: Date.now() },
-        }));
-      },
-
-      // ---- own-events sync (global upsert; see useOwnEventsSync) ----
-
-      ingestOwnLikes: (likes) => {
-        if (likes.length === 0) return;
-        storeLog.info('social.likes.ingest', { likeCount: likes.length });
-        set((state) => ({
-          engagementByEventId: ingestEngagementAction(
-            state.engagementByEventId,
-            'liked',
-            likes.map((l) => ({
-              targetEventId: l.targetEventId,
-              ownEventId: l.reactionEventId,
-              createdAtSec: l.createdAtSec,
-            }))
-          ),
-        }));
-      },
-
-      ingestOwnReposts: (reposts) => {
-        if (reposts.length === 0) return;
-        storeLog.info('social.reposts.ingest', { repostCount: reposts.length });
-        set((state) => ({
-          engagementByEventId: ingestEngagementAction(
-            state.engagementByEventId,
-            'reposted',
-            reposts.map((r) => ({
-              targetEventId: r.targetEventId,
-              ownEventId: r.repostEventId,
-              createdAtSec: r.createdAtSec,
-            }))
-          ),
-        }));
-      },
-
-      ingestOwnReplies: (replies) => {
-        if (replies.length === 0) return;
-        storeLog.info('social.replies.ingest', { replyCount: replies.length });
-        set((state) => ({
-          engagementByEventId: ingestEngagementAction(
-            state.engagementByEventId,
-            'replied',
-            replies.map((r) => ({
-              targetEventId: r.targetEventId,
-              ownEventId: r.replyEventId,
-              createdAtSec: r.createdAtSec,
-            }))
-          ),
-        }));
-      },
-
-      applyOwnDeletions: (deletedEventIds) => {
-        if (deletedEventIds.length === 0) return;
-        const deleted = new Set(deletedEventIds);
-        set((state) => {
-          let removed = 0;
-          const next: Record<string, EngagementRecord> = {};
-          const actions: EngagementActionKind[] = ['liked', 'reposted', 'replied'];
-          for (const [target, record] of Object.entries(state.engagementByEventId)) {
-            const kept: EngagementRecord = { updatedAt: record.updatedAt };
-            let changed = false;
-            for (const action of actions) {
-              const entry = record[action];
-              if (!entry) continue;
-              if (entry.ownEventId && deleted.has(entry.ownEventId)) {
-                removed += 1;
-                changed = true;
-                continue;
-              }
-              kept[action] = entry;
-            }
-            // Drop the record only when its last surviving action is gone.
-            if (kept.liked || kept.reposted || kept.replied) {
-              next[target] = changed ? kept : record;
-            }
-          }
-          if (removed > 0) storeLog.info('social.own.deletions_applied', { removed });
-          return { engagementByEventId: next };
-        });
-      },
-
-      // ---- engagement optimistic ----
-
-      setLikeOptimistic: (eventId, params) => {
-        storeLog.debug('social.like.optimistic', {
-          eventId: eventId.slice(0, 8),
-          value: params.value,
-          pending: params.pending,
-        });
-        set((state) => ({
-          optimisticLikesByEventId: withOptimisticEntry(
-            state.optimisticLikesByEventId,
-            eventId,
-            params
-          ),
-        }));
-      },
-
-      setRepostOptimistic: (eventId, params) => {
-        storeLog.debug('social.repost.optimistic', {
-          eventId: eventId.slice(0, 8),
-          value: params.value,
-          pending: params.pending,
-        });
-        set((state) => ({
-          optimisticRepostsByEventId: withOptimisticEntry(
-            state.optimisticRepostsByEventId,
-            eventId,
-            params
-          ),
-        }));
-      },
-
-      clearLikeOptimistic: (eventId) => {
-        storeLog.debug('social.like.optimistic.clear', { eventId: eventId.slice(0, 8) });
-        set((state) => ({
-          optimisticLikesByEventId: omitKey(state.optimisticLikesByEventId, eventId),
-        }));
-      },
-
-      clearRepostOptimistic: (eventId) => {
-        storeLog.debug('social.repost.optimistic.clear', { eventId: eventId.slice(0, 8) });
-        set((state) => ({
-          optimisticRepostsByEventId: omitKey(state.optimisticRepostsByEventId, eventId),
-        }));
-      },
-
-      // ---- zaps ----
-
-      recordZapPaid: (eventId, sats, baseSats) => {
-        storeLog.info('social.zap.paid', { eventId: eventId.slice(0, 8), sats });
-        set((state) => {
-          const zappedExisting = state.zappedByEventId[eventId];
-          const zappedByEventId = capByRecency(
-            {
-              ...state.zappedByEventId,
-              [eventId]: {
-                totalSats: (zappedExisting?.totalSats ?? 0) + sats,
-                updatedAt: Date.now(),
-              },
-            },
-            MAX_ZAPPED_ENTRIES
-          );
-          if (sats <= 0) return { zappedByEventId };
-          const optExisting = state.optimisticZapsByEventId[eventId];
-          const deltaSats = (optExisting?.deltaSats ?? 0) + sats;
-          return {
-            zappedByEventId,
-            optimisticZapsByEventId: withOptimisticEntry(state.optimisticZapsByEventId, eventId, {
-              deltaSats,
-              pending: false,
-              // `baseSats` is the post's DISPLAYED sats when this zap started, which
-              // already includes earlier optimistic zaps; an overlapping zap that
-              // started before the first confirmed carries the older base, so the
-              // running expectation wins when it is higher.
-              expectedSats: Math.max(
-                (optExisting?.expectedSats ?? 0) + sats,
-                (baseSats ?? 0) + sats
-              ),
-            }),
-          };
-        });
-      },
-
-      clearZapOptimistic: (eventId) => {
-        storeLog.debug('social.zap.optimistic.clear', { eventId: eventId.slice(0, 8) });
-        set((state) => ({
-          optimisticZapsByEventId: omitKey(state.optimisticZapsByEventId, eventId),
-        }));
-      },
     }),
     persistConfig({
       name: 'nostr-social-store',
@@ -848,7 +530,3 @@ export const selectIsFollowingPubkey = (pubkey: string) => (state: NostrSocialSt
   if (optimistic) return optimistic.value;
   return !!state.followingPubkeys[pubkey];
 };
-
-/** True when we've requested deletion of `noteId` — drives the tombstone. */
-export const selectIsDeleteRequested = (noteId: string) => (state: NostrSocialStore) =>
-  state.deletedNoteIds[noteId] !== undefined;

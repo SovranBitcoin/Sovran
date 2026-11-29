@@ -1,4 +1,4 @@
-import { initPhase, initPhaseSync, log } from '@/shared/lib/logger';
+import { initPhase, log } from '@/shared/lib/logger';
 
 type Entry = { level: string; event: string; params?: Record<string, unknown> };
 
@@ -15,8 +15,7 @@ const OUTLAST_DEDUP_MS = DEDUP_WINDOW_MS + 20;
 
 /**
  * The logger's clock (`performance.now`), moved by hand: a phase "takes" time
- * without the test waiting on the wall clock. `elapse` is synchronous, so it
- * also stands in for a sync phase that must not yield.
+ * without the test waiting on the wall clock.
  */
 let clockMs = 1_000_000;
 const elapse = (ms: number) => {
@@ -26,7 +25,6 @@ const sleep = async (ms: number) => {
   elapse(ms);
   await flushLogs();
 };
-const busyWait = elapse;
 
 function timingEntriesFor(tag: string): Entry[] {
   return (log.getRecentLogs() as Entry[]).filter(
@@ -34,7 +32,7 @@ function timingEntriesFor(tag: string): Entry[] {
   );
 }
 
-describe('initPhase / initPhaseSync emit one init.timing taxonomy', () => {
+describe('initPhase emits one init.timing taxonomy', () => {
   // The dedup window is global to the shared logger, so let it lapse between
   // tests or one test's terminal emit swallows the next test's `start`.
   beforeEach(() => {
@@ -60,17 +58,6 @@ describe('initPhase / initPhaseSync emit one init.timing taxonomy', () => {
     expect(entries[1].level).toBe('info');
   });
 
-  it('emits start then end for a sync phase and returns its value', async () => {
-    const result = initPhaseSync('test.sync.ok', () => {
-      busyWait(OUTLAST_DEDUP_MS);
-      return 7;
-    });
-
-    expect(result).toBe(7);
-    await flushLogs();
-    expect(timingEntriesFor('test.sync.ok').map((e) => e.params?.msg)).toEqual(['start', 'end']);
-  });
-
   it('emits a warn error entry carrying the message and rethrows (async)', async () => {
     await expect(
       initPhase('test.async.fail', async () => {
@@ -87,48 +74,15 @@ describe('initPhase / initPhaseSync emit one init.timing taxonomy', () => {
     expect(typeof error?.params?.offsetMs).toBe('number');
   });
 
-  it('emits a warn error entry carrying the message and rethrows (sync)', async () => {
-    expect(() =>
-      initPhaseSync('test.sync.fail', () => {
-        throw new Error('bang');
-      })
-    ).toThrow('bang');
-
-    await flushLogs();
-    const error = timingEntriesFor('test.sync.fail').find((e) => e.params?.msg === 'error');
-    expect(error?.params?.error).toBe('bang');
-  });
-
   it('stringifies a non-Error throw rather than dropping it', async () => {
-    expect(() =>
-      initPhaseSync('test.sync.nonerror', () => {
+    await expect(
+      initPhase('test.nonerror', async () => {
         throw 'plain string';
       })
-    ).toThrow('plain string');
+    ).rejects.toBe('plain string');
 
     await flushLogs();
-    const error = timingEntriesFor('test.sync.nonerror').find((e) => e.params?.msg === 'error');
+    const error = timingEntriesFor('test.nonerror').find((e) => e.params?.msg === 'error');
     expect(error?.params?.error).toBe('plain string');
-  });
-
-  it('emits the same error payload keys from the async and sync runners', async () => {
-    await expect(
-      initPhase('test.parity.async', async () => {
-        throw new Error('x');
-      })
-    ).rejects.toThrow('x');
-    expect(() =>
-      initPhaseSync('test.parity.sync', () => {
-        throw new Error('x');
-      })
-    ).toThrow('x');
-
-    await flushLogs();
-    const keysOf = (tag: string) =>
-      Object.keys(
-        timingEntriesFor(tag).find((e) => e.params?.msg === 'error')?.params ?? {}
-      ).sort();
-    expect(keysOf('test.parity.async')).toEqual(keysOf('test.parity.sync'));
-    expect(keysOf('test.parity.async')).toEqual(['durationMs', 'error', 'msg', 'offsetMs', 'tag']);
   });
 });

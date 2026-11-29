@@ -30,13 +30,7 @@ import { ListGroup } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
-import {
-  log,
-  useLifecycleLogger,
-  useQueryResultLogger,
-  useWhyDidRender,
-} from '@/shared/lib/logger';
-import { urlHost, useVisualStateLogger, visualLayoutScopePart } from '@/shared/lib/contentShiftLog';
+import { log, useLifecycleLogger } from '@/shared/lib/logger';
 import { avatarStateFor } from '@/shared/lib/imageLoadState';
 import { openExternalUrl } from '@/shared/lib/url';
 import {
@@ -120,8 +114,6 @@ function StatsGrid({
     <StatsGridBlock
       stats={cards}
       loading={status === 'loading'}
-      visualKey="mint-info-stats"
-      visualSurface="mint-info"
       testID="mint-info-audit-status"
       accessibilityLabel={`Audit ${status}`}
     />
@@ -208,85 +200,8 @@ export function MintInfoScreen() {
     useNostrProfileMetadata(nostrContactPubkey);
   const { metadata: extraContactProfiles, loadingPubkeys: extraContactLoadingPubkeys } =
     useNostrProfileMetadataMany(extraNostrPubkeys);
-  const nostrContactPicture = nostrContactProfile?.picture;
   // The footer's Details button asks for the modal; DetailsSection opens it.
   const [detailsOpen, setDetailsOpen] = useState(false);
-
-  // ── Instrumentation ───────────────────────────────────────────────────────
-  // Four groups land independently (identity from the route entry, audit and
-  // reviews from their own reads, social from the operator profile), each
-  // flipping one section from skeleton to content. These three probes say, in
-  // order: what the tree was handed, why it re-rendered, and what the user saw
-  // move. Read together with
-  //   npx tsx codereview/log-doctor/index.ts reads --latest
-  //   npx tsx codereview/log-doctor/index.ts renders --latest
-  //   npx tsx codereview/log-doctor/index.ts visual --scope 'mint-info' --latest
-  const mintInfoVisualScope = `mint-info.${visualLayoutScopePart(urlHost(mintUrl))}`;
-  useQueryResultLogger({
-    source: 'useMintDetailRead',
-    status: detail.identity,
-    count: contactRows.length,
-    extra: {
-      audit: detail.audit,
-      reviews: detail.reviews,
-      social: detail.social,
-      kymScoreKnown: kymScore !== undefined,
-      auditKnown: audit !== undefined,
-      operatorProfileLoading: nostrContactLoading,
-      identityError: !!identityError,
-      isTrusted,
-    },
-  });
-  useWhyDidRender('MintInfoScreen', {
-    mintUrl,
-    entry,
-    actions,
-    cachedMeta,
-    detail,
-    audit,
-    contactRows,
-    nostrContactProfile,
-    nostrContactLoading,
-    morphScrollY: morph.scrollY,
-  });
-  useVisualStateLogger({
-    enabled: !!mintUrl,
-    scope: mintInfoVisualScope,
-    surface: 'mintDetail',
-    component: 'MintInfoScreen',
-    stateKey: 'mint-info-state',
-    phase:
-      detail.identity === 'loading'
-        ? 'identity-loading'
-        : detail.audit === 'loading' || detail.reviews === 'loading'
-          ? 'groups-loading'
-          : detail.social === 'loading'
-            ? 'social-loading'
-            : 'ready',
-    state: {
-      identity: detail.identity,
-      audit: detail.audit,
-      reviews: detail.reviews,
-      social: detail.social,
-      contactRows: contactRows.length,
-      // The pair that made the button flash: `isTrusted` is what the UI gates
-      // on, `entryTrustConfirmed` is the async answer catching up. They should
-      // agree from the first frame for an installed mint.
-      isTrusted,
-      entryTrustConfirmed: entry?.isTrusted === true,
-      auditKnown: audit !== undefined,
-      kymScoreKnown: kymScore !== undefined,
-      iconKnown: Boolean(iconUrl),
-      // Was this page opened with what the caller already had on screen? A
-      // `seeded: true` row whose phase is `ready` on the first frame is the
-      // whole point; `seeded: false` means a caller still has plumbing to do.
-      seeded: Boolean(entry?.seedDisplayName || entry?.seedIconUrl),
-      nameFromSeed: entry?.displayName == null && Boolean(entry?.seedDisplayName),
-      operatorAvatarKnown: Boolean(nostrContactPicture),
-      identityError: Boolean(identityError),
-    },
-    remeasure: true,
-  });
 
   const handleMintUrlPress = async () => {
     if (!mintUrl) return;
@@ -399,7 +314,6 @@ export function MintInfoScreen() {
             />
           </BottomButtons>
         }>
-        {morph.probe}
         <DetailsSection
           trigger="none"
           label="Mint details"

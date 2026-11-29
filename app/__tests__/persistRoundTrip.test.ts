@@ -361,12 +361,11 @@ describe('persisted store round-trip', () => {
   it('round-trips Routstr auth and the last working node with its server timestamp', () => {
     const { useRoutstrStore } =
       require('@/shared/stores/profile/routstrStore') as typeof import('@/shared/stores/profile/routstrStore');
-    const { emptyLineup } =
-      require('@/shared/lib/routstr/lineup') as typeof import('@/shared/lib/routstr/lineup');
+    const vendor = { auto: null, pro: null, max: null };
     const entry = persistRegistry.find((store) => store.name === 'routstr-store')!;
     const lastKnownLineup = {
       derivedAt: 123,
-      lineup: emptyLineup(),
+      lineup: { openai: vendor, claude: vendor, grok: vendor, google: vendor },
       nodeBaseUrl: 'https://working.example',
     };
     const state = {

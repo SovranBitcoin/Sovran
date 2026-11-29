@@ -256,7 +256,6 @@ jest.mock('@/shared/lib/popup', () => ({
   staticPopup: jest.fn(),
   paramPopup: jest.fn(),
 }));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: 'Probe' }));
 jest.mock('@/navigation/headerItems', () => ({ clearGlassHeaderLeftItems: () => ({}) }));
 jest.mock('@/shared/blocks/popup/ActionMenuHost', () => ({ ActionMenuHost: 'ActionMenuHost' }));
 jest.mock('@/shared/blocks/status', () => ({
@@ -535,9 +534,6 @@ describe('a prompt on its sample', () => {
       expect(view.root.findByProps({ testID: 'cta-primary' }).props.text).toBe(
         entry.cta.content.primary.label
       );
-      expect(view.root.findByProps({ testID: 'ds-prompt-open' }).props.value).toBe(entry.id);
-      // A real prompt is named by this probe; a sample must not claim to be one.
-      expect(view.root.findAllByProps({ testID: 'cta-active' })).toHaveLength(0);
       await operateEverything(view);
       // Not now and the refusal leave the preview; the primary action goes nowhere.
       expect(mockBack).toHaveBeenCalled();
@@ -583,7 +579,6 @@ describe('a blocking or first-launch screen on its sample', () => {
     '%s draws and changes nothing when every control is used',
     async (_id, entry) => {
       const view = preview(entry);
-      expect(view.root.findByProps({ testID: 'ds-prompt-open' }).props.value).toBe(entry.id);
       // A page under a navigation title has its back button; the rest get a close button.
       expect(view.root.findAllByProps({ testID: 'ds-prompt-close' })).toHaveLength(
         entry.header ? 0 : 1

@@ -9,7 +9,6 @@ import { reviewMint, type MintRecommendation } from '@/shared/lib/apiClient';
 import { formatRelative } from '@/shared/lib/date';
 import { useMintMetadataStore } from '@/shared/stores/global/mintMetadataStore';
 import { mintReviewsCache, mintReviewsKey } from '@/features/mint/data/mintReviewsCache';
-import { flushRowRenderWindows } from '@/shared/lib/loggerRender';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -178,12 +177,6 @@ beforeEach(() => {
 });
 afterEach(async () => {
   act(() => renderer?.unmount());
-  // This screen's rows are counted by `useRowRenderLogger`, which aggregates
-  // over a one-second window and flushes on a timer. Unmounting does not close
-  // that window, so the flush lands a second later in whichever suite the
-  // worker is running by then — surfacing as Jest's "Cannot log after tests
-  // are done" against a file that never touched a mint review.
-  flushRowRenderWindows();
   // RN's requestAnimationFrame stub reads jest.now(): flush callbacks before
   // environment teardown, even when a scored update scheduled a new frame.
   try {

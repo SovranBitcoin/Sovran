@@ -56,7 +56,6 @@ import { navigateToTransactionDetail } from '@/shared/lib/nav/transactionDetailR
 import { paymentLog } from '@/shared/lib/logger';
 import { Log } from '@/shared/lib/loggerUI';
 import Icon from 'assets/icons';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 
 type BadgeVariant = React.ComponentProps<typeof Badge>['variant'];
 
@@ -401,18 +400,6 @@ export function ReceiveRailListScreen() {
   return (
     <Log name="ReceiveRailListScreen" style={{ flex: 1, backgroundColor: background }}>
       <Stack.Screen options={{ title: RAIL_TITLE[rail] }} />
-      {__DEV__ && !state.loading && !state.failed && state.items.length === 0 && (
-        <E2EAccessibilityProbe
-          testID={`receive-rail-list-empty-${rail}`}
-          accessibilityLabel={`${RAIL_TITLE[rail]} loaded with no entries`}
-        />
-      )}
-      {__DEV__ && state.failed && (
-        <E2EAccessibilityProbe
-          testID={`receive-rail-list-failed-${rail}`}
-          accessibilityLabel={RAIL_LOAD_FAILED_TITLE[rail]}
-        />
-      )}
       <ScreenScrollView
         bottomSpacing={32}
         // Android form-sheet: top-edge drag dismisses, mid-scroll scrolls.

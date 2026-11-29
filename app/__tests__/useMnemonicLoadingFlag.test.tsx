@@ -14,9 +14,10 @@ jest.mock('@/shared/lib/logger', () => ({
   redactError: (error: unknown) => error,
 }));
 
-const mockExportSeed = jest.fn<Promise<void>, [string]>();
-jest.mock('@/shared/lib/nostr/e2eSeedExport', () => ({
-  maybeExportSeedForE2E: (mnemonic: string) => mockExportSeed(mnemonic),
+const mockValidate = jest.fn<boolean, []>(() => true);
+jest.mock('@scure/bip39', () => ({
+  ...jest.requireActual('@scure/bip39'),
+  validateMnemonic: () => mockValidate(),
 }));
 
 import { act, renderHook } from '@testing-library/react-native';
@@ -27,18 +28,22 @@ import { useSecureStoreState } from '@/shared/stores/runtime/secureStoreState';
 
 describe('useMnemonic.refresh', () => {
   it('clears loading when the read throws', async () => {
-    mockExportSeed.mockRejectedValueOnce(new Error('bad e2e export config'));
+    mockValidate.mockImplementationOnce(() => {
+      throw new Error('word list failed');
+    });
     const hook = renderHook(() => useMnemonic(false));
 
     await act(async () => {
-      await expect(hook.result.current.refresh()).rejects.toThrow('bad e2e export config');
+      await expect(hook.result.current.refresh()).rejects.toThrow('word list failed');
     });
 
     expect(hook.result.current.loading).toBe(false);
   });
 
-  it('does not report locked keys when only the development seed export fails on mount', async () => {
-    mockExportSeed.mockRejectedValueOnce(new Error('bad e2e export config'));
+  it('does not report locked keys when only checking the phrase fails on mount', async () => {
+    mockValidate.mockImplementationOnce(() => {
+      throw new Error('word list failed');
+    });
     const hook = renderHook(() => useMnemonic());
 
     await act(async () => {});
@@ -52,7 +57,6 @@ describe('useMnemonic.refresh', () => {
   });
 
   it('loads the stored phrase', async () => {
-    mockExportSeed.mockResolvedValue(undefined);
     const hook = renderHook(() => useMnemonic(false));
 
     await act(async () => {

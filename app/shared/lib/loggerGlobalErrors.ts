@@ -4,8 +4,7 @@
 //
 // Nothing in the app captured uncaught errors, so a throw reached Metro as a
 // bare `ERROR  [TypeError: property is not configurable]` with no stack, no
-// screen, and no route — and never entered the ring buffer, so log-doctor's
-// `errors` mode could not see it either. Diagnosing one meant guessing.
+// screen, and no route — and never entered the ring buffer. Diagnosing one meant guessing.
 //
 // Two sources, because they are genuinely different:
 //

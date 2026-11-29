@@ -37,7 +37,6 @@ export function CtaHost() {
   const hydrated = useStoreLoadLatched(useCtaStore.persist);
   const [nowMs, setNowMs] = useState(Date.now);
   const observedRoute = useRef(false);
-  const automation = __DEV__ && !!process.env.EXPO_PUBLIC_E2E_STATE_MIRROR;
 
   useEffect(() => {
     const appState = AppState.addEventListener('change', (state) => {
@@ -67,7 +66,6 @@ export function CtaHost() {
         oldEcash: legacyClaimPrompt(legacyGroups, accountIndex),
         dismissed,
         mockMode,
-        automation,
       })?.id;
     // A prompt or the backup it led to is open: never present a second one over it.
     const ctaRoute = isPromptOpen(navigation.routes);
@@ -114,7 +112,6 @@ export function CtaHost() {
     accountIndex,
     dismissed,
     mockMode,
-    automation,
   ]);
   return null;
 }

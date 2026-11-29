@@ -7,12 +7,10 @@ import { useThemeColor } from '@/shared/hooks/useThemeColor';
 
 interface ScreenErrorStateProps {
   message: string;
-  /** Optional title displayed above the message (e.g. "Error") */
-  title?: string;
   onGoBack: () => void;
 }
 
-export function ScreenErrorState({ message, title, onGoBack }: ScreenErrorStateProps) {
+export function ScreenErrorState({ message, onGoBack }: ScreenErrorStateProps) {
   const foreground = useThemeColor('foreground');
 
   return (
@@ -24,32 +22,8 @@ export function ScreenErrorState({ message, title, onGoBack }: ScreenErrorStateP
           accessible
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
-          accessibilityLabel={title ? `${title}. ${message}` : message}>
-          {title ? (
-            <>
-              <Text
-                size={18}
-                bold
-                style={{
-                  color: withAlpha(foreground, 0.9),
-                  marginBottom: 16,
-                  textAlign: 'center',
-                }}>
-                {title}
-              </Text>
-              <Text
-                size={14}
-                style={{
-                  color: withAlpha(foreground, 0.5),
-                  marginBottom: 24,
-                  textAlign: 'center',
-                }}>
-                {message}
-              </Text>
-            </>
-          ) : (
-            <Text color={withAlpha(foreground, 0.66)}>{message}</Text>
-          )}
+          accessibilityLabel={message}>
+          <Text color={withAlpha(foreground, 0.66)}>{message}</Text>
         </View>
         <ButtonHandler
           buttons={[

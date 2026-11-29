@@ -50,7 +50,7 @@ export interface CapsuleButtonProps {
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
-  /** Stable accessibility identifier for log-doctor / WDA targeting. */
+  /** Stable accessibility identifier. */
   testID?: string;
   /**
    * Spoken name for the control. Defaults to `label`; set it where the visible

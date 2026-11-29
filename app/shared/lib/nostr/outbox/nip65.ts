@@ -61,13 +61,3 @@ export function serializeRelayList(entries: readonly RelayListEntry[]): string[]
   }
   return tags;
 }
-
-/** Read-relay urls from a parsed list (for outbox routing to a recipient). */
-export function readRelays(entries: readonly RelayListEntry[]): string[] {
-  return entries.filter((e) => e.read).map((e) => e.url);
-}
-
-/** Write-relay urls from a parsed list (the author's own outbox). */
-export function writeRelays(entries: readonly RelayListEntry[]): string[] {
-  return entries.filter((e) => e.write).map((e) => e.url);
-}

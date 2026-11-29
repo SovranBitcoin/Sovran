@@ -2,8 +2,7 @@
  * Structured logger for coco-core that emits JSON into the app's ring buffer.
  *
  * Replaces ConsoleLogger so coco's internal logs (MintService, ProofService,
- * SubscriptionManager, etc.) appear alongside app logs in dumpForLLM() and
- * are analyzable by log-doctor's coco mode.
+ * SubscriptionManager, etc.) appear alongside app logs in dumpForLLM().
  *
  * Design choices:
  * - Event name encodes module + message key, so `msg` is NOT duplicated in params.

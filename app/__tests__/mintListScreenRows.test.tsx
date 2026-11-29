@@ -58,20 +58,13 @@ jest.mock('@/features/mint/hooks/useStickyCurrencyTabs', () => ({
   }),
 }));
 jest.mock('@/features/mint/hooks/useMintPresence', () => ({ useMintPresence: () => ({}) }));
-jest.mock('@/shared/lib/contentShiftLog', () => ({
-  useShiftLogger: () => ({ report: () => {} }),
-}));
 // The screen's own instrumentation is not under test; keep it off the console.
 jest.mock('@/shared/lib/logger', () => {
   const actual = jest.requireActual('@/shared/lib/logger');
   return {
     ...actual,
     cashuLog: actual.createLogger({ level: 'fatal', async: false, transports: [] }),
-    countRowRender: () => {},
     useLifecycleLogger: () => {},
-    useQueryResultLogger: () => {},
-    useStateChangeLogger: () => {},
-    useWhyDidRender: () => {},
   };
 });
 jest.mock('@/shared/hooks/useThemeColor', () => ({

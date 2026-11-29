@@ -12,7 +12,6 @@ import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
 
 import Icon from '@/assets/icons';
 import type { Bip321RailSelection } from '@/features/receive/lib/bip321RailSelection';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import type { Bip321RailId } from '@/shared/stores/profile/mintStore';
 import { CopyRequestRow } from '@/shared/ui/composed/CopyRequestCard';
 import { Surface } from '@/shared/ui/composed/Surface';
@@ -45,10 +44,6 @@ export function UnifiedRailsCard({
   onCopyUri: (uri: string) => Promise<void>;
   onCopyRail: (id: Bip321RailId, value: string) => Promise<void>;
 }) {
-  const stateValue = selection.rails
-    .map((rail) => `${rail.id}:${rail.state === 'included' && values[rail.id] ? '1' : '0'}`)
-    .join(',');
-
   return (
     <View className="mx-4">
       <Section title="Receive via">
@@ -98,11 +93,6 @@ export function UnifiedRailsCard({
           </ListGroup>
         </Surface>
       </Section>
-      <E2EAccessibilityProbe
-        testID="receive-unified-rails-state"
-        accessibilityLabel="Unified methods included"
-        value={stateValue}
-      />
     </View>
   );
 }

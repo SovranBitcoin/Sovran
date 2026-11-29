@@ -1,6 +1,6 @@
 import { shouldCollapseIdentity } from './identityHeaderMotion';
 import { NavigationContext } from 'expo-router/react-navigation';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent, View as NativeView } from 'react-native';
 import Animated, {
   Extrapolation,
@@ -13,11 +13,9 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
 
 import { HEADER_EDGE_INSET, useCenteredTitleMaxWidth } from '@/navigation/headerLayout';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { headerIdentity } from '@/shared/styles/tokens';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
@@ -29,9 +27,8 @@ export interface HeaderIdentity {
   seed: string;
   picture?: string | null;
   /** A mint draws `MintIcon`, so a missing or failed icon is the mint
-   *  placeholder, not a seeded avatar. A provider draws the same seeded clay
-   *  avatar a person does, as a machine — it publishes no icon of its own. */
-  kind?: 'person' | 'mint' | 'provider';
+   *  placeholder, not a seeded avatar. */
+  kind?: 'person' | 'mint';
   /** The picture is still resolving; draws the loading placeholder instead of a fallback. */
   isLoading?: boolean;
 }
@@ -90,7 +87,6 @@ function IdentityIcon({
   ) : (
     <Avatar
       state={isLoading ? 'loading' : picture ? 'image' : 'fallback'}
-      fallbackKind={kind === 'provider' ? 'robot' : 'person'}
       picture={picture ?? undefined}
       seed={seed}
       size={size}
@@ -322,23 +318,7 @@ export function useIdentityHeader({
     ),
     /** Pass to `Screen`'s `headerBand`: the name the collapsed bar hands down a line. */
     headerBand: identity ? <IdentityNameBand name={identity.name} progress={progress} /> : null,
-    probe: __DEV__ ? <IdentityHeaderProbe flipped={flipped} /> : null,
+    /** FOLLOWUP(F308): TransactionDetailShell's read is all that is left. */
+    probe: null,
   };
-}
-
-/** Development evidence updates locally; an identity handoff never rerenders its page. */
-function IdentityHeaderProbe({ flipped }: { flipped: SharedValue<boolean> }) {
-  const [collapsed, setCollapsed] = useState(false);
-  useAnimatedReaction(
-    () => flipped.get(),
-    (next, previous) => {
-      if (next !== previous) scheduleOnRN(setCollapsed, next);
-    }
-  );
-  return (
-    <E2EAccessibilityProbe
-      testID={collapsed ? 'identity-header-collapsed' : 'identity-header-expanded'}
-      accessibilityLabel={collapsed ? 'Identity in navigation header' : 'Identity in page'}
-    />
-  );
 }

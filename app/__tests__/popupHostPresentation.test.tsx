@@ -18,7 +18,6 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import PopupHost from '@/shared/blocks/popup/PopupHost';
-import { markE2EActionMenuPresented } from '@/shared/lib/popup/E2EActionMenuProbe';
 import { Sheet } from '@/shared/ui/composed/Sheet';
 import { usePopupStore } from '@/shared/stores/runtime/popupStore';
 import {
@@ -73,10 +72,6 @@ jest.mock('@/shared/hooks/useColorScheme', () => ({ useColorScheme: () => 'dark'
 jest.mock('@/shared/lib/popup', () => ({
   resolvePopupIcon: () => null,
   isAmountSegment: () => false,
-}));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EStaticToastRenderMarker: () => null }));
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({
-  markE2EActionMenuPresented: jest.fn(),
 }));
 const mockCustomSheetProps = jest.fn();
 jest.mock('@/shared/lib/popup/popups/actionMenuSheet', () => {
@@ -168,7 +163,6 @@ const WINDOW_HEIGHT = 844;
 describe('PopupHost presentation', () => {
   beforeEach(() => {
     mockCustomSheetProps.mockClear();
-    jest.mocked(markE2EActionMenuPresented).mockClear();
     usePopupStore.setState({ current: null, isOpen: false, destroyed: false });
   });
 
@@ -216,19 +210,15 @@ describe('PopupHost presentation', () => {
     expect(shownText(r)).toContain('reachable');
   });
 
-  it('slides the sheet up once laid out and marks an action menu presented only when it lands', () => {
+  it('slides the sheet up once laid out', () => {
     const r = mountHost();
     act(() =>
       usePopupStore
         .getState()
         .open({ sheetId: 'action-menu', payload: { title: 'Pick', buttons: [] } })
     );
-    const seq = usePopupStore.getState().openSeq;
     layOut(r);
     expect(offset(r)).toBe(0);
-    expect(markE2EActionMenuPresented).not.toHaveBeenCalled();
-    act(() => finishAnimations());
-    expect(markE2EActionMenuPresented).toHaveBeenCalledWith(seq);
   });
 
   it('mounts each open() nonce as a fresh sheet that slides up again', () => {
@@ -293,22 +283,14 @@ describe('PopupHost presentation', () => {
     expect(usePopupStore.getState().isOpen).toBe(false);
   });
 
-  it('dismisses from the scrim, and ignores it when the sheet is not dismissable', () => {
-    const onClose = jest.fn();
+  it('dismisses from the scrim', () => {
     const r = mountHost();
-    act(() => usePopupStore.getState().open({ message: 'Hold on', dismissable: false, onClose }));
-    expect(scrim(r).props.onPress).toBeUndefined();
-    expect(scrim(r).props.accessibilityState).toEqual({ disabled: true });
-    expect(usePopupStore.getState().isOpen).toBe(true);
-
-    act(() => usePopupStore.getState().open({ message: 'Done', onClose }));
-    onClose.mockClear();
+    act(() => usePopupStore.getState().open({ message: 'Done' }));
     // Dismissed before it was ever laid out: still a real dismissal.
     act(() => {
       scrim(r).props.onPress();
     });
     expect(usePopupStore.getState().isOpen).toBe(false);
-    expect(onClose).toHaveBeenCalledWith({ reason: 'dismiss' });
   });
 
   it('keeps the sheet drawn while it slides away, and unmounts it once it has closed', () => {

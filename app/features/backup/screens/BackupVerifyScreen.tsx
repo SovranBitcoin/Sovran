@@ -1,4 +1,3 @@
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import Icon from '@/assets/icons';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -105,11 +104,6 @@ export function BackupVerifyScreen() {
   return (
     <Screen name="BackupVerifyScreen">
       <View className="gap-5 px-4 py-6">
-        <E2EAccessibilityProbe
-          testID="backup-verify"
-          accessibilityLabel="Backup verify"
-          value="1"
-        />
         {loading ? (
           <Text loading placeholder="Loading your words" />
         ) : visible && question ? (

@@ -101,7 +101,6 @@ jest.mock('@/shared/ui/primitives/Button', () => ({ Button: 'Button' }));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: 'Pressable' }));
 jest.mock('@/shared/ui/primitives/SelectableCheck', () => ({ SelectableCheck: 'Check' }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => 'foreground' }));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: 'Probe' }));
 jest.mock('@/shared/lib/url', () => ({
   ...jest.requireActual('@/shared/lib/url'),
   openExternalUrl: jest.fn(),
@@ -151,11 +150,9 @@ beforeEach(async () => {
   mockNavigate.mockClear();
   mockBalance = 100;
   mockOtherUnits = {};
-  delete process.env.EXPO_PUBLIC_E2E_STATE_MIRROR;
 });
 afterEach(() => {
   jest.restoreAllMocks();
-  delete process.env.EXPO_PUBLIC_E2E_STATE_MIRROR;
 });
 it('reserves one modal and re-evaluates on close with a version received while covered', async () => {
   const view = render(<HostWithScreen />);
@@ -262,8 +259,7 @@ it('does not ask a new wallet that is empty in every unit', () => {
   render(<HostWithScreen />);
   expect(mockPush).not.toHaveBeenCalled();
 });
-it('suppresses automation but allows preview, close and reopening a dismissed CTA', async () => {
-  process.env.EXPO_PUBLIC_E2E_STATE_MIRROR = '1';
+it('allows preview, close and reopening a dismissed CTA', async () => {
   useCtaStore.getState().dismiss('backup-recovery-phrase', true);
   const view = render(<HostWithScreen />);
   expect(mockPush).not.toHaveBeenCalled();
@@ -280,7 +276,7 @@ it('suppresses automation but allows preview, close and reopening a dismissed CT
 });
 
 it('re-previewing the same CTA re-opens it even when the previous close was never observed', async () => {
-  process.env.EXPO_PUBLIC_E2E_STATE_MIRROR = '1';
+  mockBalance = 0;
   render(<HostWithScreen />);
   await act(async () => useCtaStore.getState().preview('update-required'));
   expect(mockPush).toHaveBeenCalledTimes(1);

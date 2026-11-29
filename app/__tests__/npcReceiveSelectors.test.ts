@@ -30,16 +30,6 @@ describe('npc receive e2e selectors', () => {
     expect(source).toContain("'receive-lightning-mode-offer'");
   });
 
-  it('mirrors toast evidence inside the sheet screens the scenarios wait on', () => {
-    // iOS modal AX hides the root-layout E2EToastProbe behind flow sheets, so
-    // any screen a scenario waits for e2e-toast-* / payment-status-* on must
-    // mount its own probe (TransactionDetailShell precedent). Proven by
-    // receive.npc.change-mint's second sim run: the "Receive mint updated"
-    // toast rendered on video but never reached the AX tree.
-    expect(read('features/receive/screens/ReceiveScreen.tsx')).toContain('<E2EToastProbe />');
-    expect(read('features/send/screens/SendScreen.tsx')).toContain('<E2EToastProbe />');
-  });
-
   it('derives payment-info-address-data from the address copy target', () => {
     // PaymentInfo renders testID={`payment-info-${kebabCase(copyTarget)}-data`};
     // the npc rail mounts it with copyTarget="address", which the scenarios

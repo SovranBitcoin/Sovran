@@ -25,7 +25,7 @@
  *      (caps, props) => props.liquid && caps.liquidGlass ? Liquid : Flat);
  *    ```
  *
- * The wrapper auto-attaches `<Log name={name}>` so log-doctor still sees
+ * The wrapper auto-attaches `<Log name={name}>` so the logs still show
  * which surface rendered. Variant components MUST NOT include their own
  * `<Log>` (would double-nest).
  *

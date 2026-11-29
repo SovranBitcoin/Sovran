@@ -4,8 +4,8 @@ import type Animated from 'react-native-reanimated';
  *   <Screen name="XyzScreen" footer={<BottomButtons>...}>...content...</Screen>
  *
  * What it handles internally:
- *   - log-doctor screen boundary (`Log` path context + testID tree)
- *   - per-page mount, navigation and render timing (`useScreenPerf`)
+ *   - screen boundary (`Log`'s `screen-…` testID)
+ *   - per-page mount and navigation timing (`useScreenPerf`)
  *   - safe-area top + native header height (inherits from ModalLayoutWrapper)
  *   - scroll mode: auto (ScrollView) | animated (Animated.ScrollView) | none | custom
  *   - footer rendering + auto-measured bottom padding so content never hides
@@ -55,7 +55,7 @@ type ScreenScrollMode = 'auto' | 'animated' | 'none' | 'custom';
 interface ScreenProps {
   scrollViewRef?: React.Ref<ScrollView>;
   scrollContentRef?: React.RefObject<View | null>;
-  /** Required. Names the screen boundary for log-doctor + phone-tree testID paths. */
+  /** Required. Names the screen: the root's testID and the timing logs. */
   name: string;
   children: ReactNode;
   /**
@@ -82,7 +82,6 @@ interface ScreenProps {
   headerGradient?: boolean;
   /** Pinned selectors use solid chrome; scrolling identity pages keep the fade. */
   headerAppearance?: 'gradient' | 'opaque' | 'gradient-tabs';
-  headerGradientHeight?: number;
   headerGradientStyle?: React.ComponentProps<typeof Animated.View>['style'];
   /** Override the theme background. Defaults to `useThemeColor('surface')`. */
   bgColor?: string;
@@ -91,9 +90,7 @@ interface ScreenProps {
    * measured footer height (or 16 when no footer).
    */
   bottomPadding?: number;
-  disableHeaderSpacer?: boolean;
   onHeaderHeightChange?: (height: number) => void;
-  scrollIndicatorInsets?: { top?: number; right?: number; bottom?: number; left?: number };
   /**
    * Defer mounting the content subtree until just after the first commit so the
    * native-stack present/slide can start on a cheap frame (themed background
@@ -137,13 +134,10 @@ export function Screen({
   contentPadding,
   headerGradient = true,
   headerAppearance = 'gradient',
-  headerGradientHeight,
   headerGradientStyle,
   bgColor,
   bottomPadding,
-  disableHeaderSpacer,
   onHeaderHeightChange,
-  scrollIndicatorInsets,
   safeArea = false,
   deferContent = true,
   scrollViewRef,
@@ -171,7 +165,7 @@ export function Screen({
 
   // Defer the content subtree so the modal present starts on a cheap frame.
   // The Log boundary + ModalLayoutWrapper background stay mounted immediately,
-  // so the modal shows its themed background (no white flash) and log-doctor's
+  // so the modal shows its themed background (no white flash) and the
   // screen testID appears right away; only `children`/`footer` wait one tick.
   const contentReady = useDeferredMount(deferContent);
 
@@ -210,21 +204,9 @@ export function Screen({
   const safeAreaTopPadding =
     (headerHeight > 0 ? headerHeight : insets.top) + androidSheetScrimOverhang;
 
-  // Every page that renders a Screen gets mount, navigation and render timing
+  // Every page that renders a Screen gets mount and navigation timing
   // from here, keyed by `name` — pages do not instrument themselves.
-  useScreenPerf(name, contentReady, () => ({
-    children,
-    footer,
-    stickyContent,
-    headerBand,
-    scroll,
-    safeArea,
-    contentReady,
-    measuredFooterHeight,
-    headerHeight,
-    insets,
-    resolvedBgColor,
-  }));
+  useScreenPerf(name, contentReady);
 
   const framedChildren =
     safeArea === true && useCustomScrollView ? (
@@ -256,7 +238,6 @@ export function Screen({
                   contentPadding={contentPadding}
                   headerGradient={headerGradient}
                   headerAppearance={headerAppearance}
-                  headerGradientHeight={headerGradientHeight}
                   headerGradientStyle={headerGradientStyle}
                   stickyContent={stickyContent}
                   stickyContentHeight={stickyContentHeight}
@@ -266,9 +247,7 @@ export function Screen({
                   useCustomScrollView={useCustomScrollView}
                   bottomPadding={resolvedBottomPadding}
                   bottomPaddingIncludesInset={!!footer}
-                  disableHeaderSpacer={disableHeaderSpacer}
                   onHeaderHeightChange={onHeaderHeightChange}
-                  scrollIndicatorInsets={scrollIndicatorInsets}
                   bgColor={bgColor}
                   bottomContent={contentReady ? footer : undefined}>
                   {contentReady ? framedChildren : null}

@@ -139,7 +139,7 @@ export function NostrKeysProvider({ children, defaultAccountIndex = 0 }: NostrKe
 
       const work = (async () => {
         try {
-          // initPhase parity with the init path so log-doctor can see on-demand spikes.
+          // initPhase parity with the init path, so on-demand spikes are logged.
           const derivedKeys = await initPhase('NostrKeys.deriveOnDemand', async () =>
             deriveNostrKeys(rootMnemonic, accountIndex)
           );

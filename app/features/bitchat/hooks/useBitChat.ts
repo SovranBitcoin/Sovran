@@ -492,7 +492,7 @@ export function useBitChat({
             // Diagnostic: confirms the native AsyncFunction returned cleanly
             // (mesh started, peerID valid, dispatch enqueued). Useful for
             // distinguishing "native send rejected" from "native sent but no
-            // delivery-status events arrived" in log-doctor.
+            // delivery-status events arrived" in the logs.
             bitchatLog.info('bitchat.hook.ble_dm_send_resolved', {
               messageID,
               returnedID,

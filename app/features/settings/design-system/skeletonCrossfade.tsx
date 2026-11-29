@@ -38,13 +38,12 @@ export function DesignSystemProfileRow({
         size={44}
         picture={pictureUrl}
         name="Sovran"
-        visualDisabled
       />
       <VStack gap={4} className="flex-1">
-        <Text loading={loading} placeholder="Display Name" bold size={15} visualDisabled>
+        <Text loading={loading} placeholder="Display Name" bold size={15}>
           Satoshi Nakamoto
         </Text>
-        <Text loading={loading} placeholder="@handle@relay.example" size={13} visualDisabled>
+        <Text loading={loading} placeholder="@handle@relay.example" size={13}>
           @satoshi@sovran.money
         </Text>
       </VStack>
@@ -54,9 +53,7 @@ export function DesignSystemProfileRow({
 
 const renderProfileSkeleton = () => <DesignSystemProfileRow loading />;
 const renderProfileFallback = () => <DesignSystemProfileRow loading={false} />;
-const renderInlineSkeleton = () => (
-  <Text loading placeholder="1,000 sats" bold size={20} visualDisabled />
-);
+const renderInlineSkeleton = () => <Text loading placeholder="1,000 sats" bold size={20} />;
 const renderInlineContent = () => (
   <Text bold size={20} className="text-foreground">
     21,000 sats
@@ -75,8 +72,6 @@ function ProfileCrossfadePreview({ loading }: { loading: boolean }) {
       surfaceColor={surfaceSecondary}
       renderSkeleton={renderProfileSkeleton}
       renderContent={renderProfileFallback}
-      visualKey={loading ? 'catalog-profile-loading' : 'catalog-profile-content'}
-      visualDisabled
     />
   );
 }
@@ -91,8 +86,6 @@ function InlineCrossfadePreview({ loading }: { loading: boolean }) {
       wave="none"
       renderSkeleton={renderInlineSkeleton}
       renderContent={renderInlineContent}
-      visualKey={loading ? 'catalog-inline-loading' : 'catalog-inline-content'}
-      visualDisabled
     />
   );
 }

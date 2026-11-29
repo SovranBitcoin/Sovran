@@ -1,14 +1,8 @@
 import { useCallback, useMemo } from 'react';
-import { ScrollView, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import * as nip19 from 'nostr-tools/nip19';
 
 import { useRecentPeopleProfiles } from '@/shared/hooks/useRecentPeopleProfiles';
-import { VisualLayoutProbe } from '@/shared/ui/composed/VisualLayoutProbe';
-import {
-  remeasureVisualLayoutScope,
-  useVisualScrollMetricsLogger,
-  VISUAL_LOGGING_ENABLED,
-} from '@/shared/lib/contentShiftLog';
 import { navigateToProfile } from '@/features/search/lib/navigateToProfile';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { resolveIdentityName } from '@/shared/lib/identity';
@@ -18,8 +12,6 @@ import { Avatar } from '@/shared/ui/primitives/Avatar';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
-
-const RECENT_PEOPLE_VISUAL_SCOPE = 'feed.search.recent_people';
 
 export function RecentPeopleSearchStrip({
   showClear = false,
@@ -33,50 +25,11 @@ export function RecentPeopleSearchStrip({
   const pubkeys = useMemo(() => entries.map((entry) => entry.pubkey), [entries]);
   const rows = useRecentPeopleProfiles(pubkeys);
   const [foreground, muted, accent] = useThemeColor(['foreground', 'muted', 'accent'] as const);
-  const stripScrollMetrics = useVisualScrollMetricsLogger({
-    scope: RECENT_PEOPLE_VISUAL_SCOPE,
-    surface: 'search',
-    component: 'RecentPeopleSearchStripScrollView',
-    axis: 'x',
-    phase: showClear ? 'editable' : 'ready',
-    extra: () => ({
-      rows: rows.length,
-      title,
-      showClear,
-    }),
-  });
-  const {
-    onContentSizeChange: handleStripContentSizeChange,
-    onLayout: handleStripLayout,
-    onScroll: reportStripScroll,
-  } = stripScrollMetrics;
-  const handleStripScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      reportStripScroll?.(event);
-      remeasureVisualLayoutScope(RECENT_PEOPLE_VISUAL_SCOPE, 'horizontal_scroll', {
-        extra: {
-          rows: rows.length,
-          title,
-        },
-      });
-    },
-    [reportStripScroll, rows.length, title]
-  );
-  // Purely instrumentation — see NoteContent: an attached `onScroll` costs a
-  // JS dispatch per frame even when everything it calls is a no-op.
-  const stripScrollHandler = VISUAL_LOGGING_ENABLED ? handleStripScroll : undefined;
 
   if (rows.length === 0) return null;
 
   return (
-    <VisualLayoutProbe
-      scope={RECENT_PEOPLE_VISUAL_SCOPE}
-      surface="search"
-      component="RecentPeopleSearchStrip"
-      itemKey="section"
-      itemType="strip"
-      className="pb-2 pt-4"
-      extra={{ rows: rows.length, title, showClear }}>
+    <View collapsable={false} className="pb-2 pt-4">
       <HStack className="mb-2.5 items-center justify-between">
         <Text bold size={15} color={foreground}>
           {title}
@@ -99,21 +52,9 @@ export function RecentPeopleSearchStrip({
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
-          onLayout={handleStripLayout}
-          onContentSizeChange={handleStripContentSizeChange}
-          onScroll={stripScrollHandler}
-          scrollEventThrottle={250}
           contentContainerClassName="gap-2.5">
-          {rows.map((row, index) => (
-            <VisualLayoutProbe
-              key={row.pubkey}
-              scope={RECENT_PEOPLE_VISUAL_SCOPE}
-              surface="search"
-              component="RecentPersonCard"
-              itemKey={`person:${row.pubkey.slice(0, 12)}`}
-              itemType={row.isLoading && !row.metadata ? 'loading' : 'loaded'}
-              index={index}
-              extra={{ title }}>
+          {rows.map((row) => (
+            <View key={row.pubkey} collapsable={false}>
               <RecentPersonCard
                 pubkey={row.pubkey}
                 displayName={resolveIdentityName({
@@ -127,11 +68,11 @@ export function RecentPeopleSearchStrip({
                 foreground={foreground}
                 muted={muted}
               />
-            </VisualLayoutProbe>
+            </View>
           ))}
         </ScrollView>
       </ScrollHapticsBoundary>
-    </VisualLayoutProbe>
+    </View>
   );
 }
 

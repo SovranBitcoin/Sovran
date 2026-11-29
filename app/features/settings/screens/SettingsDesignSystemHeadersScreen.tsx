@@ -10,16 +10,9 @@ import { UnderlineTabs } from '@/shared/ui/composed/UnderlineTabs';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 
 const OPTIONS = ['Gradient', 'Identity', 'Sticky tabs', 'Tab fade'] as const;
 type HeaderVariant = (typeof OPTIONS)[number];
-const VARIANT_ID = {
-  Gradient: 'gradient',
-  Identity: 'identity',
-  'Sticky tabs': 'sticky-tabs',
-  'Tab fade': 'tab-fade',
-} as const satisfies Record<HeaderVariant, string>;
 const CURRENCIES = SWITCHABLE_UNITS.map((unit) => unit.toUpperCase());
 const RAILS = ['Unified', 'Lightning', 'Onchain', 'Cashu'];
 const EXAMPLES = [
@@ -80,12 +73,6 @@ export function SettingsDesignSystemHeadersScreen() {
           </View>
         </>
       }>
-      {morph.probe}
-      <E2EAccessibilityProbe
-        testID={`header-example-${VARIANT_ID[variant]}`}
-        accessibilityLabel={`Header example: ${variant}`}
-        value={variant === 'Tab fade' ? currency : rail}
-      />
       {variant === 'Identity' ? (
         <Animated.View style={[{ alignItems: 'center', paddingVertical: 16 }, morph.contentStyle]}>
           <Avatar state="fallback" seed="header-example-alex" size={64} alt="Alex" />

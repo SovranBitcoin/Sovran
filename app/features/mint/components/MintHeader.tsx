@@ -13,7 +13,6 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withTiming,
-  type SharedValue,
 } from 'react-native-reanimated';
 
 import { urlHostLabel } from '@/shared/lib/url';
@@ -60,11 +59,6 @@ type MintHeaderProps = {
   isLoading?: boolean;
   /** The collapsing-header fade from `useIdentityHeader`. */
   style?: ComponentProps<typeof Animated.View>['style'];
-  /**
-   * Drives the status dot's fade from outside (0 hidden, 1 shown), so a
-   * design-system scrubber can hold any frame. Omitted, it follows `health`.
-   */
-  statusProgress?: SharedValue<number>;
 };
 
 export function MintHeader({
@@ -74,17 +68,15 @@ export function MintHeader({
   health,
   isLoading = false,
   style,
-  statusProgress,
 }: MintHeaderProps) {
   const muted = useThemeColor('muted');
   const reducedMotion = useReducedMotion();
   const visibleHealth = !isLoading ? health : undefined;
-  const ownProgress = useSharedValue(visibleHealth ? 1 : 0);
+  const progress = useSharedValue(visibleHealth ? 1 : 0);
   useEffect(() => {
     const target = visibleHealth ? 1 : 0;
-    ownProgress.set(reducedMotion ? target : withTiming(target, { duration: STATUS_FADE_MS }));
-  }, [visibleHealth, reducedMotion, ownProgress]);
-  const progress = statusProgress ?? ownProgress;
+    progress.set(reducedMotion ? target : withTiming(target, { duration: STATUS_FADE_MS }));
+  }, [visibleHealth, reducedMotion, progress]);
   const statusStyle = useAnimatedStyle(() => ({ opacity: progress.get() }));
 
   const host = mintUrl ? urlHostLabel(mintUrl) : '';

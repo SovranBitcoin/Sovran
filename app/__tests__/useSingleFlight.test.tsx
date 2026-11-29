@@ -4,7 +4,7 @@
 
 import { act, renderHook } from '@testing-library/react-native';
 
-import { useKeyedSingleFlight, useSingleFlight } from '@/shared/hooks/useSingleFlight';
+import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -54,56 +54,5 @@ describe('useSingleFlight', () => {
 
     await expect(result.current()).resolves.toBe('retry');
     expect(fn).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('useKeyedSingleFlight', () => {
-  it('drops duplicate keys while allowing distinct keys in parallel', async () => {
-    const gates = new Map([
-      ['a', deferred<string>()],
-      ['b', deferred<string>()],
-    ]);
-    const fn = jest.fn((key: string) => gates.get(key)!.promise);
-    const keyOf = (key: string) => key;
-    const { result } = renderHook(() => useKeyedSingleFlight(fn, keyOf));
-
-    let firstA!: Promise<string | undefined>;
-    let duplicateA!: Promise<string | undefined>;
-    let firstB!: Promise<string | undefined>;
-    act(() => {
-      firstA = result.current('a');
-      duplicateA = result.current('a');
-      firstB = result.current('b');
-    });
-
-    await expect(duplicateA).resolves.toBeUndefined();
-    expect(fn.mock.calls).toEqual([['a'], ['b']]);
-
-    gates.get('a')!.resolve('A');
-    gates.get('b')!.resolve('B');
-    await expect(firstA).resolves.toBe('A');
-    await expect(firstB).resolves.toBe('B');
-  });
-
-  it('releases only the completed key', async () => {
-    const a = deferred<string>();
-    const b = deferred<string>();
-    const fn = jest
-      .fn<Promise<string>, [key: string]>()
-      .mockImplementationOnce(() => a.promise)
-      .mockImplementationOnce(() => b.promise)
-      .mockResolvedValueOnce('a-again');
-    const { result } = renderHook(() => useKeyedSingleFlight(fn, (key) => key));
-
-    const firstA = result.current('a');
-    const firstB = result.current('b');
-    a.resolve('A');
-    await expect(firstA).resolves.toBe('A');
-
-    await expect(result.current('a')).resolves.toBe('a-again');
-    await expect(result.current('b')).resolves.toBeUndefined();
-
-    b.resolve('B');
-    await expect(firstB).resolves.toBe('B');
   });
 });

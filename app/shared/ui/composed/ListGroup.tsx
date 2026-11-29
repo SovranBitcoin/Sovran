@@ -78,9 +78,9 @@ function ItemDescription({ className, ...rest }: TextProps) {
   return <RNText className={cn('text-muted text-left text-sm font-normal', className)} {...rest} />;
 }
 
-function ChevronRight({ size, color }: { size: number; color: string }) {
+function ChevronRight({ color }: { color: string }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill={color}>
       <Path
         fillRule="evenodd"
         clipRule="evenodd"
@@ -91,17 +91,13 @@ function ChevronRight({ size, color }: { size: number; color: string }) {
 }
 
 /** Trailing slot; with no children it draws the muted chevron. */
-function ItemSuffix({
-  children,
-  iconProps,
-  ...rest
-}: ViewProps & { iconProps?: { size?: number; color?: string } }) {
+function ItemSuffix({ children, ...rest }: ViewProps) {
   const [muted] = useThemeColor(['muted'] as const);
   return (
     <RNView {...rest}>
       {children ?? (
         <RNView className="rtl:-scale-x-100">
-          <ChevronRight size={iconProps?.size ?? 16} color={iconProps?.color ?? muted} />
+          <ChevronRight color={muted} />
         </RNView>
       )}
     </RNView>
@@ -121,18 +117,14 @@ export const ListGroup = Object.assign(ListGroupRoot, {
 export function Separator({
   className,
   variant = 'thin',
-  orientation = 'horizontal',
   ...rest
-}: ViewProps & { variant?: 'thin' | 'thick'; orientation?: 'horizontal' | 'vertical' }) {
-  const size =
-    orientation === 'horizontal'
-      ? variant === 'thin'
-        ? 'h-hairline'
-        : 'h-[6px]'
-      : variant === 'thin'
-        ? 'h-full w-hairline'
-        : 'h-full w-[6px]';
-  return <RNView className={cn('bg-separator', size, className)} {...rest} />;
+}: ViewProps & { variant?: 'thin' | 'thick' }) {
+  return (
+    <RNView
+      className={cn('bg-separator', variant === 'thin' ? 'h-hairline' : 'h-[6px]', className)}
+      {...rest}
+    />
+  );
 }
 
 function CardRoot({ variant = 'default', className, style, ...rest }: SurfaceProps) {

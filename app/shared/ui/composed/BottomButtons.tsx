@@ -3,7 +3,7 @@ import { useAppStyle } from '@/shared/styles/appStyle';
 import { ReactNode, useCallback, useMemo } from 'react';
 import { LayoutChangeEvent, StyleSheet, ViewStyle, StyleProp } from 'react-native';
 import { useScreenInsets } from '@/shared/hooks/useScreenInsets';
-import { BlurView, BlurTint } from 'expo-blur';
+import { BlurView } from 'expo-blur';
 
 import { chromeBlurTint } from '@/shared/styles/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -28,27 +28,6 @@ interface BottomButtonsProps {
    * token if no Screen provides one. Set to `null` to disable the gradient.
    */
   gradientColor?: string | null;
-  /**
-   * Apply a frosted-glass blur that fades along the same axis as the color
-   * gradient: clear at the top edge, full blur at the bottom. Default true.
-   *
-   * Implementation: a single `BlurView` masked by a `LinearGradient` whose
-   * stops come from `react-native-easing-gradient`. The dense (~25-stop)
-   * eased mask is the only way the mask alpha varies smoothly enough for
-   * iOS `UIVisualEffectView` to render a continuous gradient blur — a
-   * 2-stop linear `transparent → black` mask creates a hard alpha boundary
-   * that the blur shader can't cross, producing a flat-looking band.
-   */
-  blur?: boolean;
-  /** BlurView intensity at the fully-blurred (bottom) edge (0-100). Default 100. */
-  blurIntensity?: number;
-  /**
-   * BlurView tint. Defaults to `systemChromeMaterialDark` on iOS — the system
-   * material tints render true frosted-glass blurs that compose correctly
-   * through a gradient mask. Plain `'dark'` is a tinted overlay, not a blur.
-   * On Android, expo-blur falls back to `dark`.
-   */
-  blurTint?: BlurTint;
   /**
    * Fires when the container is laid out — callers use this to size
    * sibling overlays (e.g. a `ScrollEdgeFade` that sits directly above
@@ -86,9 +65,6 @@ export function BottomButtons({
   paddingBottom = 0,
   style,
   gradientColor,
-  blur = true,
-  blurIntensity = 10,
-  blurTint = chromeBlurTint,
   onLayout,
 }: BottomButtonsProps) {
   const insets = useScreenInsets();
@@ -104,7 +80,6 @@ export function BottomButtons({
     gradientColor === null ? null : (gradientColor ?? screenBackground ?? themeBackground);
   const { setFooterHeight } = useScreenFooter();
   const { frostedSurface } = useCapabilities();
-  const shouldRenderBlur = blur && frostedSurface;
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       setFooterHeight(event.nativeEvent.layout.height);
@@ -139,7 +114,7 @@ export function BottomButtons({
         ]}>
         {resolvedGradientColor !== null && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {shouldRenderBlur && (
+            {frostedSurface && (
               <MaskedView
                 style={StyleSheet.absoluteFill}
                 maskElement={
@@ -149,11 +124,7 @@ export function BottomButtons({
                     style={StyleSheet.absoluteFill}
                   />
                 }>
-                <BlurView
-                  intensity={blurIntensity}
-                  tint={blurTint}
-                  style={StyleSheet.absoluteFill}
-                />
+                <BlurView intensity={10} tint={chromeBlurTint} style={StyleSheet.absoluteFill} />
               </MaskedView>
             )}
             {colorGradientColors && (

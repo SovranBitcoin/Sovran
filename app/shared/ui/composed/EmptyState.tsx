@@ -24,25 +24,16 @@ interface EmptyStateProps {
   subtitle?: string;
   /** Optional trailing action (e.g. a retry Button or CTA). */
   action?: React.ReactNode;
-  /** Glyph size; defaults to the standard empty-state size. */
-  iconSize?: number;
   /** Stable id for the native test harness. */
   testID?: string;
 }
 
-export function EmptyState({
-  icon,
-  title,
-  subtitle,
-  action,
-  iconSize = EMPTY_STATE_ICON_SIZE,
-  testID,
-}: EmptyStateProps) {
+export function EmptyState({ icon, title, subtitle, action, testID }: EmptyStateProps) {
   const [foreground, defaultColor] = useThemeColor(['foreground', 'default'] as const);
 
   return (
     <VStack align="center" style={styles.container} testID={testID}>
-      <Icon name={icon} size={iconSize} color={defaultColor} />
+      <Icon name={icon} size={EMPTY_STATE_ICON_SIZE} color={defaultColor} />
       <Spacer size={spacing.sm} />
       <Text bold size={fontSize.lg} style={{ color: withAlpha(foreground, alpha.disabled) }}>
         {title}

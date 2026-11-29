@@ -13,13 +13,9 @@ import {
 } from '@/shared/lib/cashu/auditors/adapters';
 import {
   discoverMintsFromAuditors,
-  fetchMintAuditSummary,
   mergeAuditorEntries,
 } from '@/shared/lib/cashu/auditors/discoverMints';
-import {
-  HTTP_MINT_AUDITOR_IDS,
-  resolveEnabledAuditors,
-} from '@/shared/lib/cashu/auditors/registry';
+import { MINT_AUDITORS, resolveEnabledAuditors } from '@/shared/lib/cashu/auditors/registry';
 
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => null,
@@ -63,18 +59,12 @@ describe('mint auditor registry & privacy controls', () => {
     ]);
 
     const res = await discoverMintsFromAuditors({
-      disabledAuditors: [...HTTP_MINT_AUDITOR_IDS],
+      disabledAuditors: MINT_AUDITORS.filter((a) => a.transport === 'http').map((a) => a.id),
       adapters: { nip87 },
     });
 
     expect(res.isOk()).toBe(true);
     expect(nip87).toHaveBeenCalledTimes(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
-
-    const single = await fetchMintAuditSummary('https://mint.example.com', {
-      disabledAuditors: [...HTTP_MINT_AUDITOR_IDS],
-    });
-    expect(single).toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

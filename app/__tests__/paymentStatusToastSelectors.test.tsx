@@ -5,7 +5,6 @@
 import TestRenderer, { act } from 'react-test-renderer';
 
 import { PaymentStatusToast } from '@/shared/lib/popup/PaymentStatusToast';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -78,12 +77,7 @@ jest.mock('@/shared/lib/popup/StatusToast', () => {
 });
 
 function render(hide = jest.fn()) {
-  const element = () => (
-    <>
-      <PaymentStatusToast paymentToastId="toast-1" hide={hide} />
-      <E2EToastProbe />
-    </>
-  );
+  const element = () => <PaymentStatusToast paymentToastId="toast-1" hide={hide} />;
   let renderer: TestRenderer.ReactTestRenderer;
   act(() => {
     renderer = TestRenderer.create(element());
@@ -119,12 +113,11 @@ describe('PaymentStatusToast selectors', () => {
   it('names the receive confirmation stage and View action, which opens the transaction and hides', async () => {
     const target = { type: 'mint', quoteId: 'quote-1' };
     show('done', { target });
-    const { renderer, toast, hide } = render();
+    const { toast, hide } = render();
 
     expect(toast.props.action.testID).toBe('payment-status-view');
-    expect(renderer.root.findByProps({ testID: 'payment-status-receive-confirmed' })).toBeDefined();
-    const viewProxy = renderer.root.findByProps({ testID: 'payment-status-view' });
-    await act(async () => viewProxy.props.onPress());
+    expect(toast.props.statusTestID).toBe('payment-status-receive-confirmed');
+    await act(async () => toast.props.action.onPress());
     expect(mockOpen).toHaveBeenCalledWith(target, 'https://mint.sovran.money');
     expect(hide).toHaveBeenCalledTimes(1);
   });

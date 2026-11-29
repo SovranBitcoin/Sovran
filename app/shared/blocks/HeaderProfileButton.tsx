@@ -44,7 +44,7 @@ export function HeaderProfileButton({ onPress, style }: HeaderProfileButtonProps
   }));
 
   // Mint-selector chrome on Android — matches the app-wide header-button
-  // contract (ScreenHeaderAction / HeaderIconButton): surface-secondary
+  // contract (ScreenHeaderAction): surface-secondary
   // circle, 1px muted border. iOS renders the bare avatar inside the native
   // header chrome.
   const androidStyle =

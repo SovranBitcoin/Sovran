@@ -128,7 +128,6 @@ export async function searchProfilesViaFacade(args: {
   signal?: AbortSignal;
   client?: NostrClient;
   /** Read-lifecycle correlation id, forwarded to the facade. */
-  readId?: string;
   onCached?: (data: SearchUsersResponse) => void;
   /** A later tier's hits merged into the painted answer (append-only). */
   onUpdate?: (data: SearchUsersResponse) => void;
@@ -147,7 +146,6 @@ export async function searchProfilesViaFacade(args: {
     query: args.query,
     ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
     ...(args.signal ? { signal: args.signal } : {}),
-    ...(args.readId ? { readId: args.readId } : {}),
     onUpdate: (resolved) => {
       if (args.signal?.aborted) return;
       tiers.latest = resolved;

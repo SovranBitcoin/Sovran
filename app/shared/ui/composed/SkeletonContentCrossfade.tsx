@@ -48,7 +48,6 @@ import Animated, {
 
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useScreenBackground } from '@/shared/ui/composed/ScreenFooterContext';
-import { useFadeRevealProbe } from '@/shared/lib/debug/fadeRevealProbe';
 import { SkeletonLoadingShimmer } from '@/shared/ui/composed/SkeletonExitShimmer';
 
 /** The skeleton fades away while loaded content is already visible below it. */
@@ -91,11 +90,9 @@ interface SkeletonContentCrossfadeProps {
   crossfadeContent?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
-  /** Telemetry passthrough for the region shimmer (see `contentShiftLog`). */
+  /** FOLLOWUP(F308): ignored; HistoryEntryRefresh still passes both. */
   visualKey?: string;
   visualSurface?: string;
-  visualComponent?: string;
-  visualDisabled?: boolean;
 }
 
 export function SkeletonContentCrossfade({
@@ -110,10 +107,6 @@ export function SkeletonContentCrossfade({
   crossfadeContent = false,
   style,
   testID,
-  visualKey,
-  visualSurface,
-  visualComponent = 'SkeletonContentCrossfade',
-  visualDisabled,
 }: SkeletonContentCrossfadeProps) {
   const reducedMotion = useReducedMotion();
   // The wave is painted in the color of the surface the skeleton sits on, so the
@@ -136,12 +129,6 @@ export function SkeletonContentCrossfade({
   const progress = useSharedValue(loading ? 0 : 1);
 
   const finishExit = useCallback(() => setPhase('content'), []);
-
-  // A stuck exit can leave a skeleton overlay covering loaded content.
-  useFadeRevealProbe(`skeleton.crossfade:${visualKey ?? visualComponent}`, progress, {
-    enabled: phase === 'exiting',
-    deadlineMs: durationMs + 900,
-  });
 
   // React to the loading edge. Entering loading always wins and cancels an
   // in-flight exit (so rapid true→false→true never stacks overlays).
@@ -217,16 +204,7 @@ export function SkeletonContentCrossfade({
     return (
       <View style={style} testID={testID}>
         {renderSkeleton()}
-        {showWave ? (
-          <SkeletonLoadingShimmer
-            active
-            highlightColor={waveColor}
-            visualKey={visualKey}
-            visualSurface={visualSurface}
-            visualComponent={visualComponent}
-            visualDisabled={visualDisabled}
-          />
-        ) : null}
+        {showWave ? <SkeletonLoadingShimmer active highlightColor={waveColor} /> : null}
       </View>
     );
   }

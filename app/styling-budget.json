@@ -285,7 +285,7 @@
   },
   "features/settings/screens/SettingsKeyringScreen.tsx": {
     "inline-style": 3,
-    "stack-layout-props": 7
+    "stack-layout-props": 5
   },
   "features/settings/screens/SettingsRecoveryScreen.tsx": {
     "inline-style": 15,
@@ -485,9 +485,6 @@
   "shared/lib/popup/CompactToast.tsx": {
     "inline-style": 3
   },
-  "shared/lib/popup/E2EActionMenuProbe.tsx": {
-    "inline-style": 6
-  },
   "shared/lib/popup/PaymentStatusToast.tsx": {
     "inline-style": 3
   },
@@ -586,16 +583,16 @@
     "stack-layout-props": 1
   },
   "shared/ui/composed/ContactRow.tsx": {
-    "inline-style": 5,
-    "stack-layout-props": 2
+    "inline-style": 3,
+    "stack-layout-props": 1
   },
   "shared/ui/composed/CopyableValue.tsx": {
     "inline-style": 1,
     "stack-layout-props": 1
   },
   "shared/ui/composed/DetailsList.tsx": {
-    "inline-style": 10,
-    "stack-layout-props": 5
+    "inline-style": 3,
+    "stack-layout-props": 1
   },
   "shared/ui/composed/DetailsSection.tsx": {
     "inline-style": 2
@@ -625,7 +622,7 @@
     "inline-style": 1
   },
   "shared/ui/composed/GroupedTable.tsx": {
-    "inline-style": 10
+    "inline-style": 9
   },
   "shared/ui/composed/HeaderGlassCircle.ios.tsx": {
     "stylesheet-create": 1
@@ -683,7 +680,7 @@
     "content-container-style": 1
   },
   "shared/ui/composed/ScreenStates.tsx": {
-    "inline-style": 3
+    "inline-style": 1
   },
   "shared/ui/composed/ScrollEdgeFade.tsx": {
     "inline-style": 1
@@ -726,8 +723,8 @@
     "stack-layout-props": 4
   },
   "shared/ui/composed/chat/ChatScreen.tsx": {
-    "inline-style": 5,
-    "content-container-style": 2
+    "inline-style": 4,
+    "content-container-style": 1
   },
   "shared/ui/composed/chat/DmChatHeader.tsx": {
     "inline-style": 1
@@ -743,9 +740,6 @@
   },
   "shared/ui/primitives/AnimatedEmoji.tsx": {
     "inline-style": 2
-  },
-  "shared/ui/primitives/Avatar.tsx": {
-    "inline-style": 1
   },
   "shared/ui/primitives/Badge.tsx": {
     "inline-style": 1,

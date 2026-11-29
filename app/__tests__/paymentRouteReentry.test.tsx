@@ -132,12 +132,6 @@ jest.mock('@/features/transactions', () => ({
 }));
 jest.mock('@/features/wallet', () => ({ MintSelector: () => null }));
 jest.mock('@/features/send/components/RecipientHeader', () => ({ RecipientHeader: () => null }));
-jest.mock('@/features/send/components/MeltDestinationFingerprintProbe', () => ({
-  MeltDestinationFingerprintProbe: () => null,
-}));
-jest.mock('@/features/send/components/MeltSelectedMintProbe', () => ({
-  MeltSelectedMintProbe: () => null,
-}));
 jest.mock('@/shared/hooks/useMintInfo', () => ({ useMintInfo: () => null }));
 jest.mock('@/shared/hooks/useMeltQuoteExpiry', () => ({
   useMeltQuoteExpiry: () => ({ expiry: undefined, reading: false }),

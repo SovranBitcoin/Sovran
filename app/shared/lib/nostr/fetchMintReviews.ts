@@ -42,7 +42,6 @@ function reviewsFromFacade(resolved: facade.ResolvedMintReviews): MintReviewsRes
 export async function fetchMintReviews(args: {
   mintUrl: string;
   signal?: AbortSignal;
-  readId?: string;
   onUpdate?: (response: MintReviewsResponse) => void;
 }): Promise<Result<MintReviewsResponse, Error>> {
   const layer = buildNostrDataLayer();
@@ -52,7 +51,6 @@ export async function fetchMintReviews(args: {
       mintUrl: args.mintUrl,
       onUpdate: (value) => args.onUpdate?.(reviewsFromFacade(value)),
       ...(args.signal ? { signal: args.signal } : {}),
-      ...(args.readId ? { readId: args.readId } : {}),
     });
     return resolved.match(
       (value) => ok(reviewsFromFacade(value)),

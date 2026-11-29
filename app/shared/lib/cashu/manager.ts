@@ -46,8 +46,6 @@ import {
   deriveCashuMnemonicForImported,
 } from '@/shared/lib/nostr/keyDerivation';
 import { openLocalCocoManager, startCocoOperationRecovery } from './managerInternals';
-import { reconcileE2EReadyProofs } from './e2eReadyProofReconciliation';
-import { maybeCreateMintFaultWebSocketFactory } from '@/shared/lib/e2e/mintFaults/webSocketFactory';
 import * as FileSystem from 'expo-file-system/legacy';
 import { checkStagedCredentials } from '@/shared/lib/nostr/accountIntegrity';
 import { AccountIntegrityError } from '@/shared/lib/nostr/derivationIntegrity';
@@ -969,14 +967,12 @@ export class CocoManager {
       // (initialize, getInstance, peekInstance) returns this one object, so
       // callers that key a WeakMap by the manager or compare it with `!==`
       // across a profile switch see a single stable identity.
-      // Outside e2e mint-fault sessions this is the socket coco would open
-      // itself (its fallback is the global WebSocket); it is only wrapped
-      // so a resume can wait for the sockets a pause closed.
+      // The socket coco would open itself (its fallback is the global
+      // WebSocket), wrapped so a resume can wait for the sockets a pause closed.
       const createSocket: WebSocketFactory | undefined =
-        maybeCreateMintFaultWebSocketFactory() ??
-        (typeof globalThis.WebSocket === 'undefined'
+        typeof globalThis.WebSocket === 'undefined'
           ? undefined
-          : (url) => new globalThis.WebSocket(url));
+          : (url) => new globalThis.WebSocket(url);
       this.socketCloses = createSocket ? trackSocketCloses(createSocket) : null;
 
       const manager = await initPhase('CocoManager.createManager', () =>
@@ -1039,7 +1035,7 @@ export class CocoManager {
 
   /** Pre-warm the seed cache before restore. Coco's owners start after restore. */
   static warmSeedCache(): Promise<void> {
-    return this.runBackground(() => this.warmSeedCacheAndReconcileE2EProofs());
+    return this.runBackground(() => this.warmSeedCacheOnce());
   }
 
   /** Run a background start so that `cleanup` can wait for it to end. */
@@ -1061,7 +1057,7 @@ export class CocoManager {
     return work;
   }
 
-  private static async warmSeedCacheAndReconcileE2EProofs(): Promise<void> {
+  private static async warmSeedCacheOnce(): Promise<void> {
     // The wallet this start is for. Every step below acts on it and on nothing
     // read later from the statics: by the time an await returns, a teardown
     // that stopped waiting may have opened the next account's wallet.
@@ -1084,34 +1080,6 @@ export class CocoManager {
       cashuLog.warn('cashu.manager.seed_cache_warm.skipped', { reason: 'missing_seed_getter' });
     }
     if (superseded()) return;
-
-    const e2eFundedAssets = process.env.EXPO_PUBLIC_E2E_FUNDED_ASSETS;
-    if (
-      !superseded() &&
-      __DEV__ &&
-      process.env.EXPO_PUBLIC_E2E_SEED_EXPORT_ENDPOINT &&
-      process.env.EXPO_PUBLIC_E2E_SEED_EXPORT_TOKEN &&
-      e2eFundedAssets
-    ) {
-      try {
-        const result = await initPhase('CocoManager.e2eReadyProofReconcile', () =>
-          reconcileE2EReadyProofs(manager, e2eFundedAssets)
-        );
-        cashuLog.info('cashu.manager.e2e_ready_proofs.done', {
-          assets: result.assets,
-          checked: result.checked,
-          spent: result.spent,
-          pending: result.pending,
-          unspent: result.unspent,
-          remainingAmount: result.remaining.reduce((sum, asset) => sum + asset.amount, 0),
-        });
-      } catch (error) {
-        cashuLog.warn('cashu.manager.e2e_ready_proofs.failed', {
-          error: error instanceof Error ? error.message : 'ready-proof reconciliation failed',
-        });
-        reportCocoApiFailure('e2eReadyProofReconcile', error);
-      }
-    }
 
     cashuLog.info('cashu.manager.seed_cache_warmup.done', {
       duration_ms: Math.round((performance.now() - t0) * 100) / 100,

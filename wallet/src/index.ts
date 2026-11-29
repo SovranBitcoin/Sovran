@@ -130,7 +130,6 @@ export type {
   DistributionSource,
   ScanMethod,
   TransactionAnnotation,
-  ZapReceiptKind,
 } from "./annotations";
 
 // Adapter contracts

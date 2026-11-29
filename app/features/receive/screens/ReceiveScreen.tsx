@@ -45,7 +45,6 @@ import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { Text } from '@/shared/ui/primitives/Text';
 import { copyToClipboard } from '@/shared/lib/popup';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { CopyRequestCard } from '@/shared/ui/composed/CopyRequestCard';
 import { PaymentInfo } from '@/shared/blocks/PaymentInfo';
 import { estimateBip321Length, expectedQrPayloadLength } from '@/shared/lib/qr';
@@ -525,13 +524,10 @@ function ReceiveScreenForUnit({
       {/* This screen is a sheet: iOS modal AX hides the root-layout probe, so
           toast evidence (mint-updated, payment-status) must be mirrored
           in-sheet for the npc receive scenarios. */}
-      <E2EToastProbe />
       <View style={styles.content}>
         <SkeletonContentCrossfade
           loading={!receiveEntryData}
           wave="none"
-          visualKey="receive-hub"
-          visualSurface="receive"
           renderSkeleton={() => (
             <ReceiveRailPlaceholder
               sectionTitle="RECEIVE ADDRESS"

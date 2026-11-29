@@ -11,7 +11,9 @@ jest.mock('@/shared/lib/qrButtonAnchor', () => ({
 }));
 jest.mock('@/shared/lib/account/accountRegistry', () => ({ registerAccountScoped: jest.fn() }));
 
-import { discardQueuedPrefetches, prefetchImage, prefetchImages } from '@/shared/lib/imageCache';
+import { discardQueuedPrefetches, prefetchImage } from '@/shared/lib/imageCache';
+
+const prefetchImages = (urls: (string | null)[]) => Promise.all(urls.map(prefetchImage));
 
 beforeEach(() => {
   jest.mocked(Image.prefetch).mockReset();
@@ -191,10 +193,10 @@ it('gives up a request still waiting for the boot animation when the account cha
     jest.mocked(IsolatedImage.prefetch).mockResolvedValue(true);
 
     const single = gated.prefetchImage('https://images.example/old-account');
-    const batch = gated.prefetchImages(['https://images.example/old-account-batch']);
+    const second = gated.prefetchImage('https://images.example/old-account-second');
     gated.discardQueuedPrefetches();
     await jest.advanceTimersByTimeAsync(8_001);
-    await Promise.all([single, batch]);
+    await Promise.all([single, second]);
     expect(IsolatedImage.prefetch).not.toHaveBeenCalled();
 
     // The next account's requests are not held back by the earlier one's.

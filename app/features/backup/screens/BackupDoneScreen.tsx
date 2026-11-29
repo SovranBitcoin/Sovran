@@ -1,4 +1,3 @@
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { useEffect, useRef } from 'react';
 import { Redirect } from 'expo-router';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
@@ -33,7 +32,6 @@ export function BackupDoneScreen() {
         </BottomButtons>
       }>
       <View className="gap-6 px-4 py-6">
-        <E2EAccessibilityProbe testID="backup-done" accessibilityLabel="Backup done" value="1" />
         <Text>
           {demo
             ? 'Practice complete. Your real wallet has not been marked as backed up.'

@@ -628,25 +628,6 @@ export function AmountEntryView({
             />
           )}
         </View>
-        {/* Android merges accessibilityLabel + accessibilityValue into one
-            content-desc, so the visible amount node cannot provide an
-            exact cross-platform value signal. Encode the semantic state
-            in a harness-only sibling testID instead; keypad retries can
-            observe a landed digit without duplicating spoken production
-            content or risking a blind duplicate tap. */}
-        {__DEV__ && process.env.EXPO_PUBLIC_E2E_STATE_MIRROR === '1' ? (
-          <View
-            testID={`amount-state:${accessibilityAmountValue}`}
-            accessible
-            accessibilityRole="text"
-            accessibilityLabel={`Amount state ${accessibilityAmountValue}`}
-            importantForAccessibility="yes"
-            collapsable={false}
-            pointerEvents="none"
-            style={styles.amountStateProbe}
-          />
-        ) : null}
-
         {/* One line under the amount, and one thing on it at a time: what is
             wrong with the amount, else a caution, else the tapped-for
             explanation, else the amount in the other currency with the

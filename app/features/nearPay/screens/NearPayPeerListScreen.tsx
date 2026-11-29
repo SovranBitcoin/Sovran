@@ -101,7 +101,7 @@ export function NearPayPeerListScreen() {
   );
 
   return (
-    <Log name="NearPayPeerListScreen" logger={paymentLog} style={rootStyle}>
+    <Log name="NearPayPeerListScreen" style={rootStyle}>
       <Stack.Screen options={STACK_OPTIONS} />
       <View style={contentStyle}>
         <HStack align="center" gap={8} style={summaryStyle}>

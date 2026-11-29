@@ -51,8 +51,6 @@ function AnimatedScrollContainer({
   scrollContentRef,
   externalScrollY,
   contentContainerStyle,
-  scrollIndicatorInsets,
-  showHeaderSpacer,
   totalHeaderHeight,
   children,
 }: {
@@ -60,8 +58,6 @@ function AnimatedScrollContainer({
   scrollContentRef?: RefObject<View | null>;
   externalScrollY?: SharedValue<number>;
   contentContainerStyle: StyleProp<ViewStyle>;
-  scrollIndicatorInsets?: { top?: number; right?: number; bottom?: number; left?: number };
-  showHeaderSpacer: boolean;
   totalHeaderHeight: number;
   children: ReactNode;
 }) {
@@ -89,9 +85,8 @@ function AnimatedScrollContainer({
         // scroll back to the top) is read as a drag-to-dismiss and the sheet
         // closes. Ignored on iOS. See ModalLayoutWrapper's plain ScrollView too.
         nestedScrollEnabled
-        contentInsetAdjustmentBehavior="never"
-        scrollIndicatorInsets={scrollIndicatorInsets}>
-        {showHeaderSpacer && <View style={{ height: totalHeaderHeight }} />}
+        contentInsetAdjustmentBehavior="never">
+        <View style={{ height: totalHeaderHeight }} />
         {children}
       </Animated.ScrollView>
     </ScrollHapticsBoundary>
@@ -107,8 +102,6 @@ interface ModalLayoutWrapperProps {
   /** Enable blur/gradient effect below the native header */
   headerGradient?: boolean;
   headerAppearance?: 'gradient' | 'opaque' | 'gradient-tabs';
-  /** Custom height for the header gradient area (default: uses headerHeight) */
-  headerGradientHeight?: number;
   headerGradientStyle?: ComponentProps<typeof Animated.View>['style'];
   /** Sticky content to render below the header (and gradient if enabled) */
   stickyContent?: ReactNode;
@@ -133,11 +126,6 @@ interface ModalLayoutWrapperProps {
   /** Measured footer heights already include the safe inset. */
   bottomPaddingIncludesInset?: boolean;
   /**
-   * When true, do not insert the automatic header spacer in the scroll content.
-   * Useful when the screen hides the native header (headerShown: false) but still uses Animated.ScrollView.
-   */
-  disableHeaderSpacer?: boolean;
-  /**
    * When true, children are rendered directly without wrapping in ScrollView.
    * Use this when you need to provide your own scrollable component (e.g., FlatList, FlashList).
    * You should add your own header spacer using the totalHeaderHeight value.
@@ -148,8 +136,6 @@ interface ModalLayoutWrapperProps {
    * Useful when useCustomScrollView is true to add proper spacing to your custom scroll content.
    */
   onHeaderHeightChange?: (height: number) => void;
-  /** Insets for the scroll indicator (e.g., to offset below a sticky header overlay) */
-  scrollIndicatorInsets?: { top?: number; right?: number; bottom?: number; left?: number };
   /** Override the default background color (defaults to theme 'surface') */
   bgColor?: string;
 }
@@ -161,7 +147,6 @@ export function ModalLayoutWrapper({
   contentPadding = 16,
   headerGradient = false,
   headerAppearance = 'gradient',
-  headerGradientHeight,
   headerGradientStyle,
   stickyContent,
   stickyContentHeight = 0,
@@ -171,10 +156,8 @@ export function ModalLayoutWrapper({
   bottomContent,
   bottomPadding = 120,
   bottomPaddingIncludesInset = false,
-  disableHeaderSpacer = false,
   useCustomScrollView = false,
   onHeaderHeightChange,
-  scrollIndicatorInsets,
   bgColor,
 }: ModalLayoutWrapperProps) {
   const { bottom: bottomInset } = useScreenInsets();
@@ -220,11 +203,10 @@ export function ModalLayoutWrapper({
   // native header, never over resting content.
   const fadeBoundary =
     headerAppearance === 'gradient-tabs' ? totalHeaderHeight : stableHeaderBottom;
-  const gradientHeight = Math.min(headerGradientHeight ?? fadeBoundary, fadeBoundary);
   const fade = (
     <ScrollEdgeFade
       edge="top"
-      height={gradientHeight}
+      height={fadeBoundary}
       color={background}
       colorFadeEnd={headerAppearance === 'gradient-tabs' ? 1 : undefined}
     />
@@ -252,8 +234,6 @@ export function ModalLayoutWrapper({
     sheetHeaderHeight,
   ]);
 
-  const shouldRenderHeaderSpacer = !disableHeaderSpacer && totalHeaderHeight > 0;
-
   const scrollContentStyle = {
     paddingHorizontal: contentPadding,
     paddingBottom: bottomPaddingIncludesInset ? bottomPadding : bottomPadding + bottomInset,
@@ -272,8 +252,6 @@ export function ModalLayoutWrapper({
             scrollContentRef={scrollContentRef}
             externalScrollY={externalScrollY}
             contentContainerStyle={scrollContentStyle}
-            scrollIndicatorInsets={scrollIndicatorInsets}
-            showHeaderSpacer={!disableHeaderSpacer}
             totalHeaderHeight={totalHeaderHeight}>
             {children}
           </AnimatedScrollContainer>
@@ -288,9 +266,8 @@ export function ModalLayoutWrapper({
               // above — required so the native form-sheet scrolls the content
               // instead of dismissing when the user drags back toward the top.
               nestedScrollEnabled
-              contentContainerStyle={scrollContentStyle}
-              scrollIndicatorInsets={scrollIndicatorInsets}>
-              {shouldRenderHeaderSpacer && <View style={{ height: totalHeaderHeight }} />}
+              contentContainerStyle={scrollContentStyle}>
+              {totalHeaderHeight > 0 && <View style={{ height: totalHeaderHeight }} />}
               {children}
             </ScrollView>
           </ScrollHapticsBoundary>

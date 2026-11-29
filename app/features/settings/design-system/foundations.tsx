@@ -113,7 +113,7 @@ export const FOUNDATION_SCENARIOS = [
     covers: [SOURCES.text, SOURCES.vstack],
     render: () => (
       <VStack gap={10}>
-        <Text size={16} loading placeholder="Display name" visualDisabled />
+        <Text size={16} loading placeholder="Display name" />
         <Text size={14} fallback="Fallback copy" />
       </VStack>
     ),
@@ -192,9 +192,9 @@ export const FOUNDATION_SCENARIOS = [
     covers: [SOURCES.skeleton, SOURCES.vstack],
     render: () => (
       <VStack gap={10}>
-        <Skeleton className="h-4 w-2/3" visualDisabled />
-        <Skeleton className="h-4 w-full" visualDisabled />
-        <Skeleton className="h-20 w-full rounded-2xl" visualDisabled />
+        <Skeleton className="h-4 w-2/3" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-20 w-full rounded-2xl" />
       </VStack>
     ),
   },
@@ -204,9 +204,9 @@ export const FOUNDATION_SCENARIOS = [
     covers: [SOURCES.hstack, SOURCES.spinner],
     render: () => (
       <HStack gap={24} justify="center">
-        <Spinner size={16} visualDisabled />
-        <Spinner size={24} visualDisabled />
-        <Spinner size={32} visualDisabled />
+        <Spinner size={16} />
+        <Spinner size={24} />
+        <Spinner size={32} />
       </HStack>
     ),
   },

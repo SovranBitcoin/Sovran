@@ -33,12 +33,7 @@ import { useStickyMintSelectorItems } from '../hooks/useStickyMintSelectorItems'
 import { useWalletContext } from '@/runtime/WalletProjection';
 import { ScreenHeaderAction } from '@/shared/ui/composed/ScreenHeaderAction';
 import { withGlassHeaderItems } from '@/navigation/headerItems';
-import {
-  paymentLog,
-  useLifecycleLogger,
-  useQueryResultLogger,
-  useWhyDidRender,
-} from '@/shared/lib/logger';
+import { paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
 
 type MintSelectFlow = 'send' | 'receive';
 
@@ -139,45 +134,6 @@ export function MintSelectFlowScreen({ flow, mintSelectorEntry }: MintSelectFlow
     itemsStatus,
     rows,
   });
-
-  // ── Instrumentation ───────────────────────────────────────────────────────
-  // `mint.selector.entry` / `.rows` already describe WHAT arrived. These two
-  // answer why this screen re-rendered while it arrived: the payment machine
-  // pushes a new `execution` object on every step tick, so `render.why` is what
-  // separates a real row change from machine churn.
-  // Thunk: the three `rows.filter` scans below would otherwise run on every
-  // render of a shipped build, where the logger is a no-op.
-  useQueryResultLogger(() => ({
-    source: 'MintSelectFlowScreen.rows',
-    status: itemsStatus ?? 'unknown',
-    count: rows.length,
-    extra: {
-      flow,
-      step: execution.step,
-      items: items.length,
-      cold: rows.filter((r) => r.metaState === 'cold').length,
-      cached: rows.filter((r) => r.metaState === 'cached').length,
-      live: rows.filter((r) => r.metaState === 'live').length,
-      allCold,
-      liveItems: liveItems?.length ?? 0,
-      entryItems: entryItems?.length ?? 0,
-    },
-  }));
-  useWhyDidRender(
-    'MintSelectFlowScreen',
-    () => ({
-      entry,
-      actions,
-      execution,
-      liveSelectMint,
-      items,
-      rows,
-      itemsStatus,
-      trackedTrustedMintUrls,
-      walletContext,
-    }),
-    paymentLog
-  );
 
   // NPC-scoped selection picks the receive mint for the npub.cash flow; the
   // user is choosing among existing trusted mints (gated to NUT-17), not

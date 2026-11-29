@@ -23,7 +23,7 @@ reviews), where a slower tier can complete what a faster one missed.
 ### Status vocabulary and paint policy
 
 Every hook and screen reports `loading | revalidating | ready | empty | error`
-plus `partial` and `source`. Cached data always paints synchronously; a refetch
+plus `partial`. Cached data always paints synchronously; a refetch
 is background work that never blanks what is on screen. A key change shows that
 key's cached entry immediately. Payment identities use known names and stable
 key-based avatars while enrichment runs; unresolved search placeholders are not
@@ -35,10 +35,9 @@ counts render a dash, never a zero.
 `createQueryCacheStore.run` has a per-key generation and a store-wide scope
 generation; a completion that is no longer current never writes.
 `useCachedRead` is the one React consumer: `data` is the store selector, so
-persistence, LRU, scope and cold-start policy stay in the store. `seed` paints a
-value from a prior step as `revalidating`; `keepPreviousData` opts a same-surface
-refinement (a search query) into holding the previous rows; `classify` maps zero
-items to `empty` and an unavailable read to `error`. The DM paging engine keeps
+persistence, LRU, scope and cold-start policy stay in the store. `keepPreviousData`
+opts a same-surface refinement (a search query) into holding the previous rows;
+`classify` maps zero items to `empty` and an unavailable read to `error`. The DM paging engine keeps
 its own loop (cursor + client-side decrypt) but speaks the same status vocabulary.
 
 ### Profile enrichment follows the shared owner

@@ -53,7 +53,6 @@ interface PubkeyScopedCache<T> {
   isKnownFailed(scope: string, key: string): boolean;
   markFailed(scope: string, key: string): void;
   clear(scope: string): Promise<void>;
-  evictFromMemory(scope: string): void;
 }
 
 interface CacheEntry<T> {
@@ -299,20 +298,6 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
       if (results.some((r) => r.status === 'rejected')) {
         log.warn(`${opts.storagePrefix}.clear_failed`, { scope: scope.slice(0, 8) });
       }
-    },
-
-    // Nothing calls this on a profile switch, and nothing needs to while a
-    // switch restarts the app: the JS runtime tears down, so the in-memory
-    // `scopes` Map resets, and the on-disk blobs stay scoped per pubkey.
-    evictFromMemory(scope) {
-      const s = scopes.get(scope);
-      if (!s) return;
-      if (s.dirty || s.dirtyNeg) void flush(s);
-      if (s.flushTimer) {
-        clearTimeout(s.flushTimer);
-        s.flushTimer = null;
-      }
-      scopes.delete(scope);
     },
   };
 }

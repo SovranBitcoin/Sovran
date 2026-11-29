@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Keyboard, ScrollView, StyleSheet, View as RNView } from 'react-native';
+import { Keyboard, StyleSheet, View as RNView } from 'react-native';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -12,25 +12,14 @@ import { FlashList } from '@shopify/flash-list';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import {
-  countRowRender,
-  useQueryResultLogger,
-  useStateChangeLogger,
-  useWhyDidRender,
-  type Logger,
-} from '@/shared/lib/logger';
+import type { Logger } from '@/shared/lib/logger';
 
 import { LiquidChatComposer } from './LiquidChatComposer';
 import { ChatMessageBubble } from './ChatMessageBubble';
 import { ChatSkeleton } from './ChatSkeleton';
 import { MESSAGE_ROW_STYLE } from './chatLayout';
 import { duration } from '@/shared/styles/tokens';
-import {
-  useChatKeyboardAnimationLogger,
-  useChatSurfacePerfLogger,
-  useComposerHeight,
-  useLoggedChatSend,
-} from './useChatSurfacePerfLogger';
+import { useComposerHeight, useLoggedChatSend } from './chatSend';
 import { useMessageGrouping } from './useMessageGrouping';
 import type { ChatBubbleMessage, ChatBubbleRenderArgs } from './types';
 import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
@@ -38,46 +27,15 @@ import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 interface ChatScreenProps {
   surface: string;
   log: Logger;
-  /**
-   * Optional in-screen header (e.g. `<DmChatHeader />`). Surfaces that mount
-   * their header via the navigation Stack (e.g. AI tab's `<AiHeaderTitle />`
-   * inside `Stack.Screen.headerTitle`) leave this `undefined`.
-   */
-  header?: React.ReactNode;
   messages: ChatBubbleMessage[];
   onSend: (text: string) => Promise<unknown> | unknown;
   composerDisabled?: boolean;
   composerPlaceholder?: string;
-  /**
-   * Optional row of action buttons rendered ABOVE the LiquidChatComposer
-   * inside the same sticky container — so it rides up with the keyboard
-   * exactly like the input. Pass any number of `<Button>`s; they lay out in
-   * a horizontal scroll view that doesn't dismiss the keyboard on tap.
-   * Use for surface-level shortcuts like "Send Money", "Attach", etc.
-   */
-  composerActions?: React.ReactNode;
   composerTestID?: string;
   banner?: React.ReactNode;
   isLoading?: boolean;
   loadingContent?: React.ReactNode;
   emptyContent?: React.ReactNode;
-  /**
-   * Extra inset between the composer and the bottom edge of the screen, used
-   * by surfaces sitting underneath a translucent system tab bar (the AI
-   * tab's NativeTabs). When omitted, falls back to the bottom safe-area inset
-   * so standalone surfaces (DMs) clear the home indicator. An explicit `0`
-   * is honored — surfaces above a JS tab bar that already absorbs the home
-   * indicator pass `0` so the composer sits flush against the bar instead
-   * of floating above it.
-   */
-  bottomInset?: number;
-  /**
-   * Extra inset between the chat list and the top edge of the screen, used
-   * by surfaces with a transparent floating navigation header (AI tab) so
-   * the topmost bubble doesn't slide *under* the header on initial paint.
-   * Defaults to the navigator height for transparent navigation headers.
-   */
-  topInset?: number;
   /**
    * Render override for individual messages. Default is `ChatMessageBubble`
    * (sender/own colored bubble pair). The AI surface passes its own renderer
@@ -90,15 +48,6 @@ interface ChatScreenProps {
    * through the render args when `renderBubble` is supplied.
    */
   counterpartyAvatar?: React.ReactNode | null;
-  historyExtras?: (last: ChatBubbleMessage | undefined) => Record<string, unknown>;
-  kbStateExtras?: () => Record<string, unknown>;
-  /**
-   * Fired when the user scrolls to the START (top) of the history — used to
-   * load older messages (server-paginated threads). `maintainVisibleContentPosition`
-   * already keeps the viewport anchored when older bubbles prepend.
-   */
-  onStartReached?: () => void;
-  onStartReachedThreshold?: number;
 }
 
 /**
@@ -129,42 +78,26 @@ interface ChatScreenProps {
 export function ChatScreen({
   surface,
   log,
-  header: _header,
   messages,
   onSend,
   composerDisabled,
   composerPlaceholder,
-  composerActions,
   composerTestID,
   banner,
   isLoading,
   loadingContent,
   emptyContent,
-  bottomInset,
-  topInset = 0,
   renderBubble,
   counterpartyAvatar,
-  historyExtras,
-  kbStateExtras,
-  onStartReached,
-  onStartReachedThreshold,
 }: ChatScreenProps) {
   const headerHeight = useHeaderHeight();
   const safeAreaInsets = useSafeAreaInsets();
   const surfaceColor = useThemeColor('surface');
 
-  // `bottomInset` defaults to the bottom safe-area inset so the composer
-  // clears the home indicator out of the box. The AI tab passes its own
-  // inset (NativeTabs reports tab-bar + home-indicator together; the
-  // SovranTabBar path passes an explicit 0 because the bar already absorbs
-  // the home indicator). `undefined` is the "not provided" sentinel so an
-  // explicit 0 is honored instead of falling through to `insets.bottom`.
-  // `topInset` falls back to `insets.top` only when there's no nav header
-  // above (since a real `headerHeight` already includes the status-bar
-  // inset; doubling them up pushes content too far down).
-  const resolvedBottomInset = bottomInset !== undefined ? bottomInset : safeAreaInsets.bottom;
-  const resolvedTopInset =
-    topInset > 0 ? topInset : headerHeight > 0 ? headerHeight : safeAreaInsets.top;
+  // A real `headerHeight` already includes the status-bar inset; without a nav
+  // header the list clears the top inset itself.
+  const bottomInset = safeAreaInsets.bottom;
+  const topInset = headerHeight > 0 ? headerHeight : safeAreaInsets.top;
 
   const [draft, setDraft] = useState('');
 
@@ -214,59 +147,7 @@ export function ChatScreen({
     top: keyboardHeight.value,
   }));
 
-  // Canonical chat.kav.keyboard_state / chat.list.history_change emits, so
-  // every DM-like surface stays observable in the same dashboards as the AI
-  // surface.
-  useChatSurfacePerfLogger({
-    log,
-    surface,
-    headerHeight,
-    messages,
-    historyExtras,
-    kbStateExtras,
-  });
-  useChatKeyboardAnimationLogger({ log, surface });
-
   const groupingMap = useMessageGrouping(messages);
-
-  // `log` is a prop here, so this cannot be a module constant — memoised
-  // instead, to keep a fresh options object off every ROW render.
-  const rowLogOptions = useMemo(() => ({ logger: log }), [log]);
-
-  // ── Instrumentation ───────────────────────────────────────────────────────
-  // Shared by every chat surface (DM, White Noise, Bitchat, AI), so one filter
-  // compares them. Counts and flags only: message bodies never reach a log.
-  useQueryResultLogger(
-    {
-      source: `ChatScreen:${surface}`,
-      status: isLoading ? 'loading' : messages.length === 0 ? 'empty' : 'ready',
-      count: messages.length,
-      extra: {
-        surface,
-        groups: groupingMap.size,
-        hasBanner: !!banner,
-        hasEmptyContent: !!emptyContent,
-        composerDisabled: !!composerDisabled,
-      },
-    },
-    log
-  );
-  useStateChangeLogger(`ChatScreen:${surface}`, { draftLen: draft.length, isLoading }, log);
-  useWhyDidRender(
-    `ChatScreen:${surface}`,
-    {
-      messages,
-      groupingMap,
-      counterpartyAvatar,
-      renderBubble,
-      banner,
-      emptyContent,
-      isLoading,
-      composerDisabled,
-      draftLen: draft.length,
-    },
-    log
-  );
 
   const dispatchSend = useLoggedChatSend({
     log,
@@ -287,9 +168,6 @@ export function ChatScreen({
 
   const renderItem = useCallback(
     ({ item }: { item: ChatBubbleMessage; index: number }) => {
-      // Rolled up per second for every chat surface (`<surface>/row`). A bubble
-      // redrawing because a LATER message arrived shows as `wasted` > 0.
-      countRowRender(`chat:${surface}`, item.id, rowLogOptions);
       const group = groupingMap.get(item.id);
       const isFirstInGroup = group?.isFirst ?? true;
       const isLastInGroup = group?.isLast ?? true;
@@ -308,7 +186,7 @@ export function ChatScreen({
         </RNView>
       );
     },
-    [counterpartyAvatar, groupingMap, renderBubble, surface, log, rowLogOptions]
+    [counterpartyAvatar, groupingMap, renderBubble]
   );
 
   const keyExtractor = useCallback((m: ChatBubbleMessage) => m.id, []);
@@ -337,14 +215,14 @@ export function ChatScreen({
   // contentContainer's own paddingTop counts toward effective content
   // height, so FlashList thinks the viewport is already filled and skips
   // the auto-bottom padding it would otherwise insert).
-  // `resolvedTopInset` clearance against a transparent floating header is
+  // `topInset` clearance against a transparent floating header is
   // already accounted for at the screen level by consumers that need it
   // (Screen primitive's `safeArea` / header inset handling).
   const listContentContainerStyle = useMemo(
     () => ({
-      paddingBottom: composerHeight + resolvedBottomInset + 16,
+      paddingBottom: composerHeight + bottomInset + 16,
     }),
-    [composerHeight, resolvedBottomInset]
+    [composerHeight, bottomInset]
   );
 
   return (
@@ -375,7 +253,7 @@ export function ChatScreen({
         style={[
           {
             flex: 1,
-            paddingTop: resolvedTopInset,
+            paddingTop: topInset,
           },
           listKeyboardLiftStyle,
         ]}>
@@ -410,8 +288,6 @@ export function ChatScreen({
                     autoscrollToBottomThreshold: 0.1,
                   }}
                   showsVerticalScrollIndicator={false}
-                  onStartReached={onStartReached}
-                  onStartReachedThreshold={onStartReachedThreshold}
                   contentContainerStyle={listContentContainerStyle}
                 />
               </ScrollHapticsBoundary>
@@ -426,31 +302,15 @@ export function ChatScreen({
               which (combined with the list-wrapper transform) was painting
               an iOS 26 backdrop material across the keyboard region during
               dismissal. The View itself is absolutely positioned at
-              `bottom: resolvedBottomInset` so the composer rests above the
+              `bottom: bottomInset` so the composer rests above the
               home indicator when the keyboard is closed; `KeyboardStickyView`
               slides it up to the keyboard top when focused and back to rest
               on dismiss. The list bubbles can scroll *under* its translucent
               glass instead of clipping at a hard cut-off. */}
       <KeyboardStickyView
         offset={{ closed: 0, opened: 0 }}
-        style={{ position: 'absolute', left: 0, right: 0, bottom: resolvedBottomInset }}>
+        style={{ position: 'absolute', left: 0, right: 0, bottom: bottomInset }}>
         <RNView onLayout={handleComposerLayout}>
-          {composerActions ? (
-            <ScrollHapticsBoundary>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{
-                  paddingHorizontal: 12,
-                  gap: 8,
-                  alignItems: 'center',
-                }}
-                style={{ flexGrow: 0 }}>
-                {composerActions}
-              </ScrollView>
-            </ScrollHapticsBoundary>
-          ) : null}
           <LiquidChatComposer
             value={draft}
             onChangeText={setDraft}

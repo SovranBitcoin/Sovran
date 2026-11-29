@@ -8,7 +8,11 @@
  * balanceSplitVariant wipe is the canonical prior incident).
  */
 
-import { emptyLineup } from '@/shared/lib/routstr/lineup';
+/** The lineup shape 0.1.x saved, with nothing in it. */
+const emptyLineup = () => {
+  const vendor = { auto: null, pro: null, max: null };
+  return { openai: vendor, claude: vendor, grok: vendor, google: vendor };
+};
 
 const mockMemory: Record<string, string> = {};
 
@@ -37,7 +41,6 @@ jest.mock('@/shared/lib/logger', () => {
   const noop = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
   return {
     storeLog: noop,
-    aiLog: noop,
     log: noop,
     applyFileLogging: jest.fn(),
     redactError: (e: unknown) => e,
@@ -119,44 +122,6 @@ describe('routstrStore persist resilience', () => {
     expect(saved.state.pendingPayments['payment-0'].encoded).toBe('cashuB-fixture-0');
   });
 
-  it('does not relabel another node catalog as the chosen provider', async () => {
-    const store = await loadStore();
-    store.getState().setUserNode('https://chosen.example');
-    const lineup = emptyLineup();
-    lineup.openai.auto = {
-      modelId: 'other-node-model',
-      displayName: 'Other model',
-      contextLength: 8192,
-      created: 1,
-      visionInput: false,
-      satsPricing: {
-        prompt: 0,
-        completion: 0,
-        request: 1,
-        image: null,
-        max_cost: 1,
-      },
-      maxCompletionTokens: null,
-    };
-    store.getState().setServerLineup({ lineup, nodeBaseUrl: 'https://other.example' });
-    expect(store.getState().lineup).toBeNull();
-    expect(store.getState().lastKnownLineup).toBeNull();
-    expect(store.getState().nodeBaseUrl).toBe('https://chosen.example');
-  });
-
-  it('does not retain another provider catalog after an explicit switch', async () => {
-    const lineup = emptyLineup();
-    preload({
-      nodeBaseUrl: 'https://old.example',
-      userNodeBaseUrl: 'https://old.example',
-      lastKnownLineup: { lineup, derivedAt: 1, nodeBaseUrl: 'https://old.example' },
-    });
-    const store = await loadStore();
-    store.getState().setUserNode('https://new.example');
-    expect(store.getState().lastKnownLineup).toBeNull();
-    expect(store.getState().modelsCache).toBeNull();
-  });
-
   it('parses a legacy blob that predates lastKnownLineup and attachments', async () => {
     preload({
       apiKey: 'sk-legacy-key',
@@ -171,8 +136,6 @@ describe('routstrStore persist resilience', () => {
     expect(store.getState().apiKey).toBe('sk-legacy-key');
     expect(store.getState().sessions).toHaveLength(1);
     expect(store.getState().lastKnownLineup).toBeNull();
-    // Working copy restored from the active session row.
-    expect(store.getState().conversationHistory).toHaveLength(1);
   });
 
   it('drops a mismatched catalog on hydrate while retaining its old-node credential', async () => {
@@ -239,21 +202,6 @@ describe('routstrStore persist resilience', () => {
       sessions: [baseSession],
       lastKnownLineup: { derivedAt: 123, nodeBaseUrl: null },
     });
-  });
-
-  it('persists invalidation without dropping the offline snapshot', async () => {
-    const snapshot = {
-      derivedAt: 123,
-      lineup: emptyLineup(),
-      nodeBaseUrl: 'https://working.example',
-    };
-    preload({ apiKey: 'sk-key', serverLineupAt: 123, lastKnownLineup: snapshot });
-    const store = await loadStore();
-    store.getState().invalidateServerLineup();
-    await store.persist.rehydrate();
-    expect(store.getState().serverLineupAt).toBeNull();
-    expect(store.getState().lastKnownLineup).toEqual(snapshot);
-    expect(store.getState().apiKey).toBe('sk-key');
   });
 
   it.each([undefined, 'future', -1])(
@@ -581,20 +529,6 @@ describe('the issuer of a key written by the released build', () => {
     expect(store.getState().balance).toBe(250_000);
   });
 
-  it('stays under the released default node when the user then picks a provider', async () => {
-    preloadAt(1, { apiKey: 'sk-key', balance: 250_000 });
-    const store = await loadStore();
-
-    store.getState().setUserNode('https://other.example');
-
-    expect(store.getState().apiKey).toBeNull();
-    expect(Object.keys(store.getState().legacyAccounts)).toEqual(['https://api.routstr.com']);
-    expect(store.getState().legacyAccounts['https://api.routstr.com']).toMatchObject({
-      apiKey: 'sk-key',
-      nodeBaseUrl: 'https://api.routstr.com',
-    });
-  });
-
   it('is the node the blob did record', async () => {
     preloadAt(1, { apiKey: 'sk-key', balance: 5, nodeBaseUrl: 'https://old.example' });
 
@@ -662,13 +596,12 @@ describe('the provider-claims v3 migration', () => {
     },
   };
 
-  it('folds the old record into one legacy claim and still shows it', async () => {
+  it('folds the old record into one legacy claim', async () => {
     preloadAt(2, legacyBlob);
 
     const store = await loadStore();
 
-    expect(store.getState().knownProviders[NAMED]).toEqual({
-      baseUrl: NAMED,
+    expect(store.getState().providerClaims[NAMED]?.claims.legacy).toEqual({
       name: 'Example Node',
       description: 'a node',
       version: '0.1.3',
@@ -684,9 +617,7 @@ describe('the provider-claims v3 migration', () => {
 
     const store = await loadStore();
 
-    // `null`, not `'llm402.ai'`. The row still renders the hostname — that is
-    // the row's job — but nothing outranks the real name when it arrives.
-    expect(store.getState().knownProviders[HOSTNAMED]?.name).toBeNull();
+    expect(store.getState().providerClaims[HOSTNAMED]?.claims.legacy).not.toHaveProperty('name');
   });
 
   it('moves seenAt out of the record, into housekeeping', async () => {
@@ -695,28 +626,6 @@ describe('the provider-claims v3 migration', () => {
     const store = await loadStore();
 
     expect(store.getState().providerSeenAt[NAMED]).toBe(1700000000000);
-    expect(store.getState().knownProviders[NAMED]).not.toHaveProperty('seenAt');
-  });
-
-  it('lets any real source replace what the legacy claim held', async () => {
-    preloadAt(2, legacyBlob);
-
-    const store = await loadStore();
-    store.getState().observeProviders('self', { [HOSTNAMED]: { name: 'Project Ellen' } });
-
-    expect(store.getState().knownProviders[HOSTNAMED]?.name).toBe('Project Ellen');
-  });
-
-  it('does not re-render the rows when an observation teaches nothing', async () => {
-    preloadAt(2, legacyBlob);
-
-    const store = await loadStore();
-    const before = store.getState().knownProviders;
-    // A peer repeating what the provider already told us. This is the write
-    // that used to publish a fresh map on every probe result.
-    store.getState().observeProviders('peer', { [NAMED]: { name: 'Example Node' } });
-
-    expect(store.getState().knownProviders).toBe(before);
-    expect(store.getState().providerSeenAt[NAMED]).not.toBe(1700000000000);
+    expect(store.getState().providerClaims[NAMED]).not.toHaveProperty('seenAt');
   });
 });

@@ -1,49 +1,3 @@
-/**
- * @fileoverview Button Component - Advanced button with blur support
- *
- * @module shared/ui/primitives/Button
- *
- * @description
- * **Comprehensive button component with advanced visual effects and multiple modes**
- * - Multiple variants (primary, secondary, dangerous, underline)
- * - Blur effects for enhanced visual appeal
- * - Icon-only, text-only, and combined modes
- * - Loading states with animated spinners
- * - Theme integration with dynamic colors
- *
- * **Features:**
- * - Blur effects with customizable intensity and tint
- * - Button variants with theme-aware colors
- * - Loading states with animated spinners
- * - Icon and text content support
- * - Accessibility and testing support
- *
- * **Usage:**
- * ```typescript
- * // Basic text button
- * <Button text="Save" onPress={handleSave} variant="primary" />
- *
- * // Button with blur effect
- * <Button text="Action" onPress={handleAction} blur />
- *
- * // Loading button
- * <Button text="Processing" onPress={handleProcess} loading />
- *
- * // Haptics come from the variant (primary → medium impact, dangerous →
- * // warning, others → light); `haptics={false}` opts out.
- * // Custom haptic configuration
- * <Button
- *   text="Impact"
- *   onPress={handleImpact}
- *   haptics={{ type: 'impact', impactStyle: 'heavy' }}
- * />
- * ```
- *
- * @see {@link ./Pressable}
- * @see {@link ./View}
- * @see {@link ./Text}
- */
-
 import React, { useState } from 'react';
 import { StyleProp, ViewStyle, GestureResponderEvent, Platform, StyleSheet } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -71,14 +25,10 @@ const PRESS_SCALE = 0.97;
 const PRESS_OPACITY = 0.88;
 
 /**
- * Button variant types
- *
- * @typedef {'primary' | 'secondary' | 'dangerous' | 'underline'} ButtonVariant
- * @description
- * - 'primary': Light background with dark text (high contrast)
- * - 'secondary': Dark background with light text (medium contrast)
- * - 'dangerous': Red background with light text (warning/danger actions)
- * - 'underline': Text action with no background and an underline
+ * - 'primary': high-contrast fill
+ * - 'secondary': quieter fill
+ * - 'dangerous': red fill
+ * - 'underline': underlined text with no background
  */
 type ButtonVariant = 'primary' | 'secondary' | 'dangerous' | 'underline';
 
@@ -147,28 +97,6 @@ const SIZES: Record<
   },
 };
 
-/**
- * Configuration for blur effects
- *
- * @interface BlurConfig
- * @description
- * Controls the visual appearance of blur effects applied to buttons.
- */
-interface BlurConfig {
-  /** Intensity of the blur effect (default: 75) */
-  intensity?: number;
-  /** Tint color for the blur effect */
-  tint?: 'light' | 'dark' | 'default' | 'prominent';
-}
-
-/**
- * Props for the Button component
- *
- * @interface ButtonProps
- * @description
- * Comprehensive props interface supporting multiple button modes,
- * visual effects, and interaction states.
- */
 interface ButtonProps {
   /** Test identifier for automated testing */
   testID?: string;
@@ -188,13 +116,11 @@ interface ButtonProps {
   icon?: React.ReactNode;
   /** Additional style overrides */
   style?: StyleProp<ViewStyle>;
-  /** Blur effect configuration (boolean or config object) */
-  blur?: boolean | BlurConfig;
+  /** Frosted fill in place of the variant's colour. */
+  blur?: boolean;
   /** Haptic feedback. Defaults from `variant`; `false` opts out; an object
    *  overrides fields of the variant default. */
   haptics?: PressHaptics;
-  /** Label and spinner colour override, for a button seated on a coloured panel. */
-  contentColor?: string;
   /** VoiceOver/TalkBack label. Defaults to `text` when `text` is a string;
    *  required for icon-only buttons since the glyph carries no name. */
   accessibilityLabel?: string;
@@ -210,27 +136,6 @@ interface ButtonProps {
   pressProgress?: SharedValue<number>;
 }
 
-/**
- * Advanced Button component with blur support
- *
- * @component
- * @param {ButtonProps} props - Component props
- * @returns {JSX.Element}
- *
- * @description
- * **Process:** Configure effects → calculate styles → determine layout mode → render appropriate button type
- * **Effects:** Renders button with theme colors, animations, and appropriate content layout
- *
- * @example
- * // Basic text button
- * <Button text="Save" onPress={handleSave} variant="primary" />
- *
- * // Button with blur effect
- * <Button text="Action" onPress={handleAction} blur />
- *
- * // Loading button
- * <Button text="Processing" onPress={handleProcess} loading />
- */
 export const Button = ({
   disabled = false,
   loading = false,
@@ -243,7 +148,6 @@ export const Button = ({
   testID,
   blur = false,
   haptics,
-  contentColor,
   accessibilityLabel,
   accessibilityHint,
   accessibilityRole = 'button',
@@ -298,28 +202,8 @@ export const Button = ({
     'danger',
   ] as const);
 
-  // Blur config
-  const blurConfig = typeof blur === 'object' ? blur : {};
-  const { intensity = 75, tint = 'dark' } = blurConfig;
+  const shouldUseBlur = blur && variant !== 'underline';
 
-  const shouldUseBlur = variant === 'underline' ? false : blur !== false;
-
-  /**
-   * Gets button styles based on variant and effect configuration
-   *
-   * @description
-   * Calculates appropriate styling for the button based on variant,
-   * and blur effects. Handles different visual modes and theme integration.
-   *
-   * **Process:** Define base styles → check blur mode → apply variant colors
-   * **Effects:** Returns appropriate ViewStyle object for button container
-   *
-   * @returns {ViewStyle} Style object for button container
-   *
-   * @example
-   * getButtonStyles() // Returns base styles with primary variant colors
-   * // With blur=true: Returns base styles without border
-   */
   const getButtonStyles = () => {
     const isAndroid = Platform.OS === 'android';
     // Padding lives on the outer container so all three rendering modes
@@ -371,25 +255,7 @@ export const Button = ({
     };
   };
 
-  /**
-   * Gets text color based on button variant
-   *
-   * @description
-   * Determines appropriate text color for optimal contrast against
-   * the button's background color based on the variant.
-   *
-   * **Process:** Switch on variant → return appropriate theme color
-   * **Effects:** Ensures proper contrast and readability
-   *
-   * @returns {string} Color string for text content
-   *
-   * @example
-   * getTextColor() // Returns theme color based on variant
-   * // With variant="primary": Returns dark color for light background
-   * // With variant="secondary": Returns light color for dark background
-   */
   const getTextColor = () => {
-    if (contentColor) return contentColor;
     if (variant === 'primary') return paint.primary.content;
     if (variant === 'secondary') return paint.secondary.content;
     return variant === 'underline' ? foregroundSecondary : foreground;
@@ -427,10 +293,10 @@ export const Button = ({
               style,
             ]}
             blur={shouldUseBlur}
-            blurIntensity={intensity}
-            blurTint={tint}>
+            blurIntensity={75}
+            blurTint="dark">
             {/* Loading spinner or icon content */}
-            {loading ? <Spinner size={16} color={contentColor} /> : layoutIcon}
+            {loading ? <Spinner size={16} /> : layoutIcon}
           </View>
         </PressScale>
       </Pressable>
@@ -458,8 +324,8 @@ export const Button = ({
         <View
           style={[getButtonStyles(), { minHeight: sz.minHeight }, style]}
           blur={shouldUseBlur}
-          blurIntensity={intensity}
-          blurTint={tint}>
+          blurIntensity={75}
+          blurTint="dark">
           <HStack
             collapsable={false}
             align="center"
@@ -500,7 +366,7 @@ export const Button = ({
           </HStack>
           {loading ? (
             <View pointerEvents="none" style={styles.loadingOverlay}>
-              <Spinner size={16} color={contentColor ?? getTextColor()} />
+              <Spinner size={16} color={getTextColor()} />
             </View>
           ) : null}
         </View>

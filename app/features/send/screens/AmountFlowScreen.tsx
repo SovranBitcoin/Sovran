@@ -45,10 +45,7 @@ import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 import { sendRouteOf } from '@/shared/stores/runtime/sendRoute';
 import { useNotePickerStore } from '@/shared/stores/runtime/notePickerStore';
 import { zIndex } from '@/shared/styles/tokens';
-import { E2EActionMenuProbe } from '@/shared/lib/popup/E2EActionMenuProbe';
 import type { MintNuts } from '@/shared/lib/cashu/mintNuts';
-
-import { AmountSelectedMintProbe } from '../components/AmountSelectedMintProbe';
 
 import { RecipientHeader, RecipientHeaderBand } from '../components/RecipientHeader';
 import { useSendLock } from '../hooks/useSendLock';
@@ -466,8 +463,6 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         </View>
       ) : null}
       <View style={amountBodyStyle}>
-        <E2EActionMenuProbe />
-        {mintUrl ? <AmountSelectedMintProbe mintUrl={mintUrl} /> : null}
         <AmountSelector
           entry={entry}
           actions={actions}

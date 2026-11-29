@@ -29,7 +29,6 @@ import { requirePreparedOfflineReceiveDleq } from '@/shared/lib/cashu/offlineRec
 import { RECEIVE_PENDING_TOAST_COPY } from '@/shared/lib/popup/paymentStatusCopy';
 import {
   createColada,
-  decodeUrlOrAddress,
   ACCOUNT_UNITS,
   FIAT_UNITS,
   isTestnutUnit,
@@ -49,9 +48,6 @@ import { useLatestGetter, useLatestRef } from '@/shared/hooks/useLatestRef';
 import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
 import { sendDirectMessageToRelays } from '@/shared/lib/nostr/sendDirectMessage';
-import { getOwnWriteRelays } from '@/shared/lib/nostr/outbox/relayListStore';
-import { buildSignedZapRequestJson, lnurlBech32 } from '@/shared/lib/nostr/zap/buildZapRequest';
-import { markPendingZapReceipt, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { publishGiftWrappedDM } from '@/shared/lib/nostr/publishGiftWrappedDM';
 import { resolveRecipientProfileFromRelays } from '@/features/send/lib/resolveRecipientProfile';
 import {
@@ -79,7 +75,6 @@ import { useSettingsStore, type DisplayCurrency } from '@/shared/stores/global/s
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 import { buildDetectors } from '@/shared/config/featureDetectors';
 import { onchainFeeChoices } from '@/features/send/lib/onchainFeeChoices';
-import { isPaymentRequestFailureMockEnabled } from '@/features/send/lib/paymentRequestFailureMock';
 
 // Per-mint NUT-06 deadline used by `fetchMintInfo` below. Only matters on a
 // true cache miss; SWR hits resolve synchronously. Kept well under coco's
@@ -277,37 +272,6 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
         // The testnut split for the machine's own mint lists (units/accounts).
         isTestnutMint,
         isTestnutAccount: () => isTestnutUnit(useMintStore.getState().activeUnit),
-        // NIP-57: when the melt target was registered as a zap (pendingZapStore),
-        // attach a signed kind-9734 zap request to the LNURL invoice callback.
-        // The 9734 is never published to relays — the recipient's LNURL server
-        // publishes the 9735 receipt. Targets without allowsNostr still get
-        // paid, just as a plain lightning send (annotated 'plain').
-        getLnurlPayExtras: async ({ meltTarget, amountMsats, allowsNostr, nostrPubkey }) => {
-          const pending = peekPendingZap(meltTarget);
-          if (!pending) return null;
-          const pk = identity.getPrivateKey();
-          if (!allowsNostr || !nostrPubkey || !pk) {
-            markPendingZapReceipt(meltTarget, 'plain');
-            paymentLog.info('zap.extras.plain_fallback', {
-              allowsNostr,
-              hasNostrPubkey: !!nostrPubkey,
-              hasPrivateKey: !!pk,
-            });
-            return null;
-          }
-          const nostr = buildSignedZapRequestJson({
-            privateKey: pk,
-            recipientPubkeyHex: pending.authorPubkey,
-            eventId: pending.eventId,
-            eventKind: pending.eventKind,
-            amountMsats,
-            relays: getOwnWriteRelays(),
-            lnurl: lnurlBech32(decodeUrlOrAddress(meltTarget) ?? ''),
-            content: pending.comment,
-          });
-          markPendingZapReceipt(meltTarget, 'nip57');
-          return { nostr };
-        },
         // NUT-30 onchain melt fee picker. Runs BEFORE prepare (no proofs
         // reserved while the sheet is open); dismiss resolves null = cancel.
         // Routed through the FullWindowOverlay-backed action-menu SHEET (not the
@@ -412,15 +376,10 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
         // Trust-review screen still pulls per-mint detail (swap-by-swap timing)
         // from the local audit / KYM caches populated by `useAuditedMint`.
         enrichMintReviewInfo: getSovranMintEnrichment,
-        // Transport-level fault testing lives in shared/lib/e2e/mintFaults
-        // (mock.mint-faults e2e capability); these remain the operation-level
-        // dev toggles for manual Settings-driven testing.
+        // Dev toggles for manual Settings-driven testing.
         shouldMockFailPaymentRequest: () =>
-          isPaymentRequestFailureMockEnabled({
-            settingsEnabled: useSettingsStore.getState().mockFailPaymentRequest,
-            fundedE2EEnvironmentValue: process.env.EXPO_PUBLIC_E2E_MOCK_FAIL_PAYMENT_REQUEST,
-            nodeEnv: process.env.NODE_ENV,
-          }),
+          process.env.NODE_ENV !== 'production' &&
+          useSettingsStore.getState().mockFailPaymentRequest,
         shouldMockFailMelt: () => useSettingsStore.getState().mockFailMelt,
         shouldMockFailSend: () => useSettingsStore.getState().mockFailSend,
         logger: paymentLog,

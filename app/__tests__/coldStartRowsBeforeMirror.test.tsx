@@ -78,7 +78,6 @@ jest.mock('@/shared/lib/logger', () => {
     storeLog: quiet,
     nostrLog: quiet,
     redactError: (error: unknown) => error,
-    useQueryResultLogger: () => undefined,
   };
 });
 jest.mock('@/shared/lib/nostr/nostrTierConfig', () => ({

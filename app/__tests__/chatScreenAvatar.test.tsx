@@ -53,9 +53,7 @@ jest.mock('@/shared/ui/composed/chat', () => ({
 jest.mock('@/shared/ui/composed/chat/LiquidChatComposer', () => ({
   LiquidChatComposer: () => null,
 }));
-jest.mock('@/shared/ui/composed/chat/useChatSurfacePerfLogger', () => ({
-  useChatKeyboardAnimationLogger: () => {},
-  useChatSurfacePerfLogger: () => {},
+jest.mock('@/shared/ui/composed/chat/chatSend', () => ({
   useComposerHeight: () => [0, jest.fn()],
   useLoggedChatSend: () => jest.fn(),
 }));
@@ -96,12 +94,6 @@ jest.mock('@/shared/ui/composed/chat/CashuTokenBubble', () => ({ CashuTokenBubbl
 jest.mock('@/shared/lib/date', () => ({ formatRelative: () => 'now' }));
 jest.mock('@/shared/lib/logger', () => ({
   chatLog: { debug: jest.fn() },
-  // Render-diagnostics emitters (loggerRender) — no-ops here: they only emit.
-  useWhyDidRender: () => {},
-  useStateChangeLogger: () => {},
-  useQueryResultLogger: () => {},
-  useRowRenderLogger: () => {},
-  countRowRender: () => {},
 }));
 
 const incoming: ChatBubbleMessage = {

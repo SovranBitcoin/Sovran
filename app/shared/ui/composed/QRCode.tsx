@@ -22,7 +22,6 @@ import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { withAlpha } from '@/shared/lib/color';
 import { QRCodeFrame, QrDecodeOverlay, qrCodeGeometry } from '@/shared/ui/composed/QRCodeFrame';
 import { INVARIANT_BLACK, INVARIANT_WHITE } from '@/shared/lib/brandColors';
-import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { ANIMATE_THRESHOLD, MAX_QR_DATA_LENGTH } from '@/shared/lib/qr';
 import { createQrPathCache } from '@/shared/lib/qrPlaceholderFrames';
 
@@ -32,14 +31,6 @@ export { SPEED_PRESETS, DENSITY_PRESETS, DEFAULT_SPEED_INDEX, DEFAULT_DENSITY_IN
 // eNuts: fragment=200, interval=250ms, animate≥150chars
 // minibits: fragment=150, interval=250ms
 // cashu.me: fragment=150 (default), interval=150/250/500ms (adjustable)
-
-// A fountain-QR that cycles fragments every frame never lets the Android window
-// reach idle, so `uiautomator dump` can never snapshot the Send-ecash screen
-// (Copy button, offline banner, tx probe all go unreadable). Under Android e2e
-// render a single static frame instead — the length-preference animation only;
-// genuinely over-capacity data (> MAX_QR_DATA_LENGTH) still animates because it
-// must, and e2e tokens are always well under that.
-const E2E_STATIC_QR = IS_ANDROID_E2E;
 
 // Speed presets — cycle through with tap (cashu.me: 150/250/500)
 const SPEED_PRESETS = [
@@ -117,7 +108,7 @@ export const AnimatedQRCode = memo(function AnimatedQRCode({
   // Short data (addresses, invoices) is always static — faster to scan.
   const needsAnimation =
     (address != null && address.length > MAX_QR_DATA_LENGTH) ||
-    (!E2E_STATIC_QR && animateProp && address != null && address.length >= ANIMATE_THRESHOLD);
+    (animateProp && address != null && address.length >= ANIMATE_THRESHOLD);
 
   const { parts, index, encodingError, encodingPending, qrData } = useAnimatedQrFrames({
     address,
@@ -158,7 +149,7 @@ export const AnimatedQRCode = memo(function AnimatedQRCode({
   // toggle, the next UR fragment) is data the screen already has. Off under
   // reduced motion and Android e2e (a perpetual tick blinds uiautomator).
   const reducedMotion = useReducedMotion();
-  const [decoding, setDecoding] = useState(() => reveal && !reducedMotion && !IS_ANDROID_E2E);
+  const [decoding, setDecoding] = useState(() => reveal && !reducedMotion);
   const finishDecode = useCallback(() => setDecoding(false), []);
 
   // Log render state for debugging

@@ -106,7 +106,6 @@ function SegmentedPreview({
         result="success"
         segmentedProgress={segmentedProgress}
         segmentedInProgress={false}
-        visualDisabled
       />
       <Text size={12} bold className="text-foreground/60 mt-2">
         {completedSegments}/{segmentCount} complete
@@ -142,7 +141,6 @@ function RecoveryHeroPreview({
         result={result}
         segmentedProgress={segmentedProgress}
         segmentedInProgress={inProgress}
-        visualDisabled
       />
       <Text size={12} bold className="text-foreground/60 mt-2">
         {caption}
@@ -156,7 +154,7 @@ function CheckpointStatusMatrix() {
     <VStack gap={8}>
       {CHECKPOINT_STATUSES.map((status) => (
         <HStack key={status} gap={10} align="center">
-          <LoadingIndicator size={24} {...mapCheckpointStatusToIndicator(status)} visualDisabled />
+          <LoadingIndicator size={24} {...mapCheckpointStatusToIndicator(status)} />
           <Text size={12} bold>
             {status}
           </Text>

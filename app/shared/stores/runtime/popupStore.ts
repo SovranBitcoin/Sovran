@@ -1,8 +1,7 @@
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
 import type { ReactNode } from 'react';
-import { redactError, storeLog } from '@/shared/lib/logger';
+import { storeLog } from '@/shared/lib/logger';
 import type { PopupIcon, PopupTextSegment } from '@/shared/lib/popup';
-import type { LiveSheetConfig, LiveSheetStatus } from '@/shared/lib/popup/liveSheetTypes';
 import type { ActionSheetPayloads } from '@/shared/lib/popup/actionSheetTypes';
 
 type SheetButton = {
@@ -10,32 +9,12 @@ type SheetButton = {
   onPress?: () => void;
 };
 
-/**
- * Why each onClose fires. `dismiss` = user-driven close. `replaced` = another
- * sheet opened on top before this one was closed. `destroyed` = forced teardown
- * (e.g. profile transition; PopupHost unmounts the native overlay).
- */
-type SheetCloseReason = 'dismiss' | 'replaced' | 'destroyed';
-
-export type SheetCloseEvent = { reason: SheetCloseReason };
-
 /** Standard popup sheet: icon, title, submessage, buttons */
 export type StandardSheetPayload = {
   message: string;
   submessage?: ReactNode | PopupTextSegment[];
   icon?: PopupIcon;
-  dismissable?: boolean;
-  durationMs?: number;
   buttons?: SheetButton[];
-  /** Lay buttons side by side ('row') instead of the default vertical stack. */
-  buttonLayout?: 'row' | 'stack';
-  onClose?: (event: SheetCloseEvent) => void;
-  live?: LiveSheetConfig;
-  /** Set by live.get() for styling (e.g. animate to green when confirmed). */
-  status?: LiveSheetStatus;
-  /** DEV-only e2e probe key (popup key only, never message/params) mirrored
-   * into AX by the sheet body — same seam as toast popups. */
-  e2eProbeKey?: string;
 };
 
 /** Custom action sheet: sheetId + typed payload */
@@ -72,7 +51,6 @@ type PopupStore = {
   close: (expectedSeq?: number) => void;
   /** Like close(), but also sets `destroyed` so PopupHost unmounts the BottomSheet (and its FullWindowOverlay). */
   destroySheet: () => void;
-  update: (partial: Partial<StandardSheetPayload>) => void;
   updateActionMenu: (expectedSeq: number, payload: ActionSheetPayloads['action-menu']) => void;
 };
 
@@ -80,19 +58,6 @@ export const usePopupStore = create<PopupStore>({ name: 'usePopupStore', scope: 
   set,
   get
 ) => {
-  const fireOnClose = (reason: SheetCloseReason) => {
-    const { current } = get();
-    if (!current || isCustomSheetPayload(current) || !current.onClose) return;
-    try {
-      current.onClose({ reason });
-    } catch (error) {
-      storeLog.error('store.popup.on_close_failed', {
-        reason,
-        error: redactError(error),
-      });
-    }
-  };
-
   return {
     current: null,
     isOpen: false,
@@ -103,17 +68,7 @@ export const usePopupStore = create<PopupStore>({ name: 'usePopupStore', scope: 
         'store.popup.open',
         isCustomSheetPayload(payload) ? { sheetId: payload.sheetId } : { message: payload.message }
       );
-      // Honour the "every onClose fires exactly once" contract: if a standard
-      // sheet is already open, fire its onClose with `replaced` before the
-      // new payload overwrites `current`.
-      fireOnClose('replaced');
       set({ current: payload, isOpen: true, destroyed: false, openSeq: get().openSeq + 1 });
-    },
-    update: (partial) => {
-      const { current } = get();
-      if (!current || isCustomSheetPayload(current)) return;
-      storeLog.debug('store.popup.update');
-      set({ current: { ...current, ...partial } });
     },
     updateActionMenu: (expectedSeq, payload) => {
       const { current, openSeq, isOpen } = get();
@@ -135,12 +90,10 @@ export const usePopupStore = create<PopupStore>({ name: 'usePopupStore', scope: 
         return;
       }
       storeLog.debug('store.popup.close');
-      fireOnClose('dismiss');
       set({ current: null, isOpen: false });
     },
     destroySheet: () => {
       storeLog.debug('store.popup.destroy');
-      fireOnClose('destroyed');
       set({ current: null, isOpen: false, destroyed: true });
     },
   };

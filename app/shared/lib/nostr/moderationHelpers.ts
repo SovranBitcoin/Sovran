@@ -1,6 +1,5 @@
 import { supersedes } from 'nostr';
 import type { NostrEventId, NostrPubkeyHex } from '@/shared/lib/protocolIds';
-import type { FeedItem } from './nostrEventTypes';
 
 /** NIP-51 preserves unfamiliar tags and keeps private entries private. */
 export type MuteList = {
@@ -68,19 +67,6 @@ export function reportTags(
   return tags;
 }
 
-export function normalizeDmWords(text: string): string[] {
-  return Array.from(
-    new Set(
-      text
-        .split('\n')
-        .map((word) => word.trim().normalize('NFKC').toLowerCase())
-        .filter(Boolean)
-    )
-  )
-    .slice(0, 100)
-    .map((word) => word.slice(0, 100));
-}
-
 /** Literal, case-insensitive phrase matching; no user-supplied regular expressions. */
 export function shouldCensorDm(
   content: string,
@@ -109,40 +95,4 @@ export function reconcileBlockedPeople(
   }
   if (people.size > max) throw new Error('Mute list exceeds supported size');
   return Array.from(people);
-}
-
-/** Filter before deriving video/story navigation, not only when painting cards. */
-export function moderateFeedItems(
-  items: FeedItem[],
-  people: readonly string[],
-  ids: readonly string[]
-): FeedItem[] {
-  if (people.length === 0 && ids.length === 0) return items;
-  const blocked = new Set(people);
-  const hidden = new Set(ids);
-  const canShow = (event: { pubkey: string; id: string } | undefined) =>
-    !event || (!blocked.has(event.pubkey) && !hidden.has(event.id));
-  return items
-    .filter(
-      (item) =>
-        canShow(item.rootEvent) &&
-        !hidden.has(item.rootEventId ?? '') &&
-        (item.type === 'note'
-          ? canShow(item.event)
-          : canShow(item.repostEvent) &&
-            canShow(item.originalEvent) &&
-            !hidden.has(item.originalEventId))
-    )
-    .map((item) => {
-      if (item.type === 'note' && item.replyPreviewEvents?.some((event) => !canShow(event))) {
-        return { ...item, replyPreviewEvents: item.replyPreviewEvents.filter(canShow) };
-      }
-      if (item.type === 'repost' && item.reposters?.some((person) => blocked.has(person.pubkey))) {
-        return {
-          ...item,
-          reposters: item.reposters.filter((person) => !blocked.has(person.pubkey)),
-        };
-      }
-      return item;
-    });
 }

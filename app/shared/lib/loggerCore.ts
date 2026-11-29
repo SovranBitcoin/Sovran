@@ -103,15 +103,6 @@ interface Span {
   end(params?: Record<string, unknown>): void;
 }
 
-interface DumpOptions {
-  /** Output format. 'json' emits NDJSON (default), 'yaml' uses inline YAML,
-   *  'md' uses a pipe-delimited table — ~40% fewer tokens than JSON. */
-  format?: 'json' | 'yaml' | 'md';
-  /** Show errors/warnings before the chronological timeline.
-   *  Counteracts the "lost in the middle" effect in LLMs. Default: false */
-  errorsFirst?: boolean;
-}
-
 /**
  * Log params, or a function producing them.
  *
@@ -134,8 +125,7 @@ export interface Logger {
   /**
    * Cheap predicate for whether `level` would currently be emitted. Mirrors the
    * short-circuit at the top of `emit` (SHOW_LOGS + enabled + severity), so hot
-   * callers can skip building expensive params — e.g. the `<Log>` UI wrapper's
-   * recursive tree walk — when logging is disabled. Dynamic: respects setLevel.
+   * callers can skip building expensive params when logging is disabled. Dynamic: respects setLevel.
    */
   isLevelEnabled(level: LogLevel): boolean;
   /**
@@ -149,22 +139,8 @@ export interface Logger {
   addTransport(transport: (entry: LogEntry) => void): void;
   /** Get the ring buffer contents (useful for crash reports or LLM context dumps) */
   getRecentLogs(): LogEntry[];
-  /** Clear the ring buffer */
-  clearRecentLogs(): void;
-  /** Flush ring buffer to a string suitable for pasting into an LLM.
-   *  Use format 'md' for ~40% fewer tokens, 'yaml' for best LLM comprehension.
-   *  Set errorsFirst to surface critical entries at the top of the dump. */
-  dumpForLLM(opts?: DumpOptions): string;
-  /**
-   * Wrap an async operation. Logs `${event}.start` at debug, then on completion
-   * logs `${event}.end` with duration_ms. Auto-escalates to warn if duration
-   * exceeds warnThresholdMs (default 1000ms).
-   */
-  timed<T>(
-    event: string,
-    fn: () => Promise<T>,
-    opts?: { params?: Record<string, unknown>; warnThresholdMs?: number }
-  ): Promise<T>;
+  /** The ring buffer as NDJSON, for pasting into an issue or an LLM. */
+  dumpForLLM(): string;
   /**
    * Start a manual span for operations that aren't a single async call.
    * Pass `{ warnAtMs, errorAtMs }` to override the default 1s/5s
@@ -195,14 +171,12 @@ const LEVEL_CONSOLE_METHOD: Record<LogLevel, 'debug' | 'info' | 'warn' | 'error'
 
 const IS_DEV = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 
-/** Set when the end-to-end test build is bundled. That build has no bundler to
- *  print to, and its runner reads the app's log, so logging stays on in it. */
-export const IS_E2E_LOG_BUILD = process.env.EXPO_PUBLIC_E2E_LOGS === '1';
+/** FOLLOWUP(F308): the end-to-end test build is gone; AppRoot's read is all that is left. */
+export const IS_E2E_LOG_BUILD = false;
 
-// Master switch: development builds and the end-to-end test build. Store builds
-// short-circuit at the top of `emit` and skip the JS-thread heartbeat
-// side-effect entirely.
-export const SHOW_LOGS = IS_DEV || IS_E2E_LOG_BUILD;
+// Master switch: development builds. Store builds short-circuit at the top of
+// `emit` and skip the JS-thread heartbeat side-effect entirely.
+export const SHOW_LOGS = IS_DEV;
 
 // ─── Monotonic Clock ────────────────────────────────────────────────────────
 //
@@ -217,10 +191,9 @@ export const monotonicNow: () => number =
 const _t0 = monotonicNow();
 const LOG_SESSION_ID = `${Date.now().toString(36)}-${Math.round(_t0).toString(36)}`;
 /** Milliseconds since the logger loaded: the clock every entry's `_t` is on. */
-export function logClockMs(): number {
+function now(): number {
   return Math.round((monotonicNow() - _t0) * 100) / 100;
 }
-const now = logClockMs;
 
 // ─── Expo Device Info (lazy-loaded) ──────────────────────────────────────────
 
@@ -655,12 +628,6 @@ class RingBuffer<T> {
     }
     return result;
   }
-
-  clear(): void {
-    this.buffer = new Array(this.capacity);
-    this.head = 0;
-    this.count = 0;
-  }
 }
 
 // ─── Built-in Transports ─────────────────────────────────────────────────────
@@ -668,7 +635,7 @@ class RingBuffer<T> {
 /**
  * Whether the console transport pretty-prints. Indented JSON is easier to read
  * in a live Metro window, but it spreads one entry over many lines, so a
- * captured session is no longer JSON-lines and log-doctor cannot parse it.
+ * captured session is no longer JSON-lines.
  * `EXPO_PUBLIC_LOG_PRETTY=0` gives one entry per line — what `bun run dev`
  * sets while teeing the session to LOG.txt.
  */
@@ -784,10 +751,8 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 const MEASUREMENT_EVENTS: ReadonlySet<string> = new Set([
   'coco.call',
   'cache.store.write',
-  // A step mark, a touch, and each page's slide beginning or ending are single
-  // facts a test runner counts: two pages slide at once, and a step's two marks
-  // are a few milliseconds apart.
-  'e2e.step',
+  // A touch and each page's slide beginning or ending are single facts: two
+  // pages slide at once.
   'nav.action',
   'nav.transition',
   'nav.transition.end',
@@ -812,7 +777,6 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
 
     if (
       core.dedupWindowMs > 0 &&
-      !event.startsWith('visual.') &&
       !MEASUREMENT_EVENTS.has(event) &&
       logLevel !== 'warn' &&
       logLevel !== 'error' &&
@@ -921,13 +885,9 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
       core.transports.push(transport);
     },
     getRecentLogs: () => core.buffer.getAll(),
-    clearRecentLogs: () => core.buffer.clear(),
-    dumpForLLM: (dumpOpts?: DumpOptions) => {
+    dumpForLLM: () => {
       const logs = core.buffer.getAll();
       if (logs.length === 0) return '(no recent logs)';
-
-      const fmt = dumpOpts?.format ?? 'json';
-      const errFirst = dumpOpts?.errorsFirst ?? false;
 
       const compSrc = (src: LogEntry['src']): string => {
         if (!src) return '';
@@ -937,26 +897,6 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
           return fn ? `${fn}:${src.line}` : String(src.line);
         const short = f.split('/').slice(-2).join('/');
         return fn ? `${short}:${fn}:${src.line}` : `${short}:${src.line}`;
-      };
-
-      const hasKind = (v: unknown): v is { _kind: string } =>
-        typeof v === 'object' && v !== null && '_kind' in v && typeof v._kind === 'string';
-      const kvParams = (params?: Record<string, unknown>, max = 6): string => {
-        if (!params) return '';
-        const keys = Object.keys(params);
-        return (
-          keys
-            .slice(0, max)
-            .map((k) => {
-              const v = params[k];
-              if (v === null || v === undefined) return `${k}=null`;
-              if (hasKind(v)) return `${k}=[${v._kind}]`;
-              if (typeof v === 'string' && v.length > 40) return `${k}="${v.slice(0, 37)}…"`;
-              if (typeof v === 'object') return `${k}={…}`;
-              return `${k}=${JSON.stringify(v)}`;
-            })
-            .join(' ') + (keys.length > max ? ` +${keys.length - max}` : '')
-        );
       };
 
       type DumpEntry = LogEntry & { delta_ms: number };
@@ -994,56 +934,7 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
         '===========================',
       ];
 
-      if (errFirst) {
-        const errors = withDeltas.filter(
-          (e) => e.level === 'warn' || e.level === 'error' || e.level === 'fatal'
-        );
-        if (errors.length > 0) {
-          header.push('');
-          header.push(`=== ${errors.length} ERRORS/WARNINGS (shown first) ===`);
-          for (const e of errors) {
-            const err = e.error ? ` ${e.error.name}: ${e.error.message}` : '';
-            header.push(
-              `  [${Math.round(e._t)}ms] ${e.level.toUpperCase()} ${e.event} ${kvParams(e.params)}${err}`
-            );
-          }
-          header.push('=== FULL TIMELINE FOLLOWS ===');
-        }
-      }
       header.push('');
-
-      if (fmt === 'md') {
-        const lines = [...header, '_t|Δ|lvl|event|src|params|err'];
-        for (const e of withDeltas) {
-          const lvl =
-            e.level === 'debug'
-              ? 'DBG'
-              : e.level === 'info'
-                ? 'INF'
-                : e.level.slice(0, 3).toUpperCase();
-          const delta = e.delta_ms > 0 ? `+${Math.round(e.delta_ms)}` : '';
-          const err = e.error ? `${e.error.name}:${e.error.message}` : '';
-          lines.push(
-            `${Math.round(e._t)}|${delta}|${lvl}|${e.event}|${compSrc(e.src)}|${kvParams(e.params)}|${err}`
-          );
-        }
-        return lines.join('\n');
-      }
-
-      if (fmt === 'yaml') {
-        const lines = [...header];
-        for (const e of withDeltas) {
-          const parts: string[] = [`- {_t: ${Math.round(e._t)}`];
-          if (e.delta_ms > 0) parts.push(`d: ${Math.round(e.delta_ms)}`);
-          parts.push(`lvl: ${e.level}, ev: ${e.event}`);
-          if (e.params) parts.push(`p: ${JSON.stringify(e.params)}`);
-          if (e.error) parts.push(`err: "${e.error.name}: ${e.error.message}"`);
-          const ctxKey = e.ctx ? JSON.stringify(e.ctx) : '';
-          if (ctxKey && ctxKey !== defaultCtxKey) parts.push(`ctx: ${ctxKey}`);
-          lines.push(parts.join(', ') + '}');
-        }
-        return lines.join('\n');
-      }
 
       // NDJSON: strip default ctx + redundant ts; produce a fresh record each
       // line so we don't mutate the original LogEntry stored in the buffer.
@@ -1062,36 +953,6 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
           })
           .join('\n')
       );
-    },
-
-    timed: async <T>(
-      event: string,
-      fn: () => Promise<T>,
-      opts?: { params?: Record<string, unknown>; warnThresholdMs?: number }
-    ): Promise<T> => {
-      const threshold = opts?.warnThresholdMs ?? 1000;
-      emit('debug', `${event}.start`, opts?.params);
-      const t0 = monotonicNow();
-      try {
-        const result = await fn();
-        const duration_ms = Math.round((monotonicNow() - t0) * 100) / 100;
-        const level: LogLevel = duration_ms > threshold ? 'warn' : 'debug';
-        const endParams: Record<string, unknown> = { ...opts?.params, duration_ms };
-        if (duration_ms > threshold) {
-          endParams._slow = true;
-          endParams._threshold_ms = threshold;
-        }
-        emit(level, `${event}.end`, endParams);
-        return result;
-      } catch (error) {
-        const duration_ms = Math.round((monotonicNow() - t0) * 100) / 100;
-        emit('error', `${event}.error`, {
-          ...opts?.params,
-          duration_ms,
-          error: error instanceof Error ? error : new Error(String(error)),
-        });
-        throw error;
-      }
     },
 
     startSpan: (event: string, params?: Record<string, unknown>, opts?: SpanOptions): Span => {
@@ -1131,13 +992,11 @@ export const log = createLogger({
 });
 
 /**
- * Runtime switch for verbose dev logging (debug / info / warn + render &
- * layout-shift probes). Errors and fatals still emit so real crashes never
- * go silent. No-op in production builds (always off) and E2E log builds
- * (always on so the test runner sees every step).
+ * Runtime switch for verbose dev logging (debug / info / warn). Errors and fatals still emit so real crashes never
+ * go silent. No-op in production builds (always off).
  */
 export function applyVerboseLogging(enabled: boolean): void {
-  if (!SHOW_LOGS || IS_E2E_LOG_BUILD) return;
+  if (!SHOW_LOGS) return;
   log.setLevel(enabled ? 'debug' : 'error');
 }
 
@@ -1157,9 +1016,7 @@ export function useInitMount(tag: string): void {
 }
 
 /**
- * Terminal `init.timing` emits for one init phase. Shared by the async and sync
- * phase runners, which differ only in whether they await `fn` — the emitted
- * payload must stay identical so log-doctor sees one taxonomy.
+ * Terminal `init.timing` emits for one init phase.
  *
  * `durationMs` is sampled before `offsetMs` so it excludes the second clock
  * read, matching how these emits have always been measured.
@@ -1198,19 +1055,6 @@ export async function initPhase<T>(label: string, fn: () => Promise<T>): Promise
   }
 }
 
-export function initPhaseSync<T>(label: string, fn: () => T): T {
-  const start = now();
-  initLog(label, 'start');
-  try {
-    const result = fn();
-    logPhaseEnd(label, start);
-    return result;
-  } catch (error) {
-    logPhaseError(label, start, error);
-    throw error;
-  }
-}
-
 // ─── Domain Child Loggers ────────────────────────────────────────────────────
 
 export const nfcLog = log.child({ module: 'nfc' });
@@ -1218,10 +1062,8 @@ export const cashuLog = log.child({ module: 'cashu' });
 export const nostrLog = log.child({ module: 'nostr' });
 export const walletLog = log.child({ module: 'wallet' });
 export const paymentLog = log.child({ module: 'payment' });
-export const feedLog = log.child({ module: 'feed' });
 export const apiLog = log.child({ module: 'api' });
 export const storeLog = log.child({ module: 'store' });
-export const aiLog = log.child({ module: 'ai' });
 export const chatLog = log.child({ module: 'chat' });
 export const bitchatLog = log.child({ module: 'bitchat' });
 export const popupLog = log.child({ module: 'popup' });

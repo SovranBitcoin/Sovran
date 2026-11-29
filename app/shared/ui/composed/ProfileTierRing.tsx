@@ -22,7 +22,6 @@ import Svg, {
   TextPath,
 } from 'react-native-svg';
 
-import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { generateTierRingTheme } from '@/shared/lib/avatarGradient';
 import { PROFILE_TIER_LABEL, type ProfileTier } from '@/shared/lib/profile/profileTier';
 
@@ -97,7 +96,7 @@ export function ProfileTierRing({ tier, seed, size, background, children }: Prof
 
   const clock = useSharedValue(0);
   const appear = useSharedValue(0);
-  const animate = !!tier && !reducedMotion && !IS_ANDROID_E2E;
+  const animate = !!tier && !reducedMotion;
   useEffect(() => {
     if (!tier) {
       appear.value = 0;

@@ -357,8 +357,6 @@ function MentionSearchResults({
       <SkeletonContentCrossfade
         loading
         exit="none"
-        visualKey="mention-results"
-        visualSurface="send-memo"
         renderSkeleton={() => <MentionSkeletonRows />}
         renderContent={() => null}
       />

@@ -304,7 +304,6 @@ describe('logger redaction safety (audit 56.json F-001 / F-008 / F-012)', () => 
       expect(defaultEnd?.level).toBe('error');
 
       // Raised thresholds: 6s end with errorAtMs:60_000 → debug
-      log.clearRecentLogs();
       fakeNow = 0;
       const aiSpan = log.startSpan('ai.send', undefined, { warnAtMs: 15_000, errorAtMs: 60_000 });
       fakeNow = 6000;

@@ -15,7 +15,6 @@ import { View } from 'react-native';
 import Icon from 'assets/icons';
 import { MenuItem, MenuRowTint, MenuTitle, SheetMenuRowContent } from './sheetMenuRow';
 import { log } from '@/shared/lib/logger';
-import { E2EActionMenuRenderMarker, E2EActionMenuTargetMarker } from '../E2EActionMenuProbe';
 
 import { showActionSheet } from './bridge';
 import { generalErrorPopup } from './generalError';
@@ -80,7 +79,6 @@ export function ActionMenuSheetContent({
 
   return (
     <View>
-      <E2EActionMenuRenderMarker presentationKey={payload} />
       {title ? <MenuTitle>{title}</MenuTitle> : null}
       {buttons.map((button) => {
         const disabled = button.disabled === true || button.isFailed === true;
@@ -107,7 +105,6 @@ export function ActionMenuSheetContent({
                 pickedRef.current = true;
                 runSheetAction(button, close, whenClosed);
               }}>
-              <E2EActionMenuTargetMarker actionId={button.testID} disabled={disabled} />
               <SheetMenuRowContent
                 icon={
                   button.iconNode ?? (button.icon ? <Icon name={button.icon} size={20} /> : null)

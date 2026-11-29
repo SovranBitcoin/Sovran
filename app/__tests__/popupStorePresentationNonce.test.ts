@@ -89,12 +89,4 @@ describe('popupStore presentation nonce', () => {
     usePopupStore.getState().destroySheet();
     expect(usePopupStore.getState().openSeq).toBe(seqAfterOpen + 1);
   });
-
-  it('still fires the replaced onClose exactly once when opening over an open sheet', () => {
-    const onClose = jest.fn();
-    usePopupStore.getState().open({ message: 'first', onClose });
-    usePopupStore.getState().open({ message: 'second' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledWith({ reason: 'replaced' });
-  });
 });

@@ -1,11 +1,9 @@
 import type { ReactNode } from 'react';
 import { popupLog } from '../../logger';
-import { showToast, showSheet, type ToastConfig, type SheetConfig } from './bridge';
-import type { LiveSheetConfig } from '../liveSheetTypes';
+import { showToast, showSheet, type ToastConfig } from './bridge';
 import type { PopupIcon } from '../icons';
 import type { PopupTextSegment } from '../format';
 import { flattenSegments } from '../format';
-import type { SheetCloseEvent } from '@/shared/stores/runtime/popupStore';
 import { describeError, type ServiceFailure } from '@/shared/lib/errors';
 import { outcomeHaptic } from '@/shared/ui/primitives/Haptics';
 
@@ -34,16 +32,9 @@ interface PopupConfig {
   failure?: ServiceFailure;
   icon?: PopupIcon;
   variant?: PopupVariant;
-  dismissable?: boolean;
   durationMs?: number;
   buttons?: PopupButton[];
-  buttonLayout?: 'row' | 'stack';
-  onOpen?: () => void;
-  onClose?: (event: SheetCloseEvent) => void;
   type?: PopupSeverity;
-  live?: LiveSheetConfig;
-  /** Closed static-popup key used only by the DEV rendered-toast probe. */
-  e2eProbeKey?: string;
 }
 
 /** A warning or error repeated before this much quiet buzzes once. */
@@ -76,8 +67,7 @@ export const popup = (config: PopupConfig) => {
     buttons,
     type,
     variant: explicitVariant,
-    e2eProbeKey,
-    ...options
+    durationMs,
   } = config;
 
   const errorPresentation = failure ? describeError(failure.error, failure.service) : undefined;
@@ -92,9 +82,8 @@ export const popup = (config: PopupConfig) => {
     variant,
     type: severity,
     buttonCount: resolvedButtons.length,
-    durationMs: options.durationMs,
+    durationMs,
     hasIcon: !!icon,
-    hasLive: !!options.live,
     errorId: errorPresentation?.id,
     errorService: failure?.service,
   });
@@ -104,22 +93,7 @@ export const popup = (config: PopupConfig) => {
   popupOutcomeHaptic(severity, message);
 
   if (variant === 'sheet') {
-    const sheetConfig: SheetConfig = {
-      message,
-      submessage: text,
-      icon,
-      dismissable: options.dismissable ?? true,
-      durationMs: options.durationMs,
-      buttons: resolvedButtons,
-      buttonLayout: options.buttonLayout,
-      onClose: options.onClose,
-      live: options.live,
-      e2eProbeKey,
-    };
-    if (options.live) {
-      Object.assign(sheetConfig, options.live.get());
-    }
-    showSheet(sheetConfig);
+    showSheet({ message, submessage: text, icon, buttons: resolvedButtons });
     return;
   }
 
@@ -130,10 +104,7 @@ export const popup = (config: PopupConfig) => {
     label: message,
     description,
     icon,
-    durationMs: options.durationMs,
-    onShow: options.onOpen,
-    onHide: options.onClose ? () => options.onClose!({ reason: 'dismiss' }) : undefined,
-    e2eProbeKey,
+    durationMs,
   };
   showToast(toastConfig);
 };

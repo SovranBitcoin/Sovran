@@ -8,47 +8,13 @@ import { tolerantArray } from '@/shared/lib/persist/tolerant';
 import type { ServerProvider } from '@/shared/lib/routstr/providers';
 
 /**
- * @fileoverview nagg's AI provider directory, kept between openings.
- *
- * The provider list used to paint from whatever `routstrStore.knownProviders`
- * happened to hold and then re-seat itself when nagg's directory landed a
- * moment later — so every single open showed one list, then a different one.
- * The rows were never wrong; they were just being ranked twice in front of
- * the user, because the ORDER and the server's own health verdict were the one
- * thing the app threw away on unmount.
- *
- * So the directory is persisted, and the second open starts where the first
- * one finished: nagg's order, nagg's status, nagg's follower counts, all
- * present in the very first frame. The network read still happens and still
- * wins — this is a cache, and `checkedAt` is a timestamp, not a promise — but
- * it now refines a list the user is already reading instead of replacing one
- * they have only just started to.
- *
- * Deliberately NOT merged into `routstrStore`. That store owns what the user
- * has DONE — which provider they chose, what credentials they hold, what the
- * app learned first-hand about a node. This owns one server's opinion about
- * the whole network, wholesale-replaced on every read and disposable at any
- * time. Losing this costs a re-fetch; losing that costs the user something.
+ * @fileoverview The AI provider directory a 0.1.x build saved. Nothing writes
+ * or reads it any more; the store stays registered under its released shape.
  */
 
 /** nagg caps its own payload at 256 rows; match it rather than guess. */
 const MAX_PROVIDERS = 256;
 
-/**
- * How long a persisted directory is worth painting.
- *
- * Long enough that reopening the picker minutes later is instant, short enough
- * that a week-old snapshot of who was up is never shown as if it were news.
- * Past this the rows still exist in `knownProviders` — only the server's
- * ranking and its status claims expire.
- */
-
-/**
- * Every field is `.catch`-tolerant and the array is per-row tolerant, so a
- * shape nagg changes underneath us costs at most the rows that changed — not
- * the blob, and not the neighbouring stores. There is no rename here to
- * migrate: this is a new key, and a future one has to bump `version`.
- */
 const PersistedServerProvider = z.looseObject({
   baseUrl: z.string().min(1).max(512),
   name: z.string().max(200).optional().catch(undefined),
@@ -81,29 +47,14 @@ interface AiProviderDirectoryState {
   fetchedAt: number | null;
 }
 
-interface AiProviderDirectoryActions {
-  /** Replace the directory wholesale. nagg serves the complete list every
-   *  time, so merging would keep providers it has since dropped. An EMPTY
-   *  list is ignored: a failed or truncated read must not erase a good
-   *  snapshot the way it would if it were treated as "nobody is out there". */
-  rememberDirectory: (providers: readonly ServerProvider[]) => void;
-}
-
-type AiProviderDirectoryStore = AiProviderDirectoryState & AiProviderDirectoryActions;
-
-export const useAiProviderDirectoryStore = create<AiProviderDirectoryStore>({
+export const useAiProviderDirectoryStore = create<AiProviderDirectoryState>({
   name: 'ai-provider-directory-store',
   scope: 'profile',
 })(
   persist(
-    (set) => ({
+    (): AiProviderDirectoryState => ({
       providers: [],
       fetchedAt: null,
-
-      rememberDirectory: (providers) => {
-        if (providers.length === 0) return;
-        set({ providers: providers.slice(0, MAX_PROVIDERS), fetchedAt: Date.now() });
-      },
     }),
     persistConfig({
       name: 'ai-provider-directory-store',

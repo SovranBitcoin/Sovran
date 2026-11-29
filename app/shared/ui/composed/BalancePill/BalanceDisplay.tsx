@@ -46,9 +46,6 @@ export interface BalanceDisplayProps {
    *  compact pills where the glyph should sit snug against the row
    *  instead of floating in a big centered box. */
   iconBoxSize?: number;
-  /** Override the gap between the icon and the title/CTA text. Defaults
-   *  to 4 (matches the header pill's `mr-1`). */
-  iconRightSpacing?: number;
   /** Holds the skeleton → label fade at one frame (0 skeleton, 1 label), for
    *  a design-system scrubber. Omitted, the fade follows `isLoading`. */
   loadingProgress?: SharedValue<number>;
@@ -88,7 +85,6 @@ const BalanceDisplay: React.FC<BalanceDisplayProps> = ({
   contentWidth,
   contentHeight,
   iconBoxSize = 32,
-  iconRightSpacing = 4,
   loadingProgress,
   displayPreference,
   style,
@@ -103,7 +99,7 @@ const BalanceDisplay: React.FC<BalanceDisplayProps> = ({
   // balance" to the real balance the moment the fetch lands.
   const showCta = !isLoading && ctaLabel != null;
   const iconBoxStyle = { width: iconBoxSize, height: iconBoxSize };
-  const iconSlotStyle = { marginRight: iconRightSpacing };
+  const iconSlotStyle = { marginRight: 4 };
   // Placeholder, balance and call-to-action rows share one minimum height,
   // so swapping between them (into "Add a mint") moves nothing vertically.
   const rowStyle = { minHeight: innerHeight };
@@ -126,8 +122,6 @@ const BalanceDisplay: React.FC<BalanceDisplayProps> = ({
             wave="none"
             crossfadeContent
             progressOverride={loadingProgress}
-            visualKey="balance-display"
-            visualComponent="BalanceDisplay"
             renderSkeleton={() => (
               <View
                 className="flex-row items-center"

@@ -3,13 +3,6 @@ import { useMemo, type ReactElement } from 'react';
 import { View } from '@/shared/ui/primitives/View/View';
 import { SHOW_LOGS } from '@/shared/lib/loggerCore';
 
-/**
- * Probes exist for device drivers: dev clients and bundled e2e builds
- * (`EXPO_PUBLIC_E2E_LOGS=1`). A store build mounts none, so its accessibility
- * tree carries no 1×1 evidence views.
- */
-export const E2E_PROBES_ENABLED = SHOW_LOGS;
-
 interface E2EAccessibilityProbeProps {
   testID: string;
   accessibilityLabel: string;
@@ -17,10 +10,8 @@ interface E2EAccessibilityProbeProps {
 }
 
 /**
- * Proven 1×1 accessibility envelope for non-visual e2e evidence.
- *
- * Callers own the safety and meaning of the strings. This module owns only the
- * native AX shape that keeps an inert probe visible to both device drivers.
+ * A 1×1 accessibility node carrying a screen's state, in development builds only.
+ * FOLLOWUP(F308): its mounts in the transaction and keyring screens are all that is left.
  */
 export function E2EAccessibilityProbe({
   testID,
@@ -31,7 +22,7 @@ export function E2EAccessibilityProbe({
     () => (value === undefined ? undefined : { text: value }),
     [value]
   );
-  if (!E2E_PROBES_ENABLED) return null;
+  if (!SHOW_LOGS) return null;
 
   return (
     <View

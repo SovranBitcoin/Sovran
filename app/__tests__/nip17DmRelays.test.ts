@@ -10,7 +10,6 @@ import {
   DM_RELAY_LIST_KIND,
   MAX_DM_RELAYS,
   readDmRelays,
-  serializeDmRelayList,
 } from '@/shared/lib/nostr/outbox/nip17DmRelays';
 
 describe('readDmRelays', () => {
@@ -83,23 +82,6 @@ describe('readDmRelays', () => {
     ])('%s', (_label, event) => {
       expect(readDmRelays(event as never)).toEqual([]);
     });
-  });
-});
-
-describe('serializeDmRelayList', () => {
-  it('round-trips through readDmRelays', () => {
-    const urls = ['wss://a.example/', 'wss://b.example/'];
-    expect(readDmRelays({ tags: serializeDmRelayList(urls) })).toEqual(urls);
-  });
-
-  it('emits NIP-17 `relay` tags', () => {
-    expect(serializeDmRelayList(['wss://a.example'])).toEqual([['relay', 'wss://a.example/']]);
-  });
-
-  it('drops duplicates and unparseable urls', () => {
-    expect(serializeDmRelayList(['wss://a.example', 'wss://A.example/', 'not a url'])).toEqual([
-      ['relay', 'wss://a.example/'],
-    ]);
   });
 });
 

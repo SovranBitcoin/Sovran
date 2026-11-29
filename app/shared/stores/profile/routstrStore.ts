@@ -3,76 +3,11 @@ import { persist, type PersistOptions, type StateStorage } from 'zustand/middlew
 import { z } from 'zod';
 import { createRoutstrPersistence } from '@/shared/lib/routstr/securePersistence';
 import { mintLocalId } from '@/shared/lib/id';
-import { aiLog, storeLog } from '@/shared/lib/logger';
-import {
-  AI_PROVIDER_IDS,
-  AI_TIER_IDS,
-  E2EE_PROVIDER_ID,
-  PersistedLineupSchema,
-  lineupHasEntries,
-  lineupProviderIds,
-  type AiLineup,
-  type AiProviderId,
-  type AiTierId,
-  type PersistedLineup,
-} from '@/shared/lib/routstr/lineup';
+import { storeLog } from '@/shared/lib/logger';
+import { PersistedLineupSchema, type PersistedLineup } from '@/shared/lib/routstr/lineup';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { tolerantRecord, tolerantArray } from '@/shared/lib/persist/tolerant';
-import { restoreActiveSessionView } from '@/shared/stores/profile/restoreActiveSessionView';
 import { normalizeNodeUrl } from '@/shared/lib/routstr/providers';
-import {
-  contestedPubkeySources,
-  resolveProviders,
-  withClaim,
-  type ProviderClaim,
-  type ProviderRecord,
-  type ProviderSource,
-  type ResolvedProvider,
-} from '@/shared/lib/routstr/providerClaims';
-
-// AI tab tier + provider ids — imported from the shared lineup module,
-// which is the single source of truth for both this store's selection
-// guards and the display metadata in `features/ai/lib/format.ts`. (These
-// used to be duplicated literal unions to avoid a feature → store cycle;
-// the shared module removed the need.)
-type RoutstrModel = {
-  id: string;
-  name: string;
-  description: string;
-  created: number;
-  context_length: number;
-  architecture: {
-    modality: string;
-    input_modalities: string[];
-    output_modalities: string[];
-    tokenizer: string;
-    instruct_type: string | null;
-  };
-  pricing: Record<string, number>;
-  sats_pricing: Record<string, number>;
-  per_request_limits: unknown;
-  top_provider: {
-    context_length: number;
-    max_completion_tokens: number | null;
-    is_moderated: boolean;
-  };
-  enabled: boolean;
-  upstream_provider_id: string | null;
-  canonical_slug: string | null;
-  alias_ids: string[] | null;
-};
-
-type RoutstrTierId = AiTierId;
-const TIER_IDS = AI_TIER_IDS;
-const DEFAULT_TIER: RoutstrTierId = 'auto';
-
-type RoutstrProviderId = AiProviderId;
-const PROVIDER_IDS = AI_PROVIDER_IDS;
-const DEFAULT_PROVIDER: RoutstrProviderId = 'openai';
-
-/** What `selectionCarriedFrom` records when the selection was made against
- *  the built-in default node, which `nodeBaseUrl` spells as `null`. */
-const DEFAULT_NODE_KEY = 'default';
 
 /**
  * The node a version-1 blob was talking to whenever its `nodeBaseUrl` was
@@ -84,219 +19,20 @@ const DEFAULT_NODE_KEY = 'default';
  */
 const RELEASED_DEFAULT_NODE = 'https://api.routstr.com';
 
-/**
- * Keep the selected vendor pointing at something the new lineup can answer.
- *
- * The selection is sticky and the lineup is not. A node swap replaces the
- * whole vendor set — a pinned node whose catalogue is ten `tinfoil-` rows
- * derives a lineup containing exactly one vendor — while `selectedProvider`
- * keeps naming the vendor from the node before it. Every cell lookup then
- * misses, and the send path refuses with "the model list has not loaded" over
- * a lineup it is holding. That is the `ai.send.no_lineup` / `hasCatalog: true`
- * contradiction in the logs, five in a row as the user retried.
- *
- * `setSelectedSlot` already validates the vendor the USER picks against the
- * lineup; this is the other half, for when the lineup moves underneath a
- * selection that was valid when it was made.
- *
- * Two rules the replacement must obey:
- *
- *   - Never re-point AWAY from `E2EE_PROVIDER_ID`. A node that serves no
- *     sealed model is a node that cannot keep the promise the user selected,
- *     and moving them quietly onto a plaintext vendor is precisely the silent
- *     downgrade the sealed candidate chain exists to prevent. The send path's
- *     `routstr.e2ee_unavailable` is the honest answer there.
- *
- *     That rule holds the promise; it must not also strand the user. Staying
- *     put on a node that serves nothing sealed is a selection nothing can
- *     resolve, so the state has to be legible and reversible BY THE USER
- *     rather than by this function: the chip says so in words
- *     (`UNSERVED_SELECTION_LABEL`) instead of printing a model it cannot
- *     name, the picker opens on a vendor the node actually serves so a
- *     deliberate swap is one tap, and the failed turn's pill offers Change
- *     Provider / Change Model. Every one of those routes is a choice the user
- *     makes; none of them is this store choosing plaintext for them.
- *
- *     The one exception is the user's own hand. When THEY pick a new provider
- *     (`setUserNode`), the page they picked it from has just told them, at the
- *     top and in words, whether that node can read their messages — and a
- *     selection carried from the old node onto a new one that serves nothing
- *     sealed is not a promise kept, it is a chip reading "Not on this node"
- *     until the next relaunch resets it (the "sometimes it fails, but a
- *     restart fixes it" report). So a selection carried across a user-made
- *     switch is re-fitted like any other: kept if the new node serves it, and
- *     moved to the best plaintext fit if not, with the move logged. Only a
- *     lineup that changed UNDER the user — a nagg repoint, catalog drift —
- *     keeps the never-downgrade rule.
- *   - Prefer a plaintext vendor, and only land ON `E2EE_PROVIDER_ID` when the
- *     lineup offers nothing else. Enclave rows are the dearest in a catalogue,
- *     so this is a last resort — but it is a visible one: the chip renders the
- *     resolved model's padlock and name, and the spend confirmation states the
- *     reservation before anything leaves.
- *
- * Returns `null` when the selection still resolves, or when there is nothing
- * to move it to — an empty lineup is a placeholder, not a verdict.
- */
-function reselectProviderForLineup(
-  selected: RoutstrProviderId,
-  lineup: AiLineup | null,
-  allowLeavingSealed: boolean
-): RoutstrProviderId | null {
-  if (selected === E2EE_PROVIDER_ID && !allowLeavingSealed) return null;
-  const offered = lineupProviderIds(lineup);
-  if (offered.length === 0 || offered.includes(selected)) return null;
-  const plaintext = offered.filter((id) => id !== E2EE_PROVIDER_ID);
-  const preferred = PROVIDER_IDS.find((id) => plaintext.includes(id)) ?? plaintext[0] ?? offered[0];
-  return preferred ?? null;
-}
-
-/**
- * Keep the selected TIER naming a rung this vendor actually fills.
- *
- * The other half of the same contract. A selection is a (provider, tier) PAIR
- * and it has to name a real cell, but only the vendor half was ever
- * reconsidered — so a repoint moved the provider and left the tier behind. It
- * is not a harmless leftover, because a tier is not a global constant either:
- * `pickTiers` fills partial ladders deterministically (2 qualifying models →
- * Auto + Max, 1 → Auto only), and both the encrypted vendor and the four named
- * ones are exempt from the ladder minimum, so a thin vendor with a hole in its
- * ladder is the ordinary case rather than the odd one.
- *
- * Land on Auto first: `AI_TIER_IDS` is ordered cheapest-to-dearest, and a pair
- * the app repaired on the user's behalf must not quietly cost them more than
- * the one they set.
- *
- * Returns `null` when the pair already resolves, or when there is nothing to
- * check it against — an absent vendor block is a placeholder, not a verdict,
- * exactly as an empty lineup is for the vendor half. That absence is also the
- * stranded sealed selection (`E2EE_PROVIDER_ID` pinned on a node serving
- * nothing sealed): there is no rung to move to, the privacy rule forbids
- * moving vendor, and the honest answer is the chip's own — see
- * `UNSERVED_SELECTION_LABEL` in `features/ai/lib/format.ts`.
- */
-function reselectTierForProvider(
-  provider: RoutstrProviderId,
-  tier: RoutstrTierId,
-  lineup: AiLineup | null
-): RoutstrTierId | null {
-  const vendor = lineup?.[provider];
-  if (!vendor || vendor[tier] != null) return null;
-  return TIER_IDS.find((candidate) => vendor[candidate] != null) ?? null;
-}
-
-/** `reselectProviderForLineup` and `reselectTierForProvider` as one partial
- *  state patch, so the repoint lands in the same `set` as the lineup that
- *  caused it — the two can never be observed apart, and a send started between
- *  them cannot read a selection the lineup does not answer. Both halves move
- *  together for the same reason: a patch that carried the new vendor without
- *  its tier would itself be a selection the lineup cannot answer. */
-function repointSelection(
-  selected: RoutstrProviderId,
-  selectedTier: RoutstrTierId,
-  lineup: AiLineup | null,
-  /**
-   * Why the lineup moved. `user_switch` is a selection carried across a node
-   * the USER chose, which is the one case allowed to leave the sealed vendor;
-   * everything else is the lineup changing under them and keeps the promise.
-   */
-  reason: 'user_switch' | 'lineup_changed' | 'hydrate'
-): Partial<Pick<RoutstrState, 'selectedProvider' | 'selectedTier'>> {
-  const allowLeavingSealed = reason === 'user_switch';
-  const nextProvider = reselectProviderForLineup(selected, lineup, allowLeavingSealed);
-  const provider = nextProvider ?? selected;
-  const nextTier = reselectTierForProvider(provider, selectedTier, lineup);
-  const offered = lineupProviderIds(lineup);
-  if (nextProvider == null && nextTier == null) {
-    // Nothing moved, but that is two different facts: the selection is served,
-    // or it is stranded and the rule above chose to leave it. The second is
-    // the state every "the model did not change" report describes, so it is
-    // said in its own words rather than left to be inferred from silence.
-    if (offered.length > 0 && !offered.includes(selected)) {
-      storeLog.warn('store.routstr.selection_unserved', {
-        reason,
-        selectedProvider: selected,
-        selectedTier,
-        sealedSelection: selected === E2EE_PROVIDER_ID,
-        offered,
-      });
-    }
-    return {};
-  }
-  storeLog.info('store.routstr.provider_repointed', {
-    reason,
-    from: selected,
-    to: provider,
-    fromTier: selectedTier,
-    toTier: nextTier ?? selectedTier,
-    // The downgrade, named. A sealed selection landing on a plaintext vendor
-    // is allowed only across a user-made switch, and a log reader should be
-    // able to find every time it happened without reconstructing the pair.
-    leftSealed: selected === E2EE_PROVIDER_ID && provider !== E2EE_PROVIDER_ID,
-    offered,
-  });
-  return {
-    ...(nextProvider != null ? { selectedProvider: nextProvider } : {}),
-    ...(nextTier != null ? { selectedTier: nextTier } : {}),
-  };
-}
-
-/**
- * Image attached to a chat message. Bounded local-URI metadata ONLY —
- * never base64 payloads (a 4-image message would be ~2MB of base64; the
- * encode happens at send time in `features/ai/lib/attachments.ts` and the
- * result never touches persistence or logs).
- */
-export interface ChatAttachment {
-  localUri: string;
-  mimeType: string;
-  width: number;
-  height: number;
-}
-
 export interface RoutstrMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
-  /**
-   * Images attached to a user message (≤4). Bubbles render thumbnails from
-   * the local URIs; the send path re-encodes them into OpenAI-compatible
-   * `image_url` content parts. A URI can go stale (iOS container-path
-   * rotation across reinstalls) — renderers show a placeholder and the
-   * send path degrades that turn to text-only.
-   */
-  attachments?: ChatAttachment[];
-  /**
-   * Tree-link to the message that prompted this one (user → assistant) or
-   * preceded it (assistant → next user). `null` is the conversation root.
-   * Optional on the wire so old persisted messages (which predate the field)
-   * survive shallow-merge rehydration; the active-path derivation in
-   * `features/ai/lib/branching.ts` synthesises one for legacy nodes by
-   * treating each message's predecessor in the flat array as its parent.
-   */
+  attachments?: { localUri: string; mimeType: string; width: number; height: number }[];
+  /** The message this one answers or follows; `null` is the conversation root. */
   parentId?: string | null;
-  /** Seconds from stream open to first content token (locally measured). */
   thinkingDurationSec?: number;
-  /** Reasoning/thinking text from the model (e.g. DeepSeek R1, o-series). */
   reasoningContent?: string;
-  /**
-   * Whole sats this assistant message cost the user: the spent-minus-change
-   * figure the send returns to `useAiSend`. Set after stream completion
-   * so it can land on a subsequent persisted write; rendered next to the
-   * "Thought for…" header. Absent on user messages and on assistant
-   * messages from before the cost-tracking change shipped.
-   */
+  /** Whole sats this answer cost. */
   costSats?: number;
-  /** Model names at send time, retained with an answer that used a fallback. */
   modelSwitch?: { from: string; to: string };
-  /**
-   * Optimistic dispatch flag for user messages — `true` between submit and
-   * the moment the streaming round-trip resolves (success or error).
-   * `UserBubble` renders a spinner/check accordingly so the AI surface
-   * matches the chat-app sending → sent vocabulary used by the DM screens.
-   * Transient: cleared on rehydrate so a crashed mid-send doesn't leave a
-   * stuck spinner on next launch (see `routstrStore.afterHydrate`).
-   */
+  /** Sending when the app stopped; cleared on load. */
   pending?: boolean;
 }
 
@@ -305,19 +41,8 @@ interface RoutstrSession {
   title: string;
   createdAt: number;
   messages: RoutstrMessage[];
-  /**
-   * Sparse map of `parentId → activeChildId` capturing which sibling is
-   * currently visible at each branch point. Defaults to "newest child by
-   * timestamp" when no entry exists, so old sessions (which never had
-   * branches) render exactly as before. The `assistantRetry` flow writes
-   * here when the user picks a sibling via the chevron nav.
-   */
+  /** `parentId → activeChildId`: which sibling was shown at each branch. */
   activeChildren?: Record<string, string>;
-}
-
-interface ModelsCache {
-  data: RoutstrModel[];
-  timestamp: number;
 }
 
 /**
@@ -398,172 +123,31 @@ interface RoutstrState {
    * never issued it is free and answers `401 key_not_found`.
    */
   legacyAccounts: Record<string, RoutstrAccount>;
-  /**
-   * Every Routstr provider this profile has seen, as the app should show it.
-   *
-   * Derived from `providerClaims` below and never persisted: what is durable
-   * is what each party SAID, and which of them wins is a rule in code that a
-   * later build is allowed to change its mind about.
-   *
-   * Remembering providers at all makes the list a floor rather than a
-   * snapshot — discovery is a live fetch and the node serving it is sometimes
-   * the one that is down, which is how a picker that listed 28 came back
-   * showing two. A failed refresh loses freshness, never the menu.
-   *
-   * `mints` is the field that matters most. A node redeems tokens only from
-   * the mints it publishes, so this is what says whether the user can pay a
-   * provider at all — before they pick it and watch a send fail. `name` is
-   * `null` when nobody has published one: the hostname shown in its place is
-   * produced by the row that renders it, never stored here.
-   */
-  knownProviders: Record<string, ResolvedProvider>;
-  /**
-   * What each party said, kept apart by who said it.
-   *
-   * The durable half of the pair: `knownProviders` above is derived from this
-   * and never persisted, because a resolution is only as good as the ranking
-   * that produced it and that ranking is code, not data.
-   */
+  /** What each party said about each provider. Saved; nothing reads it any more. */
   providerClaims: Record<string, ProviderRecord>;
-  /**
-   * When each provider was last heard from at all, for eviction only.
-   *
-   * Deliberately NOT a field on the record. Every observation refreshes it and
-   * almost none of them carry news, so keeping it inside the thing the list
-   * renders meant a silent probe sweep published 38 new objects and re-rendered
-   * every row. Housekeeping and facts have different lifetimes; they get
-   * different homes.
-   */
+  /** When each provider was last heard from, for eviction only. */
   providerSeenAt: Record<string, number>;
-  /**
-   * A provider the USER chose, which outranks nagg's pick.
-   *
-   * nagg moves `nodeBaseUrl` on its own — its ladder switches on catalog
-   * health, and the app follows. That is right as a default and wrong as a
-   * rule: a user who deliberately picked a provider must not be moved off it
-   * by a background refresh. `null` means "whatever nagg says", which is the
-   * default everyone starts on.
-   */
+  /** The provider the user had pinned. `null` followed the served one. */
   userNodeBaseUrl: string | null;
   /**
-   * Payments handed to a node whose change has not come home yet.
-   *
-   * Paying per request means spending a token and taking change back in the
-   * same round trip. Between those two moments the money is in the node's
-   * hands and the only record of it is a response header we have not read. If
-   * the app dies there — force quit, crash, OS reclaim — that header never
-   * arrives and the change is lost.
-   *
-   * Recording the token BEFORE sending closes that window, because routstr's
-   * refund endpoint accepts the original token and returns that specific
-   * request's change (`routstr/balance.py`, the `X-Cashu` branch). So a
-   * payment written here can always be asked about again.
+   * Payments handed to a node whose change has not come home yet. Recorded
+   * before sending, because the node's refund endpoint accepts the original
+   * token: a payment written here can always be asked about again.
    */
   pendingPayments: Record<string, PendingPayment>;
-  /**
-   * Ask before each message what it could cost.
-   *
-   * Paying per request LOCKS the node's admission gate for the duration of the
-   * call, and on a frontier model that is thousands of sats even when the
-   * message itself costs a fraction of one. The user should see that number
-   * before it leaves, not discover it in the history.
-   *
-   * Nothing in the app sets this to `false` any more: the "Always allow"
-   * button that did was removed because it was a one-way door (no settings
-   * toggle was ever built to undo it). It stays a persisted boolean rather
-   * than a constant so re-introducing the setting is a UI change, not a
-   * schema change — and `migrate` at version 2 repairs the blobs that already
-   * hold `false`.
-   */
+  /** Whether the user is asked before spending. `migrate` at version 2 turned it back on. */
   confirmSpend: boolean;
-  /**
-   * Working copy of the active session's messages. The canonical home is
-   * `sessions[currentSessionId].messages`; this field is rehydrated from
-   * the active session in `afterHydrate` and is *not* persisted on its
-   * own. In anonymous mode this is the only copy (no session row exists)
-   * and resets to empty across cold starts.
-   */
-  conversationHistory: RoutstrMessage[];
-  /**
-   * Working copy of the active session's `activeChildren` map. Same
-   * persistence story as `conversationHistory` — rehydrated from the
-   * active session, never persisted standalone.
-   */
-  activeChildren: Record<string, string>;
-  /**
-   * Legacy single-model selection used by `features/user/screens/UserMessagesScreen`.
-   * The AI tab no longer reads this — it uses `selectedTier` instead.
-   */
   selectedModel: string | null;
-  /**
-   * AI tab tier selection. Session-only: deliberately excluded from
-   * `partialize` so the app always boots into Auto. The underlying model
-   * id is resolved from the (provider, tier) pair in
-   * `features/ai/lib/format.ts` at send time.
-   */
-  selectedTier: RoutstrTierId;
-  /**
-   * AI tab provider selection (OpenAI / Claude / Grok). Session-only,
-   * same rationale as `selectedTier` — boots into the curated default
-   * (`openai`) every cold start so the user is never surprised by a
-   * carry-over choice they made on a different account or session.
-   */
-  selectedProvider: RoutstrProviderId;
-  /**
-   * The node the current (provider, tier) pair was chosen against, when the
-   * USER has since moved to a different one and no lineup for the new node
-   * has landed yet. Session-only.
-   *
-   * `setUserNode` cannot re-fit the selection itself — the new node's lineup
-   * arrives later, from whichever of the catalog read or the nagg refresh
-   * answers first — so it leaves this note, and the first lineup adoption
-   * that reads it re-fits the pair with the user-switch rule (allowed to leave
-   * the sealed vendor, see `reselectProviderForLineup`) and clears it. `null`
-   * means the selection was made against the node in play, and a lineup that
-   * moves under it keeps the never-downgrade rule.
-   */
-  selectionCarriedFrom: string | null;
-  modelsCache: ModelsCache | null;
-  /**
-   * Session-only lineup derived from the last successful catalog fetch
-   * (already merged with per-provider last-known fallback). `null` until
-   * the first fetch of this app run; readers fall back to
-   * `lastKnownLineup?.lineup` and finally to a "models loading" state.
-   */
-  lineup: AiLineup | null;
-  /**
-   * Persisted compact snapshot of the most recent derived lineup — the
-   * offline fallback that keeps the model menu functional (with prices
-   * and vision flags) when the catalog fetch fails. Bounded (≤12 entries),
-   * tolerant on parse so it can never take down the rest of this blob.
-   */
+  /** The last model lineup a 0.1.x build saved. */
   lastKnownLineup: PersistedLineup | null;
-  /**
-   * Routstr's curated model list (Nostr kind 38423, `routstr-21-models`), as
-   * last fetched. Persisted, so a cold start derives against the same list the
-   * previous session did rather than against nothing until the relays answer.
-   * `null` until the first successful fetch. See `shared/lib/routstr/
-   * curatedModels.ts` for what it is and `deriveLineup` for how it is used.
-   */
+  /** Routstr's curated model list, as last fetched by a 0.1.x build. */
   curatedModels: CuratedModelsState | null;
-  /**
-   * Timestamp of the last applied nagg-served lineup (`/app/ai-lineup`).
-   * Persisted, including invalidation. While set, setCachedModels refreshes the raw
-   * catalog cache (pricing lookups, vision flags) but no longer overwrites
-   * `lineup` — the server-curated lineup outranks the client derivation.
-   */
+  /** When a served lineup was last applied. */
   serverLineupAt: number | null;
-  /**
-   * Routstr node origin served by nagg's lineup (e.g.
-   * "https://api.routstr.com"), applied to `shared/lib/routstr/api` as the
-   * base-URL override on receipt and re-applied on hydrate. Persisted
-   * (tolerant, additive) so a node repoint survives offline relaunches.
-   * `null` = the built-in default node.
-   */
+  /** The node the live credential belongs to. */
   nodeBaseUrl: string | null;
   sessions: RoutstrSession[];
   currentSessionId: string | null;
-  isAnonymousMode: boolean;
 }
 
 interface CuratedModelsState {
@@ -580,34 +164,8 @@ interface RoutstrActions {
   /** Mark an archived credential as swept. Keeps the row (the node may still
    *  hold dust, and a refund is idempotent) but stops it being retried. */
   markAccountReclaimed: (nodeBaseUrl: string) => void;
-  invalidateServerLineup: () => void;
-
-  /** Apply the nagg-served lineup (already mapped via
-   *  `lineupFromNaggPayload`). Takes precedence over `setCachedModels`'
-   *  derivation until invalidation and persists the snapshot +
-   *  node override. */
-  setServerLineup: (params: {
-    lineup: AiLineup;
-    nodeBaseUrl: string | null;
-    authMode?: 'bearer' | 'x-cashu';
-  }) => boolean;
-  /** Pin the app to a provider, or pass `null` to follow nagg again. Drops the
-   *  server lineup and model cache so the menu re-derives from the new node's
-   *  own catalog rather than showing another node's models. */
-  /**
-   * Record what ONE party said about some providers.
-   *
-   * `source` is not bookkeeping: it decides whether the claim is shown. A
-   * peer node repeating a name the provider itself published changes nothing,
-   * and a peer asserting who runs a node changes nothing ever. See
-   * `providerClaims.ts` for the ladder.
-   */
-  observeProviders: (source: ProviderSource, providers: Record<string, ProviderClaim>) => void;
-  setUserNode: (nodeBaseUrl: string | null) => void;
   /** Forget a payment whose change is home, or which was never taken. */
   settlePayment: (id: string) => void;
-
-  createSession: () => string;
 }
 
 type RoutstrStore = RoutstrState & RoutstrActions;
@@ -995,6 +553,8 @@ const PersistedProviderRecord = z.looseObject({
     .catch(() => ({})),
 });
 
+type ProviderRecord = z.infer<typeof PersistedProviderRecord>;
+
 const MAX_ARCHIVED_ACCOUNTS = 32;
 
 const PersistedRoutstrAccount = z.looseObject({
@@ -1070,24 +630,16 @@ const acceptedLoad = saveOnlyAfterAcceptedLoad(
 
 export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', scope: 'profile' })(
   persist(
-    (set, get) => ({
+    (set) => ({
       apiKey: null,
       authMode: 'bearer',
       balance: null,
-      conversationHistory: [],
-      activeChildren: {},
       selectedModel: null,
-      selectedTier: DEFAULT_TIER,
-      selectedProvider: DEFAULT_PROVIDER,
-      selectionCarriedFrom: null,
-      modelsCache: null,
-      lineup: null,
       lastKnownLineup: null,
       curatedModels: null,
       serverLineupAt: null,
       nodeBaseUrl: null,
       userNodeBaseUrl: null,
-      knownProviders: {},
       providerClaims: {},
       providerSeenAt: {},
       pendingPayments: {},
@@ -1095,7 +647,6 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
       legacyAccounts: {},
       sessions: [],
       currentSessionId: null,
-      isAnonymousMode: false,
 
       markAccountReclaimed: (nodeBaseUrl) => {
         set((state) => {
@@ -1111,81 +662,6 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
         });
       },
 
-      invalidateServerLineup: () => {
-        set({ serverLineupAt: null, lineup: null });
-      },
-
-      setServerLineup: ({ lineup, nodeBaseUrl, authMode }) => {
-        const pinned = get().userNodeBaseUrl;
-        if (
-          pinned &&
-          (!nodeBaseUrl || normalizeNodeUrl(pinned) !== normalizeNodeUrl(nodeBaseUrl))
-        ) {
-          return false;
-        }
-        if (!lineupHasEntries(lineup)) {
-          aiLog.warn('ai.lineup.server_empty');
-          return false;
-        }
-        aiLog.info('ai.lineup.server_applied', {
-          nodeChanged: nodeBaseUrl !== get().nodeBaseUrl,
-          providers: lineupProviderIds(lineup).filter((p) =>
-            TIER_IDS.some((t) => lineup[p]?.[t] != null)
-          ),
-        });
-        const now = Date.now();
-        // `lineup` has entries (checked above), so a carried selection is
-        // re-fitted and the note spent here, whichever branch adopts it.
-        const carried = get().selectionCarriedFrom;
-        const repointReason = carried != null ? 'user_switch' : 'lineup_changed';
-        // A catalog is authoritative only for the node that served it.
-        if (pinned) {
-          set({
-            lineup,
-            serverLineupAt: now,
-            ...repointSelection(get().selectedProvider, get().selectedTier, lineup, repointReason),
-            selectionCarriedFrom: null,
-            lastKnownLineup: { derivedAt: now, lineup, nodeBaseUrl: pinned },
-          });
-          return true;
-        }
-        // nagg's own node is remembered as a discovery seed, never adopted as
-        // the request target: the user picks who gets paid, and this app does
-        // not get to recommend one on their behalf.
-        const previous = get();
-        const moving = nodeBaseUrl !== previous.nodeBaseUrl;
-        set({
-          lineup,
-          serverLineupAt: now,
-          ...repointSelection(
-            previous.selectedProvider,
-            previous.selectedTier,
-            lineup,
-            repointReason
-          ),
-          selectionCarriedFrom: null,
-          nodeBaseUrl,
-          authMode: authMode ?? (nodeBaseUrl === get().nodeBaseUrl ? get().authMode : 'bearer'),
-          modelsCache: nodeBaseUrl === get().nodeBaseUrl ? get().modelsCache : null,
-          lastKnownLineup: { derivedAt: now, lineup, nodeBaseUrl },
-          ...(moving
-            ? {
-                apiKey: null,
-                balance: null,
-                legacyAccounts: previous.apiKey
-                  ? withArchivedAccount(
-                      previous.legacyAccounts,
-                      previous.nodeBaseUrl,
-                      previous.apiKey,
-                      previous.balance
-                    )
-                  : previous.legacyAccounts,
-              }
-            : {}),
-        });
-        return true;
-      },
-
       settlePayment: (id) => {
         set((state) => {
           if (!Object.hasOwn(state.pendingPayments, id)) return state;
@@ -1193,115 +669,6 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
           delete next[id];
           return { pendingPayments: next };
         });
-      },
-
-      observeProviders: (source, providers) => {
-        const entries = Object.entries(providers);
-        if (entries.length === 0) return;
-        set((state) => {
-          const now = Date.now();
-          const seenAt = { ...state.providerSeenAt };
-          // Copied only once something actually changes, so a sweep that
-          // learned nothing leaves every reference the list holds untouched.
-          let claims = state.providerClaims;
-          let changed = 0;
-          let contested = 0;
-          for (const [baseUrl, claim] of entries) {
-            seenAt[baseUrl] = now;
-            const before = claims[baseUrl];
-            const after = withClaim(before, source, claim);
-            if (after === before) continue;
-            if (claims === state.providerClaims) claims = { ...claims };
-            claims[baseUrl] = after;
-            changed++;
-            if (contestedPubkeySources(after).length > 0) contested++;
-          }
-          if (changed === 0) {
-            // `seenAt` alone. Nothing rendered reads it, so nothing re-renders.
-            return { providerSeenAt: seenAt };
-          }
-          const bounded = boundedClaims(claims, seenAt);
-          const knownProviders = resolveProviders(bounded, state.knownProviders);
-          storeLog.debug('store.routstr.providers_observed', {
-            source,
-            count: entries.length,
-            // Claims this source changed, and — separately — whether any of
-            // that reached the rows. A source below the one that already
-            // answered teaches the record something and the user nothing.
-            changed,
-            repainted: knownProviders !== state.knownProviders,
-            // Two parties naming different operators for one endpoint: a
-            // stale announcement, or somebody rebranding another node.
-            contested,
-          });
-          return { providerClaims: bounded, providerSeenAt: seenAt, knownProviders };
-        });
-      },
-
-      setUserNode: (nodeBaseUrl) => {
-        const next = nodeBaseUrl ? normalizeNodeUrl(nodeBaseUrl) || null : null;
-        const previous = get();
-        const moving = next !== null && next !== previous.nodeBaseUrl;
-        // The selection that is about to be carried, said here so the
-        // `provider_repointed` or `selection_unserved` line that follows the
-        // new node's first lineup can be read against what it started from.
-        storeLog.info('store.routstr.user_node_set', {
-          pinned: next != null,
-          from: previous.nodeBaseUrl,
-          to: next,
-          moving,
-          selectedProvider: previous.selectedProvider,
-          selectedTier: previous.selectedTier,
-          sealedSelection: previous.selectedProvider === E2EE_PROVIDER_ID,
-        });
-        set({
-          userNodeBaseUrl: next,
-          // A user-made switch, so the pair is re-fitted — sealed or not — by
-          // the first lineup that lands for the node now in play.
-          selectionCarriedFrom: previous.nodeBaseUrl ?? DEFAULT_NODE_KEY,
-          // The model menu is per node. Clearing the server lineup and the
-          // catalog forces a re-derive from whichever node is now in play,
-          // rather than offering another node's models against it.
-          lineup: null,
-          serverLineupAt: null,
-          modelsCache: null,
-          lastKnownLineup:
-            get().lastKnownLineup?.nodeBaseUrl === next ? get().lastKnownLineup : null,
-          ...(next != null ? { nodeBaseUrl: next } : {}),
-          ...(moving
-            ? {
-                apiKey: null,
-                balance: null,
-                legacyAccounts: previous.apiKey
-                  ? withArchivedAccount(
-                      previous.legacyAccounts,
-                      previous.nodeBaseUrl,
-                      previous.apiKey,
-                      previous.balance
-                    )
-                  : previous.legacyAccounts,
-              }
-            : {}),
-        });
-      },
-
-      createSession: () => {
-        const sessionId = mintLocalId('session');
-        storeLog.info('store.routstr.create_session', { sessionId });
-        const newSession: RoutstrSession = {
-          id: sessionId,
-          title: 'New Session',
-          createdAt: Date.now(),
-          messages: [],
-          activeChildren: {},
-        };
-        set((state) => ({
-          sessions: [newSession, ...state.sessions],
-          currentSessionId: sessionId,
-          conversationHistory: [],
-          activeChildren: {},
-        }));
-        return sessionId;
       },
     }),
     persistConfig({
@@ -1416,13 +783,6 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
       afterHydrate: (state, error) => {
         if (error) acceptedLoad.loadFailed();
         if (!state) return;
-        // `knownProviders` is derived and never persisted, so a rehydrated
-        // store has claims and no rows until this runs. Done here rather than
-        // lazily in a selector because every reader expects a plain record,
-        // and a lazy derivation would hand each of them a different one.
-        state.knownProviders = resolveProviders(state.providerClaims, {});
-        // Re-apply the nagg-served node override before any Routstr call
-        // this session — a repointed node must survive offline relaunches.
         state.nodeBaseUrl = state.nodeBaseUrl ?? state.lastKnownLineup?.nodeBaseUrl ?? null;
         // A pinned provider wins over whatever the last lineup left behind —
         // the point of pinning is that a background refresh cannot move the
@@ -1461,24 +821,6 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
             if (m.pending) m.pending = false;
           }
         }
-        restoreActiveSessionView(state);
-        // The persisted last-known lineup is what every reader falls through
-        // to until this session's catalogue lands, and `selectedProvider` boots
-        // to `openai` regardless of which node that snapshot came from. On a
-        // relaunch against a node serving neither `openai` nor any other named
-        // vendor, that pairing is the same dead send as a mid-session node
-        // swap — just with no catalogue in memory to make the contradiction
-        // visible in the log. Same rule, applied to the snapshot — and to the
-        // whole pair, because `auto` is no more guaranteed to exist on the
-        // snapshot's vendors than `openai` is.
-        const hydrated = repointSelection(
-          state.selectedProvider,
-          state.selectedTier,
-          state.lastKnownLineup?.lineup ?? null,
-          'hydrate'
-        );
-        if (hydrated.selectedProvider != null) state.selectedProvider = hydrated.selectedProvider;
-        if (hydrated.selectedTier != null) state.selectedTier = hydrated.selectedTier;
       },
     })
   )

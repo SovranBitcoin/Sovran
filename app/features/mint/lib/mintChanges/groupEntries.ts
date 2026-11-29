@@ -25,16 +25,6 @@ type MintChangeListItem = {
   revisions: MintChangeRevision[];
 };
 
-/** One row on the Mints tab: one thing one mint did, at one moment. */
-type MintChangeUpdate = {
-  id: string;
-  mintUrl: string;
-  name: string;
-  host: string;
-  at: number;
-  phrase: MintChangePhrase;
-};
-
 /**
  * `nutsFor` supplies a mint's CURRENT capability map so a unit-less limit op can
  * still name its unit. Omit it and limits simply go unqualified.
@@ -70,31 +60,4 @@ export function buildMintChangeListItems(
   }
 
   return items.sort((a, b) => b.latestAt - a.latestAt);
-}
-
-/**
- * Every phrase from every revision as its own row, newest first. A mint that
- * added a rail and bumped its version in one revision earns two rows: both
- * happened, and hiding one behind a "+1 more" only made the reader tap to find
- * out it was a version bump.
- */
-export function flattenMintChangeUpdates(items: readonly MintChangeListItem[]): MintChangeUpdate[] {
-  const updates: MintChangeUpdate[] = [];
-  for (const item of items) {
-    for (const revision of item.revisions) {
-      revision.phrases.forEach((phrase, index) => {
-        updates.push({
-          id: `${revision.entry.hash}:${index}`,
-          mintUrl: item.mintUrl,
-          name: item.name,
-          host: item.host,
-          at: revision.entry.at,
-          phrase,
-        });
-      });
-    }
-  }
-  // Within one revision the ranked order stands, so a rail change still reads
-  // above the version bump it shipped with.
-  return updates.sort((a, b) => b.at - a.at || a.phrase.rank - b.phrase.rank);
 }

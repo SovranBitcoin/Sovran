@@ -48,7 +48,6 @@ jest.mock('@/shared/ui/primitives/Avatar', () => ({ Avatar: 'Avatar' }));
 jest.mock('@/shared/ui/composed/MintIcon', () => ({ MintIcon: 'MintIcon' }));
 jest.mock('@/shared/ui/primitives/Text', () => ({ Text: () => null }));
 jest.mock('@/shared/ui/primitives/View/View', () => ({ View: 'View' }));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: () => null }));
 
 it('does not rerender the owning page during identity handoff or reversal', () => {
   let renders = 0;
@@ -56,7 +55,7 @@ it('does not rerender the owning page during identity handoff or reversal', () =
   function Page() {
     renders += 1;
     morph = useIdentityHeader({ identity: { name: 'Alex', seed: 'alex' } });
-    return morph.probe;
+    return null;
   }
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {

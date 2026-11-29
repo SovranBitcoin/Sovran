@@ -8,7 +8,6 @@
  * migration anomalies, and projection inconsistencies. Everything logs under
  * the `coco.feedback.*` prefix so one query collects the whole story:
  *
- *   - log-doctor:  `bunx tsx codereview/log-doctor/index.ts upstream`
  *   - on device:   Settings → Storage → "Copy coco v2 feedback report"
  *
  * Same redaction rules as everything else: error names + message LENGTHS,
@@ -79,7 +78,7 @@ function errorFields(error: unknown): Record<string, unknown> {
 
 /**
  * Record a coco v2 anomaly worth reporting upstream. `area` becomes the
- * queryable suffix: `coco.feedback.<area>`. Params must follow log-doctor
+ * queryable suffix: `coco.feedback.<area>`. Params must follow the logger
  * conventions (flat, no payment strings).
  */
 export function reportCocoIssue(area: string, params: Record<string, unknown> = {}): void {
@@ -96,7 +95,7 @@ export function reportCocoApiFailure(
 }
 
 // ---------------------------------------------------------------------------
-// On-device report (release builds have no log-doctor; Settings → Storage
+// On-device report (Settings → Storage
 // exposes this as "Copy coco v2 feedback report").
 // ---------------------------------------------------------------------------
 

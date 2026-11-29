@@ -1,10 +1,3 @@
-/**
- * @fileoverview Utility functions for the Sovran application
- *
- * This module contains various utility functions used throughout the application,
- * including number formatting and Lightning Network payment request handling.
- */
-
 import type { MeltQuoteBolt11Response } from '@cashu/cashu-ts';
 import { decodeBolt11Invoice } from 'wallet';
 
@@ -56,24 +49,7 @@ export function isOutgoingTransaction(entry: Pick<HistoryEntry, 'type'>): boolea
   return entry.type === 'send' || entry.type === 'melt';
 }
 
-/**
- * Checks if a mint history entry has expired based on its payment request
- *
- * This function decodes the Lightning Network payment request from the history entry
- * and checks if the current time exceeds the expiry time. If no payment request
- * exists or decoding fails, it returns false (not expired).
- *
- * @param historyEntry - The mint history entry containing the payment request
- * @returns True if the entry has expired, false if not expired or if no payment request exists
- * @throws Will log an error to console if payment request decoding fails, but returns false
- *
- * @example
- * const entry = { paymentRequest: 'lnbc...', ... };
- * const isExpired = mintHistoryEntryExpired(entry);
- * if (isExpired) {
- *   // Handle expired entry - remove from UI or show warning
- * }
- */
+/** False when there is no payment request, or it does not decode. */
 export function mintHistoryEntryExpired(historyEntry: AnyMintHistoryEntry): boolean {
   if (!historyEntry.paymentRequest) {
     return false;
@@ -90,12 +66,7 @@ export function mintHistoryEntryExpired(historyEntry: AnyMintHistoryEntry): bool
   return Date.now() > expiresAt;
 }
 
-/**
- * Gets the time remaining until a mint history entry expires
- *
- * @param historyEntry - The mint history entry containing the payment request
- * @returns Formatted string like "expires in 14m 32s" or null if no expiry or already expired
- */
+/** "expires in 14m 32s", or null with no expiry or once expired. */
 export function getMintHistoryEntryTimeUntilExpiry(
   historyEntry: AnyMintHistoryEntry
 ): string | null {

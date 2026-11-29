@@ -1,6 +1,5 @@
 /* eslint-disable no-restricted-syntax -- [DEBUG-inv] tile colors are fixed
  * screenshot targets for the pixel-count loop; they must NOT follow the theme. */
-/* eslint-disable @typescript-eslint/no-require-imports -- the dev probe loads only when a tile renders, keeping catalog metadata imports side-effect free. */
 import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, {
@@ -67,10 +66,6 @@ export function FadeStressTile({
   onResult?: (stuck: boolean) => void;
   diagnosticState?: FadeStressDiagnosticState;
 }) {
-  // Keep catalog metadata imports side-effect free; the dev probe logs its
-  // build marker when an actual stress tile renders.
-  const { useFadeRevealProbe } =
-    require('@/shared/lib/debug/fadeRevealProbe') as typeof import('@/shared/lib/debug/fadeRevealProbe');
   const animated = diagnosticState === 'animated';
   const progress = useSharedValue(animated || diagnosticState === 'hidden' ? 0 : 1);
 
@@ -114,15 +109,13 @@ export function FadeStressTile({
     },
     [onResult]
   );
-  const probeOptions = React.useMemo(
-    () => ({
-      deadlineMs: PROBE_DEADLINE_MS,
-      enabled: animated,
-      onResult: handleProbeResult,
-    }),
-    [animated, handleProbeResult]
-  );
-  useFadeRevealProbe(`stress:${variant}:${index}`, progress, probeOptions);
+  // Reads the value back well after the reveal should have landed: still short
+  // of 1 means the animation never flushed on the UI thread.
+  useEffect(() => {
+    if (!__DEV__ || !animated) return;
+    const timer = setTimeout(() => handleProbeResult(progress.get() < 0.99), PROBE_DEADLINE_MS);
+    return () => clearTimeout(timer);
+  }, [animated, handleProbeResult, progress]);
 
   const animStyle = useAnimatedStyle(() => {
     const value = progress.get();

@@ -32,7 +32,6 @@ import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { ListRow } from '@/shared/ui/composed/ListRow';
 import { CircleActionButton } from '@/shared/ui/composed/CircleActionButton';
 import { ScreenErrorState } from '@/shared/ui/composed/ScreenStates';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import Icon from 'assets/icons';
 import { hasFeature, type Feature } from '@/shared/config/features';
 
@@ -166,7 +165,6 @@ export function ReceiveHubScreen({ receiveHubEntry, unit }: ReceiveHubScreenProp
         contentContainerStyle={styles.content}>
         {/* This screen is a sheet: iOS modal AX hides the root-layout probe, so
           toast evidence (e.g. no-clipboard-address) must be mirrored in-sheet. */}
-        <E2EToastProbe />
         {rows}
       </ScreenScrollView>
     </Screen>

@@ -214,9 +214,6 @@ jest.mock('@/shared/ui/composed/EcashNote', () => ({ EcashNote: () => null }));
 jest.mock('@/shared/ui/composed/BottomButtons', () => ({ BottomButtons: () => null }));
 jest.mock('@/shared/ui/composed/ButtonHandler', () => ({ ButtonHandler: () => null }));
 jest.mock('@/features/send/screens/AmountSelector', () => ({ AmountSelector: () => null }));
-jest.mock('@/features/send/components/AmountSelectedMintProbe', () => ({
-  AmountSelectedMintProbe: () => null,
-}));
 jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EActionMenuProbe: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({ ScreenErrorState: () => null }));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({ ScreenHeaderAction: () => null }));
@@ -247,9 +244,6 @@ jest.mock('@/shared/lib/logger', () => {
   return {
     Log: ({ children }: { children?: ReactNode }) => children,
     useLifecycleLogger: jest.fn(),
-    useQueryResultLogger: jest.fn(),
-    useWhyDidRender: jest.fn(),
-    useStateChangeLogger: jest.fn(),
     redactError: (error: unknown) => error,
     ...Object.fromEntries(
       ['log', 'bitchatLog', 'paymentLog', 'storeLog', 'cashuLog', 'nostrLog', 'mintLog'].map(

@@ -57,7 +57,7 @@ function normalizeUrl(url: string): string {
 // (`picture`, `icon_url`). Restrict to https/http so a relay-supplied
 // `javascript:` / `data:` / `file:` / `chrome:` URL never reaches the
 // image loader. http is permitted (some self-hosted mints publish
-// http-only logos) but logged so it's visible in log-doctor.
+// http-only logos) but logged so it is visible.
 export function isSafeImageUrl(url: string): boolean {
   try {
     const proto = new URL(url).protocol;
@@ -133,20 +133,4 @@ async function runPrefetch(normalized: string): Promise<void> {
   } finally {
     releasePrefetchSlot();
   }
-}
-
-export async function prefetchImages(
-  urls: (string | null | undefined)[] | undefined
-): Promise<void> {
-  if (!urls || urls.length === 0) return;
-  const newUrls = urls.filter((u) => u && !prefetchedUrls.has(u.trim()));
-  if (newUrls.length === 0) return;
-  const asked = generation;
-  await awaitBootGate();
-  if (asked !== generation) return;
-  const t0 = performance.now();
-  await Promise.all(newUrls.map((url) => prefetchImage(url)));
-  const duration_ms = Math.round((performance.now() - t0) * 100) / 100;
-  const level = duration_ms > 200 ? 'warn' : 'debug';
-  log[level]('image.prefetch.batch', { count: newUrls.length, duration_ms });
 }

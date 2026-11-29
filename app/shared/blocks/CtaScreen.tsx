@@ -12,7 +12,6 @@ import { Text } from '@/shared/ui/primitives/Text';
 import { Button } from '@/shared/ui/primitives/Button';
 import { ControlField, Label } from '@/shared/ui/primitives/Field';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { CTA_DEFINITIONS } from '@/shared/lib/cta/definitions';
 import { useHoldsMoney } from '@/shared/lib/cta/useHoldsMoney';
 import type { CtaBodyView, CtaDefinition, CtaId } from '@/shared/lib/cta/types';
@@ -36,7 +35,6 @@ export function CtaScreen({ id }: { id: CtaId }) {
   const closing = useCtaStore((s) => s.closingId === id);
   const latestVersion = useSettingsStore((s) => s.lastKnownAppVersion?.version);
   const triggerVersion = id === 'update-required' ? latestVersion : undefined;
-  const permanentlyDismissed = useCtaStore((s) => !!s.dismissed[id]);
   const [exitingPreview, setExitingPreview] = useState(false);
   const [dontAsk, setDontAsk] = useState(false);
   const dismissalHandled = useRef(false);
@@ -159,27 +157,7 @@ export function CtaScreen({ id }: { id: CtaId }) {
             />
           </>
         )
-      }>
-      {preview && (
-        <E2EAccessibilityProbe
-          testID={permanentlyDismissed ? 'cta-dismissed-yes' : 'cta-dismissed-no'}
-          accessibilityLabel="Reminder dismissed permanently"
-          value={permanentlyDismissed ? '1' : '0'}
-        />
-      )}
-      {claim && (
-        <E2EAccessibilityProbe
-          testID="cta-claim-mint"
-          accessibilityLabel="Mint holding old ecash"
-          value={claim.mintUrl}
-        />
-      )}
-      <E2EAccessibilityProbe
-        testID="cta-active"
-        accessibilityLabel="Active call to action"
-        value={id}
-      />
-    </CtaView>
+      }></CtaView>
   );
 }
 

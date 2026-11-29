@@ -50,7 +50,6 @@ export async function fetchDmEnvelopes(args: {
   limit?: number;
   refresh?: boolean;
   signal?: AbortSignal;
-  readId?: string;
 }): Promise<DmEnvelopePage> {
   const layer = buildNostrDataLayer();
   if (!layer) {
@@ -65,7 +64,6 @@ export async function fetchDmEnvelopes(args: {
     ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
     ...(args.refresh ? { refresh: true } : {}),
     ...(args.signal ? { signal: args.signal } : {}),
-    ...(args.readId ? { readId: args.readId } : {}),
   });
   return result.match(
     (resolved) => {

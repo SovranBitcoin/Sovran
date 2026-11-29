@@ -12,7 +12,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CtaView } from '@/shared/blocks/CtaScreen';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { ZeroTopSafeArea } from '@/shared/hooks/useScreenInsets';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { headerButtonSize, spacing } from '@/shared/styles/tokens';
 import { ScreenHeaderAction } from '@/shared/ui/composed/ScreenHeaderAction';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -24,12 +23,6 @@ const NOTHING = () => {};
 function closePreview(): void {
   if (router.canGoBack()) router.back();
   else router.replace('/(settings-flow)/design-system-prompts');
-}
-
-function OnShowProbe({ id }: { id: string }) {
-  return (
-    <E2EAccessibilityProbe testID="ds-prompt-open" accessibilityLabel="Prompt on show" value={id} />
-  );
 }
 
 /**
@@ -80,7 +73,6 @@ export function SettingsDesignSystemPromptPreviewScreen({ entry }: { entry: Scre
       ) : (
         <WithClosePreview>{entry.render(closePreview)}</WithClosePreview>
       )}
-      <OnShowProbe id={entry.id} />
     </View>
   );
 }
@@ -102,9 +94,8 @@ export function SettingsDesignSystemCtaSampleScreen({ entry }: { entry: CtaPromp
       onDontAskChange={setDontAsk}
       onPrimary={NOTHING}
       onDismiss={closePreview}
-      onDecline={closePreview}>
-      <OnShowProbe id={entry.id} />
-    </CtaView>
+      onDecline={closePreview}
+    />
   );
   return (
     <View className="flex-1">{blocking ? <WithClosePreview>{view}</WithClosePreview> : view}</View>

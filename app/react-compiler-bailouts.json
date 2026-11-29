@@ -15,24 +15,13 @@
       "Support value blocks (conditional, logical, optional chaining, etc) within a try/catch statement"
     ],
     "features/send/screens/OnchainSendScreen.tsx": ["Existing memoization could not be preserved"],
-    "features/settings/design-system/fadeRevealStress.tsx": [
-      "Hooks must be the same function on every render, but this value may change over time to a different function. See https://react.dev/reference/rules/react-calls-"
-    ],
     "features/transactions/components/detail/timeline/TimelineCard.tsx": [
       "Cannot access refs during render"
     ],
     "shared/hooks/useNostrProfileMetadata.ts": [
-      "Cannot access refs during render",
       "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
     ],
     "shared/hooks/useShallowMemo.ts": ["Cannot access refs during render"],
-    "shared/lib/contentShiftLog.ts": [
-      "Cannot access refs during render",
-      "Cannot reassign variables declared outside of the component/hook"
-    ],
-    "shared/lib/debug/fadeRevealProbe.ts": [
-      "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
-    ],
     "shared/lib/loggerCore.ts": [
       "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
     ],
@@ -42,9 +31,6 @@
     "shared/lib/nostr/useEntityCache.ts": [
       "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
     ],
-    "shared/lib/popup/E2EActionMenuProbe.tsx": [
-      "(BuildHIR::lowerExpression) Support UpdateExpression where argument is a global"
-    ],
     "shared/providers/NostrKeysProvider.tsx": [
       "(BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause",
       "(BuildHIR::lowerStatement) Support ThrowStatement inside of try/catch",
@@ -53,7 +39,6 @@
     "shared/ui/composed/CapsuleButton/CapsuleButton.liquid.tsx": [
       "Cannot access refs during render"
     ],
-    "shared/ui/composed/chat/useChatSurfacePerfLogger.ts": ["Cannot access refs during render"],
     "shared/ui/composed/Screen.tsx": [
       "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
     ]

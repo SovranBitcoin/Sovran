@@ -33,7 +33,6 @@ import { z } from 'zod';
 import { Hex64, HttpsUrl, Npub } from '@/shared/lib/nav/routeSchemas';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
-import { useFadeRevealProbe } from '@/shared/lib/debug/fadeRevealProbe';
 import { Text } from '@/shared/ui/primitives/Text';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
@@ -61,7 +60,6 @@ import {
   peekCachedLightningTarget,
   resolveProfileLightningTarget,
 } from '@/shared/lib/nostr/profileLightningTarget';
-import { E2EActionMenuProbe } from '@/shared/lib/popup/E2EActionMenuProbe';
 import { extractLightningTarget } from 'wallet';
 import { usePaymentFlowMachine } from 'wallet/react';
 import { useWalletContext } from '@/runtime/WalletProjection';
@@ -78,7 +76,6 @@ import {
   type TopFollower,
 } from '@/shared/hooks/useNostrProfile';
 import { ProfileBody } from '@/features/user/components/ProfileBody';
-import { VisualLayoutProbe } from '@/shared/ui/composed/VisualLayoutProbe';
 import { formatDate } from '@/shared/lib/date';
 import { LinearGradient } from 'expo-linear-gradient';
 import { withAlpha } from '@/shared/lib/color';
@@ -97,16 +94,7 @@ import { ListGroup } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { useVisualStateLogger } from '@/shared/lib/contentShiftLog';
-import {
-  mintUrlLogFields,
-  nostrLog,
-  paymentLog,
-  useLifecycleLogger,
-  useQueryResultLogger,
-  useStateChangeLogger,
-  useWhyDidRender,
-} from '@/shared/lib/logger';
+import { mintUrlLogFields, nostrLog, paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 import { fontSize, iconSize } from '@/shared/styles/tokens';
 import { resolveProfileTier, type ProfileTier } from '@/shared/lib/profile/profileTier';
@@ -280,7 +268,6 @@ function ProfileStatsGrid({
   joinedDate,
   isLoading,
   countsLoading,
-  visualScope,
 }: {
   followingCount?: number;
   followerCount?: number;
@@ -288,7 +275,6 @@ function ProfileStatsGrid({
   isLoading: boolean;
   /** Follower/following still being completed from fallback sources. */
   countsLoading: boolean;
-  visualScope: string;
 }) {
   const [foreground, surfaceTertiary, surfaceSecondary] = useThemeColor([
     'foreground',
@@ -364,18 +350,9 @@ function ProfileStatsGrid({
     </View>
   );
   return (
-    <VisualLayoutProbe
-      scope={visualScope}
-      surface="profile"
-      component="ProfileStatsGrid"
-      itemKey={showSkeleton ? 'stats-skeleton' : 'stats-loaded'}
-      itemType={showSkeleton ? 'skeleton' : 'loaded'}
-      style={styles.statsGrid}
-      extra={{ isLoading }}>
+    <View collapsable={false} style={styles.statsGrid}>
       <SkeletonContentCrossfade
         loading={showSkeleton}
-        visualKey="profile-stats"
-        visualSurface="profile"
         renderSkeleton={() => renderRow(true)}
         renderContent={() => renderRow(false)}
       />
@@ -391,7 +368,7 @@ function ProfileStatsGrid({
         }}>
         Joined {joinedDate || 'Unknown'}
       </Text>
-    </VisualLayoutProbe>
+    </View>
   );
 }
 
@@ -405,19 +382,14 @@ function startFadeReveal(fadeAnim: SharedValue<number>, durationMs: number, onSe
   );
 }
 
-/** The follower grid reserves a fixed 3x2; the loaded grid is `slice(0, 6)` of
- *  whatever has metadata, so these two numbers diverge and that gap is a shift. */
-const TOP_FOLLOWER_SKELETON_CELLS = 6;
 const TOP_FOLLOWER_SKELETON_INDICES = [0, 1, 2, 3, 4, 5];
 
 function TopFollowers({
   topFollowers,
   isLoading,
-  visualScope,
 }: {
   topFollowers: TopFollower[];
   isLoading: boolean;
-  visualScope: string;
 }) {
   const foreground = useThemeColor('foreground');
   const profileEntry = useProfileEntry();
@@ -447,10 +419,6 @@ function TopFollowers({
     }
   }, [followersWithProfiles.length, fadeAnim]);
   // [DEBUG-inv] catches the reveal animation never flushing (invisible follower grid)
-  useFadeRevealProbe('profile.topFollowers', fadeAnim, {
-    enabled: followersWithProfiles.length > 0,
-    deadlineMs: 1400,
-  });
 
   // Loading until the follower list lands; then the followers that have a
   // name or picture, or nothing (the whole section steps aside).
@@ -515,25 +483,7 @@ function TopFollowers({
   );
 
   return (
-    <VisualLayoutProbe
-      scope={visualScope}
-      surface="profile"
-      component="TopFollowers"
-      itemKey={isLoading ? 'top-followers-skeleton' : 'top-followers-loaded'}
-      itemType={isLoading ? 'skeleton' : 'loaded'}
-      style={styles.topFollowersSection}
-      // `reserved` vs `followers` IS the shift: the skeleton grid is always six
-      // cells, while the loaded grid is however many followers have a name or
-      // picture yet — 0 to 6, growing as batched kind-0 metadata lands. Without
-      // `reserved` a log reader sees the loaded count and cannot tell that the
-      // section shrank (or, at zero, unmounted entirely) underneath it.
-      extra={{
-        isLoading,
-        followers: followersWithProfiles.length,
-        reserved: TOP_FOLLOWER_SKELETON_CELLS,
-        shortfall: isLoading ? null : TOP_FOLLOWER_SKELETON_CELLS - followersWithProfiles.length,
-        rawFollowers: topFollowers.length,
-      }}>
+    <View collapsable={false} style={styles.topFollowersSection}>
       <Text
         bold
         size={12}
@@ -555,11 +505,9 @@ function TopFollowers({
             <View style={styles.topFollowersGrid}>{followers.map(renderItem)}</View>
           </Animated.View>
         )}
-        visualKey="profile.topFollowers"
-        visualSurface="profile"
       />
       <Spacer size={16} />
-    </VisualLayoutProbe>
+    </View>
   );
 }
 
@@ -609,10 +557,7 @@ function BannerWithAvatar({
   onSendMoney,
   onShareQr,
   onEditProfile,
-  hasStories,
-  onAvatarPress,
   tier,
-  visualScope,
   identityStyle,
   onIdentityLayout,
   onAvatarLayout,
@@ -640,9 +585,6 @@ function BannerWithAvatar({
   onShareQr: () => void;
   /** Own profile only: opens the kind-0 editor where the Follow pill would be. */
   onEditProfile?: () => void;
-  hasStories?: boolean;
-  onAvatarPress?: () => void;
-  visualScope: string;
   identityStyle?: React.ComponentProps<typeof Animated.View>['style'];
   onIdentityLayout?: (event: LayoutChangeEvent) => void;
   /** The picture's own box within this header — what the handoff waits for. */
@@ -698,7 +640,6 @@ function BannerWithAvatar({
     return () => clearTimeout(timer);
   }, [fadeAnim]);
   // [DEBUG-inv] catches the reveal animation never flushing (invisible pfp)
-  useFadeRevealProbe('profile.avatar', fadeAnim, { deadlineMs: 1500 });
 
   const avatarContent = (
     <ProfileTierRing
@@ -734,19 +675,7 @@ function BannerWithAvatar({
   );
 
   return (
-    <VisualLayoutProbe
-      scope={visualScope}
-      surface="profile"
-      onLayout={onIdentityLayout}
-      component="ProfileBannerHeader"
-      itemKey="profile-banner-header"
-      itemType={bannerState}
-      extra={{
-        isLoading,
-        bannerState,
-        showFollowButton,
-        hasStories: !!hasStories,
-      }}>
+    <View collapsable={false} onLayout={onIdentityLayout}>
       {/* Banner */}
       <View style={[styles.bannerContainer, { backgroundColor: surfaceSecondary }]}>
         {bannerState === 'loading' ? (
@@ -799,18 +728,7 @@ function BannerWithAvatar({
           avatarSettled ? styles.settledReveal : avatarStyle,
           identityStyle,
         ]}>
-        {hasStories && onAvatarPress ? (
-          <Pressable
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="View stories"
-            testID="profile-avatar-stories"
-            onPress={onAvatarPress}>
-            {avatarContent}
-          </Pressable>
-        ) : (
-          avatarContent
-        )}
+        {avatarContent}
       </Animated.View>
 
       {/* Name and NIP-05 */}
@@ -927,7 +845,7 @@ function BannerWithAvatar({
           />
         </HStack>
       </VStack>
-    </VisualLayoutProbe>
+    </View>
   );
 }
 
@@ -1034,7 +952,6 @@ export function UserProfileScreen() {
   const mintUrlParam = params?.mintUrl;
 
   const pubkey = pubkeyParam || (npubParam ? npubToPubkey(npubParam) : '');
-  const profileHeaderVisualScope = `profile.${pubkey ? pubkey.slice(0, 12) : 'unknown'}.header`;
   const addRecentPerson = useRecentPeopleStore((state) => state.addRecentPerson);
 
   useEffect(() => {
@@ -1282,89 +1199,6 @@ export function UserProfileScreen() {
     handleOpenLink
   );
 
-  // ── Instrumentation ───────────────────────────────────────────────────────
-  // The visual-state probe below records what the user saw appear. These record
-  // the data behind it and the render cost: kind-0 metadata, the profile API
-  // (followers / following / reputation), stories and the mint row all land
-  // separately, and each landing can redraw the whole header.
-  useQueryResultLogger(
-    {
-      source: 'UserProfileScreen.profile',
-      status: isMetadataLoading ? 'loading' : isProfileApiLoading ? 'revalidating' : 'ready',
-      count: profileInfoItems.length,
-      extra: {
-        metadataKnown: !!cachedProfile,
-        displayNameKnown: displayName.length > 0,
-        pictureKnown: !!cachedProfile?.picture,
-        bannerKnown: !!cachedProfile?.banner,
-        followerCountKnown: followerCount !== undefined,
-        followingCountKnown: followingCount !== undefined,
-        reputationKnown: reputationScore !== undefined,
-        topFollowers: profileData?.topFollowers?.length ?? 0,
-        mintKnown: !!profileMintUrl,
-        followPending,
-      },
-    },
-    nostrLog
-  );
-  useStateChangeLogger('UserProfileScreen', { followPending, isFollowingProfile }, nostrLog);
-  useWhyDidRender(
-    'UserProfileScreen',
-    {
-      pubkey,
-      cachedProfile,
-      profileData,
-      followerCount,
-      followingCount,
-      reputationScore,
-      profileInfoItems,
-      isMetadataLoading,
-      isProfileApiLoading,
-      isFollowingProfile,
-      followPending,
-      profileMintUrl,
-    },
-    nostrLog
-  );
-  useVisualStateLogger({
-    enabled: !!pubkey,
-    scope: profileHeaderVisualScope,
-    surface: 'profile',
-    component: 'UserProfileScreen',
-    stateKey: 'profile-state',
-    phase: isMetadataLoading
-      ? 'metadata-loading'
-      : isProfileApiLoading
-        ? 'profile-api-loading'
-        : 'ready',
-    state: {
-      aboutVisible: Boolean(cachedProfile?.about),
-      bannerKnown: Boolean(cachedProfile?.banner),
-      displayNameKnown: displayName.length > 0,
-      followerCountKnown: followerCount !== undefined,
-      followingCountKnown: followingCount !== undefined,
-      followPending,
-      hasMintUrl: Boolean(profileMintUrl),
-      isFollowingProfile,
-      isMetadataLoading,
-      isOwnProfile,
-      isProfileApiLoading,
-      lud16Known: Boolean(cachedProfile?.lud16),
-      nip05Known: Boolean(cachedProfile?.nip05),
-      pictureKnown: Boolean(cachedProfile?.picture),
-      profileInfoRows: profileInfoItems.length,
-      reputationKnown: reputationScore !== undefined,
-      showFollowButton: !!nostrKeys?.pubkey && !isOwnProfile && !!pubkey,
-      topFollowers: profileData?.topFollowers?.length ?? 0,
-      websiteKnown: Boolean(cachedProfile?.website),
-    },
-    remeasure: {
-      reason: 'profile-state',
-      minIntervalMs: 300,
-      maxItems: 24,
-    },
-  });
-
   return (
     <Screen
       name="UserProfileScreen"
@@ -1375,7 +1209,6 @@ export function UserProfileScreen() {
       {/* The Send-Message/Send-Money menus present in a FullWindowOverlay whose
           rows never reach iOS AX — this dev-only marker is the waitable
           evidence e2e uses before a coordinate row selection. */}
-      <E2EActionMenuProbe />
       {/* e2e marker: the profile screen has no other stable AX root (stats
           labels collide with the drawer, header actions are AX-collapsed); the
           suffix distinguishes the viewer's OWN profile from someone else's. */}
@@ -1423,7 +1256,6 @@ export function UserProfileScreen() {
         })}
       />
 
-      {morph.probe}
       {pubkey ? (
         <ProfileBody
           onScroll={morph.onScroll}
@@ -1467,7 +1299,6 @@ export function UserProfileScreen() {
                   isOwnProfile ? () => router.push('/(settings-flow)/edit-profile') : undefined
                 }
                 tier={profileTier}
-                visualScope={profileHeaderVisualScope}
               />
 
               <Spacer size={16} />
@@ -1479,7 +1310,6 @@ export function UserProfileScreen() {
                   joinedDate={joinedDate}
                   isLoading={isProfileApiLoading}
                   countsLoading={isProfileCountsLoading}
-                  visualScope={profileHeaderVisualScope}
                 />
               </View>
 
@@ -1510,7 +1340,6 @@ export function UserProfileScreen() {
               <TopFollowers
                 topFollowers={profileData?.topFollowers || []}
                 isLoading={isProfileApiLoading}
-                visualScope={profileHeaderVisualScope}
               />
 
               {/* Profile Info Section */}

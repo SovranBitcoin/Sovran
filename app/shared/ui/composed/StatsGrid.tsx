@@ -57,16 +57,12 @@ export interface GridStat {
 export function StatsGrid({
   stats,
   loading,
-  visualKey,
-  visualSurface,
   testID,
   accessibilityLabel,
 }: {
   /** Four (2x2) or two (2x1). Rendered two per row, in order. */
   stats: readonly GridStat[];
   loading: boolean;
-  visualKey: string;
-  visualSurface: string;
   testID?: string;
   accessibilityLabel?: string;
 }) {
@@ -143,8 +139,6 @@ export function StatsGrid({
           the gutters and corners as it swept, and the tiles read as one slab. */}
       <SkeletonContentCrossfade
         loading={loading}
-        visualKey={visualKey}
-        visualSurface={visualSurface}
         renderSkeleton={() => renderGrid(true)}
         renderContent={() => renderGrid(false)}
       />

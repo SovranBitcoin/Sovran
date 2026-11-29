@@ -153,6 +153,11 @@ describe('Unified rails and payload', () => {
   });
   const control = (id: string) =>
     renderer.root.findAllByProps({ testID: id }).find((node) => typeof node.type === 'string')!;
+  /** A rail is included when its copy row is there and can be tapped. */
+  const railsState = () =>
+    ['onchain', 'bolt12', 'creq']
+      .map((id) => `${id}:${control(`receive-unified-copy-${id}`)?.props.onPress ? '1' : '0'}`)
+      .join(',');
   const qr = () => renderer.root.findByType(PaymentInfo).props.data as string;
 
   it('lists every rail with its own copy row, each copying just its value', async () => {
@@ -163,9 +168,7 @@ describe('Unified rails and payload', () => {
     expect(qr()).toBe('bitcoin:bc1fixture?lno=lnofixture&creq=creqBfixture');
     expect(qr()).not.toContain('lightning=');
     expect(input.onQrPayload).toHaveBeenLastCalledWith({ value: qr(), copyTarget: 'bip321' });
-    expect(control('receive-unified-rails-state').props.accessibilityValue.text).toBe(
-      'onchain:1,bolt12:1,creq:1'
-    );
+    expect(railsState()).toBe('onchain:1,bolt12:1,creq:1');
     // No switches or Advanced section any more.
     expect(
       renderer.root.findAllByProps({ testID: 'receive-unified-advanced-toggle' })
@@ -194,9 +197,7 @@ describe('Unified rails and payload', () => {
     expect(control('receive-unified-unavailable-bolt12')).toBeDefined();
     expect(renderer.root.findAllByProps({ testID: 'receive-unified-copy-bolt12' })).toHaveLength(0);
     expect(JSON.stringify(renderer.toJSON())).toContain(input.bip321.selection.rails[1].reason);
-    expect(control('receive-unified-rails-state').props.accessibilityValue.text).toBe(
-      'onchain:1,bolt12:0,creq:1'
-    );
+    expect(railsState()).toBe('onchain:1,bolt12:0,creq:1');
   });
 
   it('holds the first QR until an enabled request settles', () => {
@@ -218,9 +219,7 @@ describe('Unified rails and payload', () => {
       renderer = TestRenderer.create(<ReceiveUnifiedTab {...input} />);
     });
     expect(renderer.root.findAllByType(PaymentInfo)).toHaveLength(0);
-    expect(control('receive-unified-rails-state').props.accessibilityValue.text).toBe(
-      'onchain:0,bolt12:0,creq:0'
-    );
+    expect(railsState()).toBe('onchain:0,bolt12:0,creq:0');
     expect(JSON.stringify(renderer.toJSON())).not.toContain('private upstream detail');
   });
 });

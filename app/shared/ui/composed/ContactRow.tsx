@@ -2,37 +2,33 @@
  * @fileoverview `ContactRow` — the unified identity row.
  *
  * One row for every contact-shaped thing in the app (nostr profiles, mints,
- * bluetooth peers, geohash channels, self identities) rendered through
+ * bluetooth peers, geohash channels) rendered through
  * `ListRow`. Accepts the native shapes coming out of our stores and APIs so
  * callers don't adapt anything: use the `*Identity` factories below and the
  * component derives avatar, title, subtitle, stats pills, and the NIP-05 badge.
  *
- * Shape:  [avatar/iconCircle] [title (+CURRENT?) / subtitle / stats • NIP-05] [trailing]
+ * Shape:  [avatar/iconCircle] [title / subtitle / stats • NIP-05] [trailing]
  *
  * Multi-identity arrays handle composites — a mint that is also a nostr
  * profile (NUT-06 contact): pass `[mintIdentity(item), nostrIdentity(pubkey, profile)]`
  * and the row renders the mint's avatar/title/balance with the nostr identity
  * supplying reputation/followers pills + the NIP-05 pill at the end of the
  * accent line.
- *
- * Spec: see `docs/contact-row.md`.
  */
 
 import { avatarStateFor } from '@/shared/lib/imageLoadState';
-import { ReactNode, useEffect } from 'react';
+import { ReactNode } from 'react';
 import { withAlpha } from '@/shared/lib/color';
 import type { MintListItem } from 'wallet';
 import { accountUnitLabel } from 'wallet';
 
 import Icon from 'assets/icons';
-import { Avatar } from '@/shared/ui/primitives/Avatar';
 import { SelectableCheck } from '@/shared/ui/primitives/SelectableCheck';
-import { Spinner } from '@/shared/ui/primitives/Spinner';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { View } from '@/shared/ui/primitives/View/View';
 import { ListRow, type ListRowAvatar, type ListRowIconCircle } from '@/shared/ui/composed/ListRow';
-import { TOGGLE_ROW_HAPTICS, type PressHaptics } from '@/shared/ui/primitives/Haptics';
+import { TOGGLE_ROW_HAPTICS } from '@/shared/ui/primitives/Haptics';
 import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
 import {
@@ -50,10 +46,7 @@ import { resolveIdentityName } from '@/shared/lib/identity';
 import { formatRelative } from '@/shared/lib/date';
 import { BLUETOOTH_ACCENT, CONNECTED_ACCENT } from '@/shared/lib/brandColors';
 import { PresenceDot } from '@/shared/ui/primitives/PresenceDot';
-import { paymentLog } from '@/shared/lib/logger';
 import { useCachedProfileStats } from '@/shared/lib/nostr/useEntityCache';
-
-const E2EE_BADGE_ICON = 'mdi:lock-outline';
 
 // ---------------------------------------------------------------------------
 // Identity types
@@ -83,8 +76,6 @@ interface NostrIdentity {
   followerCount?: number;
   followingCount?: number;
   isLoadingProfile?: boolean;
-  /** Membership in a trusted list (`PUBLIC_KEYS`). Renders `Avatar status="VERIFIED"`. */
-  verified?: boolean;
 }
 
 /** Stats that a mint may carry — present on `MintListItem` and on lighter
@@ -109,8 +100,7 @@ interface MintStatFields {
    *  when the mint issues more than sat — an all-sat list stays clean. */
   supportedUnits?: string[];
   /**
-   * Is the mint answering `/v1/info` right now — the dot on its icon, as on a
-   * provider's face. Feedback while scrolling, never a gate: `status` above
+   * Is the mint answering `/v1/info` right now — the dot on its icon. Feedback while scrolling, never a gate: `status` above
    * is what decides whether the row can be picked, and an offline mint stays
    * pickable (a token sent to it is redeemed when it returns). `unknown` and
    * absent both draw nothing.
@@ -130,7 +120,6 @@ interface BleIdentity {
   kind: 'ble';
   peerID: string;
   nickname?: string;
-  picture?: string;
   /** Omit these fields when the caller supplies its own `subtitle` / `trailing`. */
   /** Cached announce-time reachability (true if announce arrived directly or
    *  we had a direct link at announce time). Use `hasDirectLink` for truthful
@@ -158,60 +147,9 @@ interface GeohashIdentity {
   icon?: string;
 }
 
-/**
- * A Routstr AI provider.
- *
- * Providers publish a name and no icon, so the row's face is the seeded avatar
- * every identity without a picture gets, keyed on the node URL. Deliberately
- * its own kind rather than borrowed from `mint`: a mint row falls back to a
- * bank glyph and carries mint statistics, neither of which is true here.
- */
-interface ProviderIdentity {
-  kind: 'provider';
-  baseUrl: string;
-  displayName?: string;
-  /** Sats the wallet holds across the mints this provider redeems. Not the
-   *  wallet total: what matters is what can actually be spent HERE. */
-  spendableSats?: number;
-  /** The cheapest one-message reservation here. Tints the balance: green when
-   *  `spendableSats` covers at least one message, red when it covers none.
-   *  Absent leaves the balance its neutral colour — no price, no verdict. */
-  minMessageSats?: number;
-  /**
-   * How many of its models run in an enclave — a count, never a flag.
-   *
-   * "This provider is end-to-end encrypted" is not a property a provider has:
-   * on the node that badges itself E2EE, 9 of 582 models are sealed and 8 of
-   * those 9 have an identically-named plaintext twin. A lock on the row would
-   * therefore promise an encryption most of its catalog cannot deliver, so
-   * the pill states the count and leaves the claim to the model picker.
-   */
-  encryptedModelCount?: number;
-  status?: 'online' | 'offline' | 'unknown';
-}
+type Identity = NostrIdentity | MintIdentity | BleIdentity | GeohashIdentity;
 
-interface SelfIdentity {
-  kind: 'self';
-  pubkey: string;
-  nickname: string;
-  avatarUrl?: string;
-  isActive: boolean;
-  subtitle?: string;
-}
-
-type Identity =
-  NostrIdentity | MintIdentity | ProviderIdentity | BleIdentity | GeohashIdentity | SelfIdentity;
-
-type StatKey =
-  | 'balance'
-  | 'units'
-  | 'score'
-  | 'audit'
-  | 'reputation'
-  | 'followers'
-  | 'offline'
-  | 'connection'
-  | 'encrypted';
+type StatKey = 'units' | 'score' | 'audit' | 'reputation' | 'followers' | 'offline';
 
 // ---------------------------------------------------------------------------
 // Factories — keep call sites from re-typing `kind:` + field plumbing.
@@ -220,7 +158,7 @@ type StatKey =
 export function nostrIdentity(
   pubkey: string,
   profile?: NostrProfileLike,
-  opts?: { isLoadingProfile?: boolean; verified?: boolean }
+  opts?: { isLoadingProfile?: boolean }
 ): NostrIdentity {
   const score = typeof profile?.score === 'number' ? profile.score : undefined;
   const followerCount = typeof profile?.followers === 'number' ? profile.followers : undefined;
@@ -234,7 +172,6 @@ export function nostrIdentity(
     followerCount,
     followingCount,
     isLoadingProfile: opts?.isLoadingProfile,
-    verified: opts?.verified,
   };
 }
 
@@ -300,7 +237,6 @@ export function mintIdentity(
 export function bleIdentity(peer: {
   peerID: string;
   nickname?: string;
-  picture?: string;
   isConnected?: boolean;
   hasDirectLink?: boolean;
   lastSeen?: number;
@@ -337,16 +273,13 @@ interface ContactRowProps {
   /** One identity, or an array for composites (e.g. mint + nostr). */
   identity: Identity | Identity[];
 
-  title?: string;
   /** Rendered inline at the end of the title row, right-aligned next to the
-   *  name (e.g. a relative last-message timestamp on the conversation list). */
+   *  name (e.g. the follow badge). */
   titleTrailing?: ReactNode;
   /** `null` suppresses the subtitle entirely (pairs with `hideMetadata` for
    *  replies-mode: show the last message, hide the stat pills). */
   subtitle?: string | ReactNode | null;
   hideMetadata?: boolean;
-  /** Default `true`. Set `false` to omit the NIP-05 pill even when present. */
-  showNip05?: boolean;
   /**
    * For a list of people whose rows show the NIP-05 / stats line. Every Nostr
    * row then keeps that line's height from its first frame: a fixed-size
@@ -373,15 +306,11 @@ interface ContactRowProps {
   trailing?: ReactNode;
   /** Set when a `trailing` override is its own tappable control on a row
    *  that also has `onPress` — forwarded to ListRow so the row's ripple
-   *  overlay doesn't swallow the button's taps. Auto-set for the built-in
-   *  inspect button. */
+   *  overlay doesn't swallow the button's taps. */
   trailingInteractive?: boolean;
-  trailingVariant?: 'chevron' | 'spinner' | 'none';
+  trailingVariant?: 'chevron' | 'none';
 
   onPress?: () => void;
-  /** Press haptic, forwarded to ListRow (a light tap on release by default;
-   *  a selection tick when the row only toggles). */
-  haptics?: PressHaptics;
   loading?: boolean;
   /** Animate the stat-accent values (cached→fresh roll-in). Mint rows only;
    *  the accent is keyed by mintUrl so a recycled cell never rolls a neighbour's
@@ -390,7 +319,6 @@ interface ContactRowProps {
   disabled?: boolean;
   disabledReason?: string;
 
-  padding?: 'default' | 'compact';
   testID?: string;
 }
 
@@ -449,20 +377,9 @@ const DEFAULT_STATS_BY_KIND: Record<Identity['kind'], readonly StatKey[]> = {
   // row where a second "people" number alongside followers doesn't earn its
   // space. UserProfileScreen still shows it on the full profile header.
   nostr: ['reputation', 'followers'],
-  // Whether it is answering at all, what is spendable there, how much of its
-  // catalog can answer without reading the prompt, and who the operator is to
-  // the network. Status leads because it is the one that decides whether the
-  // rest of the row matters; reputation before followers, same order the mint
-  // rows use.
-  // Reachability is NOT here: it is the dot on the provider's own face. It
-  // led this list when it was a word, because it decides whether the rest of
-  // the row matters — which is exactly the argument for moving it somewhere
-  // the eye reaches first and nothing has to make room for it.
-  provider: ['balance', 'encrypted', 'reputation', 'followers'],
   mint: ['units', 'score', 'audit', 'reputation', 'followers', 'offline'],
   ble: [],
   geohash: [],
-  self: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -480,21 +397,15 @@ function resolvePicture(ids: Identity[]): string | undefined {
   return (
     find(ids, 'mint')?.iconUrl ??
     find(ids, 'nostr')?.profile?.picture ??
-    find(ids, 'nostr')?.profile?.image ??
-    find(ids, 'self')?.avatarUrl ??
-    find(ids, 'ble')?.picture
+    find(ids, 'nostr')?.profile?.image
   );
 }
 
 function resolveAvatarSeed(ids: Identity[]): string | undefined {
   const mint = find(ids, 'mint');
   if (mint) return mint.mintUrl;
-  const provider = find(ids, 'provider');
-  if (provider) return provider.baseUrl;
   const nostr = find(ids, 'nostr');
   if (nostr) return nostr.pubkey;
-  const self = find(ids, 'self');
-  if (self) return self.pubkey;
   const ble = find(ids, 'ble');
   if (ble) return ble.identitySeed ?? ble.peerID;
   const geohash = find(ids, 'geohash');
@@ -505,19 +416,15 @@ function resolveAvatarSeed(ids: Identity[]): string | undefined {
 function resolveName(ids: Identity[]): string | undefined {
   const mint = find(ids, 'mint');
   const nostr = find(ids, 'nostr');
-  const self = find(ids, 'self');
   const ble = find(ids, 'ble');
   const geohash = find(ids, 'geohash');
-
-  const provider = find(ids, 'provider');
-  if (provider) return provider.displayName || provider.baseUrl.replace(/^https:\/\//, '');
 
   const resolved = resolveIdentityName({
     mintName: mint?.displayName,
     nostrProfile: nostr?.profile,
-    bleNickname: self?.nickname ?? ble?.nickname,
+    bleNickname: ble?.nickname,
     overrideName: geohash?.label ?? geohash?.displayName,
-    pubkey: nostr?.pubkey ?? self?.pubkey ?? ble?.peerID,
+    pubkey: nostr?.pubkey ?? ble?.peerID,
   });
 
   // The helper always returns a string. When the row is a pure-geohash
@@ -532,8 +439,6 @@ function resolveName(ids: Identity[]): string | undefined {
 function resolveTitleFallback(ids: Identity[]): string | undefined {
   const nostr = find(ids, 'nostr');
   if (nostr?.pubkey) return nostr.pubkey;
-  const self = find(ids, 'self');
-  if (self?.pubkey) return self.pubkey;
   const ble = find(ids, 'ble');
   if (ble?.peerID) return ble.peerID;
   const geohash = find(ids, 'geohash');
@@ -567,8 +472,7 @@ function resolveSubtitle(ids: Identity[]): string | undefined {
       ? `~${geohash.displayName} · #${geohash.geohash}`
       : `#${geohash.geohash}`;
   }
-  const self = find(ids, 'self');
-  return self?.subtitle;
+  return undefined;
 }
 
 /** What a value that nobody has counted shows instead of a number. Never `0`:
@@ -598,8 +502,8 @@ function operatorStats(
   const raw = (value: number | undefined) =>
     typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   // The row's own figures first, then the mint's cached operator figures, then
-  // the single owner — where a search, a discovery row, the provider directory
-  // or an earlier profile open may have left the number this row never got.
+  // the single owner — where a search, a discovery row or an earlier profile
+  // open may have left the number this row never got.
   const reputation = raw(nostr?.score) ?? raw(mintStats?.contactReputation) ?? raw(cached?.score);
   const followers =
     raw(nostr?.followerCount) ?? raw(mintStats?.contactFollowers) ?? raw(cached?.followersCount);
@@ -623,56 +527,13 @@ function buildStats(
   cachedOperator: CachedOperatorStats | undefined
 ): RowStat[] {
   const mintStats = find(ids, 'mint')?.stats;
-  const provider = find(ids, 'provider');
   const nostr = find(ids, 'nostr');
-  const ble = find(ids, 'ble');
   const operator = operatorStats(nostr, mintStats, cachedOperator);
 
   const out: RowStat[] = [];
 
   for (const key of keys) {
     switch (key) {
-      case 'balance': {
-        const sats = mintStats?.balance ?? provider?.spendableSats;
-        if (typeof sats === 'number' && sats > 0) {
-          // Only a provider row has a price to hold the balance against, and
-          // only once nagg has priced its catalog.
-          const floor = mintStats ? undefined : provider?.minMessageSats;
-          const affords = floor === undefined ? undefined : sats >= floor;
-          out.push({
-            icon: 'solar:wallet-bold',
-            value: formatCompact(sats),
-            color:
-              affords === undefined
-                ? STAT_COLOR_SOCIAL
-                : affords
-                  ? tints.success
-                  : STAT_COLOR_ERROR,
-            accessibilityLabel: provider
-              ? affords === false
-                ? `${sats} sats spendable here, not enough for one message`
-                : `${sats} sats spendable here`
-              : undefined,
-          });
-        }
-        break;
-      }
-      case 'encrypted': {
-        // A count of sealed models, not a verdict on the provider. Only the
-        // affirmative is shown: a provider that can read your prompts is the
-        // norm, and a pill on every other row would make the one that offers
-        // an alternative harder to spot, not easier.
-        const sealed = provider?.encryptedModelCount;
-        if (typeof sealed === 'number' && sealed > 0) {
-          out.push({
-            icon: E2EE_BADGE_ICON,
-            value: formatCompact(sealed),
-            color: tints.success,
-            accessibilityLabel: `${sealed} end-to-end encrypted models available`,
-          });
-        }
-        break;
-      }
       case 'units': {
         // Only multi-currency mints get the badge — "BTC" on every row of an
         // all-sat list is noise. Keyset-backed, so an advertised-but-keyless
@@ -768,33 +629,6 @@ function buildStats(
           out.push({ icon: STAT_ICONS.offline, value: 'Offline', color: tints.success });
         }
         break;
-      case 'connection':
-        if (ble && ble.isConnected !== undefined) {
-          // Three-state badge: direct link (green), mesh-only (warning), offline.
-          // The mesh-only state is the one users find confusing — peer shows
-          // up but DMs are flaky. Calling it out by icon + word avoids that.
-          const meshOnly = ble.isConnected && ble.hasDirectLink === false;
-          out.push({
-            icon: ble.isConnected
-              ? meshOnly
-                ? 'mdi:lan-disconnect'
-                : 'mdi:broadcast'
-              : 'mdi:clock-outline',
-            value: !ble.isConnected
-              ? typeof ble.lastSeen === 'number'
-                ? formatRelative(ble.lastSeen, 'verbose')
-                : 'Offline'
-              : meshOnly
-                ? 'Mesh-only'
-                : 'Connected',
-            color: ble.isConnected
-              ? meshOnly
-                ? tints.warning
-                : CONNECTED_ACCENT
-              : STAT_COLOR_SOCIAL,
-          });
-        }
-        break;
     }
   }
 
@@ -805,11 +639,9 @@ function buildStats(
 
 export function ContactRow({
   identity,
-  title: titleOverride,
   titleTrailing,
   subtitle: subtitleOverride,
   hideMetadata = false,
-  showNip05 = true,
   reserveAccentLine = false,
   stats: statsOverride,
   selectable = false,
@@ -820,12 +652,10 @@ export function ContactRow({
   trailingInteractive = false,
   trailingVariant,
   onPress,
-  haptics,
   loading,
   animate = false,
   disabled = false,
   disabledReason,
-  padding = 'default',
   testID,
 }: ContactRowProps) {
   // Stat tints intentionally diverge from the theme `success` token: the
@@ -843,16 +673,8 @@ export function ContactRow({
   const primary = identities[0];
   const nostr = find(identities, 'nostr');
   const mint = find(identities, 'mint');
-  const self = find(identities, 'self');
   const ble = find(identities, 'ble');
   const geohash = find(identities, 'geohash');
-  const identityKinds = identities.map((item) => item.kind);
-  const identityKindList = identityKinds.join(',');
-  const mintUrlLength = mint?.mintUrl.length ?? 0;
-  const mintDisplayNameLength = mint?.displayName.length ?? 0;
-  const mintStats = mint?.stats;
-  const hasMintBalance = typeof mintStats?.balance === 'number';
-  const mintBalance = hasMintBalance ? mintStats.balance : null;
 
   const resolvedLoading = loading ?? nostr?.isLoadingProfile ?? false;
   const cachedOperator = useCachedProfileStats(nostr?.pubkey);
@@ -868,11 +690,8 @@ export function ContactRow({
   let avatarProp: ListRowAvatar | undefined;
   let iconCircleProp: ListRowIconCircle | undefined;
 
-  const provider = find(identities, 'provider');
-
   if (mint) {
-    // The same construction as the provider face below: the reachability dot
-    // rides on the icon, where it is read first and costs no width.
+    // The reachability dot rides on the icon, where it is read first and costs no width.
     const presence = mint.stats?.presence;
     leadingNode = (
       <View className="relative">
@@ -890,47 +709,7 @@ export function ContactRow({
         ) : null}
       </View>
     );
-  } else if (nostr?.verified) {
-    // Routes through `leading` so Avatar's `status` prop survives — ListRow's
-    // `avatar` slot doesn't expose it.
-    leadingNode = (
-      <Avatar
-        state={avatarState}
-        picture={picture}
-        seed={seed}
-        name={name}
-        status="VERIFIED"
-        size={AVATAR_SIZE}
-      />
-    );
-  } else if (provider) {
-    // A machine, drawn as one. Same clay and same seeded hues as every person
-    // fallback, because a provider belongs in the same visual family — but a
-    // node is not somebody, and a person silhouette said it was.
-    //
-    // Routed through `leading` rather than the `avatar` slot so the face can
-    // carry its own reachability dot. Whether a provider is answering is the
-    // fact that decides whether the rest of the row matters, and it used to
-    // live at the far end of a stats line as a heartbeat glyph plus the word
-    // "Online" — four rows deep, competing with the balance and the follower
-    // count. On the face it is the first thing read and costs no width, which
-    // is what the stats line was short of.
-    leadingNode = (
-      <View className="relative">
-        <Avatar
-          state={avatarState}
-          seed={seed}
-          name={name}
-          size={AVATAR_SIZE}
-          fallbackKind="robot"
-        />
-        <PresenceDot
-          presence={provider.status === 'unknown' ? null : provider.status}
-          size={AVATAR_SIZE}
-        />
-      </View>
-    );
-  } else if (nostr || self || ble || picture) {
+  } else if (nostr || ble || picture) {
     avatarProp = { picture, seed, name, size: AVATAR_SIZE, state: avatarState };
   } else if (geohash) {
     const isBleTier = geohash.transport === 'ble';
@@ -942,50 +721,26 @@ export function ContactRow({
 
   // ---- Title ------------------------------------------------------------
 
-  const titleBase = titleOverride ?? name;
   const titleFallback = resolveTitleFallback(identities);
-  const isCurrentSelf = !!self?.isActive;
 
   // While loading, keep the title a plain string so ListRow renders the title
   // *skeleton* (a node title bypasses the placeholder, which would otherwise
-  // leak the deterministic word-pair name as a fake "loaded" name). The CURRENT
-  // badge / titleTrailing decorations only make sense once real data is in.
-  let titleNode: string | ReactNode | undefined = titleBase;
-  if (resolvedLoading) {
-    titleNode = titleBase;
-  } else if (!titleBase && titleFallback) {
+  // leak the deterministic word-pair name as a fake "loaded" name).
+  let titleNode: string | ReactNode | undefined = name;
+  if (!resolvedLoading && !name && titleFallback) {
     // A nameless row shows its full identifier, shortened only on screen.
     titleNode = (
       <Text size={16} bold numberOfLines={1} ellipsizeMode="middle" color={foreground}>
         {titleFallback}
       </Text>
     );
-  } else if (isCurrentSelf && titleBase) {
-    titleNode = (
-      <HStack align="center" gap={8}>
-        <Text size={16} bold numberOfLines={1} color={foreground}>
-          {titleBase}
-        </Text>
-        <View
-          style={{
-            paddingHorizontal: 8,
-            paddingVertical: 2,
-            borderRadius: 10,
-            backgroundColor: withAlpha(accent, 0.15),
-          }}>
-          <Text size={11} bold style={{ color: accent }}>
-            CURRENT
-          </Text>
-        </View>
-      </HStack>
-    );
-  } else if (titleTrailing != null && titleBase) {
-    // Name on the left (ellipsizes), titleTrailing (e.g. relative date) pinned
-    // to the right edge of the title column.
+  } else if (!resolvedLoading && titleTrailing != null && name) {
+    // Name on the left (ellipsizes), titleTrailing pinned to the right edge of
+    // the title column.
     titleNode = (
       <HStack align="center" style={{ justifyContent: 'space-between', gap: 8 }}>
         <Text size={16} bold numberOfLines={1} color={foreground} style={{ flexShrink: 1 }}>
-          {titleBase}
+          {name}
         </Text>
         {titleTrailing}
       </HStack>
@@ -994,12 +749,6 @@ export function ContactRow({
 
   // ---- Subtitle ---------------------------------------------------------
 
-  // A provider deliberately has no subtitle. It used to read "Run by <name>",
-  // which meant every row waited on its operator's Nostr profile and changed
-  // under the reader when it landed — the deterministic word pair first, the
-  // real name a second or two later. The operator's standing is still on the
-  // row as the reputation and follower pills; only the name, and the wait for
-  // it, are gone.
   let subtitleNode: string | ReactNode | undefined;
   if (subtitleOverride === null) {
     subtitleNode = undefined;
@@ -1040,7 +789,6 @@ export function ContactRow({
   // ---- Accent (stats + NIP-05) -----------------------------------------
 
   const statKeys = statsOverride ?? DEFAULT_STATS_BY_KIND[primary.kind];
-  const statKeyList = statKeys.join(',');
   const statList: RowStat[] =
     hideMetadata || resolvedLoading
       ? []
@@ -1062,12 +810,10 @@ export function ContactRow({
     (!!mint || (statsOverride != null && statsOverride.length > 0) || holdsAccentLine);
 
   const nip05 =
-    showNip05 && !hideMetadata && !resolvedLoading && nostr?.profile?.nip05
+    !hideMetadata && !resolvedLoading && nostr?.profile?.nip05
       ? { handle: nostr.profile.nip05, pubkey: nostr.pubkey }
       : undefined;
-  const hasNip05 = !!nip05;
-
-  const accentIsEmpty = statList.length === 0 && !hasNip05 && !disabledReason;
+  const accentIsEmpty = statList.length === 0 && !nip05 && !disabledReason;
   const accentNode = reserveAccent ? (
     <RowStatsAccentSkeleton seed={seed} />
   ) : holdsAccentLine && accentIsEmpty ? (
@@ -1102,35 +848,6 @@ export function ContactRow({
     )
   ) : null;
 
-  const logMintInteraction = (
-    event: 'contact_row.mint.inspect_press' | 'contact_row.mint.press'
-  ) => {
-    if (!mint) return;
-    paymentLog.info(event, {
-      identityCount: identities.length,
-      identityKinds: identityKindList,
-      primaryKind: primary.kind,
-      mintUrlLength,
-      displayNameLength: mintDisplayNameLength,
-      hasIconUrl: !!mint.iconUrl,
-      hasBalance: hasMintBalance,
-      balance: mintBalance,
-      unit: mintStats?.unit ?? null,
-      status: mintStats?.status ?? null,
-      worksOffline: mintStats?.worksOffline ?? null,
-      statCount: statList.length,
-      statKeys: statKeyList,
-      resolvedLoading,
-      selectable,
-      selected,
-      disabled,
-      hasOnPress: !!onPress,
-      hasOnToggle: !!onToggle,
-    });
-  };
-
-  const inspectNode = null;
-
   // Trailing badge mirrors the same three-state model the subtitle uses so
   // the row's right edge is honest about DM reachability:
   //  - direct  → green broadcast icon ("ready to DM")
@@ -1147,50 +864,15 @@ export function ContactRow({
       )
     ) : null;
 
-  let trailingNode: ReactNode;
-  let trailingSource: string;
-  let trailingIsInteractive = trailingInteractive;
-  if (trailingOverride !== undefined) {
-    trailingNode = trailingOverride;
-    trailingSource = 'override';
-  } else if (selectable) {
-    trailingNode = selectionNode;
-    trailingSource = 'selection';
-  } else if (trailingVariant === 'spinner') {
-    trailingNode = <Spinner size={20} />;
-    trailingSource = 'spinner';
-  } else if (trailingVariant === 'chevron') {
-    trailingNode = chevronNode;
-    trailingSource = 'chevron';
-  } else if (trailingVariant === 'none') {
-    trailingNode = null;
-    trailingSource = 'none';
-  } else if (inspectNode) {
-    trailingNode = inspectNode;
-    trailingSource = 'inspect';
-    trailingIsInteractive = true;
-  } else if (geohash) {
-    trailingNode = chevronNode;
-    trailingSource = 'geohash-chevron';
-  } else if (bleConnectionNode) {
-    trailingNode = bleConnectionNode;
-    trailingSource = 'ble-connection';
-  } else {
-    trailingNode = null;
-    trailingSource = 'empty';
-  }
+  let trailingNode: ReactNode = null;
+  if (trailingOverride !== undefined) trailingNode = trailingOverride;
+  else if (selectable) trailingNode = selectionNode;
+  else if (trailingVariant === 'chevron') trailingNode = chevronNode;
+  else if (trailingVariant !== 'none') trailingNode = geohash ? chevronNode : bleConnectionNode;
 
   // ---- Interaction ------------------------------------------------------
 
   const effectivePress = onPress ?? (selectable ? () => onToggle?.() : undefined);
-  const trackedPress =
-    mint && effectivePress
-      ? () => {
-          logMintInteraction('contact_row.mint.press');
-          effectivePress();
-        }
-      : effectivePress;
-
   // ---- Skeleton width variation ----------------------------------------
   // When the row is in its loading state, pick deterministic title /
   // subtitle widths from the seed (pubkey / mintUrl / etc.) so a list of
@@ -1202,107 +884,6 @@ export function ContactRow({
   const subtitlePlaceholder = resolvedLoading
     ? pickPlaceholder(seed, SUBTITLE_PLACEHOLDER_WIDTHS)
     : undefined;
-
-  const subtitleSource =
-    subtitleOverride === null
-      ? 'suppressed'
-      : subtitleOverride !== undefined
-        ? typeof subtitleOverride === 'string'
-          ? 'override-string'
-          : 'override-node'
-        : mint && hasMintBalance && mintStats?.unit
-          ? 'mint-balance'
-          : 'derived';
-
-  useEffect(() => {
-    if (!mint) return;
-    paymentLog.debug('contact_row.mint.render', {
-      identityCount: identities.length,
-      identityKinds: identityKindList,
-      primaryKind: primary.kind,
-      mintUrlLength,
-      displayNameLength: mintDisplayNameLength,
-      hasIconUrl: !!mint.iconUrl,
-      hasBalance: hasMintBalance,
-      balance: mintBalance,
-      unit: mintStats?.unit ?? null,
-      status: mintStats?.status ?? null,
-      kymScore: mintStats?.kymScore ?? null,
-      reviewCount: mintStats?.reviewCount ?? null,
-      auditScore: mintStats?.auditScore ?? null,
-      auditState: mintStats?.auditState ?? null,
-      auditTotalOps: mintStats?.auditTotalOps ?? null,
-      worksOffline: mintStats?.worksOffline ?? null,
-      supportedUnits: mintStats?.supportedUnits?.join(',') ?? null,
-      contactFollowers: mintStats?.contactFollowers ?? null,
-      contactReputation: mintStats?.contactReputation ?? null,
-      hasNostrCompanion: !!nostr,
-      hasBleCompanion: !!ble,
-      hasSelfCompanion: !!self,
-      hasGeohashCompanion: !!geohash,
-      resolvedLoading,
-      hideMetadata,
-      showNip05,
-      statKeys: statKeyList,
-      statCount: statList.length,
-      hasNip05,
-      subtitleSource,
-      trailingSource,
-      accentPosition: accentPosition ?? null,
-      selectable,
-      selected,
-      disabled,
-      disabledReasonLength: disabledReason?.length ?? 0,
-      padding,
-      hasOnPress: !!onPress,
-      hasOnToggle: !!onToggle,
-      hasTitleOverride: titleOverride !== undefined,
-      titleOverrideLength: typeof titleOverride === 'string' ? titleOverride.length : null,
-      testIDLength: testID?.length ?? 0,
-    });
-  }, [
-    accentPosition,
-    ble,
-    disabled,
-    disabledReason,
-    geohash,
-    hasMintBalance,
-    hideMetadata,
-    hasNip05,
-    identities.length,
-    identityKindList,
-    mint,
-    mintBalance,
-    mintDisplayNameLength,
-    mintStats?.auditScore,
-    mintStats?.auditState,
-    mintStats?.auditTotalOps,
-    mintStats?.contactFollowers,
-    mintStats?.contactReputation,
-    mintStats?.kymScore,
-    mintStats?.reviewCount,
-    mintStats?.status,
-    mintStats?.supportedUnits,
-    mintStats?.unit,
-    mintStats?.worksOffline,
-    mintUrlLength,
-    nostr,
-    onPress,
-    onToggle,
-    padding,
-    primary.kind,
-    resolvedLoading,
-    selectable,
-    selected,
-    self,
-    showNip05,
-    statKeyList,
-    statList.length,
-    subtitleSource,
-    testID,
-    titleOverride,
-    trailingSource,
-  ]);
 
   return (
     <ListRow
@@ -1316,14 +897,13 @@ export function ContactRow({
       accent={accentNode}
       accentPosition={accentPosition}
       trailing={trailingNode}
-      trailingInteractive={trailingIsInteractive && trailingNode != null}
-      onPress={trackedPress}
-      haptics={haptics ?? (onPress ? undefined : selectable ? TOGGLE_ROW_HAPTICS : undefined)}
+      trailingInteractive={trailingInteractive && trailingNode != null}
+      onPress={effectivePress}
+      haptics={onPress || !selectable ? undefined : TOGGLE_ROW_HAPTICS}
       loading={resolvedLoading}
       disabled={disabled}
       selected={selectable ? Boolean(selected) : undefined}
-      padding={padding}
-      accessibilityLabel={typeof titleBase === 'string' ? titleBase : undefined}
+      accessibilityLabel={name}
       testID={testID}
     />
   );

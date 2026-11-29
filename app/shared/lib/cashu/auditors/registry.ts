@@ -76,10 +76,6 @@ export function auditorDescriptor(id: MintAuditorId): MintAuditorDescriptor | un
   return MINT_AUDITORS.find((auditor) => auditor.id === id);
 }
 
-export const HTTP_MINT_AUDITOR_IDS: readonly MintAuditorId[] = MINT_AUDITORS.filter(
-  (a) => a.transport === 'http'
-).map((a) => a.id);
-
 /**
  * Which auditors run. A default-on auditor runs unless its id is in
  * `disabledIds` (the saved denylist, unchanged since it shipped); a

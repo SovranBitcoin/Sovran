@@ -1,4 +1,3 @@
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { useEffect } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useIsFocused } from 'expo-router/react-navigation';
@@ -36,7 +35,6 @@ export function BackupWordsScreen() {
         </BottomButtons>
       }>
       <View className="gap-6 px-4 py-6">
-        <E2EAccessibilityProbe testID="backup-words" accessibilityLabel="Backup words" value="1" />
         <Text size={16}>
           Write them down in order and keep the paper somewhere safe. Next, we&apos;ll check them
           together.

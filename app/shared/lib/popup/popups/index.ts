@@ -61,12 +61,6 @@ const STATIC_POPUPS = {
     type: 'warning',
   },
   'mints-add-failed': { message: 'Failed to add mints', icon: BANK_ICON, type: 'error' },
-  'manager-not-initialized': {
-    message: 'Manager not initialized',
-    text: 'Please try again.',
-    icon: 'icon:mdi:alert-circle',
-    type: 'error',
-  },
   'recovery-failed': {
     message: 'Recovery failed',
     text: 'An error occurred during recovery.',
@@ -181,19 +175,6 @@ const STATIC_POPUPS = {
     icon: 'icon:mdi:ticket-percent',
     type: 'error',
   },
-  'no-wallet-available': { message: 'No wallet available', icon: WALLET_ICON, type: 'error' },
-  'no-api-key': {
-    message: 'No API key configured',
-    text: 'Please set up your AI credit key.',
-    icon: KEY_ICON,
-    type: 'error',
-  },
-  'send-message-failed': {
-    message: 'Failed to send message',
-    text: 'Please try again.',
-    icon: 'icon:mdi:message-text',
-    type: 'error',
-  },
 
   // token
   'token-redeemed-by-recipient': {
@@ -256,34 +237,6 @@ const STATIC_POPUPS = {
   },
 
   // routstr
-  'routstr-reclaim-done': {
-    message: 'Balance returned to your wallet',
-    icon: 'icon:fluent:wallet-20-filled',
-    type: 'success',
-  },
-  'ai-no-provider': {
-    message: 'Choose an AI provider',
-    text: 'Nothing is sent until you pick who gets paid.',
-    icon: 'icon:mdi:robot',
-    type: 'info',
-  },
-  'ai-payment-options-changed': {
-    message: 'Payment options changed',
-    text: 'Review the provider, model and available funds, then send again.',
-    icon: 'icon:mdi:robot',
-    type: 'info',
-  },
-  'ai-mint-not-accepted': {
-    message: 'This provider does not take your mints',
-    text: 'It redeems ecash only from mints you do not hold. Open its details to see which, or choose another provider.',
-    icon: 'icon:mingcute:bank-fill',
-    type: 'error',
-  },
-  'routstr-reclaim-empty': {
-    message: 'Nothing left to reclaim',
-    icon: 'icon:fluent:wallet-20-filled',
-    type: 'info',
-  },
 
   // qr
   'no-qr-code-found': {
@@ -306,25 +259,6 @@ const STATIC_POPUPS = {
 } as const satisfies Record<string, PopupSpec>;
 
 const PARAM_POPUPS = {
-  'unified-rail-info': (p: { title: string; message: string }): PopupSpec => ({
-    message: p.title,
-    text: p.message,
-    icon: 'icon:mdi:information',
-    type: 'info',
-  }),
-  'mints-added': (p: { added: number; failed?: number }): PopupSpec =>
-    p.failed && p.failed > 0
-      ? {
-          message: `Added ${p.added}, ${p.failed} failed`,
-          icon: ALERT_ICON,
-          type: 'warning',
-        }
-      : {
-          message: `Successfully added ${p.added} mint(s)`,
-          icon: BANK_ICON,
-          type: 'success',
-        },
-
   'recovery-success': (p: { mintCount: number; durationSec: string }): PopupSpec => ({
     message: 'Recovery complete',
     text: `Recovered from ${p.mintCount} mint${p.mintCount !== 1 ? 's' : ''} in ${p.durationSec}s.`,
@@ -357,18 +291,6 @@ const PARAM_POPUPS = {
     text: `This token is in "${p.unit}". Only Bitcoin (sat) tokens can be received.`,
     icon: 'icon:mdi:currency-usd',
     type: 'error',
-  }),
-
-  'model-switched': (p: { modelName: string }): PopupSpec => ({
-    message: `Switched to ${p.modelName}`,
-    icon: 'icon:mdi:robot',
-    type: 'success',
-  }),
-
-  'ai-provider-switched': (p: { providerName: string }): PopupSpec => ({
-    message: `Now using ${p.providerName}`,
-    icon: 'icon:humbleicons:url',
-    type: 'success',
   }),
 
   'camera-permission': (status: 'granted' | 'denied' | 'blocked'): PopupSpec => {
@@ -450,7 +372,7 @@ type ParamPopupKey = keyof typeof PARAM_POPUPS;
 type PopupParams<K extends ParamPopupKey> = Parameters<(typeof PARAM_POPUPS)[K]>[0];
 
 export function staticPopup(key: StaticPopupKey, overrides?: PopupOverrides): void {
-  popup({ ...STATIC_POPUPS[key], ...overrides, e2eProbeKey: key });
+  popup({ ...STATIC_POPUPS[key], ...overrides });
 }
 
 /**
@@ -487,5 +409,5 @@ export function paramPopup<K extends ParamPopupKey>(
   // Same DEV-only probe seam as staticPopup: the key alone is mirrored into
   // AX (never the built message/params), so simulator plans can observe
   // param popups too.
-  popup({ ...build(params), ...overrides, e2eProbeKey: key });
+  popup({ ...build(params), ...overrides });
 }

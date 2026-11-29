@@ -9,13 +9,12 @@
 
 import type { Manager } from '@cashu/coco-core';
 
-import { prepareBolt11MeltQuote, prepareMintQuote } from '@/shared/lib/cashu/cocoOperations';
+import { prepareMintQuote } from '@/shared/lib/cashu/cocoOperations';
 import { reportCocoApiFailure } from '@/shared/lib/cashu/cocoFeedback';
 
 jest.mock('@/shared/lib/cashu/cocoFeedback', () => ({ reportCocoApiFailure: jest.fn() }));
 
 const MINT = 'https://mint.example';
-const INVOICE = 'lnbc10n1pexample';
 
 function fakeManager() {
   const calls: string[] = [];
@@ -99,18 +98,6 @@ describe('prepareMintQuote for bolt11', () => {
     expect(reportCocoApiFailure).not.toHaveBeenCalled();
   });
 
-  it('has no default unit: a quote opened without one is a type error', () => {
-    const coco = fakeManager();
-
-    // @ts-expect-error -- the unit is required, so an amount is never read as sats unasked
-    const withoutUnit = () => prepareMintQuote(coco.asManager, 'bolt11', MINT, 5);
-
-    expect(withoutUnit).toBeInstanceOf(Function);
-    // `length` stops at the first defaulted parameter: five means none has a default.
-    expect(prepareMintQuote).toHaveLength(5);
-    expect(prepareBolt11MeltQuote).toHaveLength(4);
-  });
-
   it('prepares nothing when the quote is refused, reports it and rethrows the same error', async () => {
     const coco = fakeManager();
     const refused = new Error('mint refused quote');
@@ -176,58 +163,6 @@ describe('prepareMintQuote for onchain', () => {
       'quotes.mint.create/ops.mint.prepare',
       refused,
       { method: 'onchain', unit: 'sat' }
-    );
-  });
-});
-
-describe('prepareBolt11MeltQuote', () => {
-  it('creates a melt quote for the invoice, then prepares the operation against it', async () => {
-    const coco = fakeManager();
-
-    const result = await prepareBolt11MeltQuote(coco.asManager, MINT, INVOICE, 'sat');
-
-    expect(coco.calls).toEqual(['quotes.melt.create', 'ops.melt.prepare']);
-    expect(coco.manager.quotes.melt.create).toHaveBeenCalledWith({
-      mintUrl: MINT,
-      method: 'bolt11',
-      methodData: { invoice: INVOICE },
-      unit: 'sat',
-    });
-    expect(coco.manager.ops.melt.prepare).toHaveBeenCalledWith({ quote: coco.meltQuote });
-    expect(result).toBe(coco.meltOperation);
-  });
-
-  it('prepares nothing when the melt quote is refused, reports it and rethrows', async () => {
-    const coco = fakeManager();
-    const refused = new Error('invoice expired');
-    coco.manager.quotes.melt.create.mockRejectedValueOnce(refused);
-
-    await expect(prepareBolt11MeltQuote(coco.asManager, MINT, INVOICE, 'usd')).rejects.toBe(
-      refused
-    );
-
-    expect(coco.manager.ops.melt.prepare).not.toHaveBeenCalled();
-    expect(reportCocoApiFailure).toHaveBeenCalledWith(
-      'quotes.melt.create/ops.melt.prepare',
-      refused,
-      { method: 'bolt11', unit: 'usd' }
-    );
-  });
-
-  it('reports and rethrows when the melt operation is refused after the quote exists', async () => {
-    const coco = fakeManager();
-    const refused = new Error('insufficient balance');
-    coco.manager.ops.melt.prepare.mockRejectedValueOnce(refused);
-
-    await expect(prepareBolt11MeltQuote(coco.asManager, MINT, INVOICE, 'sat')).rejects.toBe(
-      refused
-    );
-
-    expect(coco.manager.ops.melt.prepare).toHaveBeenCalledWith({ quote: coco.meltQuote });
-    expect(reportCocoApiFailure).toHaveBeenCalledWith(
-      'quotes.melt.create/ops.melt.prepare',
-      refused,
-      { method: 'bolt11', unit: 'sat' }
     );
   });
 });

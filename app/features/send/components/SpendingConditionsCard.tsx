@@ -20,14 +20,11 @@ interface SpendingConditionsCardProps {
   conditions: SpendingConditions | null;
   /** Display name for whoever holds the lock key, when we know one. */
   recipientName?: string | null;
-  /** False when the lock key was our assumption rather than their claim. */
-  confirmedRecipient?: boolean;
 }
 
 export function SpendingConditionsCard({
   conditions,
   recipientName = null,
-  confirmedRecipient = true,
 }: SpendingConditionsCardProps): React.ReactElement | null {
   const copy = useMemo(
     () =>
@@ -35,10 +32,10 @@ export function SpendingConditionsCard({
         ? describeSpendingConditionsCopy({
             conditions,
             recipientName,
-            confirmedRecipient,
+            confirmedRecipient: true,
           })
         : null,
-    [conditions, recipientName, confirmedRecipient]
+    [conditions, recipientName]
   );
 
   if (!conditions || !copy) return null;

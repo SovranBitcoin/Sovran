@@ -4,11 +4,8 @@ import { popupLog } from '../../logger';
 import type { PopupIcon } from '../icons';
 import type { PopupTextSegment } from '../format';
 import { usePopupStore } from '@/shared/stores/runtime/popupStore';
-import type { SheetCloseEvent } from '@/shared/stores/runtime/popupStore';
 import type { ActionSheetPayloads } from '../actionSheetTypes';
 import { CompactToast } from '../CompactToast';
-import { E2EStaticToastRenderMarker } from '../E2EToastProbe';
-import type { LiveSheetConfig } from '../liveSheetTypes';
 
 /** Best-effort first stack frame outside the popup module — gives "where did this come from" without a full trace. */
 function getCallerFrame(): string | undefined {
@@ -87,7 +84,6 @@ export type ToastConfig = {
   debugLabel?: string;
   debugFields?: Record<string, unknown>;
   /** Closed static-popup key; never a toast message or payment value. */
-  e2eProbeKey?: string;
 };
 
 type CustomToastConfig = {
@@ -104,18 +100,11 @@ type CustomToastConfig = {
   debugFields?: Record<string, unknown>;
 };
 
-export type SheetConfig = {
+type SheetConfig = {
   message: string;
   submessage?: ReactNode | PopupTextSegment[];
   icon?: PopupIcon;
-  dismissable?: boolean;
-  durationMs?: number;
   buttons?: { text: string; onPress?: () => void; testID?: string }[];
-  buttonLayout?: 'row' | 'stack';
-  onClose?: (event: SheetCloseEvent) => void;
-  live?: LiveSheetConfig;
-  /** DEV-only e2e probe key mirrored into AX by the sheet body. */
-  e2eProbeKey?: string;
 };
 
 /**
@@ -175,19 +164,12 @@ export function showToast(config: ToastConfig) {
     config,
     toastId,
     (props: Record<string, unknown>) =>
-      React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(E2EStaticToastRenderMarker, {
-          probeKey: config.e2eProbeKey,
-        }),
-        React.createElement(CompactToast, {
-          ...props,
-          label: config.label,
-          description: config.description,
-          icon: config.icon,
-        })
-      ),
+      React.createElement(CompactToast, {
+        ...props,
+        label: config.label,
+        description: config.description,
+        icon: config.icon,
+      }),
     ['popup.toast.shown', 'popup.toast.hidden'],
     { label: config.label, variant: config.variant, debugLabel: config.debugLabel },
     { toastId, label: config.label, caller }
@@ -236,10 +218,7 @@ export function showSheet(config: SheetConfig) {
     submessage: describeSubmessage(config.submessage),
     buttonCount: config.buttons?.length ?? 0,
     buttonLabels: config.buttons?.map((b) => b.text),
-    dismissable: config.dismissable ?? true,
-    durationMs: config.durationMs,
     hasIcon: !!config.icon,
-    hasLive: !!config.live,
     caller,
   });
   usePopupStore.getState().open(config);

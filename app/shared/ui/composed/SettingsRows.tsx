@@ -23,19 +23,20 @@ import { View } from '@/shared/ui/primitives/View/View';
 type SettingsListActionItemProps = {
   title: string;
   description?: string;
-  descriptionNumberOfLines?: number;
   onPress: () => void;
   isDanger?: boolean;
   testID?: string;
+  /** Read in place of "title, description". */
+  accessibilityLabel?: string;
 };
 
 export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
   title,
   description,
-  descriptionNumberOfLines,
   onPress,
   isDanger,
   testID,
+  accessibilityLabel,
 }) => {
   const danger = useThemeColor('danger');
   return (
@@ -49,7 +50,10 @@ export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
       // Keep semantics independent of instrumentation. When the explicit label
       // is absent, RN synthesizes the same "title, description" string.
       accessibilityRole="button"
-      accessibilityLabel={testID ? `${title}${description ? `, ${description}` : ''}` : undefined}
+      accessibilityLabel={
+        accessibilityLabel ??
+        (testID ? `${title}${description ? `, ${description}` : ''}` : undefined)
+      }
       onPress={onPress}>
       <PressableFeedback.Scale>
         <ListGroup.Item disabled>
@@ -58,9 +62,7 @@ export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
               {isDanger ? <Text color={danger}>{title}</Text> : title}
             </ListGroup.ItemTitle>
             {description ? (
-              <ListGroup.ItemDescription numberOfLines={descriptionNumberOfLines}>
-                {description}
-              </ListGroup.ItemDescription>
+              <ListGroup.ItemDescription>{description}</ListGroup.ItemDescription>
             ) : null}
           </ListGroup.ItemContent>
           <ListGroup.ItemSuffix />

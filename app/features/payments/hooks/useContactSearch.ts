@@ -61,7 +61,6 @@ export function useContactSearch(searchQuery: string) {
 
   const read = useCachedRead<SearchUsersResponse>({
     store: profileSearchCache,
-    surface: 'searchProfiles',
     key: active ? profileSearchKey(active) : null,
     viewerKey: '',
     focusRevalidate: false,
@@ -69,7 +68,7 @@ export function useContactSearch(searchQuery: string) {
     // An unrelated query is not — it starts from the loading state.
     keepPreviousData: isProfileSearchRefinement,
     classify: (data) => (data.results.length === 0 ? 'empty' : 'ready'),
-    fetcher: async ({ signal, readId, partial }) => {
+    fetcher: async ({ signal, partial }) => {
       const query = active ?? '';
       const paint = (data: SearchUsersResponse) => {
         seedProfiles(data);
@@ -80,7 +79,6 @@ export function useContactSearch(searchQuery: string) {
         client,
         limit: 10,
         signal,
-        readId,
         onCached: paint,
         onUpdate: paint,
       });

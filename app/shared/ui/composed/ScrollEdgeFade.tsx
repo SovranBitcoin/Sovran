@@ -24,7 +24,7 @@
 
 import { useMemo } from 'react';
 import { StyleSheet } from 'react-native';
-import { BlurView, type BlurTint } from 'expo-blur';
+import { BlurView } from 'expo-blur';
 
 import { chromeBlurTint } from '@/shared/styles/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -56,26 +56,12 @@ interface ScrollEdgeFadeProps {
    * Set to `null` to disable the color gradient (blur-only).
    */
   color?: string | null;
-  /** Apply a frosted-glass blur. Default true. */
-  blur?: boolean;
-  /**
-   * BlurView intensity at the fully-blurred end (0-100). Default 10 —
-   * matches `BottomButtons` so top and bottom edge fades on the same
-   * screen render with the same frosted-glass weight.
-   */
-  blurIntensity?: number;
-  /**
-   * BlurView tint. Defaults to `systemChromeMaterialDark` on iOS — the
-   * system material renders true frosted-glass blur that composes
-   * correctly through a gradient mask. Plain `'dark'` is a tinted
-   * overlay, not a blur. Android falls back to `dark`.
-   */
-  blurTint?: BlurTint;
   /** Stack order. Default 50. */
   zIndex?: number;
-  /** Distance from the specified edge in pixels. Default 0. */
-  offset?: number;
 }
+
+/** Matches `BottomButtons`, so both edges of a screen carry the same frosted weight. */
+const BLUR_INTENSITY = 10;
 
 // Eased mask gradients — pre-computed at module load. Stops are eased
 // between three anchors using react-native-easing-gradient's default
@@ -103,11 +89,7 @@ export function ScrollEdgeFade({
   fadeSize,
   colorFadeEnd,
   color,
-  blur = true,
-  blurIntensity = 10,
-  blurTint = chromeBlurTint,
   zIndex = 50,
-  offset = 0,
 }: ScrollEdgeFadeProps) {
   const themeBackground = useThemeColor('surface');
   const pageBackground = useScreenBackground();
@@ -157,14 +139,14 @@ export function ScrollEdgeFade({
         position: 'absolute',
         left: 0,
         right: 0,
-        [edge]: offset,
+        [edge]: 0,
         height,
         zIndex,
       }}>
       {/* Blur layer is iOS-only by design: expo-blur on Android renders as a
           muddy dark tint rather than frosted glass, which made header fades
           look broken. Android keeps the pure eased color gradient below. */}
-      {blur && frostedSurface && (
+      {frostedSurface && (
         <MaskedView
           style={StyleSheet.absoluteFill}
           maskElement={
@@ -174,7 +156,11 @@ export function ScrollEdgeFade({
               style={StyleSheet.absoluteFill}
             />
           }>
-          <BlurView intensity={blurIntensity} tint={blurTint} style={StyleSheet.absoluteFill} />
+          <BlurView
+            intensity={BLUR_INTENSITY}
+            tint={chromeBlurTint}
+            style={StyleSheet.absoluteFill}
+          />
         </MaskedView>
       )}
       {colorGradientColors && (

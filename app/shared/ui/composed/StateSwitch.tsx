@@ -39,15 +39,8 @@ interface StateSwitchProps<T> {
   wave?: 'region' | 'none';
   /** Passed to `SkeletonContentCrossfade`. */
   exit?: 'fade' | 'none';
-  /** Passed to `SkeletonContentCrossfade`. */
-  surfaceColor?: string;
-  /** Passed to `SkeletonContentCrossfade`. */
-  crossfadeContent?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualDisabled?: boolean;
 }
 
 // One key per kind of content: the three data states share a key, so React
@@ -62,13 +55,8 @@ export function StateSwitch<T>({
   renderError,
   wave,
   exit,
-  surfaceColor,
-  crossfadeContent,
   style,
   testID,
-  visualKey,
-  visualSurface,
-  visualDisabled,
 }: StateSwitchProps<T>) {
   const renderContent = () =>
     matchViewState<T, ReactNode>(state, {
@@ -91,14 +79,8 @@ export function StateSwitch<T>({
       renderContent={renderContent}
       wave={wave}
       exit={exit}
-      surfaceColor={surfaceColor}
-      crossfadeContent={crossfadeContent}
       style={style}
       testID={testID}
-      visualKey={visualKey}
-      visualSurface={visualSurface}
-      visualComponent="StateSwitch"
-      visualDisabled={visualDisabled}
     />
   );
 }

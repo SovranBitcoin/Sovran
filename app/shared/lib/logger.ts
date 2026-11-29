@@ -11,9 +11,7 @@
  *   loggerGlobalErrors — uncaught + React-reported error capture (auto-arms)
  *   loggerDefer      — InteractionManager-aware scheduler
  *   loggerHooks      — useRenderLogger / useLifecycleLogger
- *   loggerRender     — useWhyDidRender / useStateChangeLogger /
- *                      useQueryResultLogger / useRowRenderLogger
- *   loggerUI         — <Log> JSX component + UIPath context
+ *   loggerUI         — <Log>, the named screen container
  *
  * Importing this barrel arms the JS-thread monitor as a side effect; the
  * monitor is gated to __DEV__ inside loggerJsThread, so production builds
@@ -25,7 +23,6 @@
 import './loggerJsThread';
 import './loggerUiThread';
 import './loggerGlobalErrors';
-import './loggerRunnerLink';
 import './loggerIdleCounters';
 
 export type { Logger, RedactedError } from './loggerCore';
@@ -39,7 +36,6 @@ export {
   log,
   initLog,
   initPhase,
-  initPhaseSync,
   useInitMount,
   redactError,
   redactKnownSecretSubstrings,
@@ -50,10 +46,8 @@ export {
   nostrLog,
   walletLog,
   paymentLog,
-  feedLog,
   apiLog,
   storeLog,
-  aiLog,
   chatLog,
   bitchatLog,
   popupLog,
@@ -69,13 +63,4 @@ export { stopFrameDropMonitor } from './loggerUiThread';
 export { deferWork } from './loggerDefer';
 export { timedDerive } from './loggerTimedDerive';
 export { useRenderLogger, useLifecycleLogger, useMountLog } from './loggerHooks';
-// `flushRowRenderWindows` stays off the barrel deliberately: it is a teardown
-// hook for tests, which import it from './loggerRender' directly.
-export {
-  useWhyDidRender,
-  useStateChangeLogger,
-  useQueryResultLogger,
-  useRowRenderLogger,
-  countRowRender,
-} from './loggerRender';
 export { Log } from './loggerUI';

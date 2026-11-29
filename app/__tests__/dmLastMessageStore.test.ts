@@ -5,11 +5,10 @@ jest.mock('@/shared/lib/logger', () => ({
   storeLog: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
   redactError: (error: unknown) => error,
 }));
-const mockWrite = jest.fn();
 jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
   createProfileScopedStorage: () => ({
     getItem: async () => null,
-    setItem: (...args: unknown[]) => mockWrite(...args),
+    setItem: async () => {},
     removeItem: async () => {},
   }),
 }));
@@ -21,36 +20,6 @@ const schema = persistRegistry.find((item) => item.name === 'dm-last-message-sto
 beforeEach(async () => {
   await useDmLastMessageStore.persist.rehydrate();
   useDmLastMessageStore.setState({ byPeer: {} });
-  mockWrite.mockClear();
-});
-
-it('writes only newer messages and preserves identity for ignored pages', () => {
-  const { recordLastMessage } = useDmLastMessageStore.getState();
-  recordLastMessage(peer(1), entry);
-  const previous = useDmLastMessageStore.getState();
-  recordLastMessage(peer(1), { ...entry, protocol: 'nip04', atSeconds: 99 });
-  recordLastMessage(peer(1), { ...entry, isOwn: true });
-  expect(useDmLastMessageStore.getState()).toBe(previous);
-  expect(mockWrite).toHaveBeenCalledTimes(1);
-  recordLastMessage(peer(1), { ...entry, protocol: 'nip04', atSeconds: 101, isOwn: true });
-  expect(useDmLastMessageStore.getState().byPeer[peer(1)]).toEqual({
-    protocol: 'nip04',
-    atSeconds: 101,
-    isOwn: true,
-  });
-  expect(mockWrite).toHaveBeenCalledTimes(2);
-});
-
-it('retains the newest 500 peers, including when older pages arrive later', () => {
-  const { recordLastMessage } = useDmLastMessageStore.getState();
-  for (let index = 501; index >= 1; index--) {
-    recordLastMessage(peer(index), { ...entry, atSeconds: index });
-  }
-  const { byPeer } = useDmLastMessageStore.getState();
-  expect(Object.keys(byPeer)).toHaveLength(500);
-  expect(byPeer[peer(1)]).toBeUndefined();
-  expect(byPeer[peer(501)]?.atSeconds).toBe(501);
-  expect(mockWrite).toHaveBeenCalledTimes(500);
 });
 
 it.each([{}, { byPeer: null }, { byPeer: 'invalid' }])(
@@ -80,7 +49,7 @@ it('bounds hydration and round-trips populated data without actions', () => {
   const parsed = schema.parse({ byPeer }) as { byPeer: typeof byPeer };
   expect(Object.keys(parsed.byPeer)).toHaveLength(500);
   expect(parsed.byPeer[peer(0)]).toBeUndefined();
-  useDmLastMessageStore.getState().recordLastMessage(peer(1), entry);
+  useDmLastMessageStore.setState({ byPeer: { [peer(1)]: entry } });
   const options = useDmLastMessageStore.persist.getOptions();
   const stored = JSON.parse(JSON.stringify(options.partialize!(useDmLastMessageStore.getState())));
   expect(stored).toEqual({ byPeer: { [peer(1)]: entry } });
