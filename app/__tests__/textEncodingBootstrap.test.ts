@@ -2,7 +2,9 @@
  * @jest-environment node
  */
 
-import '@bacons/text-decoder/install';
+// The decoder Expo installs on the device before `index.js` runs (Metro runs
+// `expo/src/winter` before the main module), so `shim.js` finds it already there.
+import { TextDecoder } from 'expo/src/winter/TextDecoder';
 
 describe('UTF-8 runtime bootstrap', () => {
   it('encodes and decodes Unicode with the runtime globals', () => {
