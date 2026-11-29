@@ -72,6 +72,8 @@ export interface ColadaConfig {
   enableEcashSendMemo?: boolean;
 
   getPreferredMintUrl?: () => string | undefined;
+  /** Mints the user picked, newest first (see `WalletContext.recentMintUrls`). */
+  getRecentMintUrls?: () => readonly string[];
 
   /**
    * Bulk catalog fetcher. Awaited inside the mint-list build so audit / KYM /
@@ -138,6 +140,7 @@ export function createColada(config: ColadaConfig): ColadaInstance {
 
   const tracker = createWalletContextTracker(manager, {
     getPreferredMintUrl: config.getPreferredMintUrl,
+    getRecentMintUrls: config.getRecentMintUrls,
     getActiveUnit: config.getActiveUnit,
     isTestnutMint: config.isTestnutMint,
     isTestnutAccount: config.isTestnutAccount,

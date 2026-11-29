@@ -140,18 +140,9 @@ export function useActiveUnit(): ActiveUnitState {
       const accountMints = trustedMints.filter(
         (mint) => isTestnutMint(mint.mintUrl) === isTestnutUnit(next)
       );
-      const preferredUrl = useMintStore.getState().selectedMint;
-      const preferred = accountMints.find((m) => m.mintUrl === preferredUrl);
-      if (
-        preferred &&
-        deriveSupportedUnitsFromInfo(
-          preferred.mintInfo,
-          keysetUnitsByMint[preferred.mintUrl]
-        ).includes(nextReal)
-      ) {
-        return;
-      }
-      // Balance IN THE CHOSEN UNIT per mint — colada picks the best target.
+      const { selectedMint: preferredUrl, recentMints } = useMintStore.getState();
+      // The mint picked last that fits; then the one already showing (unless it
+      // was only chosen for a unit since left); then the highest balance.
       const balanceByMint = Object.fromEntries(
         Object.entries(balances.byMintAndUnit ?? {}).map(([url, byUnit]) => [
           url,
@@ -165,7 +156,8 @@ export function useActiveUnit(): ActiveUnitState {
           keysetUnits: keysetUnitsByMint[mint.mintUrl],
         })),
         nextReal,
-        balanceByMint
+        balanceByMint,
+        preferredUrl ? [...recentMints, preferredUrl] : recentMints
       );
       if (!target || target === preferredUrl) return;
       walletLog.info('wallet.unit.mint_followed_unit', {

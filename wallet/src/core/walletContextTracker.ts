@@ -15,6 +15,7 @@ import type { WalletContext } from '../types';
 
 interface WalletContextTrackerConfig {
   getPreferredMintUrl?: () => string | undefined;
+  getRecentMintUrls?: () => readonly string[];
   /**
    * The wallet's ACTIVE unit. The tracker snapshots proofs and balances for
    * every unit, then getContext() serves the view for this unit — balances,
@@ -311,6 +312,7 @@ export function createWalletContextTracker(
         proofAmountsByUnit,
         notesUnavailable,
         preferredMintUrl: config?.getPreferredMintUrl?.(),
+        recentMintUrls: config?.getRecentMintUrls?.(),
       };
     },
     subscribe: (listener) => {

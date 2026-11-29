@@ -199,11 +199,9 @@ function pickFallbackMint(
     }
   }
 
-  if (preferredMintUrl) {
-    const preferred = toFallbackMint(preferredMintUrl);
-    if (preferred) {
-      return preferred;
-    }
+  for (const mintUrl of [preferredMintUrl, ...(walletCtx.recentMintUrls ?? [])]) {
+    const preferred = mintUrl ? toFallbackMint(mintUrl) : null;
+    if (preferred) return preferred;
   }
 
   return (

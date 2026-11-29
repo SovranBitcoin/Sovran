@@ -2198,6 +2198,14 @@ exports[`persisted schema drift mint-store schema matches the golden snapshot fo
           },
           "type": "object",
         },
+        "recentMints": {
+          "default": [],
+          "items": {
+            "maxLength": 2048,
+            "type": "string",
+          },
+          "type": "array",
+        },
         "selectedMint": {
           "maxLength": 2048,
           "type": "string",
@@ -2260,6 +2268,14 @@ exports[`persisted schema drift mint-store schema matches the golden snapshot fo
           },
           "type": "object",
         },
+        "recentMints": {
+          "default": [],
+          "items": {
+            "maxLength": 2048,
+            "type": "string",
+          },
+          "type": "array",
+        },
         "selectedMint": {
           "maxLength": 2048,
           "type": "string",
@@ -2277,6 +2293,7 @@ exports[`persisted schema drift mint-store schema matches the golden snapshot fo
         },
       },
       "required": [
+        "recentMints",
         "activeUnit",
         "standingQuotes",
         "receiveMintByMethod",

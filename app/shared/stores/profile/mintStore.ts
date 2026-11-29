@@ -19,8 +19,14 @@ const profileStorage = createProfileScopedStorage();
  *  see `toRealUnit(activeUnit)` — see wallet `units/accounts`. */
 export type ActiveUnit = AccountUnit;
 
+/** Picks remembered; far more than anyone switches between. */
+const MAX_RECENT_MINTS = 20;
+
 interface MintState {
   selectedMint: string | undefined;
+  /** The mints the person picked, newest first. What the app selects on its
+   *  own (a unit switch, a new wallet) is never recorded here. */
+  recentMints: string[];
   activeUnit: ActiveUnit;
   /** Standing reusable-quote identity per `${mintUrl}|${method}|${unit}` —
    *  pins the receive-hub Bolt12/Onchain tabs to ONE quote so fixed-amount
@@ -40,6 +46,9 @@ interface MintState {
 }
 
 interface MintActions {
+  /** The person chose this mint: select it and remember the choice. */
+  pickMint: (mintUrl: string) => void;
+  /** The app chose it: selected, not remembered. */
   setSelectedMint: (mintUrl: string) => void;
   setActiveUnit: (unit: ActiveUnit) => void;
   setStandingQuote: (key: string, quoteId: string) => void;
@@ -55,6 +64,11 @@ type V2Persisted = { selectedMint?: string };
 
 const PersistedMintStore = z.object({
   selectedMint: z.string().max(2048).optional(),
+  // Additive tolerant field: an old or corrupt blob starts with no picks.
+  recentMints: z
+    .array(z.string().max(2048))
+    .default([])
+    .catch(() => []),
   // Additive tolerant field (no version bump needed): old blobs rehydrate to
   // 'sat'; an unknown persisted value degrades to 'sat' instead of wiping the
   // store (sovran-data persisted-schema invariant).
@@ -110,6 +124,7 @@ export const useMintStore = create<MintStore>({ name: 'mint-store', scope: 'prof
   persist(
     (set) => ({
       selectedMint: undefined,
+      recentMints: [],
       activeUnit: 'sat',
       standingQuotes: {},
       receiveMintByMethod: {},
@@ -118,7 +133,22 @@ export const useMintStore = create<MintStore>({ name: 'mint-store', scope: 'prof
 
       setSelectedMint: (mintUrl: string) => {
         storeLog.info('store.mint.set_selected', { mintUrl });
-        set({ selectedMint: mintUrl });
+        set(({ selectedMint, recentMints }) => ({
+          selectedMint: mintUrl,
+          // An install from before picks were recorded: the selection was theirs.
+          recentMints: recentMints.length === 0 && selectedMint ? [selectedMint] : recentMints,
+        }));
+      },
+
+      pickMint: (mintUrl: string) => {
+        storeLog.info('store.mint.picked', { mintUrl });
+        set(({ recentMints }) => ({
+          selectedMint: mintUrl,
+          recentMints: [mintUrl, ...recentMints.filter((url) => url !== mintUrl)].slice(
+            0,
+            MAX_RECENT_MINTS
+          ),
+        }));
       },
 
       setActiveUnit: (unit: ActiveUnit) => {
@@ -169,6 +199,7 @@ export const useMintStore = create<MintStore>({ name: 'mint-store', scope: 'prof
       migrate: migrateMintStore,
       partialize: (state) => ({
         selectedMint: state.selectedMint,
+        recentMints: state.recentMints,
         activeUnit: state.activeUnit,
         standingQuotes: state.standingQuotes,
         receiveMintByMethod: state.receiveMintByMethod,

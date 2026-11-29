@@ -124,6 +124,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   }, [rawBalanceCtx, activeUnit, inActiveAccount]);
   const manager = useManager();
   const preferredMintUrl = useMintStore((state) => state.selectedMint);
+  const recentMintUrls = useMintStore((state) => state.recentMints);
   const [mintStoreHydrated, setMintStoreHydrated] = useState(
     () => useMintStore.persist?.hasHydrated?.() ?? true
   );
@@ -152,7 +153,9 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
       pool.map((m) => ({
         mintUrl: m.mintUrl,
         balance: amountToNumber(rawBalanceCtx.byMintAndUnit?.[m.mintUrl]?.[activeUnit]?.total),
-      }))
+      })),
+      undefined,
+      useMintStore.getState().recentMints
     )!.mintUrl;
     walletLog.info('wallet.mint.auto_selected', {
       hadPreferred: !!preferredMintUrl,
@@ -363,6 +366,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
       mintBalances: mintBalancesOnly,
       unitBalances,
       preferredMintUrl,
+      recentMintUrls,
       mintMethodCapabilities,
       proofAmounts,
       proofAmountsByUnit: notes.byUnit,
@@ -373,6 +377,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
     mintBalancesOnly,
     unitBalances,
     preferredMintUrl,
+    recentMintUrls,
     mintMethodCapabilities,
     proofAmounts,
     notes,
