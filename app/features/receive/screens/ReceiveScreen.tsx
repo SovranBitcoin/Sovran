@@ -11,7 +11,6 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { setStringAsync } from 'expo-clipboard';
 
 import type { GetInfoResponse } from '@cashu/cashu-ts';
 import { useMints } from '@cashu/coco-react';
@@ -44,7 +43,7 @@ import { useActiveUnit } from '@/features/wallet/hooks/useActiveUnit';
 import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { Text } from '@/shared/ui/primitives/Text';
-import { copyPopup } from '@/shared/lib/popup';
+import { copyToClipboard } from '@/shared/lib/popup';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { CopyRequestCard } from '@/shared/ui/composed/CopyRequestCard';
 import { PaymentInfo } from '@/shared/blocks/PaymentInfo';
@@ -426,8 +425,7 @@ function ReceiveScreenForUnit({
 
   const handleFooterCopy = useCallback(async () => {
     if (!activePayload) return;
-    await setStringAsync(activePayload.value);
-    copyPopup(activePayload.copyTarget);
+    if (!(await copyToClipboard(activePayload.value, activePayload.copyTarget))) return;
     paymentLog.info('receive.qr.footer_copied', {
       tab: selectedTab,
       copyTarget: activePayload.copyTarget,

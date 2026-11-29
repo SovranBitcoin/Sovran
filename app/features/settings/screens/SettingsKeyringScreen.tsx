@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { LoadingIndicator } from '@/shared/blocks/status';
-import * as Clipboard from 'expo-clipboard';
 import { Stack } from 'expo-router';
 import { useNavigationState } from 'expo-router/react-navigation';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
@@ -15,7 +14,7 @@ import { useManager } from '@cashu/coco-react';
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { cashuP2pkPubkeyFromNostrHex, nostrPubkeyHexFromCashuP2pk } from '@/shared/lib/protocolIds';
 import { log, useLifecycleLogger } from '@/shared/lib/logger';
-import { actionMenuPopup, copyPopup, staticPopup } from '@/shared/lib/popup';
+import { actionMenuPopup, copyToClipboard, staticPopup } from '@/shared/lib/popup';
 import { truncateMiddle } from '@/shared/lib/strings';
 import { Section } from '@/shared/ui/composed/Section';
 import type { Keypair } from '@cashu/coco-core';
@@ -508,8 +507,7 @@ export const SettingsKeyringScreen: React.FC = () => {
   );
 
   const handleCopyKey = async (publicKey: string) => {
-    await Clipboard.setStringAsync(publicKey);
-    copyPopup('publicKey');
+    await copyToClipboard(publicKey, 'publicKey');
   };
 
   const canImportCurrentNsec = !!manager && nostrKeysReady && !!nostrKeys?.privateKey;

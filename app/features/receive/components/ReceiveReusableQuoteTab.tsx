@@ -31,8 +31,7 @@ import { Button } from '@/shared/ui/primitives/Button';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
-import { setStringAsync } from 'expo-clipboard';
-import { copyPopup, staticPopup } from '@/shared/lib/popup';
+import { copyToClipboard, staticPopup } from '@/shared/lib/popup';
 import { useMintInfo } from '@/shared/hooks/useMintInfo';
 import { useMempoolAddressSummary } from '@/shared/hooks/useMempoolAddressSummary';
 import Icon from 'assets/icons';
@@ -223,8 +222,7 @@ export const ReceiveReusableQuoteTab = memo(function ReceiveReusableQuoteTab({
 
   const handleCopy = useCallback(async () => {
     if (!request) return;
-    await setStringAsync(request);
-    copyPopup(copy.copyTarget);
+    if (!(await copyToClipboard(request, copy.copyTarget))) return;
     paymentLog.info(`receive.${method}.copied`, { requestLength: request.length });
   }, [request, method, copy.copyTarget]);
 

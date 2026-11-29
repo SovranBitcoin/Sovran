@@ -283,7 +283,16 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
   const scanSources = useMemo(() => createSovranScanSources(nfcAdapter), [nfcAdapter]);
   const clipboardAdapter = useMemo<NonNullable<ColadaProviderProps['clipboardAdapter']>>(
     () => ({
-      writeText: (text) => Clipboard.setStringAsync(text).then(() => {}),
+      // A rejected write is told to the user here; rethrowing keeps the action
+      // from announcing a copy that did not happen.
+      writeText: async (text) => {
+        try {
+          await Clipboard.setStringAsync(text);
+        } catch (error) {
+          staticPopup('copy-failed');
+          throw error;
+        }
+      },
     }),
     []
   );

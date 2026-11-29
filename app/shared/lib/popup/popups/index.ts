@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import { Linking } from 'react-native';
+import { setStringAsync } from 'expo-clipboard';
 import { popup } from './engine';
+import { copyPopup, type CopyTarget } from './copy';
+import { popupLog } from '@/shared/lib/logger';
 import type { PopupOverrides } from './types';
 import type { PopupIcon } from '../icons';
 import type { PopupTextSegment } from '../format';
@@ -448,6 +451,31 @@ type PopupParams<K extends ParamPopupKey> = Parameters<(typeof PARAM_POPUPS)[K]>
 
 export function staticPopup(key: StaticPopupKey, overrides?: PopupOverrides): void {
   popup({ ...STATIC_POPUPS[key], ...overrides, e2eProbeKey: key });
+}
+
+/**
+ * Copy `text` and end in exactly one outcome with its haptic: the copy toast
+ * once the clipboard took it, or "Failed to copy" when it did not. Copy
+ * controls that opt out of the press haptic call this, so a rejected write is
+ * never silent. Resolves whether the text was copied.
+ */
+export async function copyToClipboard(
+  text: string,
+  target: CopyTarget,
+  overrides?: PopupOverrides
+): Promise<boolean> {
+  try {
+    await setStringAsync(text);
+  } catch (error) {
+    popupLog.warn('popup.copy.failed', {
+      target,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    staticPopup('copy-failed');
+    return false;
+  }
+  copyPopup(target, overrides);
+  return true;
 }
 
 export function paramPopup<K extends ParamPopupKey>(

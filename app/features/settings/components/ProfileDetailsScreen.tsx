@@ -4,10 +4,9 @@ import { useShiftLogger } from '@/shared/lib/contentShiftLog';
 import React, { useEffect, useState } from 'react';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { AppState } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { Screen as ScreenWrapper } from '@/shared/ui/composed/Screen';
 import Icon from '@/assets/icons';
-import { copyPopup, type CopyTarget } from '@/shared/lib/popup';
+import { copyToClipboard, type CopyTarget } from '@/shared/lib/popup';
 import { pubkeyToAccountNumber } from '@/shared/lib/nostr/keyDerivation';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -79,8 +78,7 @@ export function ProfileDetailsScreen({
   const handleCopy = async (text: string, target: CopyTarget) => {
     if (text) {
       log.info('settings.profile.copy', { target });
-      await Clipboard.setStringAsync(text);
-      copyPopup(target, { durationMs: 1000 });
+      await copyToClipboard(text, target, { durationMs: 1000 });
     }
   };
 

@@ -19,7 +19,6 @@ import React, { memo, useCallback, useEffect, useState } from 'react';
 import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { Switch as HeroSwitch } from '@/shared/ui/primitives/Switch';
-import { setStringAsync } from 'expo-clipboard';
 
 import type { CreqMintSelection } from '@/features/receive/lib/creqMintSelection';
 import { Surface } from '@/shared/ui/composed/Surface';
@@ -27,7 +26,7 @@ import { CopyRequestRow } from '@/shared/ui/composed/CopyRequestCard';
 import { Section } from '@/shared/ui/composed/Section';
 import { View } from '@/shared/ui/primitives/View/View';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
-import { copyPopup } from '@/shared/lib/popup';
+import { copyToClipboard } from '@/shared/lib/popup';
 import { paymentLog } from '@/shared/lib/logger';
 import Icon from '@/assets/icons';
 import { Text } from '@/shared/ui/primitives/Text';
@@ -90,8 +89,7 @@ export const CreqCustomizationCard = memo(function CreqCustomizationCard({
   }, [mintSelection, onMintToggle, onResetExclusions]);
 
   const handleCopy = useCallback(async () => {
-    await setStringAsync(encodedRequest);
-    copyPopup('paymentRequest');
+    if (!(await copyToClipboard(encodedRequest, 'paymentRequest'))) return;
     paymentLog.info('receive.creq.copied', { requestLength: encodedRequest.length });
   }, [encodedRequest]);
 

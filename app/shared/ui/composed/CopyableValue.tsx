@@ -7,14 +7,13 @@
  */
 
 import { useCallback } from 'react';
-import * as Clipboard from 'expo-clipboard';
 import Icon from 'assets/icons';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { Spacer } from '@/shared/ui/primitives/View/Spacer';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { copyPopup, type CopyTarget } from '@/shared/lib/popup';
+import { copyToClipboard, type CopyTarget } from '@/shared/lib/popup';
 import { paymentLog } from '@/shared/lib/logger';
 import { withAlpha } from '@/shared/lib/color';
 
@@ -36,8 +35,7 @@ export function CopyableValue({ value, display, copyTarget, testID }: CopyableVa
 
   const handleCopyPress = useCallback(async () => {
     paymentLog.info('ui.copyable_value.copy', { copyTarget, valueLength: value.length });
-    await Clipboard.setStringAsync(value);
-    copyPopup(copyTarget);
+    await copyToClipboard(value, copyTarget);
   }, [value, copyTarget]);
 
   return (

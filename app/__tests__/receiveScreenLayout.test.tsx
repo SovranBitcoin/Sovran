@@ -151,9 +151,19 @@ jest.mock('@/runtime/WalletProjection', () => ({
 
 // The popup barrel pulls AmountFormatter → uniwind, which the node test
 // environment can't load; ReceiveScreen only needs copyPopup from it.
-jest.mock('@/shared/lib/popup', () => ({
-  copyPopup: jest.fn(),
-}));
+jest.mock('@/shared/lib/popup', () => {
+  const copyPopup = jest.fn();
+  return {
+    copyPopup,
+    copyToClipboard: async (text: string, target: string) => {
+      await jest
+        .requireMock<{ setStringAsync: (value: string) => Promise<unknown> }>('expo-clipboard')
+        .setStringAsync(text);
+      copyPopup(target);
+      return true;
+    },
+  };
+});
 
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => true),
