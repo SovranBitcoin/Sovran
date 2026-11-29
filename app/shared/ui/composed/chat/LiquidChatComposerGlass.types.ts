@@ -10,7 +10,6 @@ export interface LiquidChatComposerGlassProps {
   onPlusPress: () => void;
   onLayout: (e: LayoutChangeEvent) => void;
   disabled?: boolean;
-  plusDisabled?: boolean;
   placeholder: string;
   bottomPadding: number;
   hasText: boolean;
@@ -19,6 +18,4 @@ export interface LiquidChatComposerGlassProps {
 }
 
 /** Accessible name of the leading [+] button, shared by both tiers. */
-export function plusA11yLabel(plusDisabled: boolean | undefined): string {
-  return plusDisabled ? 'Image attach not supported by this model' : 'Composer actions';
-}
+export const PLUS_A11Y_LABEL = 'Composer actions';

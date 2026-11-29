@@ -46,7 +46,10 @@ import { useLatestRef } from '@/shared/hooks/useLatestRef';
 import { INVARIANT_WHITE } from '@/shared/lib/brandColors';
 import { View } from '@/shared/ui/primitives/View/View';
 
-import { plusA11yLabel, type LiquidChatComposerGlassProps } from './LiquidChatComposerGlass.types';
+import {
+  PLUS_A11Y_LABEL,
+  type LiquidChatComposerGlassProps,
+} from './LiquidChatComposerGlass.types';
 import { BUTTON_SIZE, GAP, ICON_SIZE } from './liquidChatComposerMetrics';
 
 /** `Host` is a native SwiftUI container and takes no Tailwind class. */
@@ -87,7 +90,6 @@ export function LiquidChatComposerGlass({
   onPlusPress,
   onLayout,
   disabled,
-  plusDisabled,
   placeholder,
   bottomPadding,
   hasText,
@@ -179,9 +181,9 @@ export function LiquidChatComposerGlass({
                   buttonStyle('glass'),
                   frame({ width: BUTTON_SIZE, height: BUTTON_SIZE }),
                   glassEffectId('plus', namespaceId),
-                  swiftOpacity(plusDisabled ? 0.35 : 1),
+                  swiftOpacity(1),
                   animation(SEND_SPRING, hasText),
-                  swiftAccessibilityLabel(plusA11yLabel(plusDisabled)),
+                  swiftAccessibilityLabel(PLUS_A11Y_LABEL),
                 ]}
                 onPress={
                   disabled
