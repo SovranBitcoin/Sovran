@@ -47,7 +47,6 @@ import {
   ingestProfiles,
   ingestProfileStats,
   ingestSearchHits,
-  ingestIdentities,
 } from './cache/ingest';
 
 // ---------------------------------------------------------------------------
@@ -251,7 +250,6 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
         { mintUrl: request.mintUrl },
         async (ctx) => {
           const candidates = candidatesFor<MintReviewsSummary>(config.tiers, 'getMintReviews', (t) => () => t.getMintReviews!(request));
-          const mergeReviews = mergeMintReviews();
           const resolvedOf = (agg: TierAggregate<MintReviewsSummary>): ResolvedMintReviews => ({
             tier: agg.tier,
             ...agg.value,
@@ -262,13 +260,7 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
               ...ctx,
               gate: { minItems: 1, capMs: AGGREGATE_CAP_MS.mintReviews },
               count: (summary) => summary.reviewCount,
-              // Reviewer and operator identities ride on nagg's answer; written
-              // through so the reviewer rows show the same reputation the
-              // search list and profile page do.
-              merge: (acc, next, tier) => {
-                if (next.identities) ingestIdentities(cache, next.identities, tier);
-                return mergeReviews(acc, next, tier);
-              },
+              merge: mergeMintReviews(),
               onUpdate: (agg) => request.onUpdate?.(resolvedOf(agg)),
             })
           ).map(resolvedOf);

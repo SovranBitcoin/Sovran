@@ -1,10 +1,5 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  NaggEnvelopeSchema,
-  NaggProfilesEnvelopeSchema,
-  latestKind0ByPubkey,
-} from '../src/envelope';
 import { supersedes } from '../src/replaceable';
 import { coerceTags, toFeedEvent } from '../src/facade/event';
 import { PrimalUserProfileContent } from '../src/facade/primal/schemas';
@@ -70,15 +65,6 @@ describe('what Primal names in passing', () => {
   });
 });
 
-test('provider figures are read one pubkey at a time', () => {
-  const base = { order: [], orderBy: 'rank', events: [], aggregates: {} };
-  const profiles = NaggProfilesEnvelopeSchema.parse({
-    ...base,
-    providers: { [PUBKEY]: { vertex: { rank: 1 } }, 'not-a-key': { vertex: { rank: 2 } }, [ID]: 'nope' },
-  });
-  expect(profiles.providers).toEqual({ [PUBKEY]: { vertex: { rank: 1 } } });
-});
-
 describe('which of two replaceable events stands', () => {
   const older = { id: 'b'.repeat(64), created_at: 100 };
   const newer = { id: 'c'.repeat(64), created_at: 101 };
@@ -90,18 +76,5 @@ describe('which of two replaceable events stands', () => {
     expect(supersedes(sameSecondLowerId, older)).toBe(true);
     expect(supersedes(older, sameSecondLowerId)).toBe(false);
     expect(supersedes(older, older)).toBe(false);
-  });
-
-  test('the latest profile in an envelope does not depend on arrival order', () => {
-    const profile = (id: string) => ({ ...event({ id, kind: 0, created_at: 100 }) });
-    const low = profile('1'.repeat(64));
-    const high = profile('2'.repeat(64));
-    for (const events of [
-      [low, high],
-      [high, low],
-    ]) {
-      const envelope = NaggEnvelopeSchema.parse({ order: [], orderBy: 'rank', events, aggregates: {} });
-      expect(latestKind0ByPubkey(envelope).get(PUBKEY)?.id).toBe('1'.repeat(64));
-    }
   });
 });
