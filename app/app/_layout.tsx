@@ -1,11 +1,10 @@
 import { Stack, DarkTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
 import { setBackgroundColorAsync } from 'expo-system-ui';
 import 'global.css';
 import { initLog, useInitMount } from '@/shared/lib/logger';
-import { LogBox, Platform } from 'react-native';
+import { LogBox, Platform, StatusBar } from 'react-native';
 import { CtaHost } from '@/shared/blocks/CtaHost';
 import { OfflineShell } from '@/shared/blocks/OfflineShell';
 import { useTheme } from '@/runtime/theme';
@@ -76,8 +75,8 @@ function RootLayoutContent() {
   const { currentTheme } = useTheme();
   const [foreground, background] = useThemeColor(['foreground', 'surface'] as const);
 
-  // SDK 56: Android is edge-to-edge and expo-status-bar dropped the
-  // backgroundColor prop. Set the window background (shown THROUGH the
+  // Android is edge-to-edge, so the status bar has no background of its own.
+  // Set the window background (shown THROUGH the
   // translucent status bar) to the theme background so the status-bar area
   // matches the app and doesn't flash on theme/profile switch. No-op on iOS.
   useEffect(() => {
@@ -177,8 +176,7 @@ function RootLayoutContent() {
 
   return (
     <NavigationThemeProvider value={DarkTheme}>
-      {/* SDK 56: expo-status-bar removed the (Android-only) backgroundColor prop. */}
-      <StatusBar style={currentTheme.includes('light') ? 'dark' : 'light'} />
+      <StatusBar barStyle={currentTheme.includes('light') ? 'dark-content' : 'light-content'} />
       <OfflineShell>
         <Stack
           // NOTE: deliberately NOT keyed on the theme. The old key={currentTheme}
