@@ -114,7 +114,6 @@ export const icons: string[] = [
   'material-symbols:report-rounded',
   'material-symbols:settings-outline-rounded',
   'material-symbols:settings-rounded',
-  'mdi:robot',
   'feather:wifi',
   'clarity:internet-of-things-solid',
   'tabler:dots',
