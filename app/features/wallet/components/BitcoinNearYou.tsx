@@ -27,6 +27,7 @@ const MOCK_LAT = 40.758;
 const MOCK_LON = -73.9855;
 
 const MAP_ZOOM = 13;
+const MAP_HEIGHT = 'h-[140px]';
 const MAX_MARKERS = 25;
 
 /** Rough bounding-box radius in degrees (~5 km). */
@@ -87,7 +88,7 @@ function MapPreview({
   );
 
   return (
-    <RNView className="h-[140px] overflow-hidden" pointerEvents="none">
+    <RNView className={`${MAP_HEIGHT} overflow-hidden`} pointerEvents="none">
       {Platform.OS === 'ios' ? (
         <AppleMaps.View
           style={StyleSheet.absoluteFill}
@@ -218,10 +219,25 @@ export async function resolveNearbyCoords(ctx: {
   }
 }
 
+/**
+ * Below the fold, and the heaviest thing on the wallet home: a native map, and
+ * the places store, whose 3 MB cache is read and parsed when its module is
+ * first used. Nothing of it is made until the boot splash has gone; the same
+ * surface at the same height holds its place.
+ */
+export function BitcoinNearYou() {
+  if (useBootMorphCompleted()) return <NearYouCard />;
+  return (
+    <Surface media>
+      <RNView className={MAP_HEIGHT} />
+    </Surface>
+  );
+}
+
 // Component-identity memo: the parent's compile state isn't verified, so this
 // stays until a pass audits the consumer (removal only shifts re-render cost).
 // ast-grep-ignore: no-manual-memo-tsx
-export const BitcoinNearYou = React.memo(function BitcoinNearYou() {
+const NearYouCard = React.memo(function NearYouCard() {
   const foreground = useThemeColor('foreground');
   const mockMode = useSettingsStore((s) => s.mockMode);
 
@@ -229,21 +245,13 @@ export const BitcoinNearYou = React.memo(function BitcoinNearYou() {
     useShallow((s) => ({ placesCache: s.placesCache, fetchPlaces: s.fetchPlaces }))
   );
 
-  // Defer the BTCMap places fetch until *after* the boot splash has morphed
-  // into the QR button. Parsing the ~40k-place response takes 2–3 seconds of
-  // synchronous work on the JS thread, which previously blocked the morph
-  // animation from running. Once the morph is done the user is already on
-  // the wallet — running the fetch then just populates the map below the
-  // fold without affecting first paint.
-  const morphCompleted = useBootMorphCompleted();
   useEffect(() => {
-    if (!morphCompleted) return;
     fetchPlaces().catch((err) => {
       log.warn('bitcoin.nearby.fetch.error', {
         error: err instanceof Error ? err : new Error(String(err)),
       });
     });
-  }, [morphCompleted, fetchPlaces]);
+  }, [fetchPlaces]);
 
   // Privacy: TRUE device coordinates never live in component state. The
   // location effect applies the session-stable safety offset before storing,

@@ -37,6 +37,15 @@ const SCENARIOS = {
       const draw = qr.createQrPathCache?.(parts) ?? qr.encodeQrPath;
       time('a frame of a 10-part code, over 10 laps', 100, (i) => draw(parts[i % 10], 300));`,
   },
+  // Loading the saved BTC Map places: the file's parse and the envelope check.
+  'map-cache': {
+    modules: { zod: 'exports.looseObject = ' },
+    run: `
+      const data = Array.from({ length: 30000 }, (_, id) => ({ id, lat: 42.2762511, lon: 42.7024218, icon: 'hotel', updated_at: '2025-09-18T05:36:26.232Z' }));
+      const raw = JSON.stringify({ state: { placesCache: { data, timestamp: 1 }, placeDetailsCache: {} }, version: 1 });
+      const envelope = zod.object({ data: zod.array(zod.unknown()).max(200000), timestamp: zod.number() });
+      time('parse and check 30,000 places', 3, () => envelope.parse(JSON.parse(raw).state.placesCache));`,
+  },
 };
 
 const PROCESSES = 7;
