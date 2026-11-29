@@ -2,16 +2,22 @@
  * The Search header closes on the right, where iOS's Cancel sits while typing:
  * no profile button on the left, an X on the right that lets an active native
  * search controller go and then returns to the tab Search was opened from
- * (Wallet without a tab navigator). On Android the field stops short of it.
+ * (Wallet without a tab navigator). On Android the field stops short of it. With
+ * the iOS 26 tab bar the collapsed tab button closes instead, so there is no X
+ * here. Leaving Search clears what was typed.
  */
-import { render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 import { Platform, useWindowDimensions } from 'react-native';
 
 import {
   getHeaderTitleWidthBesideRightButton,
   HEADER_LAYOUT,
 } from '@/features/wallet/lib/walletHeader';
-import { SearchCloseProvider, SearchLayout } from '@/shared/ui/composed/SearchLayout';
+import {
+  SearchCloseProvider,
+  SearchLayout,
+  useSearchContext,
+} from '@/shared/ui/composed/SearchLayout';
 
 type HeaderOptions = {
   headerLeft?: () => unknown;
@@ -20,6 +26,8 @@ type HeaderOptions = {
 };
 
 let mockOptions: HeaderOptions = {};
+let mockBody: (() => null) | null = null;
+let mockSetQuery: (query: string) => void = () => {};
 const mockActionProps: Record<string, unknown>[] = [];
 const mockFieldProps: Record<string, unknown>[] = [];
 const mockRawNavigate = jest.fn();
@@ -34,7 +42,14 @@ jest.mock('expo-router', () => {
   }
   Stack.Screen = function Screen({ options }: { options: HeaderOptions }) {
     mockOptions = options;
-    return [options.headerRight?.() ?? null, options.headerTitle?.() ?? null];
+    const Body = mockBody;
+    return (
+      <>
+        {options.headerRight?.() ?? null}
+        {options.headerTitle?.() ?? null}
+        {Body ? <Body /> : null}
+      </>
+    ) as unknown;
   };
   return { Stack };
 });
@@ -105,7 +120,10 @@ describe('the Search header close button', () => {
     const close = jest.fn(() => mockDismissOrder.push('close'));
     render(
       <SearchCloseProvider
-        value={{ close, accessibilityLabel: 'Close search. Returns to Settings' }}>
+        value={{
+          close: { run: close, accessibilityLabel: 'Close search. Returns to Settings' },
+          closedCount: 0,
+        }}>
         {layout}
       </SearchCloseProvider>
     );
@@ -114,6 +132,35 @@ describe('the Search header close button', () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(mockDismissOrder).toEqual(['dismiss', 'close']);
     expect(mockRawNavigate).not.toHaveBeenCalled();
+  });
+
+  it('is left out where the tab bar closes Search', () => {
+    render(
+      <SearchCloseProvider value={{ close: null, closedCount: 0 }}>{layout}</SearchCloseProvider>
+    );
+    expect(mockOptions.headerRight).toBeUndefined();
+    expect(mockActionProps).toHaveLength(0);
+  });
+
+  it('clears the query when Search is left, and only then', () => {
+    let query = '';
+    function Probe() {
+      const search = useSearchContext();
+      query = search.searchQuery;
+      mockSetQuery = search.setQuery;
+      return null;
+    }
+    mockBody = Probe;
+    const at = (closedCount: number) => (
+      <SearchCloseProvider value={{ close: null, closedCount }}>{layout}</SearchCloseProvider>
+    );
+    const view = render(at(0));
+    act(() => mockSetQuery('alice'));
+    view.rerender(at(0));
+    expect(query).toBe('alice');
+    view.rerender(at(1));
+    expect(query).toBe('');
+    mockBody = null;
   });
 
   it('falls back to Wallet without a tab navigator', () => {

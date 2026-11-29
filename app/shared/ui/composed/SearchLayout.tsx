@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { Stack } from 'expo-router';
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
@@ -37,21 +37,29 @@ export const useSearchContext = () => {
 // --- Close ---
 
 type SearchClose = {
-  /** Leaves Search for the tab it was opened from. */
-  close: () => void;
-  /** VoiceOver/TalkBack label naming where closing returns to. */
-  accessibilityLabel: string;
+  /** The header's close button; null where the tab bar has one (iOS 26). */
+  close: {
+    /** Leaves Search for the tab it was opened from. */
+    run: () => void;
+    /** VoiceOver/TalkBack label naming where closing returns to. */
+    accessibilityLabel: string;
+  } | null;
+  /** How often Search has been left for another tab: each time, it starts over. */
+  closedCount: number;
 };
 
 // Without a tab navigator above it (tests, a stray mount), close goes to Wallet.
 const WALLET_CLOSE: SearchClose = {
-  close: () => guardedRouter.raw.navigate('/(drawer)/(tabs)/index'),
-  accessibilityLabel: 'Close search. Returns to Wallet',
+  close: {
+    run: () => guardedRouter.raw.navigate('/(drawer)/(tabs)/index'),
+    accessibilityLabel: 'Close search. Returns to Wallet',
+  },
+  closedCount: 0,
 };
 
 const SearchCloseContext = createContext<SearchClose>(WALLET_CLOSE);
 
-/** The tab navigator tells the Search header where its close button returns to. */
+/** The tab navigator tells Search how it is closed, and when it was. */
 export function SearchCloseProvider({
   value,
   children,
@@ -63,14 +71,15 @@ export function SearchCloseProvider({
 }
 
 function SearchCloseButton() {
-  const { close, accessibilityLabel } = useContext(SearchCloseContext);
+  const { close } = useContext(SearchCloseContext);
+  if (!close) return null;
   return (
     <ScreenHeaderAction
       icon="material-symbols:close-rounded"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={close.accessibilityLabel}
       testID="search-close"
       // An active iOS search controller is let go first, or the tab bar breaks.
-      onPress={() => runAfterNativeSearchDismiss(close)}
+      onPress={() => runAfterNativeSearchDismiss(close.run)}
     />
   );
 }
@@ -119,7 +128,7 @@ type SearchLayoutProps = {
  * The field is always in the header. On iOS the page mounts the native
  * `Stack.SearchBar`, which iOS 26 joins to the tab bar's `role="search"` item;
  * on Android this layout puts the shared glass field in the title slot.
- * The close button sits on the right, where iOS's Cancel sits while typing.
+ * The close button, where the tab bar has none, sits on the right like iOS's Cancel.
  */
 export function SearchLayout({ title, placeholder, searchTestID }: SearchLayoutProps) {
   const [foreground, surface] = useThemeColor(['foreground', 'surface'] as const);
@@ -132,7 +141,16 @@ export function SearchLayout({ title, placeholder, searchTestID }: SearchLayoutP
     setClearKey((prev) => prev + 1);
   };
 
-  const headerRight = () => <SearchCloseButton />;
+  const { close, closedCount } = useContext(SearchCloseContext);
+  // Left, Search starts over: the next visit opens as if it had never been used.
+  useEffect(() => {
+    if (closedCount === 0) return;
+    setSearchQuery('');
+    setSeedText('');
+    setClearKey((prev) => prev + 1);
+  }, [closedCount]);
+
+  const headerRight = close ? () => <SearchCloseButton /> : undefined;
 
   const androidField =
     Platform.OS === 'android'

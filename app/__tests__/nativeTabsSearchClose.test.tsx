@@ -1,11 +1,10 @@
 /**
  * @jest-environment node
  *
- * iOS 26 liquid-glass tabs: pressing the open Search tab goes back to the tab
- * it was opened from. The navigation goes straight to the tab navigator, so
- * the guarded router's 600 ms double-tap cooldown cannot swallow a quick
- * close (it uses the router's unguarded `raw`); a tab picked before the deferred close runs wins; and the Search
- * item tells VoiceOver where closing it returns to.
+ * iOS 26 liquid-glass tabs: opening Search collapses the bar to the tab it was
+ * opened from. That button becomes the X that closes Search: pressing it is the
+ * system selecting that tab again, so nothing here navigates. Any other tab
+ * keeps its own icon, the header has no close button, and leaving Search resets it.
  */
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
@@ -20,6 +19,7 @@ type Listeners = (args: { route: { name: string } }) => {
 };
 let mockListeners: Listeners | undefined;
 const mockTriggers: Record<string, Record<string, unknown>> = {};
+const mockIcons: Record<string, unknown> = {};
 const mockRouterNavigate = jest.fn();
 const mockRawNavigate = jest.fn();
 
@@ -30,13 +30,13 @@ function mockHost(name: string) {
       .createElement(name, null, props.children as React.ReactNode);
 }
 
-let mockSearchClose: { close: () => void; accessibilityLabel: string } | undefined;
+let mockSearch: { close: object | null; closedCount: number } | undefined;
 jest.mock('@/shared/ui/composed/SearchLayout', () => ({
   SearchCloseProvider: (props: {
-    value: { close: () => void; accessibilityLabel: string };
+    value: { close: object | null; closedCount: number };
     children: React.ReactNode;
   }) => {
-    mockSearchClose = props.value;
+    mockSearch = props.value;
     return props.children;
   },
 }));
@@ -45,8 +45,16 @@ jest.mock('@/navigation/DrawerSceneOverlay', () => ({
 }));
 jest.mock('@/navigation/nativeTabs', () => {
   const Trigger = Object.assign(
-    (props: { name: string; unstable_nativeProps: Record<string, unknown> }) => {
+    (props: {
+      name: string;
+      unstable_nativeProps: Record<string, unknown>;
+      children: React.ReactNode;
+    }) => {
       mockTriggers[props.name] = props.unstable_nativeProps;
+      const children = jest
+        .requireActual<typeof import('react')>('react')
+        .Children.toArray(props.children) as React.ReactElement<{ sf?: unknown }>[];
+      mockIcons[props.name] = children.find((child) => child.props.sf)?.props.sf;
       return null;
     },
     { Label: () => null, Icon: () => null }
@@ -80,74 +88,66 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
 jest.mock('assets/icons', () => ({ __esModule: true, default: () => null }));
 jest.mock('react-native', () => ({ View: mockHost('RNView') }));
 
-let frames: (() => void)[] = [];
-beforeEach(() => {
-  frames = [];
-  let id = 0;
-  jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
-    const at = frames.length;
-    frames[at] = () => cb(0);
-    return ++id;
-  });
-  jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((handle) => {
-    frames[(handle as number) - 1] = () => undefined;
-  });
-  mockRouterNavigate.mockClear();
-  mockRawNavigate.mockClear();
-});
-afterEach(() => jest.restoreAllMocks());
-
 function setup() {
   let r!: TestRenderer.ReactTestRenderer;
   act(() => {
     r = TestRenderer.create(<TabLayout />);
   });
-  const on = (name: string) => mockListeners!({ route: { name } });
-  return { r, on };
+  const focus = (name: string) => act(() => mockListeners!({ route: { name } }).focus());
+  return { r, focus };
 }
 
-it('closes Search back to the tab it came from, past the router cooldown', () => {
-  const { r, on } = setup();
-  act(() => on('settings').focus());
-  act(() => on('search').focus());
-  act(() => on('search').tabPress());
-  act(() => frames.forEach((run) => run()));
-  expect(mockRawNavigate).toHaveBeenCalledWith('/(drawer)/(tabs)/settings');
-  expect(mockRouterNavigate).not.toHaveBeenCalled();
-  act(() => r.unmount());
-});
+const WALLET = { default: 'wallet.bifold', selected: 'wallet.bifold' };
+const SETTINGS = { default: 'gearshape', selected: 'gearshape.fill' };
 
-it('drops a queued close when another tab is picked first', () => {
-  const { r, on } = setup();
-  act(() => on('search').focus());
-  act(() => on('search').tabPress());
-  act(() => on('settings').focus());
-  act(() => frames.forEach((run) => run()));
+it.each([
+  ['index', 'Wallet', 'settings', 'Settings', SETTINGS, WALLET],
+  ['settings', 'Settings', 'index', 'Wallet', WALLET, SETTINGS],
+] as const)(
+  'turns the %s button into the X while Search is open, and back',
+  (from, name, other, otherName, otherIcon, ownIcon) => {
+    const { r, focus } = setup();
+    focus(from);
+    expect(mockIcons[from]).toEqual(ownIcon);
+    focus('search');
+    expect(mockIcons[from]).toEqual('xmark');
+    expect(mockTriggers[from]?.tabBarItemAccessibilityLabel).toBe(
+      `Close search. Returns to ${name}`
+    );
+    expect(mockIcons[other]).toEqual(otherIcon);
+    expect(mockTriggers[other]?.tabBarItemAccessibilityLabel).toBe(otherName);
+    // Search keeps its magnifier: one X, on the button that closes.
+    expect(mockIcons.search).toEqual({ default: 'magnifyingglass', selected: 'magnifyingglass' });
+    expect(mockTriggers.search?.tabBarItemAccessibilityLabel).toBe('Search');
+
+    focus(from);
+    expect(mockIcons[from]).toEqual(ownIcon);
+    expect(mockTriggers[from]?.tabBarItemAccessibilityLabel).toBe(name);
+    act(() => r.unmount());
+  }
+);
+
+it('leaves closing to the system: nothing navigates, and the header has no close button', () => {
+  const { r, focus } = setup();
+  focus('search');
+  focus('index');
   expect(mockRawNavigate).not.toHaveBeenCalled();
   expect(mockRouterNavigate).not.toHaveBeenCalled();
+  expect(mockSearch?.close).toBeNull();
   act(() => r.unmount());
 });
 
-it('says where closing Search returns to', () => {
-  const { r, on } = setup();
-  expect(mockTriggers.search?.tabBarItemAccessibilityLabel).toBe('Search');
-  act(() => on('settings').focus());
-  act(() => on('search').focus());
-  expect(mockTriggers.search?.tabBarItemAccessibilityLabel).toBe(
-    'Close search. Returns to Settings'
-  );
-  act(() => r.unmount());
-});
-
-it("gives the Search header's close button the same way out", () => {
-  const { r, on } = setup();
-  expect(mockSearchClose?.accessibilityLabel).toBe('Close search. Returns to Wallet');
-  act(() => on('settings').focus());
-  act(() => on('search').focus());
-  expect(mockSearchClose?.accessibilityLabel).toBe('Close search. Returns to Settings');
-  act(() => mockSearchClose!.close());
-  // A header press is not a tab re-select, so it leaves at once, unguarded.
-  expect(mockRawNavigate).toHaveBeenCalledWith('/(drawer)/(tabs)/settings');
-  expect(mockRouterNavigate).not.toHaveBeenCalled();
+it('counts each time Search is left, and nothing else', () => {
+  const { r, focus } = setup();
+  focus('settings');
+  focus('index');
+  expect(mockSearch?.closedCount).toBe(0);
+  focus('search');
+  focus('search');
+  expect(mockSearch?.closedCount).toBe(0);
+  focus('index');
+  expect(mockSearch?.closedCount).toBe(1);
+  focus('settings');
+  expect(mockSearch?.closedCount).toBe(1);
   act(() => r.unmount());
 });
