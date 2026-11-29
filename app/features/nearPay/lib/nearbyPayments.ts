@@ -27,7 +27,7 @@ import { readProfileRecord } from '@/shared/lib/nostr/useEntityCache';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isSafeToMint } from '@/shared/stores/global/walletRestorePhase';
 import { isPayableNearbyPeer } from './nearbyCapability';
-import { isVerifiedWalletNearby } from './nearbyRadio';
+import { holdForDelivery, isVerifiedWalletNearby } from './nearbyRadio';
 
 export const NEARBY_PAYMENT_PREFIX = 'sovran:payment:1:';
 // Every hex field the token encoder decodes must be even-length hex, or the
@@ -80,6 +80,9 @@ class NearbyPayments {
   private writes: Promise<void> = Promise.resolve();
   private receiving: Promise<void> | null = null;
   private delivering: Promise<void> | null = null;
+  private readonly attempts = new Map<string, Promise<void>>();
+  /** Payments captured and not attempted yet, with what keeps Bluetooth on for that. */
+  private readonly captured = new Map<string, ReturnType<typeof holdForDelivery>>();
   private lastRecoveryAt = 0;
   constructor(
     private readonly manager: Manager,
@@ -114,7 +117,24 @@ class NearbyPayments {
     if (!this.isCurrent()) return Promise.reject(new Error('Wallet profile changed'));
     return this.update((journal) => {
       journal.outbound[operationId] = delivery;
+    }).then(() => {
+      this.captured.set(operationId, holdForDelivery());
     });
+  }
+  /** Coco has made or cancelled the send: a captured payment is attempted now, not at the next drain. */
+  async sendSettled(operationId: string, privateKey: Uint8Array, nickname: string): Promise<void> {
+    if (!this.captured.has(operationId)) return;
+    // An attempt under way may have looked before the token existed.
+    await this.attempts.get(operationId);
+    await this.attempt(operationId, privateKey, nickname);
+  }
+  /** Lets go of every first attempt, as the account's listeners end. */
+  release(): void {
+    for (const operationId of this.captured.keys()) this.letGo(operationId);
+  }
+  private letGo(operationId: string): void {
+    this.captured.get(operationId)?.end();
+    this.captured.delete(operationId);
   }
   async ingest(payload: string, recipientPubkey: string, senderPubkey?: string): Promise<void> {
     if (!this.isCurrent() || payload.length > 60_000) return;
@@ -249,105 +269,126 @@ class NearbyPayments {
     await this.writes.catch(() => undefined);
     if (!this.isCurrent()) return;
     const journal = await this.read();
-    for (const [operationId, delivery] of Object.entries(journal.outbound)) {
+    for (const operationId of Object.keys(journal.outbound)) {
       if (!this.isCurrent()) return;
-      try {
-        const operation = await this.manager.ops.send.get(operationId);
-        if (!operation || operation.state === 'finalized' || operation.state === 'rolled_back') {
-          await this.update((state) => {
-            delete state.outbound[operationId];
-          });
-          // Never sent: whoever is still on the amount step may try again.
-          if (operation?.state !== 'finalized')
-            useNearPaySessionStore.getState().setHandedOver(delivery.sessionID, false);
-          continue;
-        }
-        if (
-          operation.state !== 'pending' ||
-          !operation.token ||
-          delivery.nextAttemptAt > Date.now()
-        )
-          continue;
-        const request = decodePaymentRequest(delivery.creq);
-        const token = operation.token;
-        const payload =
-          delivery.payload ??
-          JSON.stringify({
-            id: request.id,
-            mint:
-              request.mints?.find(
-                (mint) => normalizeMintUrl(mint) === normalizeMintUrl(token.mint)
-              ) ?? token.mint,
-            unit: token.unit ?? 'sat',
-            ...(token.memo ? { memo: token.memo } : {}),
-            proofs: token.proofs.map((proof) => ({ ...proof, amount: proof.amount.toNumber() })),
-          });
-        // Exact bytes persisted once and replayed on both transports and recovery.
+      await this.attempt(operationId, privateKey, nickname);
+    }
+  }
+  /** One attempt at a time for each payment, whoever asks. */
+  private attempt(operationId: string, privateKey: Uint8Array, nickname: string): Promise<void> {
+    let attempt = this.attempts.get(operationId);
+    if (!attempt) {
+      attempt = this.deliverOne(operationId, privateKey, nickname).finally(() =>
+        this.attempts.delete(operationId)
+      );
+      this.attempts.set(operationId, attempt);
+    }
+    return attempt;
+  }
+  private async deliverOne(
+    operationId: string,
+    privateKey: Uint8Array,
+    nickname: string
+  ): Promise<void> {
+    try {
+      if (!this.isCurrent()) return;
+      const delivery = (await this.read()).outbound[operationId];
+      if (!delivery) return;
+      const operation = await this.manager.ops.send.get(operationId);
+      if (!operation || operation.state === 'finalized' || operation.state === 'rolled_back') {
         await this.update((state) => {
-          const value = state.outbound[operationId];
-          if (value) {
-            value.payload = payload;
-            value.nextAttemptAt = Date.now() + 30_000;
-          }
+          delete state.outbound[operationId];
         });
-        if (!this.isCurrent()) return;
-        const nostr = request.transport?.find(
-          (transport) => transport.type === PaymentRequestTransportType.NOSTR
-        );
-        let envelope = delivery.nostrEnvelope;
-        if (nostr && !delivery.nostrAccepted && !envelope) {
-          try {
-            envelope = await sendDirectMessageToRelays.prepare({
-              senderPrivateKey: privateKey,
-              nprofile: nostr.target,
-              message: payload,
-            });
-            const preparedEnvelope = envelope;
-            await this.update((state) => {
-              const value = state.outbound[operationId];
-              if (value) value.nostrEnvelope = preparedEnvelope;
-            });
-          } catch {
-            envelope = undefined;
-          }
-        }
-        if (!this.isCurrent()) return;
-        const results = await Promise.allSettled([
-          // A peer id says nothing on another mesh, or after another handshake.
-          isVerifiedWalletNearby(delivery.peerID, delivery.pubkey)
-            ? sendWithBluetoothAck(
-                delivery.peerID,
-                NEARBY_PAYMENT_PREFIX + payload,
-                nickname,
-                `pay-${operationId}-${Date.now()}`
-              )
-            : Promise.reject(new Error('Recipient is not a verified wallet nearby')),
-          delivery.nostrAccepted
-            ? Promise.resolve()
-            : envelope
-              ? sendDirectMessageToRelays.publish(envelope)
-              : Promise.reject(new Error('No Nostr transport')),
-        ]);
-        await this.update((state) => {
-          const value = state.outbound[operationId];
-          if (value) {
-            value.bleAccepted ||= results[0].status === 'fulfilled';
-            value.nostrAccepted ||= results[1].status === 'fulfilled';
-          }
-        });
-        // ACK / relay acceptance is delivery progress, never payment settlement.
-        if (
-          this.isCurrent() &&
-          results.some((result) => result.status === 'fulfilled') &&
-          useNearPaySessionStore.getState().active?.id === delivery.sessionID
-        )
-          useNearPaySessionStore.getState().complete();
-      } catch (error) {
-        // One corrupt/missing operation must not starve independent deliveries.
-        bitchatLog.warn('bitchat.payment.delivery_deferred', {
-          error: error instanceof Error ? error.name : 'unknown',
-        });
+        this.letGo(operationId);
+        // Never sent: whoever is still on the amount step may try again.
+        if (operation?.state !== 'finalized')
+          useNearPaySessionStore.getState().setHandedOver(delivery.sessionID, false);
+        return;
       }
+      if (operation.state !== 'pending' || !operation.token || delivery.nextAttemptAt > Date.now())
+        return;
+      this.captured.get(operationId)?.renew();
+      const request = decodePaymentRequest(delivery.creq);
+      const token = operation.token;
+      const payload =
+        delivery.payload ??
+        JSON.stringify({
+          id: request.id,
+          mint:
+            request.mints?.find(
+              (mint) => normalizeMintUrl(mint) === normalizeMintUrl(token.mint)
+            ) ?? token.mint,
+          unit: token.unit ?? 'sat',
+          ...(token.memo ? { memo: token.memo } : {}),
+          proofs: token.proofs.map((proof) => ({ ...proof, amount: proof.amount.toNumber() })),
+        });
+      // Exact bytes persisted once and replayed on both transports and recovery.
+      await this.update((state) => {
+        const value = state.outbound[operationId];
+        if (value) {
+          value.payload = payload;
+          value.nextAttemptAt = Date.now() + 30_000;
+        }
+      });
+      if (!this.isCurrent()) return;
+      const nostr = request.transport?.find(
+        (transport) => transport.type === PaymentRequestTransportType.NOSTR
+      );
+      let envelope = delivery.nostrEnvelope;
+      if (nostr && !delivery.nostrAccepted && !envelope) {
+        try {
+          envelope = await sendDirectMessageToRelays.prepare({
+            senderPrivateKey: privateKey,
+            nprofile: nostr.target,
+            message: payload,
+          });
+          const preparedEnvelope = envelope;
+          await this.update((state) => {
+            const value = state.outbound[operationId];
+            if (value) value.nostrEnvelope = preparedEnvelope;
+          });
+        } catch {
+          envelope = undefined;
+        }
+      }
+      if (!this.isCurrent()) return;
+      // A peer id says nothing on another mesh, or after another handshake.
+      const bluetooth = isVerifiedWalletNearby(delivery.peerID, delivery.pubkey)
+        ? sendWithBluetoothAck(
+            delivery.peerID,
+            NEARBY_PAYMENT_PREFIX + payload,
+            nickname,
+            `pay-${operationId}-${Date.now()}`
+          )
+        : Promise.reject(new Error('Recipient is not a verified wallet nearby'));
+      const results = await Promise.allSettled([
+        bluetooth.finally(() => this.letGo(operationId)),
+        delivery.nostrAccepted
+          ? Promise.resolve()
+          : envelope
+            ? sendDirectMessageToRelays.publish(envelope)
+            : Promise.reject(new Error('No Nostr transport')),
+      ]);
+      await this.update((state) => {
+        const value = state.outbound[operationId];
+        if (value) {
+          value.bleAccepted ||= results[0].status === 'fulfilled';
+          value.nostrAccepted ||= results[1].status === 'fulfilled';
+        }
+      });
+      // ACK / relay acceptance is delivery progress, never payment settlement.
+      if (
+        this.isCurrent() &&
+        results.some((result) => result.status === 'fulfilled') &&
+        useNearPaySessionStore.getState().active?.id === delivery.sessionID
+      )
+        useNearPaySessionStore.getState().complete();
+    } catch (error) {
+      this.letGo(operationId);
+      // One corrupt/missing operation must not starve independent deliveries.
+      bitchatLog.warn('bitchat.payment.delivery_deferred', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
     }
   }
 }

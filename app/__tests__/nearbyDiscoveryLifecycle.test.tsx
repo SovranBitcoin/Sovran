@@ -34,7 +34,11 @@ const mockNative = {
   }),
   removeListeners: jest.fn(),
 };
-const mockPayments = { drain: jest.fn(async () => undefined), ingest: jest.fn(async () => true) };
+const mockPayments = {
+  drain: jest.fn(async () => undefined),
+  ingest: jest.fn(async () => true),
+  release: jest.fn(),
+};
 const mockAppStateListeners = new Set<(state: string) => void>();
 let mockScope = 'scope-a';
 let mockNickname = 'alice';
@@ -80,6 +84,7 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
     isInitialized: () => mockCocoReady,
     getInstance: () => ({
       id: 'manager',
+      on: () => () => undefined,
       mint: { getAllTrustedMints: async () => [] },
       wallet: { balances: { byMint: async () => ({}) } },
     }),

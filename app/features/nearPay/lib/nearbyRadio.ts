@@ -1,3 +1,5 @@
+import { AppState } from 'react-native';
+import { BLE_COMMAND_DEADLINE_MS } from 'bitchat-module';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 
 // Bluetooth is the largest constant radio cost the app owns, so nearby
@@ -20,7 +22,33 @@ function hold(publicMesh: boolean): () => void {
 
 /** Ask for nearby discovery until the returned release is called. */
 const holdNearbyRadio = () => hold(false);
-/** The same, joined to the public Bitchat mesh, which wallet discovery never is. */
+/**
+ * The same for one payment's first delivery, whatever is in front: until `end`,
+ * the background, or a deadline that `renew` sets again, whichever is first.
+ */
+export function holdForDelivery(): { renew(): void; end(): void } {
+  if (AppState.currentState === 'background') return { renew: () => {}, end: () => {} };
+  const release = holdNearbyRadio();
+  let deadline: ReturnType<typeof setTimeout> | null = null;
+  const appState = AppState.addEventListener('change', (state) => {
+    if (state === 'background') end();
+  });
+  const end = () => {
+    if (deadline) clearTimeout(deadline);
+    deadline = null;
+    appState.remove();
+    release();
+  };
+  const start = () => (deadline = setTimeout(end, BLE_COMMAND_DEADLINE_MS));
+  const renew = () => {
+    if (!deadline) return;
+    clearTimeout(deadline);
+    start();
+  };
+  start();
+  return { renew, end };
+}
+/** A hold joined to the public Bitchat mesh, which wallet discovery never is. */
 export const holdPublicMesh = () => hold(true);
 
 export const isNearbyRadioHeld = () => holds.size > 0;

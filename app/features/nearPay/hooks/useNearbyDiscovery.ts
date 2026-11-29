@@ -279,12 +279,18 @@ export function useNearbyDiscovery(): void {
       if (state === 'active') pump();
     });
     const interval = setInterval(pump, 5_000);
+    // Coco waits for its listeners, so these only start the attempt.
+    const attempt = ({ operationId }: { operationId: string }) =>
+      void payments.sendSettled(operationId, keys.privateKey, nickname).catch(reportRadio);
+    const sends = [manager.on('send:pending', attempt), manager.on('send:rolled-back', attempt)];
     pump();
     return () => {
       disposed = true;
       messages.remove();
       foreground.remove();
       clearInterval(interval);
+      for (const off of sends) off();
+      payments.release();
     };
   }, [keys, identityMaterial, nickname]);
 

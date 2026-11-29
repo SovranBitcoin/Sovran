@@ -167,7 +167,7 @@ function startNativeBLE({
 }
 
 /** How long a native start or stop may take before it counts as failed. */
-const COMMAND_DEADLINE_MS = 15_000;
+export const BLE_COMMAND_DEADLINE_MS = 15_000;
 
 /** A start or stop that missed its deadline. `landed` settles if native ever answers it. */
 export class BLEDeadlineError extends Error {
@@ -179,7 +179,7 @@ export class BLEDeadlineError extends Error {
 
 function withDeadline(command: Promise<void>): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new BLEDeadlineError(command)), COMMAND_DEADLINE_MS);
+    const timer = setTimeout(() => reject(new BLEDeadlineError(command)), BLE_COMMAND_DEADLINE_MS);
     command.finally(() => clearTimeout(timer)).then(resolve, reject);
   });
 }

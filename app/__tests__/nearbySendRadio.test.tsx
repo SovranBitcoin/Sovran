@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { createElement, type ReactElement, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
-import { PaymentRequest, PaymentRequestTransportType } from '@cashu/cashu-ts';
+import { Amount, PaymentRequest, PaymentRequestTransportType } from '@cashu/cashu-ts';
 import type { Manager } from '@cashu/coco-core';
 import type { BLEPeer } from 'bitchat-module';
 import { nprofileEncode } from 'nostr-tools/nip19';
@@ -39,13 +39,22 @@ const mockNative = {
   },
   removeListeners: () => undefined,
 };
+const mockPrepare = jest.fn(async (): Promise<unknown> => Promise.reject(new Error('offline')));
 const mockVault = new Map<string, string>();
 let mockSend: { state: string; token?: unknown } | null = null;
-const mockManager = {
+const mockEvents = new Map<string, Set<(event: unknown) => void>>();
+/** A new one each test: the journal's service belongs to it. */
+const mockNewManager = () => ({
+  on: (name: string, listener: (event: unknown) => void) => {
+    if (!mockEvents.has(name)) mockEvents.set(name, new Set());
+    mockEvents.get(name)!.add(listener);
+    return () => mockEvents.get(name)!.delete(listener);
+  },
   ops: { send: { get: async () => mockSend } },
   mint: { getAllTrustedMints: async () => [] },
   wallet: { balances: { byMint: async () => ({}) } },
-};
+});
+let mockManager = mockNewManager();
 const MINT = 'https://mint.example';
 let mockEntry: Record<string, unknown> = { destination: 'sendEcash' };
 let mockOpenAmount: () => void = () => undefined;
@@ -110,7 +119,7 @@ jest.mock('@/shared/lib/persist/secureVault', () => ({
 jest.mock('@/shared/lib/nostr/sendDirectMessage', () => ({
   ...jest.requireActual('@/shared/lib/nostr/sendDirectMessage'),
   sendDirectMessageToRelays: {
-    prepare: async () => Promise.reject(new Error('offline')),
+    prepare: () => mockPrepare(),
     publish: async () => Promise.reject(new Error('offline')),
   },
 }));
@@ -253,9 +262,9 @@ const { useNearbyDiscovery } =
   require('@/features/nearPay/hooks/useNearbyDiscovery') as typeof import('@/features/nearPay/hooks/useNearbyDiscovery');
 const { useStartNearbySend } =
   require('@/features/nearPay/hooks/useStartNearbySend') as typeof import('@/features/nearPay/hooks/useStartNearbySend');
-const { useNearbyRadio, isNearbyRadioHeld, isPublicMeshHeld } =
+const { useNearbyRadio, holdForDelivery, isNearbyRadioHeld, isPublicMeshHeld } =
   require('@/features/nearPay/lib/nearbyRadio') as typeof import('@/features/nearPay/lib/nearbyRadio');
-const { captureNearbyDelivery } =
+const { captureNearbyDelivery, nearbyPayments } =
   require('@/features/nearPay/lib/nearbyPayments') as typeof import('@/features/nearPay/lib/nearbyPayments');
 const { useBLEPeerDirectory } =
   require('@/features/bitchat/hooks/useBLEPeers') as typeof import('@/features/bitchat/hooks/useBLEPeers');
@@ -349,6 +358,7 @@ function open(element: ReactElement): Screen {
   return screen;
 }
 
+let owner: { unmount(): void };
 let pick: (peer: BLEPeer) => Promise<void> = async () => undefined;
 function Owner() {
   useNearbyDiscovery();
@@ -399,7 +409,20 @@ const meshes = () => mockNative.startBLE.mock.calls.map((args) => (args[6] ? 'wa
 const amount = () => createElement(AmountFlowContent, { headerMode: 'none' });
 
 /** Opens the amount step for a nearby person picked on `from`. */
-async function pickNearby(from: 'the peer list' | 'a Send row') {
+async function pickNearby(from: 'the radar' | 'the peer list' | 'a Send row') {
+  if (from === 'the radar') {
+    // Its amount step is inline: the radar stays the screen in front.
+    const radar = open(createElement(Radar));
+    await flush();
+    verify();
+    const { peerID, nostrPubkeyHex, creq } = shown();
+    act(() =>
+      useNearPaySessionStore
+        .getState()
+        .start({ peerID, nostrPubkeyHex, creq, nickname: 'bob', hasDirectLink: true, lastSeen: 0 })
+    );
+    return radar;
+  }
   if (from === 'the peer list') open(createElement(Radar));
   else open(createElement(Send));
   const list = open(createElement(from === 'the peer list' ? PeerList : Radar));
@@ -416,10 +439,44 @@ async function pickNearby(from: 'the peer list' | 'a Send row') {
   return screen;
 }
 
+const TOKEN = {
+  mint: MINT,
+  unit: 'sat',
+  proofs: [{ id: '00'.repeat(8), amount: Amount.from(1), secret: 's', C: '02' + 'cd'.repeat(32) }],
+};
+/** The payments that reached native, and when. */
+const sentPayments = () =>
+  mockNative.sendBLEPrivateMessage.mock.calls.filter((args) =>
+    String(args[1]).startsWith('sovran:payment:1:')
+  );
+const tell = async (name: string, event: unknown) => {
+  await act(async () => {
+    mockListeners.get(name)?.forEach((listener) => listener(event));
+    await jest.advanceTimersByTimeAsync(0);
+  });
+};
+const answer = (status: string) =>
+  tell('onBLEDeliveryStatus', { messageID: sentPayments().at(-1)![3], status });
+/** The journal takes the payment; the token does not exist yet. */
+const bind = () => act(async () => capture()!('send-a'));
+/** Coco has made the token. The hand-off screen covers whatever is in front. */
+async function tokenMade() {
+  mockSend = { state: 'pending', token: TOKEN };
+  await act(async () => {
+    mockEvents.get('send:pending')?.forEach((listener) => listener({ operationId: 'send-a' }));
+  });
+  open(createElement('view'));
+  await flush();
+}
+
 beforeEach(async () => {
   jest.useFakeTimers({ now: 1_800_000_000_000 });
   jest.clearAllMocks();
+  mockManager = mockNewManager();
   mockVault.clear();
+  mockPrepare.mockReset().mockRejectedValue(new Error('offline'));
+  mockNative.sendBLEPrivateMessage.mockReset().mockResolvedValue('sent');
+  mockEvents.clear();
   mockSend = { state: 'prepared' };
   mockEntry = { destination: 'sendEcash' };
   top = null;
@@ -442,7 +499,7 @@ beforeEach(async () => {
       authenticatedNoiseFingerprint: nearbyNoiseIdentity(PEER_NOISE).fingerprint,
     },
   ]);
-  mount(createElement(Owner));
+  owner = mount(createElement(Owner));
   await flush();
 });
 
@@ -510,6 +567,8 @@ it('lets go once the journal has the payment, and takes it up again if that was 
   await pickNearby('a Send row');
   await flush(GRACE * 2);
   await act(async () => capture()!('send-a'));
+  // Its first delivery holds on, and never comes.
+  await flush(15_000);
   expect(isNearbyRadioHeld()).toBe(false);
   await flush(GRACE);
   expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
@@ -535,6 +594,7 @@ it('stays let go when the payment was received, or when the journal could not ta
   expect(isNearbyRadioHeld()).toBe(true);
 
   await act(async () => bind('send-a'));
+  await flush(15_000);
   expect(isNearbyRadioHeld()).toBe(false);
   mockSend = { state: 'finalized' };
   await flush(5_000);
@@ -640,4 +700,241 @@ it('both places a nearby person is picked start the send through the hook tested
     expect(readFileSync(join(__dirname, '..', file), 'utf8')).toMatch(
       /handleSelectPeer = \(peer: BLEPeer\) =>\s+startNearbySend\(peer/
     );
+});
+
+describe('the first delivery attempt', () => {
+  it.each(['the radar', 'the peer list', 'a Send row'] as const)(
+    'of a payment to a person picked on %s goes over Bluetooth at once',
+    async (from) => {
+      await pickNearby(from);
+      await flush(GRACE * 2);
+      await bind();
+      await flush(2_000);
+      await tokenMade();
+
+      expect(sentPayments()).toHaveLength(1);
+      expect(sentPayments()[0]![0]).toBe(PEER);
+      expect(mockNative.stopBLE).not.toHaveBeenCalled();
+      expect(meshes()).toEqual(['wallet']);
+    }
+  );
+
+  it('is asked of nobody but the verified wallet, and the hold then ends at once', async () => {
+    const step = await pickNearby('a Send row');
+    await flush(GRACE * 2);
+    await bind();
+    step.blur();
+    expect(isNearbyRadioHeld()).toBe(true);
+    // Another device under the same peer id.
+    const other = nearbyNoiseIdentity('04'.repeat(32)).fingerprint;
+    mockNative.getBLEPeers.mockImplementation(() => [
+      {
+        peerID: PEER,
+        nickname: 'x',
+        isConnected: true,
+        hasDirectLink: true,
+        lastSeen: Date.now(),
+        authenticatedNoiseFingerprint: other,
+      },
+    ]);
+    await tokenMade();
+
+    expect(sentPayments()).toHaveLength(0);
+    expect(isNearbyRadioHeld()).toBe(false);
+  });
+
+  it.each(['delivered', 'failed'])('keeps the wallet mesh on until it is %s', async (status) => {
+    await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    await tokenMade();
+    await flush(5_000);
+    expect(isNearbyRadioHeld()).toBe(true);
+    expect(isPublicMeshHeld()).toBe(false);
+    expect(sentPayments()).toHaveLength(1);
+
+    await answer(status);
+    expect(isNearbyRadioHeld()).toBe(false);
+    await flush(GRACE);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    // The next attempt keeps its schedule, and needs a view that holds the mesh.
+    await flush(60_000);
+    expect(sentPayments()).toHaveLength(1);
+  });
+
+  it('that native never answers ends after 12 s', async () => {
+    mockNative.sendBLEPrivateMessage.mockImplementation(() => new Promise(() => undefined));
+    await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    await tokenMade();
+    await flush(11_999);
+    expect(isNearbyRadioHeld()).toBe(true);
+    await flush(1);
+    expect(isNearbyRadioHeld()).toBe(false);
+  });
+
+  it('that never starts lets go 15 s after capture', async () => {
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    step.blur();
+    await flush(14_999);
+    expect(isNearbyRadioHeld()).toBe(true);
+    await flush(1);
+    expect(isNearbyRadioHeld()).toBe(false);
+    // A start after that does not take it again.
+    await tokenMade();
+    expect(isNearbyRadioHeld()).toBe(false);
+    expect(sentPayments()).toHaveLength(0);
+  });
+
+  it('that stalls before Bluetooth lets go 15 s after it started, not after capture', async () => {
+    mockPrepare.mockImplementation(() => new Promise(() => undefined));
+    await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    await flush(10_000);
+    await tokenMade();
+    await flush(14_999);
+    expect(isNearbyRadioHeld()).toBe(true);
+    await flush(1);
+    expect(isNearbyRadioHeld()).toBe(false);
+  });
+
+  it('that breaks lets go at once', async () => {
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    step.blur();
+    jest.spyOn(mockVault, 'get').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    await tokenMade();
+    expect(isNearbyRadioHeld()).toBe(false);
+  });
+
+  it('of a send that was cancelled lets go at once, and the amount step may try again', async () => {
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    step.blur();
+    mockSend = { state: 'rolled_back' };
+    await act(async () => {
+      mockEvents.get('send:rolled-back')?.forEach((fn) => fn({ operationId: 'send-a' }));
+    });
+    await flush();
+    expect(isNearbyRadioHeld()).toBe(false);
+    step.focus();
+    expect(isNearbyRadioHeld()).toBe(true);
+  });
+
+  it('ends in the background and is not taken up again, nor taken there', async () => {
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    await tokenMade();
+    moveApp('background');
+    expect(isNearbyRadioHeld()).toBe(false);
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    moveApp('active');
+    await flush();
+    expect(isNearbyRadioHeld()).toBe(false);
+
+    top!.close();
+    act(() =>
+      useNearPaySessionStore
+        .getState()
+        .setHandedOver(useNearPaySessionStore.getState().active!.id, false)
+    );
+    await flush();
+    verify();
+    const take = capture()!;
+    moveApp('background');
+    await act(async () => take('send-b'));
+    expect(isNearbyRadioHeld()).toBe(false);
+    step.blur();
+  });
+
+  it('keeps its hold through a brief inactive', async () => {
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    step.blur();
+    moveApp('inactive');
+    await flush(GRACE / 2);
+    moveApp('active');
+    await tokenMade();
+    expect(sentPayments()).toHaveLength(1);
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+  });
+
+  it('is made once when a drain and the new token meet, whichever is first', async () => {
+    await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    // The drain looks before the token exists, and is still looking when it does.
+    let look!: () => void;
+    const looked = jest
+      .spyOn(mockManager.ops.send, 'get')
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (look = () => resolve({ state: 'prepared' })))
+      );
+    const drained = nearbyPayments(mockManager as unknown as Manager).drain(
+      mockKeys.privateKey,
+      mockIdentity as never,
+      'alice'
+    );
+    await flush();
+    await tokenMade();
+    expect(sentPayments()).toHaveLength(0);
+    look();
+    await flush();
+    expect(sentPayments()).toHaveLength(1);
+    await drained;
+    looked.mockRestore();
+    await flush(6_000);
+    expect(sentPayments()).toHaveLength(1);
+  });
+
+  it('leaves no timer and no listener behind, however often it is ended or renewed', async () => {
+    const timers = jest.getTimerCount();
+    const listeners = appListeners.size;
+    const hold = holdForDelivery();
+    hold.end();
+    hold.renew();
+    await flush(GRACE);
+    expect(jest.getTimerCount()).toBe(timers);
+    expect(appListeners.size).toBe(listeners);
+  });
+
+  it('reads the journal only for a captured payment, and once', async () => {
+    const event = (operationId: string) =>
+      act(async () => mockEvents.get('send:pending')!.forEach((fn) => fn({ operationId })));
+    await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    await tokenMade();
+    await answer('delivered');
+    const read = jest.spyOn(mockVault, 'get');
+    await event('send-a');
+    await event('other');
+    expect(read).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+
+  it('is not made for a send that is no nearby payment, and ends with the account', async () => {
+    await act(async () => {
+      mockEvents.get('send:pending')?.forEach((fn) => fn({ operationId: 'other' }));
+    });
+    await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    expect(sentPayments()).toHaveLength(0);
+    owner.unmount();
+    top!.blur();
+    expect(isNearbyRadioHeld()).toBe(false);
+    expect([...mockEvents.values()].every((set) => set.size === 0)).toBe(true);
+  });
 });

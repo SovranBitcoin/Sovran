@@ -48,8 +48,10 @@ jest.mock('@/features/bitchat/hooks/useBLEPeers', () => ({
   useBLEPeerDirectory: { getState: () => ({ peers: [mockPeer] }) },
 }));
 // The discovery owner's answer, pinned in nearbyDiscoveryLifecycle.test.tsx.
+const mockHold = { renew: jest.fn(), end: jest.fn() };
 const mockVerifiedNearby = jest.fn((_peerID: string, _pubkey: string) => true);
 jest.mock('@/features/nearPay/lib/nearbyRadio', () => ({
+  holdForDelivery: () => mockHold,
   isVerifiedWalletNearby: (peerID: string, pubkeyHex: string) =>
     mockVerifiedNearby(peerID, pubkeyHex),
 }));

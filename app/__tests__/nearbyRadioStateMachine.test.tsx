@@ -135,7 +135,7 @@ const { useNearbySendRadio } =
   require('@/features/nearPay/hooks/useNearbySendRadio') as typeof import('@/features/nearPay/hooks/useNearbySendRadio');
 const { useNearPaySessionStore } =
   require('@/shared/stores/runtime/nearPayStore') as typeof import('@/shared/stores/runtime/nearPayStore');
-const { useNearbyRadio, holdPublicMesh } =
+const { useNearbyRadio, holdPublicMesh, holdForDelivery, isNearbyRadioHeld } =
   require('@/features/nearPay/lib/nearbyRadio') as typeof import('@/features/nearPay/lib/nearbyRadio');
 const { useBLEPeerDirectory } =
   require('@/features/bitchat/hooks/useBLEPeers') as typeof import('@/features/bitchat/hooks/useBLEPeers');
@@ -152,12 +152,18 @@ let walletHeld: (() => void) | null = null;
 let publicHeld: (() => void) | null = null;
 /** A step of paying a nearby person, open. */
 let payStep: (() => void) | null = null;
+/** A payment's first delivery, and when its hold must have ended. */
+let delivery: (ReturnType<typeof holdForDelivery> & { by: number; renewed: boolean }) | null = null;
 const session = () => useNearPaySessionStore.getState();
 const payHeld = () => !!payStep && !!session().active && !session().active!.handedOver;
 
 const flush = (ms = 0) => act(() => jest.advanceTimersByTimeAsync(ms));
 const move = (next: boolean) => {
   active = next;
+  Object.defineProperty(AppState, 'currentState', {
+    value: next ? 'active' : 'background',
+    configurable: true,
+  });
   act(() => appListeners.forEach((listener) => listener(next ? 'active' : 'background')));
 };
 
@@ -216,6 +222,28 @@ const EVENTS: Record<string, { can(): boolean; run(): void | Promise<void> }> = 
       payStep = null;
     },
   },
+  'payment captured': {
+    can: () => !delivery,
+    run: () =>
+      act(() => {
+        delivery = { ...holdForDelivery(), by: Date.now() + DEADLINE, renewed: false };
+      }),
+  },
+  'delivery starts': {
+    can: () => !!delivery && !delivery.renewed,
+    run: () => {
+      delivery!.renewed = true;
+      if (Date.now() < delivery!.by) delivery!.by = Date.now() + DEADLINE;
+      act(() => delivery!.renew());
+    },
+  },
+  'delivery settles': {
+    can: () => !!delivery,
+    run: () => {
+      act(() => delivery!.end());
+      delivery = null;
+    },
+  },
   background: { can: () => active, run: () => move(false) },
   foreground: { can: () => !active, run: () => move(true) },
   poweredOn: {
@@ -267,6 +295,9 @@ function expectSettled(idleTimers: number) {
   if (mockFake.running !== mesh) problems.push(`native runs ${mockFake.running}, wanted ${mesh}`);
   if ((session && (session.publicMesh ? 'public' : 'wallet')) !== mesh)
     problems.push(`the app was told ${JSON.stringify(session)}, wanted ${mesh}`);
+  const otherHolds = !!publicHeld || (active && (!!walletHeld || payHeld()));
+  if (delivery && Date.now() >= delivery.by && isNearbyRadioHeld() !== otherHolds)
+    problems.push('a delivery outlived its bound');
   if (startFailed) problems.push('still reported as failed');
   if (!mesh && jest.getTimerCount() !== idleTimers) problems.push('a timer is left pending');
   return problems;
@@ -277,6 +308,8 @@ async function reset() {
   if (publicHeld) act(publicHeld);
   payStep?.();
   act(() => session().clear());
+  if (delivery) act(delivery.end);
+  delivery = null;
   walletHeld = publicHeld = payStep = null;
   mockFake.publicHeld = false;
   if (!active) move(true);
@@ -321,8 +354,8 @@ afterEach(() => {
 });
 
 it.each([
-  { how: 'one at a time', burst: false, length: 5, atLeast: 30_000 },
-  { how: 'in one tick', burst: true, length: 5, atLeast: 16_000 },
+  { how: 'one at a time', burst: false, length: 5, atLeast: 60_000 },
+  { how: 'in one tick', burst: true, length: 5, atLeast: 40_000 },
 ])(
   'every ordering of events, $how, leaves native as the holds ask',
   async ({ burst, length, atLeast }) => {

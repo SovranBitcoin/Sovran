@@ -90,7 +90,7 @@ it('a named import, the geohash helpers and a comment are not', () => {
 it('only nearby views hold the radio: Send opens Nut Drop instead of turning it on', () => {
   const holders = sources(ROOT)
     .filter((path) =>
-      /\b(useNearbyRadio\(|holdNearbyRadio|holdPublicMesh)/.test(
+      /\b(useNearbyRadio\(|holdNearbyRadio|holdForDelivery|holdPublicMesh)/.test(
         withoutComments(readFileSync(path, 'utf8'))
       )
     )
@@ -101,6 +101,8 @@ it('only nearby views hold the radio: Send opens Nut Drop instead of turning it 
     'features/bitchat/hooks/useBitChat.ts',
     'features/bitchat/screens/NetworkSheet.tsx',
     'features/nearPay/hooks/useNearbySendRadio.ts',
+    // The first delivery of a captured payment (owner's decision, 2026-11-29).
+    'features/nearPay/lib/nearbyPayments.ts',
     'features/nearPay/screens/NearPayPeerListScreen.tsx',
     'features/nearPay/screens/NearPayScreen.tsx',
   ]);
