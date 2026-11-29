@@ -244,9 +244,14 @@ describe('transition — EXECUTE', () => {
 /**
  * Scanned fixed amounts (BIP-321 `amount=`, fixed bolt11/bolt12) are ALWAYS
  * sat-denominated, but `ctx.amount` must be denominated in `ctx.unit`. On a
- * fiat-unit account the sats are re-denominated to the active unit ONCE at
- * seeding; booking raw sats into a fiat context double-converts at execution
- * (a 1000-sat BIP-321 target would melt ~rate× the requested amount).
+ * fiat-unit account a fixed bolt11/bolt12 amount is re-denominated to the
+ * active unit ONCE at seeding; booking raw sats into a fiat context
+ * double-converts at execution.
+ *
+ * Corrected on 2026-11-29 with the owner's approval of the three tests below:
+ * a BIP-321 on-chain `amount=` is no longer re-denominated. It asks for an
+ * exact amount of sats, which only a sat balance pays exactly, so on a
+ * fiat-unit account it is refused.
  */
 describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
   // 10 sats per usd-cent (≈ $100k/BTC).
