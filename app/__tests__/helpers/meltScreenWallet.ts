@@ -4,6 +4,7 @@
  * is a stand-in. A test hands `colada` to the mocked `useColadaContext`.
  */
 import type { Manager } from '@cashu/coco-core';
+import { act } from 'react-test-renderer';
 import {
   createPaymentMachine,
   defaultDetectors,
@@ -15,7 +16,10 @@ import { createDefaultOperations } from 'wallet/operations';
 
 import { INPUTS, WALLETS } from '../../../wallet/__tests__/_harness/fixtures';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../../wallet/src/mint-capabilities';
-import { publishPreparedMelt } from '../../../wallet/src/screen-actions/preparedMelts';
+import {
+  preparedMelts,
+  publishPreparedMelt,
+} from '../../../wallet/src/screen-actions/preparedMelts';
 import {
   createSubscriptionBus,
   type ColadaSubscriptionBus,
@@ -48,6 +52,8 @@ export function createMeltScreenWallet() {
           amount: AMOUNT,
           state: 'executing',
         })),
+        /** The operation once its execute threw: reversed, so it did not pay. */
+        get: jest.fn(async () => operation({ state: 'rolled_back' })),
         cancel: jest.fn(async (..._args: unknown[]) => undefined),
       },
     },
@@ -157,17 +163,22 @@ export function createMeltScreenWallet() {
     quote,
     operation,
     shown,
+    /** How many payments are linked to the preview they were made from. */
+    linked: () => preparedMelts.get(bus)?.size ?? 0,
     /** A melt update from coco, of this payment or any other. */
     deliver: (entry: JsonRecord, type: 'melt.updated' | 'history.updated' = 'melt.updated') =>
       bus.publish({ type, entry }),
     /** Puts the machine on a new preview, and returns the entry its screen shows. */
     async preview(rail: 'lightning' | 'onchain' = 'lightning'): Promise<MeltEntry> {
-      await machine.execute(rail === 'onchain' ? INPUTS.onchainAddress : INPUTS.bolt12Offer, {
-        reset: true,
+      // A screen may be mounted: it follows the machine.
+      await act(async () => {
+        await machine.execute(rail === 'onchain' ? INPUTS.onchainAddress : INPUTS.bolt12Offer, {
+          reset: true,
+        });
+        if (machine.getStep() === 'enterAmount') {
+          await machine.enterAmount({ value: AMOUNT, unit: 'sat' }, MELT_MINT);
+        }
       });
-      if (machine.getStep() === 'enterAmount') {
-        await machine.enterAmount({ value: AMOUNT, unit: 'sat' }, MELT_MINT);
-      }
       expect(machine.getStep()).toBe('navigateToMeltPreview');
       return shown();
     },

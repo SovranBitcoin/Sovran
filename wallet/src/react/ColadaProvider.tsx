@@ -312,8 +312,7 @@ function buildProviderMachine(
     createURDecoder,
     scanSources,
     nfcAdapter,
-    onMeltPrepared: (localPreviewId, operation) =>
-      publishPreparedMelt(subscriptionBus, localPreviewId, operation),
+    onMeltPrepared: (...melt) => publishPreparedMelt(subscriptionBus, ...melt),
   });
 
   handlersRef.current = handlersFactory(machine, {
