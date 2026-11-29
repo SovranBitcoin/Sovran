@@ -98,7 +98,6 @@ export const icons: string[] = [
   'majesticons:coins',
   'ph:coins',
   'material-symbols:arrow-back-rounded',
-  'material-symbols:verified-rounded',
   'material-symbols:verified',
   'ph:contactless-payment-fill',
   'mdi:decimal',

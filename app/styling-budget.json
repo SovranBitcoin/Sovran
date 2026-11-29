@@ -741,9 +741,6 @@
   "shared/ui/primitives/AnimatedEmoji.tsx": {
     "inline-style": 2
   },
-  "shared/ui/primitives/Avatar.tsx": {
-    "inline-style": 1
-  },
   "shared/ui/primitives/Badge.tsx": {
     "inline-style": 1,
     "stack-layout-props": 1

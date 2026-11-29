@@ -19,8 +19,6 @@ interface SurfaceProps {
   contentStyle?: StyleProp<ViewStyle>;
   /** Corner-glow placement. Only the glass style draws one. */
   variant?: GlowVariant;
-  /** Keep the frame and content geometry while hiding unresolved contents. */
-  loading?: boolean;
   /**
    * The content is media that fills the frame edge to edge — a map, an image,
    * a QR code. Media needs a clipped, rounded frame in every style, including
@@ -55,7 +53,6 @@ export function Surface({
   style,
   contentStyle,
   variant,
-  loading = false,
   media = false,
   testID,
 }: SurfaceProps) {
@@ -64,16 +61,7 @@ export function Surface({
   // they were before `Surface` replaced `GradientCard`. Tinting them with the
   // text colour instead made every card's glass read noticeably stronger.
   const muted = useThemeColor('muted');
-  const content = (
-    <RNView
-      style={[styles.content, contentStyle]}
-      className={loading ? 'opacity-0' : undefined}
-      pointerEvents={loading ? 'none' : undefined}
-      accessibilityElementsHidden={loading}
-      importantForAccessibility={loading ? 'no-hide-descendants' : 'auto'}>
-      {children}
-    </RNView>
-  );
+  const content = <RNView style={[styles.content, contentStyle]}>{children}</RNView>;
 
   // Glass keeps the frosted frame with its hairline edge: over a blur, the
   // edge is the material's own highlight rather than a second separator.

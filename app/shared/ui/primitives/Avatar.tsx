@@ -3,13 +3,10 @@ import { StyleSheet, View } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { withAlpha } from '@/shared/lib/color';
 
-import Icon from '@/assets/icons';
-import { VStack } from '@/shared/ui/primitives/View/VStack';
 import { sanitizeAvatarFallbackSeed } from '@/shared/lib/avatarFallback';
 import { prefetchImage } from '@/shared/lib/imageCache';
 import { log } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { spacing } from '@/shared/styles/tokens';
 import { ClaySilhouetteAvatar } from './ClaySilhouetteAvatar';
 
 /**
@@ -31,7 +28,6 @@ interface AvatarProps {
   size?: number;
   alt?: string;
   name?: string;
-  status?: string;
   seed?: string;
 }
 
@@ -76,62 +72,7 @@ const avatarFrameStyle = { overflow: 'visible' as const };
  *  instant — only a real network/disk load fades. */
 const AVATAR_IMAGE_FADE_MS = 200;
 
-type AvatarStatus = 'OK' | 'ERROR' | 'OFFLINE';
-
-const STATUS_DOT_BY_STATUS = {
-  OK: {
-    className: 'bg-success',
-    icon: 'fluent:checkmark-16-filled',
-    iconColor: 'success-foreground',
-    label: 'OK',
-  },
-  ERROR: {
-    className: 'bg-danger',
-    icon: 'mdi:alert-circle',
-    iconColor: 'danger-foreground',
-    label: 'Error',
-  },
-  OFFLINE: {
-    className: 'bg-muted',
-    icon: 'feather:wifi-off',
-    iconColor: 'background',
-    label: 'Offline',
-  },
-} as const satisfies Record<
-  AvatarStatus,
-  {
-    className: string;
-    icon: string;
-    iconColor: 'success-foreground' | 'danger-foreground' | 'background';
-    label: string;
-  }
->;
-
-export function AvatarStatusDot({ status, size }: { status?: string; size: number }) {
-  const dot =
-    status === 'OK' || status === 'ERROR' || status === 'OFFLINE'
-      ? STATUS_DOT_BY_STATUS[status]
-      : null;
-  const iconColor = useThemeColor(dot?.iconColor ?? 'foreground');
-  if (!dot) return null;
-
-  // Preserve the mint header's icon padding and 4-point page-colored ring.
-  // Borders paint inside the box, so reserve both sides outside the disc.
-  const outerSize = size + spacing.xs * 3;
-
-  return (
-    <View
-      testID="avatar-status-dot"
-      accessibilityRole="image"
-      accessibilityLabel={dot.label}
-      className={`border-surface items-center justify-center rounded-full border-4 ${dot.className}`}
-      style={{ width: outerSize, height: outerSize }}>
-      <Icon name={dot.icon} size={size} color={iconColor} />
-    </View>
-  );
-}
-
-export const Avatar = ({ state, picture, size = 48, alt, name, status, seed }: AvatarProps) => {
+export const Avatar = ({ state, picture, size = 48, alt, name, seed }: AvatarProps) => {
   const foreground = useThemeColor('foreground');
   // Match the skeleton fill used by `Text` — low-opacity foreground reads
   // as ambient "loading" rather than a solid silhouette.
@@ -171,7 +112,6 @@ export const Avatar = ({ state, picture, size = 48, alt, name, status, seed }: A
   const handleImageError = () => updateImageStatus('failed');
 
   const borderRadius = size / 2;
-  const statusIconSize = size * 0.33;
   const avatarStyle = { width: size, height: size, borderRadius, overflow: 'hidden' as const };
   const containerStyle = {
     ...avatarStyle,
@@ -180,16 +120,6 @@ export const Avatar = ({ state, picture, size = 48, alt, name, status, seed }: A
   };
 
   const fallbackSeed = sanitizeAvatarFallbackSeed(seed ?? name ?? alt ?? 'avatar');
-
-  const StatusBadgeWrapper = status ? (
-    <VStack className="z-100 absolute -bottom-0.5 -right-0.5">
-      {status === 'VERIFIED' ? (
-        <Icon name="material-symbols:verified-rounded" size={statusIconSize} />
-      ) : (
-        <AvatarStatusDot status={status} size={statusIconSize} />
-      )}
-    </VStack>
-  ) : null;
 
   const defaultAlt = 'Avatar';
   const imageAlt = alt || defaultAlt;
@@ -205,7 +135,6 @@ export const Avatar = ({ state, picture, size = 48, alt, name, status, seed }: A
         style={[containerStyle, avatarFrameStyle]}
         accessibilityRole="image">
         <LoadingContent borderRadius={borderRadius} color={loadingColor} />
-        {StatusBadgeWrapper}
       </View>
     );
   }
@@ -226,7 +155,6 @@ export const Avatar = ({ state, picture, size = 48, alt, name, status, seed }: A
             size={size}
           />
         </View>
-        {StatusBadgeWrapper}
       </View>
     );
   }
@@ -261,7 +189,6 @@ export const Avatar = ({ state, picture, size = 48, alt, name, status, seed }: A
         onLoad={handleImageLoad}
         onError={handleImageError}
       />
-      {StatusBadgeWrapper}
     </View>
   );
 };

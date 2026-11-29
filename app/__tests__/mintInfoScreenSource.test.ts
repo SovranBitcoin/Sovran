@@ -77,7 +77,6 @@ describe('mint info screen source', () => {
     const header = readFileSync(resolve(ROOT, 'features/mint/components/MintHeader.tsx'), 'utf8');
     expect(source).not.toContain('function ProgressRing(');
     expect(source).not.toContain('react-native-svg');
-    expect(source).not.toContain('AvatarStatusDot');
     expect(source).toContain('<MintHeader');
     expect(source).toContain('health={mintHealthFromAudit(audit?.state)}');
     expect(source).toContain('collapseAt: 98');
