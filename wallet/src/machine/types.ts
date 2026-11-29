@@ -617,7 +617,11 @@ export type FlowEvent =
       p2pkLockPubkey?: string;
       /** See `FlowContext.p2pkLock` — supersedes `p2pkLockPubkey` when set. */
       p2pkLock?: P2pkLockSpec;
-      /** Constrain the source mint to a set the recipient accepts (NUT-18 creq). */
+      /**
+       * Mints the recipient accepts (e.g. from a nearby peer's creq). Binds the
+       * whole flow as `FlowContext.supportedMintUrls`: the auto-pick, the mint
+       * picker and any later mint change all stay inside it.
+       */
       allowedMints?: string[];
       /** See `SendEntrySource` — how this flow was entered. */
       entrySource?: SendEntrySource;
@@ -642,6 +646,12 @@ export type FlowEvent =
       requote?: boolean;
     }
   | { type: "CONFIRM_PAYMENT_REQUEST" };
+
+/** What an event carries besides its type. */
+type EventData<T extends FlowEvent["type"]> = Omit<
+  Extract<FlowEvent, { type: T }>,
+  "type"
+>;
 
 type MaybeAsync = void | Promise<void>;
 
@@ -1481,19 +1491,7 @@ export interface PaymentMachine {
   enterAmount: (
     amount: { value: number; unit: string },
     mintUrl: string,
-    opts?: {
-      destination?: Destination;
-      mintQuoteMethod?: MintQuoteMethod;
-      meltQuoteMethod?: MeltQuoteMethod;
-      offline?: boolean;
-      meltTarget?: string;
-      meltTargetIsNpcFallback?: boolean;
-      recipientPubkey?: string;
-      recipientProfile?: RecipientProfile;
-      /** See the AMOUNT_ENTERED event — tri-state: leave, clear, or set. */
-      p2pkLock?: P2pkLockSpec | null;
-      amountEntryDisplay?: AmountEntryDisplayMetadata;
-    },
+    opts?: Omit<EventData<"AMOUNT_ENTERED">, "amount" | "unit" | "mintUrl">,
   ) => Promise<void>;
   /** User selected one of multiple payment options (e.g. from chooseOption step). */
   chooseOption: (option: PaymentOption) => Promise<void>;
@@ -1527,26 +1525,9 @@ export interface PaymentMachine {
    */
   startSend: (opts?: { reset?: boolean }) => Promise<void>;
   /** Start a send ecash flow. Auto-selects mint, opens amount screen. */
-  startSendEcash: (opts?: {
-    reset?: boolean;
-    meltTarget?: string;
-    /** See `FlowContext.meltTargetIsNpcFallback`. */
-    meltTargetIsNpcFallback?: boolean;
-    recipientPubkey?: string;
-    recipientProfile?: RecipientProfile;
-    /** See `FlowContext.p2pkLockPubkey` — P2PK-lock the sent token to this key. */
-    p2pkLockPubkey?: string;
-    /** See `FlowContext.p2pkLock` — supersedes `p2pkLockPubkey` when set. */
-    p2pkLock?: P2pkLockSpec;
-    /**
-     * Mints the recipient accepts (e.g. from a nearby peer's creq). Binds the
-     * whole flow as `FlowContext.supportedMintUrls`: the auto-pick, the mint
-     * picker and any later mint change all stay inside it.
-     */
-    allowedMints?: string[];
-    /** See `SendEntrySource` — how this flow was entered. */
-    entrySource?: SendEntrySource;
-  }) => Promise<void>;
+  startSendEcash: (
+    opts?: EventData<"START_SEND_ECASH"> & { reset?: boolean },
+  ) => Promise<void>;
   /** Start a receive lightning flow. Opens amount screen for mint quote. */
   startReceiveLightning: (opts?: { reset?: boolean }) => Promise<void>;
   /** Open the receive hub (QR Display / Scan QR / Fixed Amount / Paste). */
