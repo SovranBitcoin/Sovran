@@ -76,17 +76,3 @@ export function readDmRelays(event: DmRelayListEventLike | null | undefined): st
   }
   return [...urls];
 }
-
-/** Builds the `relay`-tags for a `kind:10050` event. */
-export function serializeDmRelayList(urls: readonly string[]): string[][] {
-  const out: string[][] = [];
-  const seen = new Set<string>();
-  for (const url of urls) {
-    const normalized = safeNormalizeRelay(url);
-    if (!normalized || seen.has(normalized)) continue;
-    seen.add(normalized);
-    out.push(['relay', normalized]);
-    if (out.length >= MAX_DM_RELAYS) break;
-  }
-  return out;
-}

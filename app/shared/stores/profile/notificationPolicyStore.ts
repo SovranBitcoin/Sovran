@@ -3,7 +3,6 @@ import { persist } from 'zustand/middleware';
 import { z } from 'zod';
 
 import { createProfileScopedStorage } from '@/shared/lib/cashu/profileScopedStorage';
-import { storeLog } from '@/shared/lib/logger';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 
 type FeedNotificationPolicy = 'STRICT' | 'MODERATE' | 'RELAXED' | 'NONE';
@@ -16,13 +15,6 @@ type NotificationPolicyState = {
   policy: FeedNotificationPolicy;
   replyScope: FeedNotificationReplyScope;
 };
-
-type NotificationPolicyActions = {
-  setPolicy: (policy: FeedNotificationPolicy) => void;
-  setReplyScope: (replyScope: FeedNotificationReplyScope) => void;
-};
-
-type NotificationPolicyStore = NotificationPolicyState & NotificationPolicyActions;
 
 // `.default` rescues MISSING; `.catch` rescues INVALID. Both needed: a policy
 // value written by a newer build must reset only this preference to its
@@ -39,24 +31,15 @@ const PersistedNotificationPolicyStore = z.object({
     .catch(DEFAULT_NOTIFICATION_REPLY_SCOPE),
 });
 
-export const useNotificationPolicyStore = create<NotificationPolicyStore>({
+/** A feed build's notification filter. Nothing reads it any more; it stays registered. */
+export const useNotificationPolicyStore = create<NotificationPolicyState>({
   name: 'notification-policy-store',
   scope: 'profile',
 })(
   persist(
-    (set) => ({
+    (): NotificationPolicyState => ({
       policy: DEFAULT_NOTIFICATION_POLICY,
       replyScope: DEFAULT_NOTIFICATION_REPLY_SCOPE,
-
-      setPolicy: (policy) => {
-        storeLog.info('feed.notification_policy.set', { policy });
-        set({ policy });
-      },
-
-      setReplyScope: (replyScope) => {
-        storeLog.info('feed.notification_reply_scope.set', { replyScope });
-        set({ replyScope });
-      },
     }),
     persistConfig({
       name: 'notification-policy-store',

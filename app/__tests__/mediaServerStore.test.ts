@@ -53,8 +53,6 @@ import { signalMigrationsComplete } from '@/shared/lib/cashu/profileScopedStorag
 import {
   DEFAULT_BLOSSOM_SERVER,
   getMediaServer,
-  isValidHttpsUrl,
-  normalizeMediaServer,
   useMediaServerStore,
 } from '@/shared/lib/nostr/media/mediaServerStore';
 
@@ -73,45 +71,12 @@ beforeEach(async () => {
     { accountIndex: 0, pubkey: 'a'.repeat(64) },
     { accountIndex: 1, pubkey: 'b'.repeat(64) },
   ];
-  useMediaServerStore.getState().restoreDefault();
+  useMediaServerStore.setState({ server: DEFAULT_BLOSSOM_SERVER });
   await flushWrites();
 });
 
-it.each([
-  ['  https://media.example.com///  ', 'https://media.example.com'],
-  ['media.example.com/', 'https://media.example.com'],
-  ['media.example.com:8443/', 'https://media.example.com:8443'],
-  ['https://media.example.com:443/', 'https://media.example.com:443'],
-])('normalizes %s and saves the HTTPS origin', (input, expected) => {
-  expect(normalizeMediaServer(input)).toBe(expected);
-  expect(isValidHttpsUrl(expected)).toBe(true);
-  useMediaServerStore.getState().setServer(input);
-  expect(getMediaServer()).toBe(expected);
-});
-
-it.each([
-  '',
-  ' ',
-  'http://media.example.com',
-  'ftp://media.example.com',
-  'javascript:alert(1)',
-  'https://',
-  'https://media.example.com/path',
-  'https://media.example.com?query=1',
-  'https://media.example.com#fragment',
-  'https://user:password@media.example.com',
-  'https://media.example.com/../',
-  'https://media.example.com?',
-  'https://media.example.com#',
-])('rejects non-HTTPS origins and suffixes: %s', (input) => {
-  expect(isValidHttpsUrl(normalizeMediaServer(input))).toBe(false);
-  useMediaServerStore.getState().setServer(input);
-  expect(getMediaServer()).toBe(DEFAULT_BLOSSOM_SERVER);
-});
-
-it('restores the default and persists only data', async () => {
-  useMediaServerStore.getState().setServer('https://custom.example.com');
-  useMediaServerStore.getState().restoreDefault();
+it('persists only data', async () => {
+  useMediaServerStore.setState({ server: DEFAULT_BLOSSOM_SERVER });
   await flushWrites();
   expect(getMediaServer()).toBe(DEFAULT_BLOSSOM_SERVER);
   expect(JSON.parse(mockStorage.get(storageKey('a'.repeat(64)))!)).toEqual({
@@ -121,10 +86,10 @@ it('restores the default and persists only data', async () => {
 });
 
 it('writes and rehydrates the upload server independently for each profile', async () => {
-  useMediaServerStore.getState().setServer('https://first.example.com');
+  useMediaServerStore.setState({ server: 'https://first.example.com' });
   await flushWrites();
   mockProfileState.activeAccountIndex = 1;
-  useMediaServerStore.getState().setServer('https://second.example.com');
+  useMediaServerStore.setState({ server: 'https://second.example.com' });
   await flushWrites();
   await useMediaServerStore.persist.rehydrate();
   expect(getMediaServer()).toBe('https://second.example.com');
@@ -143,7 +108,5 @@ it('preserves legacy persisted URLs without tightening the hydration schema', as
     })
   );
   await useMediaServerStore.persist.rehydrate();
-  expect(getMediaServer()).toBe('http://legacy.example.com');
-  useMediaServerStore.getState().setServer('http://other.example.com');
   expect(getMediaServer()).toBe('http://legacy.example.com');
 });

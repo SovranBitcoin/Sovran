@@ -67,19 +67,6 @@ export function reportTags(
   return tags;
 }
 
-export function normalizeDmWords(text: string): string[] {
-  return Array.from(
-    new Set(
-      text
-        .split('\n')
-        .map((word) => word.trim().normalize('NFKC').toLowerCase())
-        .filter(Boolean)
-    )
-  )
-    .slice(0, 100)
-    .map((word) => word.slice(0, 100));
-}
-
 /** Literal, case-insensitive phrase matching; no user-supplied regular expressions. */
 export function shouldCensorDm(
   content: string,

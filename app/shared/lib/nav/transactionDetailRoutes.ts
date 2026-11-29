@@ -30,18 +30,6 @@ export function getMintDetailPathname(entry: HistoryEntry): MintDetailPathname {
   return pathname;
 }
 
-export function getMeltDetailPathname(entry: HistoryEntry): MeltDetailPathname {
-  const isOnchain = !!getOnchainMeltAddress(entry);
-  const pathname = isOnchain ? '/onchainSend' : '/lightningSend';
-  cashuLog.debug('transactions.detail_route.melt', {
-    type: entry.type,
-    state: entryState(entry),
-    isOnchain,
-    pathname,
-  });
-  return pathname;
-}
-
 /**
  * Confident, synchronous melt route when the entry already knows its method — a
  * fresh/synthetic entry (buildMeltEntry) or a bridged scan annotation. Returns

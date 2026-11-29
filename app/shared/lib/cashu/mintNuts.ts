@@ -48,11 +48,6 @@ export function mintMethodsFromNuts(nuts: MintNuts | undefined): string[] {
   return uniqueLower(methodsOf(nuts, '4').map((m) => m.method));
 }
 
-/** Payment methods the mint advertises for MELTING (NUT-05). */
-export function meltMethodsFromNuts(nuts: MintNuts | undefined): string[] {
-  return uniqueLower(methodsOf(nuts, '5').map((m) => m.method));
-}
-
 /**
  * (method, unit) pairs the mint advertises — NUT-04 (`'4'`, minting) by default,
  * NUT-05 (`'5'`, melting) on request. This pair is the spec's canonical

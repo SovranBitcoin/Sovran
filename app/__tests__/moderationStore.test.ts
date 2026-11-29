@@ -42,7 +42,7 @@ describe('moderation persistence and optimistic reconciliation', () => {
   it('persists the exact projection after sync and dictionary changes', () => {
     const store = useFeedIgnoreStore.getState();
     store.ignorePubkey(person);
-    store.setDmFilterWords('Word\nWORD');
+    useFeedIgnoreStore.setState({ dmFilterWords: ['word'] });
     store.setDmFilterEnabled(true);
     store.receiveMuteList(remote([person]), { [person]: true });
     const state = useFeedIgnoreStore.getState();

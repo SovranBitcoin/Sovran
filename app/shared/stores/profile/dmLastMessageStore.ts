@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { createProfileScopedStorage } from '@/shared/lib/cashu/profileScopedStorage';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { tolerantRecord } from '@/shared/lib/persist/tolerant';
-import { isNostrPubkeyHex, NostrPubkeyHexSchema } from '@/shared/lib/protocolIds';
+import { NostrPubkeyHexSchema } from '@/shared/lib/protocolIds';
 
 const MAX_PEERS = 500;
 
@@ -37,28 +37,18 @@ const PersistedDmLastMessageStore = z.object({
 
 interface DmLastMessageStore {
   byPeer: Record<string, LastMessageEntry>;
-  recordLastMessage: (peerHex: string, entry: LastMessageEntry) => void;
 }
 
-/** Bounded, profile-owned transport metadata; no message text is retained. */
+/**
+ * Bounded transport metadata the old chat screens saved; no message text.
+ * Nothing writes or reads it any more; it stays registered.
+ */
 export const useDmLastMessageStore = create<DmLastMessageStore>({
   name: 'dm-last-message-store',
   scope: 'profile',
 })(
   persist(
-    (set, get) => ({
-      byPeer: {},
-      recordLastMessage: (peerHex, entry) => {
-        if (!isNostrPubkeyHex(peerHex)) return;
-        const existing = get().byPeer[peerHex];
-        // Avoid calling set at all: persist writes even when set returns the
-        // same state. Revisited inbox pages must not rewrite the cache.
-        if (existing && existing.atSeconds >= entry.atSeconds) return;
-        const byPeer = boundPeers({ ...get().byPeer, [peerHex]: entry });
-        if (!byPeer[peerHex]) return;
-        set({ byPeer });
-      },
-    }),
+    () => ({ byPeer: {} }),
     persistConfig({
       name: 'dm-last-message-store',
       storage: createProfileScopedStorage(),

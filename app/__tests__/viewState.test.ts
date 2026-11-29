@@ -1,11 +1,4 @@
-import {
-  assertNever,
-  hasViewStateData,
-  matchViewState,
-  toViewState,
-  viewStateData,
-  type ViewState,
-} from '@/shared/lib/viewState';
+import { assertNever, matchViewState, toViewState, type ViewState } from '@/shared/lib/viewState';
 
 const label = (state: ViewState<number[]>) =>
   matchViewState(state, {
@@ -31,18 +24,6 @@ describe('matchViewState', () => {
     const unknown: unknown = { status: 'nope' };
     expect(() => label(unknown as ViewState<number[]>)).toThrow('Unknown view state');
     expect(() => assertNever('x' as never)).toThrow('Unexpected value: "x"');
-  });
-});
-
-describe('viewStateData', () => {
-  it('returns data only for the states that hold it', () => {
-    expect(viewStateData({ status: 'ready', data: 1 })).toBe(1);
-    expect(viewStateData({ status: 'refreshing', data: 2 })).toBe(2);
-    expect(viewStateData({ status: 'stale', data: 3 })).toBe(3);
-    expect(viewStateData({ status: 'loading' })).toBeUndefined();
-    expect(viewStateData({ status: 'empty' })).toBeUndefined();
-    expect(viewStateData({ status: 'error', error: 'x' })).toBeUndefined();
-    expect(hasViewStateData({ status: 'ready', data: 0 })).toBe(true);
   });
 });
 

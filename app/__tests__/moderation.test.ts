@@ -2,7 +2,6 @@ import {
   changeMute,
   isNewerMuteList,
   mutedValues,
-  normalizeDmWords,
   reconcileBlockedPeople,
   reportTags,
   shouldCensorDm,
@@ -117,18 +116,5 @@ describe('optional DM word filter', () => {
   it('is inactive when disabled and ignores an empty dictionary', () => {
     expect(shouldCensorDm('a bad message', false, ['bad'])).toBe(false);
     expect(shouldCensorDm('anything', true, [])).toBe(false);
-  });
-  it('normalizes case, whitespace and unicode, and treats punctuation literally', () => {
-    const words = normalizeDmWords(' BAD\n\nbad\nＢＡＤ\n[a-z]+\nlong phrase');
-    expect(words).toEqual(['bad', '[a-z]+', 'long phrase']);
-    expect(shouldCensorDm('a ＢＡＤ message', true, words)).toBe(true);
-    expect(shouldCensorDm('abc', true, ['[a-z]+'])).toBe(false);
-    expect(shouldCensorDm('a LONG PHRASE here', true, words)).toBe(true);
-  });
-  it('bounds the dictionary without interpreting regular expressions', () => {
-    expect(
-      normalizeDmWords(Array.from({ length: 150 }, (_, i) => String(i)).join('\n'))
-    ).toHaveLength(100);
-    expect(normalizeDmWords('a'.repeat(200))[0]).toHaveLength(100);
   });
 });

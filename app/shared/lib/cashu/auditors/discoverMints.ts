@@ -6,14 +6,13 @@ import {
   fetchImfDirectory,
   fetchMacadamiaDirectory,
   fetchMintRadarDirectory,
-  fetchMintRadarSingle,
   fetchNip87Directory,
   fetchUcashDirectory,
   type AuditorFetchControls,
   type AuditorMintEntry,
 } from './adapters';
 import { mergeAuditObservations } from './observation';
-import { resolveEnabledAuditors, type MintAuditorId, type MintAuditSummary } from './registry';
+import { resolveEnabledAuditors, type MintAuditorId } from './registry';
 
 type AuditorAdapterMap = Record<
   MintAuditorId,
@@ -228,22 +227,4 @@ export async function discoverMintsFromAuditors(
   const merged = mergeAuditorEntries(allEntries);
   const mints = options.limit ? merged.slice(0, options.limit) : merged;
   return ok({ mints });
-}
-
-/**
- * Best-effort single-mint audit summary using enabled HTTP auditors.
- * Returns `undefined` if MintRadar is disabled or unreachable — never throws.
- */
-export async function fetchMintAuditSummary(
-  mintUrl: string,
-  options: {
-    disabledAuditors?: readonly string[];
-    signal?: AbortSignal;
-    fetchSingle?: typeof fetchMintRadarSingle;
-  } = {}
-): Promise<MintAuditSummary | undefined> {
-  const enabled = resolveEnabledAuditors(options.disabledAuditors ?? []);
-  if (!enabled.includes('mintradar')) return undefined;
-  const fetcher = options.fetchSingle ?? fetchMintRadarSingle;
-  return fetcher(mintUrl, { signal: options.signal });
 }

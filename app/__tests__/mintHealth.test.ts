@@ -10,7 +10,6 @@ import {
   cachedMintProbe,
   classifyMintInfoOutcome,
   probeMints,
-  recordMintReachability,
   resolveMintStatus,
 } from '@/shared/lib/cashu/mintHealth';
 import { ApiHttpError, ApiParseError, fetchMintInfo } from '@/shared/lib/apiClient';
@@ -87,7 +86,7 @@ describe('resolveMintStatus', () => {
 
 describe('probeMints', () => {
   it('reports a fresh cached answer at once and probes the rest, caching verdicts', async () => {
-    recordMintReachability(A, true);
+    useMintMetadataStore.getState().setLiveness(A, 'online', 'probe');
     jest.mocked(fetchMintInfo).mockResolvedValue(err(new ApiHttpError(502, 'bad gateway')));
     const seen: Record<string, string> = {};
     await probeMints([A, `${B}/`], { onResult: (probe) => (seen[probe.key] = probe.status) });
@@ -126,7 +125,7 @@ describe('probeMints', () => {
 
 describe('liveness lives in the mint metadata store', () => {
   it('a probe verdict is persisted with its stamp, and an older stamp never overwrites a newer one', () => {
-    recordMintReachability(A, false);
+    useMintMetadataStore.getState().setLiveness(A, 'offline', 'probe');
     const key = keyOf(A);
     const held = useMintMetadataStore.getState().getCached(A);
     expect(held).toMatchObject({ liveness: 'offline', livenessSource: 'probe' });

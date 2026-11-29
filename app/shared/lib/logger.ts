@@ -36,7 +36,6 @@ export {
   log,
   initLog,
   initPhase,
-  initPhaseSync,
   useInitMount,
   redactError,
   redactKnownSecretSubstrings,

@@ -4,11 +4,9 @@
  * exact sentence each one produces, so a change to the interpreter or the
  * phrasing has to be argued for in the diff rather than slipping through.
  */
+import { flattenMintChangeUpdates } from './helpers/mintChangeUpdates';
 import { decodeFeed, type RawFeed } from './helpers/mintChangesFeed';
-import {
-  buildMintChangeListItems,
-  flattenMintChangeUpdates,
-} from '@/features/mint/lib/mintChanges/groupEntries';
+import { buildMintChangeListItems } from '@/features/mint/lib/mintChanges/groupEntries';
 import { interpretPatch } from '@/features/mint/lib/mintChanges/interpret';
 import { phraseFacts } from '@/features/mint/lib/mintChanges/phrase';
 

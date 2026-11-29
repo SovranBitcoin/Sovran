@@ -2,28 +2,12 @@
  * Pure NIP-65 outbox logic: relay-list parse/serialize,
  * over the real relay url normalizer (lowercase host, canonical trailing slash).
  */
-import {
-  parseRelayList,
-  serializeRelayList,
-  readRelays,
-  writeRelays,
-} from '@/shared/lib/nostr/outbox/nip65';
+import { parseRelayList, serializeRelayList } from '@/shared/lib/nostr/outbox/nip65';
 
 describe('nip65 parse/serialize', () => {
   it('parses bare r-tags as read+write', () => {
     const entries = parseRelayList({ tags: [['r', 'wss://A.com/']] });
     expect(entries).toEqual([{ url: 'wss://a.com/', read: true, write: true }]);
-  });
-
-  it('parses read/write markers', () => {
-    const entries = parseRelayList({
-      tags: [
-        ['r', 'wss://read.com/', 'read'],
-        ['r', 'wss://write.com/', 'write'],
-      ],
-    });
-    expect(readRelays(entries)).toEqual(['wss://read.com/']);
-    expect(writeRelays(entries)).toEqual(['wss://write.com/']);
   });
 
   it('drops unparseable urls and ignores non-r tags', () => {

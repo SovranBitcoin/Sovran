@@ -23,9 +23,6 @@ export type ViewState<T> =
   | { readonly status: 'refreshing'; readonly data: T }
   | { readonly status: 'stale'; readonly data: T; readonly error?: unknown };
 
-/** The states that hold data, which a surface renders through one component. */
-type ViewStateWithData<T> = Extract<ViewState<T>, { data: T }>;
-
 interface ViewStateHandlers<T, R> {
   loading: () => R;
   empty: () => R;
@@ -58,15 +55,6 @@ export function matchViewState<T, R>(state: ViewState<T>, handlers: ViewStateHan
     default:
       return assertNever(state, 'Unknown view state');
   }
-}
-
-/** The data a state holds, or undefined for `loading`, `empty` and `error`. */
-export function viewStateData<T>(state: ViewState<T>): T | undefined {
-  return hasViewStateData(state) ? state.data : undefined;
-}
-
-export function hasViewStateData<T>(state: ViewState<T>): state is ViewStateWithData<T> {
-  return state.status === 'ready' || state.status === 'refreshing' || state.status === 'stale';
 }
 
 /**

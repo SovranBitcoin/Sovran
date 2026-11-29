@@ -62,10 +62,3 @@ export function mintPickerUnderlay(
   }
   return null;
 }
-
-export function isMintPickerOverAmount(
-  root: NavState | undefined,
-  flowGroup: AmountFlowGroup
-): boolean {
-  return mintPickerUnderlay(root, flowGroup) === 'amount';
-}

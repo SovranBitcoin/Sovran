@@ -58,15 +58,6 @@ export function cachedMintProbe(
 }
 
 /**
- * Record what a real `/v1/info` round trip the app made for another reason
- * just learned, so it counts as evidence here for free and the sweep skips
- * that mint.
- */
-export function recordMintReachability(mintUrl: string, reachable: boolean): void {
-  useMintMetadataStore.getState().setLiveness(mintUrl, reachable ? 'online' : 'offline', 'probe');
-}
-
-/**
  * What a `/v1/info` outcome says about reachability. A 5xx, a network error
  * or a timeout is a mint that is not answering; a 4xx or a body that is not a
  * NUT-06 document is a server that IS answering, just not as a mint we can

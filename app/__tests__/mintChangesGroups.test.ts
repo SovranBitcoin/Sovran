@@ -2,11 +2,9 @@
  * Grouping per mint (what the detail screen walks) and the flattening back out
  * into one row per update (what the Mints tab lists).
  */
+import { flattenMintChangeUpdates } from './helpers/mintChangeUpdates';
 import { decodeFeed, type RawChange } from './helpers/mintChangesFeed';
-import {
-  buildMintChangeListItems,
-  flattenMintChangeUpdates,
-} from '@/features/mint/lib/mintChanges/groupEntries';
+import { buildMintChangeListItems } from '@/features/mint/lib/mintChanges/groupEntries';
 
 const change = (
   over: Partial<RawChange> & Pick<RawChange, 'mintUrl' | 'at' | 'hash'>

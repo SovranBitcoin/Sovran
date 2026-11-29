@@ -10,7 +10,6 @@ import { NostrEventIdSchema, NostrPubkeyHexSchema } from '@/shared/lib/protocolI
 import {
   isNewerMuteList,
   mutedValues,
-  normalizeDmWords,
   reconcileBlockedPeople,
   type MuteList,
 } from '@/shared/lib/nostr/moderationHelpers';
@@ -31,10 +30,8 @@ type FeedIgnoreState = {
 type FeedIgnoreActions = {
   ignorePubkey: (pubkey: string) => void;
   unignorePubkey: (pubkey: string) => void;
-  ignoreEvent: (eventId: string) => void;
   receiveMuteList: (list: MuteList, settled?: Record<string, boolean>) => void;
   setDmFilterEnabled: (enabled: boolean) => void;
-  setDmFilterWords: (words: string) => void;
 };
 
 type FeedIgnoreStore = FeedIgnoreState & FeedIgnoreActions;
@@ -111,7 +108,6 @@ export const useFeedIgnoreStore = create<FeedIgnoreStore>({
       dmFilterEnabled: false,
       dmFilterWords: [],
       setDmFilterEnabled: (dmFilterEnabled) => set({ dmFilterEnabled }),
-      setDmFilterWords: (words) => set({ dmFilterWords: normalizeDmWords(words) }),
       receiveMuteList: (list, settled) => {
         const current = get();
         if (list.id !== current.muteList?.id && !isNewerMuteList(list, current.muteList)) return;
@@ -165,15 +161,6 @@ export const useFeedIgnoreStore = create<FeedIgnoreStore>({
           count: ignoredPubkeys.length,
         });
         set({ ignoredPubkeys, blockOverrides: { ...get().blockOverrides, [key]: false } });
-      },
-
-      ignoreEvent: (eventId) => {
-        const ignoredEventIds = addHex(get().ignoredEventIds, eventId, MAX_IGNORED_EVENT_IDS);
-        storeLog.info('feed.ignore.event', {
-          eventId: normalizeIgnoreHex(eventId)?.slice(0, 8),
-          count: ignoredEventIds.length,
-        });
-        set({ ignoredEventIds });
       },
     }),
     persistConfig({
