@@ -1,6 +1,7 @@
 import { NetworkError, OfflineSendError } from '@cashu/coco-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { SendHeldError } from '../../src/errors';
 import {
   runConfirmMeltEffect,
   runConfirmPaymentRequestEffect,
@@ -1265,6 +1266,24 @@ describe('runConfirmSendEffect', () => {
       expect(result.isErr() && result.error.data).toMatchObject({
         code: 'SEND_FAILED',
         data: { mintUnreachable: true, offlineSendRefusal: 'no_exact_match' },
+      });
+    });
+
+    it('says the ecash is held when that fallback could not be cancelled', async () => {
+      const proofAmounts = [64, 32, 8];
+      const executeSend = vi.fn(async (): Promise<{ historyEntry: string }> => {
+        proofAmounts.push(4);
+        throw new NetworkError('Network request failed');
+      });
+      const executeOfflineSend = vi.fn(async () => {
+        throw new SendHeldError('stuck-op', new Error('database is locked'));
+      });
+
+      const result = await run({ executeSend, executeOfflineSend, proofAmounts });
+
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: 'SEND_FAILED',
+        data: { heldOperationId: 'stuck-op', title: "Can't send this amount" },
       });
     });
 

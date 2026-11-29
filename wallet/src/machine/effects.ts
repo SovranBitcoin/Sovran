@@ -943,9 +943,11 @@ function toConfirmSendEffectError(args: {
 }): ConfirmSendEffectError {
   const mintUnreachable = isMintOfflineError(args.cause);
   // Coco's refusal to make the amount from its notes is why the send stopped,
-  // whatever the ordinary send then ran into: "mint unreachable" alone leaves
-  // out that the amount is the problem.
-  const refusal = args.localFailure
+  // where the ordinary send could not ask the mint: "mint unreachable" alone
+  // leaves out that the amount is the problem. Where the mint did answer, its
+  // reason is told: "once the mint can be reached" would not be true.
+  const localOnly = mintUnreachable || args.cause === args.localFailure;
+  const refusal = args.localFailure && localOnly
     ? offlineSendRefusal(args.localFailure, true)
     : offlineSendRefusal(args.cause);
   logger.warn('effects.confirmSend.error', {
@@ -1211,9 +1213,11 @@ function handleConfirmSendFailure(args: {
             return okAsync({ kind: 'stale' } as const);
           }
 
-          // Refused: the tail below reads the notes again and says so.
+          // Refused: the tail below reads the notes again and says so, or
+          // that this send could not be cancelled and still holds them.
           return handleConfirmSendFailure({
             ...args,
+            cause: fallbackFailure instanceof SendHeldError ? fallbackFailure : args.cause,
             localRefused: true,
             localFailure: fallbackFailure,
             fallbackFailure,
