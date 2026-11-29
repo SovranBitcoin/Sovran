@@ -102,6 +102,9 @@ const NON_COPYABLE_TOAST: Record<
   },
 };
 
+// How long a copy tap waits for a reload in flight before giving up.
+const REFRESH_WAIT_MS = 4_000;
+
 async function loadRailItems(
   manager: Manager,
   rail: ReceiveRail,
@@ -280,6 +283,10 @@ export function ReceiveRailListScreen() {
   // coming back from a detail screen does not flash a spinner; a copy re-checks
   // trust itself, so a row gone stale in that moment cannot hand anything out.
   const shownReload = useRef(reloadCount);
+  // The reload a refocus has in flight, if any. A row drawn before it started
+  // may be stale (a single-use request that completed while the list was
+  // covered), so a tap waits for it and acts on the row it returns.
+  const pendingRefresh = useRef<Promise<ReceiveRailItem[] | null> | null>(null);
   const loadOnFocus = useCallback(() => {
     if (!rail) return;
     let cancelled = false;
@@ -292,9 +299,18 @@ export function ReceiveRailListScreen() {
         ? shown
         : { loading: true, failed: false, items: [] }
     );
+    const refresh = loadRailItems(manager, rail, unit);
+    const tracked = refresh.then(
+      (items) => items,
+      () => null
+    );
+    pendingRefresh.current = tracked;
+    void tracked.then(() => {
+      if (pendingRefresh.current === tracked) pendingRefresh.current = null;
+    });
     void (async () => {
       try {
-        const items = await loadRailItems(manager, rail, unit);
+        const items = await refresh;
         if (!cancelled) setState({ loading: false, failed: false, items, loadedFor: loadingFor });
       } catch (error) {
         paymentLog.warn('receive.rail_list.load_failed', {
@@ -353,7 +369,7 @@ export function ReceiveRailListScreen() {
     [manager, reload]
   );
 
-  const handlePress = useCallback(
+  const actOnRow = useCallback(
     (item: ReceiveRailItem) => {
       if (isRailItemCopyable(item.status)) {
         void copyItem(item);
@@ -374,6 +390,35 @@ export function ReceiveRailListScreen() {
       paramPopup('action-unavailable', toast);
     },
     [copyItem]
+  );
+
+  // The one rule is `isRailItemCopyable(status)`, for the drawn row and the
+  // tapped one alike. While a reload is in flight the drawn row may be stale,
+  // so the tap waits for it (a few seconds at most) and uses the row it found.
+  const handlePress = useCallback(
+    async (item: ReceiveRailItem) => {
+      const refresh = pendingRefresh.current;
+      if (!refresh) {
+        actOnRow(item);
+        return;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const items = await Promise.race([
+        refresh,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), REFRESH_WAIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (!items) {
+        paymentLog.warn('receive.rail_list.refresh_unavailable', { rail: item.rail });
+        staticPopup('copy-failed');
+        return;
+      }
+      const fresh = items.find((candidate) => candidate.key === item.key);
+      actOnRow(fresh ?? { ...item, status: 'cancelled', linkEntry: undefined });
+    },
+    [actOnRow]
   );
 
   if (!params || !rail) return null;

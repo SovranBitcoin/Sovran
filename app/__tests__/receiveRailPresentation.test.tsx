@@ -139,7 +139,7 @@ jest.mock('@/features/receive/lib/receiveRailItems', () => ({
   buildBolt12Items: (...args: unknown[]) => mockLoadItems(...args),
   buildOnchainItems: (...args: unknown[]) => mockLoadItems(...args),
   buildPaymentRequestItems: (...args: unknown[]) => mockLoadItems(...args),
-  isRailItemCopyable: () => true,
+  isRailItemCopyable: (status: string) => status === 'reusable' || status === 'awaiting',
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
@@ -585,6 +585,105 @@ describe('receive rail presentation', () => {
       await act(async () => undefined);
       expect(loadingShown(renderer)).toBe(false);
       act(() => renderer.unmount());
+    });
+
+    describe('a tap while a refocus reload is pending', () => {
+      const popupMock = () =>
+        jest.requireMock<{
+          copyPopup: jest.Mock;
+          paramPopup: jest.Mock;
+          staticPopup: jest.Mock;
+        }>('@/shared/lib/popup');
+      const clipboard = () => jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
+      const pressOffer = (renderer: TestRenderer.ReactTestRenderer) =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+
+      beforeEach(() => {
+        clipboard().setStringAsync.mockReset();
+        popupMock().copyPopup.mockClear();
+        popupMock().paramPopup.mockClear();
+        popupMock().staticPopup.mockClear();
+      });
+
+      it('waits for the reload and does not copy a request that completed meanwhile', async () => {
+        let renderer!: TestRenderer.ReactTestRenderer;
+        await act(async () => {
+          renderer = TestRenderer.create(<ReceiveRailListScreen />);
+        });
+        let resolve!: (items: unknown[]) => void;
+        mockLoadItems.mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          })
+        );
+        act(() => mockRefocus());
+        // The stale row is still drawn and tappable.
+        let tap!: Promise<void>;
+        await act(async () => {
+          tap = Promise.resolve(pressOffer(renderer));
+        });
+        expect(clipboard().setStringAsync).not.toHaveBeenCalled();
+        await act(async () => {
+          resolve([{ ...offer, status: 'paid' }]);
+          await tap;
+        });
+        expect(clipboard().setStringAsync).not.toHaveBeenCalled();
+        expect(popupMock().copyPopup).not.toHaveBeenCalled();
+        expect(popupMock().paramPopup).toHaveBeenCalledWith(
+          'action-unavailable',
+          expect.objectContaining({ title: 'Already paid' })
+        );
+        act(() => renderer.unmount());
+      });
+
+      it('still copies when the reload confirms the row is copyable', async () => {
+        let renderer!: TestRenderer.ReactTestRenderer;
+        await act(async () => {
+          renderer = TestRenderer.create(<ReceiveRailListScreen />);
+        });
+        let resolve!: (items: unknown[]) => void;
+        mockLoadItems.mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          })
+        );
+        act(() => mockRefocus());
+        let tap!: Promise<void>;
+        await act(async () => {
+          tap = Promise.resolve(pressOffer(renderer));
+        });
+        await act(async () => {
+          resolve([offer]);
+          await tap;
+        });
+        expect(clipboard().setStringAsync).toHaveBeenCalledWith('lno-offer');
+        act(() => renderer.unmount());
+      });
+
+      it('gives up waiting after a few seconds and copies nothing', async () => {
+        jest.useFakeTimers();
+        try {
+          let renderer!: TestRenderer.ReactTestRenderer;
+          await act(async () => {
+            renderer = TestRenderer.create(<ReceiveRailListScreen />);
+          });
+          mockLoadItems.mockReturnValueOnce(new Promise(() => {}));
+          act(() => mockRefocus());
+          let tap!: Promise<void>;
+          await act(async () => {
+            tap = Promise.resolve(pressOffer(renderer));
+          });
+          await act(async () => {
+            jest.advanceTimersByTime(10_000);
+            await tap;
+          });
+          expect(clipboard().setStringAsync).not.toHaveBeenCalled();
+          expect(popupMock().staticPopup).toHaveBeenCalledWith('copy-failed');
+          act(() => renderer.unmount());
+        } finally {
+          jest.useRealTimers();
+        }
+      });
     });
 
     it('does not copy an offer whose mint is no longer trusted when tapped', async () => {
