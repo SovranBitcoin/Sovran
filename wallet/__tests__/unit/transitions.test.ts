@@ -270,8 +270,11 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
     ),
   };
 
-  it('re-denominates a BIP-321 amount into the active fiat unit once', () => {
-    // amount=0.0001 BTC = 10,000 sats → 1000¢ at 10 sats/¢.
+  // Changed on 2026-11-29 with the owner's approval, from "re-denominates a
+  // BIP-321 amount into the active fiat unit once", which expected a melt
+  // preview of 1000¢. The URI asks for exactly 10,000 sats; from a cents
+  // balance the mint pays out at its own rate, so it is refused instead.
+  it('refuses a BIP-321 amount on a fiat-unit account: it is an exact amount of sats', () => {
     const result = tx(
       'idle',
       { unit: 'usd' },
@@ -280,10 +283,14 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
       { unit: 'usd', getSatsPerUnitMinor: tenSatsPerCent }
     );
 
-    expect(result.step).toBe('navigateToMeltPreview');
+    expect(result.step).toBe('error');
     expect(result.context.unit).toBe('usd');
-    expect(result.context.amount).toBe(1000);
-    expect(result.data).toMatchObject({ amount: 1000, unit: 'usd' });
+    expect(result.context.amount).toBeUndefined();
+    expect(result.data).toMatchObject({
+      code: 'UNSUPPORTED_PAYMENT_METHOD',
+      message:
+        'This Bitcoin request asks for an exact amount in sats, but your wallet is using usd. Switch your wallet unit to sat to pay it.',
+    });
   });
 
   it('keeps sat seeding untouched on a sat-unit account', () => {
@@ -313,9 +320,10 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
     expect(result.context.unit).toBe('sat');
   });
 
-  it('bounces to amount entry when no fiat rate is available', () => {
-    // No rate getter → the amount must NOT be seeded as raw sats into the
-    // fiat context. The flow asks the user to type the amount instead.
+  // Changed on 2026-11-29 with the owner's approval, from "bounces to amount
+  // entry when no fiat rate is available", which expected the amount screen.
+  // A typed amount in cents would not be the sats the URI asks for either.
+  it('refuses it the same way when no fiat rate is available', () => {
     const result = tx(
       'idle',
       { unit: 'usd' },
@@ -324,12 +332,15 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
       { unit: 'usd' }
     );
 
-    expect(result.step).toBe('enterAmount');
+    expect(result.step).toBe('error');
     expect(result.context.amount).toBeUndefined();
+    expect(result.data).toMatchObject({ code: 'UNSUPPORTED_PAYMENT_METHOD' });
   });
 
-  it('bounces to amount entry when the amount is below one minor unit', () => {
-    // 4 sats at 10 sats/¢ rounds to 0¢ — unrepresentable, so bounce.
+  // Changed on 2026-11-29 with the owner's approval, from "bounces to amount
+  // entry when the amount is below one minor unit", which expected the amount
+  // screen for 4 sats at 10 sats/¢. It is refused like any other fixed amount.
+  it('refuses it the same way when the amount is below one minor unit', () => {
     const result = tx(
       'idle',
       { unit: 'usd' },
@@ -342,8 +353,9 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
       { unit: 'usd', getSatsPerUnitMinor: tenSatsPerCent }
     );
 
-    expect(result.step).toBe('enterAmount');
+    expect(result.step).toBe('error');
     expect(result.context.amount).toBeUndefined();
+    expect(result.data).toMatchObject({ code: 'UNSUPPORTED_PAYMENT_METHOD' });
   });
 });
 

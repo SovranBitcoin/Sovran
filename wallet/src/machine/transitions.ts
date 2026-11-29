@@ -89,6 +89,36 @@ function scannedAmountInUnit(
   return minor;
 }
 
+/**
+ * An on-chain send's target and, from a Bitcoin URI that names one, its exact
+ * amount in sats. Only a sats balance pays exactly that: from another unit the
+ * mint would be asked for what the wallet reckons those sats are worth and
+ * pays out at its own rate, so it is declined before an amount or a quote.
+ */
+function seedOnchainSend(
+  ctx: FlowContext,
+  option: { value: string; amount?: number | null },
+): TransitionResult | null {
+  ctx.destination = "meltQuote";
+  ctx.meltQuoteMethod = "onchain";
+  ctx.meltTarget = option.value;
+  if (!isValidSatAmount(option.amount)) return null;
+  const unit = ctx.unit.trim().toLowerCase();
+  if (unit === "sat") {
+    ctx.amount = option.amount;
+    return null;
+  }
+  logger.warn("transitions.onchainFixedAmount.declined", { unit });
+  return {
+    step: "error",
+    context: ctx,
+    data: {
+      code: "UNSUPPORTED_PAYMENT_METHOD" as const,
+      message: `This Bitcoin request asks for an exact amount in sats, but your wallet is using ${unit}. Switch your wallet unit to sat to pay it.`,
+    },
+  };
+}
+
 function handleExecute(
   input: string,
   detectors: Detectors,
@@ -212,19 +242,11 @@ function handleExecute(
       }
       break;
     case "meltOnchainAddress":
-      ctx.destination = "meltQuote";
-      ctx.meltQuoteMethod = "onchain";
-      ctx.meltTarget = intent.option.value;
-      if (isValidSatAmount(intent.option.amount)) {
-        const scannedAmount = scannedAmountInUnit(
-          ctx.unit,
-          intent.option.amount,
-          "meltOnchainAddress",
-          getSatsPerUnitMinor,
-        );
-        if (scannedAmount !== undefined) ctx.amount = scannedAmount;
+      {
+        const refused = seedOnchainSend(ctx, intent.option);
+        if (refused) return refused;
+        break;
       }
-      break;
   }
 
   return apply(resolveNext(intent, ctx, walletCtx), ctx);
@@ -344,19 +366,11 @@ function handleOptionChosen(
       }
       break;
     case "meltOnchainAddress":
-      ctx.destination = "meltQuote";
-      ctx.meltQuoteMethod = "onchain";
-      ctx.meltTarget = intent.option.value;
-      if (isValidSatAmount(intent.option.amount)) {
-        const scannedAmount = scannedAmountInUnit(
-          ctx.unit,
-          intent.option.amount,
-          "meltOnchainAddress",
-          getSatsPerUnitMinor,
-        );
-        if (scannedAmount !== undefined) ctx.amount = scannedAmount;
+      {
+        const refused = seedOnchainSend(ctx, intent.option);
+        if (refused) return refused;
+        break;
       }
-      break;
   }
 
   return apply(resolveNext(intent, ctx, walletCtx), ctx);
