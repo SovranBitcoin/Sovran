@@ -38,7 +38,7 @@ const nip17Transport = (info: Parameters<typeof paymentRequestDelivery>[0]) => {
 
 // ── A CBOR writer for the "rebuilt" fixtures ───────────────────────────────
 
-type Cbor = string | number | boolean | null | Cbor[] | [string, Cbor][] | CborMap;
+type Cbor = string | number | bigint | boolean | null | Cbor[] | [string, Cbor][] | CborMap;
 class CborMap {
   constructor(readonly entries: [string, Cbor][]) {}
 }
@@ -54,6 +54,10 @@ function cbor(value: Cbor): number[] {
   if (value === true) return [0xf5];
   if (value === false) return [0xf4];
   if (typeof value === "number") return head(0, value);
+  // A 64-bit unsigned integer, for values no smaller head holds.
+  if (typeof value === "bigint") {
+    return [0x1b, ...Array.from({ length: 8 }, (_, i) => Number((value >> BigInt(8 * (7 - i))) & 0xffn))];
+  }
   if (typeof value === "string") {
     const bytes = [...new TextEncoder().encode(value)];
     return [...head(3, bytes.length), ...bytes];
@@ -615,6 +619,78 @@ describe("fields a request may carry that Sovran does not know", () => {
       unit: "sat",
       mints: [],
       lockP2pkPubkey: null,
+    });
+  });
+});
+
+// A request is untrusted input: whatever type a field arrives as, reading it
+// must end in "not a payment request", never in a thrown error. On `main` a
+// numeric mint or a numeric `nut10.k` threw out of the decoder.
+describe("fields of the wrong type", () => {
+  const nostr = (extra: [string, Cbor][] = []) => map(["t", "nostr"], ["a", MINIBITS_TARGET], ...extra);
+  const lock = (...fields: [string, Cbor][]) => map(...fields);
+  const KEY = `02${"a".repeat(64)}`;
+  const encode = (...fields: [string, Cbor][]) =>
+    `creqA${base64Url(cbor(map(["u", "sat"], ...fields)))}`;
+
+  it.each<[string, [string, Cbor]]>([
+    ["a numeric id", ["i", 7]],
+    ["a numeric unit", ["u", 7]],
+    ["a numeric mint", ["m", [7]]],
+    ["a mint list that is one string", ["m", "https://mint.example.com"]],
+    ["a mint that is a list", ["m", [["https://mint.example.com"]]]],
+    ["a text `mp`", ["mp", "yes"]],
+    ["a text `s`", ["s", "yes"]],
+    ["a transport list that is text", ["t", "nostr"]],
+    ["a transport that is a number", ["t", [7]]],
+    ["a numeric transport type", ["t", [map(["t", 7], ["a", MINIBITS_TARGET])]]],
+    ["a numeric transport target", ["t", [map(["t", "nostr"], ["a", 7])]]],
+    ["transport tags that are text", ["t", [nostr([["g", "n"]])]]],
+    ["a transport tag that is text", ["t", [nostr([["g", ["n"]]])]]],
+    ["a transport tag holding a list", ["t", [nostr([["g", [["n", ["17"]]]]])]]],
+    ["a numeric `nut10`", ["nut10", 7]],
+    ["a numeric `nut10` kind", ["nut10", lock(["k", 7], ["d", KEY])]],
+    ["a numeric `nut10` data", ["nut10", lock(["k", "P2PK"], ["d", 7])]],
+    ["`nut10` tags that are text", ["nut10", lock(["k", "P2PK"], ["d", KEY], ["t", "x"])]],
+    ["a `nut10` tag that is text", ["nut10", lock(["k", "P2PK"], ["d", KEY], ["t", ["x"]])]],
+    ["an amount that is a list", ["a", [21]]],
+    ["a numeric description", ["d", 7]],
+  ])("is not a payment request with %s", (_name, field) => {
+    const encoded = encode(field);
+    expect(() => decodePaymentRequestInfo(encoded)).not.toThrow();
+    expect(decodePaymentRequestInfo(encoded)).toBeNull();
+    expect(() => parsePaymentInput(encoded, defaultDetectors)).not.toThrow();
+    expect(defaultDetectors.isPaymentRequest(encoded)).toBe(false);
+  });
+
+  // An amount too large to hold exactly is never rounded into one: it reads
+  // as not stated, and the payer is asked for the amount (as on `main`).
+  it.each([
+    ["2^53", 2n ** 53n],
+    ["the largest 64-bit value", 2n ** 64n - 1n],
+  ])("reads an amount of %s as not stated, without throwing", (_name, amount) => {
+    const encoded = encode(["a", amount], ["t", [nostr()]]);
+    expect(decodePaymentRequestInfo(encoded)).toMatchObject({ amount: undefined, unit: "sat" });
+  });
+
+  it("still reads the same request with every field of its own type", () => {
+    const encoded = encode(
+      ["i", "ok"],
+      ["a", 21],
+      ["m", ["https://mint.example.com"]],
+      ["mp", true],
+      ["s", true],
+      ["d", "coffee"],
+      ["t", [nostr([["g", [["n", "17"]]]])]],
+      ["nut10", lock(["k", "P2PK"], ["d", KEY], ["t", [["sigflag", "SIG_INPUTS"]]])],
+    );
+    expect(decodePaymentRequestInfo(encoded)).toMatchObject({
+      requestId: "ok",
+      amount: 21,
+      mints: ["https://mint.example.com"],
+      mintsPreferred: true,
+      lockP2pkPubkey: KEY,
+      transports: [{ type: "nostr", target: MINIBITS_TARGET, tags: [["n", "17"]] }],
     });
   });
 });

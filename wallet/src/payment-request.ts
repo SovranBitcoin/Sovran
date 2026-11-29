@@ -59,6 +59,61 @@ const tryDecode = <T>(fn: () => T): T | null => {
   }
 };
 
+const isText = (value: unknown): boolean => typeof value === "string";
+const isFlag = (value: unknown): boolean => typeof value === "boolean";
+/** A NUT-18 tag list: a list of lists of text (or numbers, read as text). */
+const isTags = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.every(
+    (tag) =>
+      Array.isArray(tag) &&
+      tag.every((item) => isText(item) || typeof item === "number"),
+  );
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** `check` holds for a field that is present; one left out or null passes. */
+const unlessGiven = (value: unknown, check: (value: unknown) => boolean) =>
+  value == null || check(value);
+
+/**
+ * Whether every field read off a decoded request has the type NUT-18 gives
+ * it. The SDK's decoder checks the framing, not the fields: a request is
+ * untrusted input, and a number where a mint URL or a tag list belongs must
+ * end as "not a payment request", never as a thrown error or a field quietly
+ * read as absent.
+ */
+function isWellTyped(decoded: object): boolean {
+  const d = decoded as Record<string, unknown>;
+  return (
+    unlessGiven(d.id, isText) &&
+    unlessGiven(d.unit, isText) &&
+    unlessGiven(d.description, isText) &&
+    unlessGiven(d.singleUse, isFlag) &&
+    unlessGiven(d.mintsPreferred, isFlag) &&
+    unlessGiven(d.mints, (m) => Array.isArray(m) && m.every(isText)) &&
+    unlessGiven(
+      d.transport,
+      (list) =>
+        Array.isArray(list) &&
+        list.every(
+          (t) =>
+            isRecord(t) &&
+            isText(t.type) &&
+            unlessGiven(t.target, isText) &&
+            unlessGiven(t.tags, isTags),
+        ),
+    ) &&
+    unlessGiven(
+      d.nut10,
+      (n) =>
+        isRecord(n) &&
+        isText(n.kind) &&
+        isText(n.data) &&
+        unlessGiven(n.tags, isTags),
+    )
+  );
+}
+
 /**
  * Decode a payment request into its structured info (mints, amount, unit,
  * transports, P2PK lock). Pure and throw-safe — returns null for any non-creq
@@ -94,7 +149,7 @@ export function decodePaymentRequestInfo(
     return null;
   }
   const decoded = tryDecode(() => decodePaymentRequest(trimmed));
-  if (!decoded) {
+  if (!decoded || !isWellTyped(decoded)) {
     logger.warn("paymentRequest.decode.failed", {
       inputLength: trimmed.length,
     });
