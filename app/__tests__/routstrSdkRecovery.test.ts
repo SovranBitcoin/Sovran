@@ -57,7 +57,7 @@ jest.mock('@sovranbitcoin/schemas', () => ({
 }));
 jest.mock('@/shared/lib/logger', () => {
   const noop = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
-  return { apiLog: noop, aiLog: noop, storeLog: noop, log: noop, redactError: (e: unknown) => e };
+  return { apiLog: noop, storeLog: noop, log: noop, redactError: (e: unknown) => e };
 });
 jest.mock('@/shared/lib/http/requestSignal', () => ({
   DEFAULT_TIMEOUT_MS: 10_000,

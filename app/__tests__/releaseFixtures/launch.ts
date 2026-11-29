@@ -198,7 +198,7 @@ export async function launch(fixture: ReleaseFixture): Promise<Launch> {
     string,
     Record<'warn' | 'error', (event: string, params?: { error?: unknown }) => void>
   >;
-  for (const channel of ['log', 'storeLog', 'nostrLog', 'aiLog']) {
+  for (const channel of ['log', 'storeLog', 'nostrLog']) {
     for (const level of ['warn', 'error'] as const) {
       jest.spyOn(logger[channel], level).mockImplementation((event, params) => {
         if (!REJECTION.test(String(event))) return;

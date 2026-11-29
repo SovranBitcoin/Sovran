@@ -1213,7 +1213,6 @@ export const walletLog = log.child({ module: 'wallet' });
 export const paymentLog = log.child({ module: 'payment' });
 export const apiLog = log.child({ module: 'api' });
 export const storeLog = log.child({ module: 'store' });
-export const aiLog = log.child({ module: 'ai' });
 export const chatLog = log.child({ module: 'chat' });
 export const bitchatLog = log.child({ module: 'bitchat' });
 export const popupLog = log.child({ module: 'popup' });

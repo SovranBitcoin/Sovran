@@ -37,7 +37,6 @@ jest.mock('@/shared/lib/logger', () => {
   const noop = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
   return {
     storeLog: noop,
-    aiLog: noop,
     nostrLog: noop,
     log: noop,
     applyFileLogging: jest.fn(),
@@ -177,7 +176,7 @@ describe('routstr store upgrade past the ceilings', () => {
     expect(store.getState().sessions).toEqual([]);
 
     store.setState({ balance: 1 });
-    store.getState().createSession();
+    store.setState({ currentSessionId: 'session-new' });
     await saved();
 
     const stored = await storedState();

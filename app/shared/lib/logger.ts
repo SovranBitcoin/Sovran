@@ -49,7 +49,6 @@ export {
   paymentLog,
   apiLog,
   storeLog,
-  aiLog,
   chatLog,
   bitchatLog,
   popupLog,

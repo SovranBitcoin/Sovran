@@ -33,7 +33,6 @@ const STORE_DIRS: Record<string, string> = {
  * plaintext secrets that must never enter debug artifacts, or the store is
  * inert and loading it would only rewrite saved data nobody reads. */
 const EXCLUDED: ReadonlySet<string> = new Set([
-  'profile/restoreActiveSessionView',
   'runtime/clearPaymentContext',
   'runtime/legProgress', // factory: instances are created per call, not enumerable
   'profile/vertexBudgetStore', // factory: one zustand/vanilla store per owner pubkey, not enumerable

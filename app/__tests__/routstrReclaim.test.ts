@@ -43,7 +43,6 @@ jest.mock('@/shared/lib/logger', () => {
   const noop = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
   return {
     apiLog: noop,
-    aiLog: noop,
     storeLog: noop,
     log: noop,
     applyFileLogging: jest.fn(),
