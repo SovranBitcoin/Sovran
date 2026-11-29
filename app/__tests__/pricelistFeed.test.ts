@@ -16,7 +16,6 @@ import { PRICE_STALE_MINUTES, usePricelistStore } from '@/shared/stores/global/p
 jest.mock('wallet', () => ({
   combineSignals: (...signals: (AbortSignal | undefined)[]) =>
     AbortSignal.any(signals.filter((signal): signal is AbortSignal => !!signal)),
-  createNostrMintEnrichment: () => ({}),
   isAbortError: (error: Error) => error.name === 'AbortError',
   timeoutSignal: (ms: number) => {
     const controller = new AbortController();
