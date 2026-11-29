@@ -14,7 +14,7 @@ import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { useLatestRef } from '@/shared/hooks/useLatestRef';
 import { useScreenBottomPadding, useScreenInsets } from '@/shared/hooks/useScreenInsets';
 
-import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { withAlpha } from '@/shared/lib/color';
 import { groupBy } from '@/shared/lib/groupBy';
 
@@ -38,12 +38,7 @@ import { Spacer } from '@/shared/ui/primitives/View/Spacer';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
 import { View } from '@/shared/ui/primitives/View/View';
 import { formatDate } from '@/shared/lib/date';
-import {
-  findScrollIndexForMonth,
-  monthItemsFromKeys,
-  monthKeyOf,
-  type MonthItem,
-} from '@/features/transactions/lib/months';
+import { monthItemsFromKeys, monthKeyOf, type MonthItem } from '@/features/transactions/lib/months';
 import { mintHistoryEntryExpired } from '@/shared/lib/utils';
 import {
   bucketTransaction,
@@ -132,8 +127,12 @@ export interface TransactionsHandle {
 
 const DATE_HEADER_HEIGHT = 30;
 
-// Stable object: FlashList requires viewabilityConfig to keep its identity.
-const MONTH_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 20 };
+const sectionKey = (section: Section) => section.index ?? section.title;
+
+// Days with the same number of rows are equally tall, so FlashList's per-type
+// estimate of a day it has not drawn is that day's real height: scrolling up
+// into days a jump passed over does not move the ones on screen.
+const sectionType = (section: Section) => section.data.length;
 
 // Reveal gate: how long the section content must hold still before the list
 // is shown, and the cap after which it shows regardless (so a busy wallet
@@ -163,6 +162,8 @@ interface Props {
   embedded?: boolean;
   history: HistoryEntry[];
   isFetching?: boolean; // Loading state for fetching transactions
+  /** Older history is still to come; the virtualized list waits for it (capped). */
+  hasMore?: boolean;
   // Filtering options
   filter?: TransactionDirection;
   type?: TransactionPaymentType;
@@ -178,8 +179,6 @@ interface Props {
   hideExpired?: boolean; // If true, expired transactions will be filtered out
   /** Optional custom press handler for transactions */
   onTransactionPress?: (historyEntry: HistoryEntry) => void;
-  /** Optional scroll handler for tracking scroll position */
-  onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
   /**
    * When true, disables automatic content inset adjustment.
    * Use when header spacing is handled externally (e.g., via ModalLayoutWrapper).
@@ -210,8 +209,8 @@ interface Props {
    */
   onVisibleMonthChange?: (monthKey: string) => void;
   /**
-   * Infinite scroll: called when the list nears its end so the parent can
-   * fetch the next history page (virtualized mode only).
+   * Called when the list nears its end so the parent can fetch the next
+   * history page (virtualized mode only).
    */
   onEndReached?: () => void;
   /** Imperative handle for month pill jumps (virtualized mode only). */
@@ -297,6 +296,7 @@ export const Transactions = React.memo(
     embedded = false,
     history,
     isFetching = false,
+    hasMore = false,
     filter = 'all',
     type = 'all',
     mintUrlFilter = 'all',
@@ -307,7 +307,6 @@ export const Transactions = React.memo(
     tab = 'All',
     hideExpired = false,
     onTransactionPress,
-    onScroll,
     disableContentInsetAdjustment = false,
     onCancelPendingEcash,
     onVisiblePendingEcashChange,
@@ -490,14 +489,18 @@ export const Transactions = React.memo(
       );
     }, [pending, confirmed, expired, showMore, embedded]);
 
+    const [settled, setSettled] = useState(() => history.length > 0 && !isFetching && !hasMore);
+
     const sectionsToDisplay = useMemo(() => {
       // Initial history fetch: coco's page hasn't landed yet, but the
       // persisted swap-group store hydrates synchronously — rendering swaps
       // alone paints an old month first, then every newer entry inserts
       // above it when the page arrives (log-confirmed: swap-only frame at
       // t+0, full 89-row frame at t+2s). Hold the list empty so the
-      // isFetching spinner shows until real history is in.
-      if (isFetching && filteredHistory.length === 0) return [];
+      // isFetching spinner shows until real history is in. The same goes for
+      // the pages behind the first: an older one adds pending rows above the
+      // confirmed ones, confirmed rows above the expired ones, and months.
+      if ((isFetching && filteredHistory.length === 0) || (hasMore && !settled)) return [];
       log.debug('transactions.sections_computed', {
         tab,
         pending: sections.pending.length,
@@ -509,7 +512,7 @@ export const Transactions = React.memo(
       if (tab === 'Confirmed') return sections.confirmed;
       if (tab === 'Expired') return sections.expired;
       return sections.all;
-    }, [sections, tab, isFetching, filteredHistory.length]);
+    }, [sections, tab, isFetching, hasMore, settled, filteredHistory.length]);
 
     // Embedded (per-person) list groups purely by date — no pending/confirmed/
     // expired split — so each date renders once under a single date header.
@@ -542,19 +545,15 @@ export const Transactions = React.memo(
       onVisiblePendingEcashChange(visiblePendingEcash);
     }, [visiblePendingEcash, onVisiblePendingEcashChange]);
 
-    // Reveal only after the list has settled ABOVE THE FOLD. History arrives
-    // in waves (first coco page, self-filling onEndReached pages, annotation
-    // and receive-supplement merges); frames shown as they land paint partial
+    // Reveal only once all history is in and the list has settled ABOVE THE
+    // FOLD. History arrives in waves (coco pages, annotation and
+    // receive-supplement merges); frames shown as they land paint partial
     // content that visibly reshuffles. The FlashList stays mounted-but-
     // invisible so it measures beneath the spinner, and is revealed once the
     // HEAD of the list (first rows — what the user will actually see) has
     // held still for SETTLE_DEBOUNCE_MS, capped at SETTLE_MAX_WAIT_MS from
-    // first data. Older pages appending BELOW deliberately do not restart
-    // the debounce — appends don't move visible content, and small-page
-    // chaining would otherwise defer the reveal to the cap every time. If
-    // history is already loaded when this instance mounts, reveal
-    // immediately.
-    const [settled, setSettled] = useState(() => history.length > 0 && !isFetching);
+    // first data. If history is already loaded when this instance mounts,
+    // reveal immediately.
     const hasSettleData = !(isFetching && filteredHistory.length === 0);
     const headSignature = useMemo(() => {
       const keys: string[] = [];
@@ -567,12 +566,12 @@ export const Transactions = React.memo(
       return keys.join('|');
     }, [sectionsToDisplay]);
     useEffect(() => {
-      if (settled || !hasSettleData) return;
+      if (settled || !hasSettleData || hasMore) return;
       const timer = setTimeout(() => setSettled(true), SETTLE_DEBOUNCE_MS);
       return () => clearTimeout(timer);
       // headSignature restarts the debounce only when the top of the list
       // changes — "settled" means the visible head held still for a window.
-    }, [settled, hasSettleData, headSignature]);
+    }, [settled, hasSettleData, hasMore, headSignature]);
     useEffect(() => {
       if (settled || !hasSettleData) return;
       const timer = setTimeout(() => setSettled(true), SETTLE_MAX_WAIT_MS);
@@ -640,55 +639,95 @@ export const Transactions = React.memo(
 
     const flashListRef = useRef<FlashListRef<Section>>(null);
 
-    // While a pill-triggered animated scroll is in flight, viewport-month
-    // reports are suppressed — otherwise every intermediate month would
-    // flicker through the pills on the way to the target.
-    const programmaticScrollRef = useRef(false);
+    // A tapped month owns the viewport until the reader scrolls: its first
+    // section goes back to the top after every layout, whatever arrived or was
+    // measured, and scroll events do not report a month.
+    // `away` counts the scroll events since the last one that reported `y`; it
+    // is null until the phone has reported `y` once.
+    const jumpRef = useRef<{
+      listKey?: string;
+      key: string;
+      y: number;
+      away: number | null;
+    } | null>(null);
+    // Content height that lets a month near the end reach the top.
+    const [jumpRoom, setJumpRoom] = useState(0);
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        scrollToMonth: (monthKey: string) => {
-          const index = findScrollIndexForMonth(sectionsToDisplay, monthKey);
-          log.info('transactions.month.scroll', {
-            monthKey,
-            index,
-            exact: sectionsToDisplay[index]?.monthKey === monthKey,
-            sections: sectionsToDisplay.length,
-          });
-          const list = flashListRef.current;
-          if (index < 0 || !list) return;
-          programmaticScrollRef.current = true;
-          void list
-            .scrollToIndex({ index, animated: true })
-            .catch(() => {})
-            .finally(() => {
-              programmaticScrollRef.current = false;
-            });
-        },
-      }),
-      [sectionsToDisplay]
-    );
+    const holdJump = () => {
+      const list = flashListRef.current;
+      const jump = jumpRef.current;
+      if (!list || !jump) return;
+      const layout = list.getLayout(
+        sectionsToDisplay.findIndex((section) => sectionKey(section) === jump.key)
+      );
+      if (!layout) return;
+      // The header spacer is as tall as the chrome drawn over the list, so a
+      // section is just under that chrome when the offset is its own y.
+      const needed = layout.y + list.getWindowSize().height;
+      const natural =
+        list.getFirstItemOffset() + list.getChildContainerDimensions().height + bottomPadding;
+      const room = needed > natural ? needed : 0;
+      // There already, and a scroll that just began must not be undone.
+      if (jump.away !== null && jump.y === layout.y && jumpRoom === room) return;
+      jump.y = layout.y;
+      jump.away = null;
+      setJumpRoom(room);
+      list.scrollToOffset({ offset: jump.y, animated: false });
+    };
 
-    // FlashList requires onViewableItemsChanged to keep its identity, so the
-    // latest callback is read through a ref instead of re-binding.
-    const onVisibleMonthChangeRef = useRef(onVisibleMonthChange);
-    useEffect(() => {
-      onVisibleMonthChangeRef.current = onVisibleMonthChange;
-    });
-    const handleViewableItemsChanged = useCallback(
-      ({ viewableItems }: { viewableItems: ViewToken<Section>[] }) => {
-        if (programmaticScrollRef.current) return;
-        // Topmost = lowest index; don't rely on the array's ordering.
-        let top: ViewToken<Section> | undefined;
-        for (const token of viewableItems) {
-          if (!token.isViewable || token.index === null) continue;
-          if (!top || token.index < (top.index as number)) top = token;
+    // Draws and measures the days around the target before the list moves;
+    // `holdJump` then owns the exact offset (FlashList stops short near the end).
+    const drawJump = () => {
+      const list = flashListRef.current;
+      const key = jumpRef.current?.key;
+      const index = sectionsToDisplay.findIndex((section) => sectionKey(section) === key);
+      if (list?.getLayout(index)) {
+        void list.scrollToIndex({ index, viewOffset: -list.getFirstItemOffset() });
+      }
+      holdJump();
+    };
+
+    const scrollToMonth = (monthKey: string) => {
+      const index = sectionsToDisplay.findIndex((section) => section.monthKey === monthKey);
+      log.info('transactions.month.scroll', {
+        monthKey,
+        index,
+        sections: sectionsToDisplay.length,
+      });
+      const key = sectionsToDisplay[index] && sectionKey(sectionsToDisplay[index]);
+      const held = jumpRef.current;
+      if (held?.away === 0 && held.key === key && held.listKey === listKey) return;
+      jumpRef.current = key ? { listKey, key, y: 0, away: null } : null;
+      setJumpRoom(0);
+      drawJump();
+    };
+    useImperativeHandle(ref, () => ({ scrollToMonth }));
+
+    const handleScroll = (event: { nativeEvent: { contentOffset: { y: number } } }) => {
+      const { y } = event.nativeEvent.contentOffset;
+      const list = flashListRef.current;
+      if (!list) return;
+      const jump = jumpRef.current;
+      if (jump) {
+        const distance = Math.abs(y - jump.y);
+        if (distance < 1) jump.away = 0;
+        else if (jump.away === null) {
+          // Sent before the jump reached the phone. FlashList followed it, so
+          // the days at the target may be gone again.
+          if (distance > list.getWindowSize().height) drawJump();
         }
-        if (top?.item?.monthKey) onVisibleMonthChangeRef.current?.(top.item.monthKey);
-      },
-      []
-    );
+        // Scrolled without a drag: the status bar, VoiceOver. One event alone is
+        // FlashList's short stop, which `holdJump` has already corrected.
+        else if (++jump.away > 1) jumpRef.current = null;
+      }
+      if (jumpRef.current) return;
+      const below = sectionsToDisplay.findIndex(
+        (_, index) => (list.getLayout(index)?.y ?? 0) > y + DATE_HEADER_HEIGHT
+      );
+      const current = (below < 0 ? sectionsToDisplay.length : below) - 1;
+      const monthKey = sectionsToDisplay[Math.max(0, current)]?.monthKey;
+      if (monthKey) onVisibleMonthChange?.(monthKey);
+    };
 
     const renderTimelineItem = useCallback(
       (item: TimelineItem) => {
@@ -875,7 +914,8 @@ export const Transactions = React.memo(
                 // instead of dismissing the sheet. No-op when not sheet-nested.
                 nestedScrollEnabled
                 data={sectionsToDisplay}
-                keyExtractor={(section) => section.index ?? section.title}
+                keyExtractor={sectionKey}
+                getItemType={sectionType}
                 // FlashList v2 measures section heights synchronously, so there is no
                 // estimate to supply. A collapsing transaction row animates its own
                 // height (Transaction.tsx, an explicit timing on the height prop);
@@ -894,18 +934,18 @@ export const Transactions = React.memo(
                 }
                 ListHeaderComponent={resolvedHeader}
                 ListEmptyComponent={emptyComponent}
-                onScroll={onScroll}
+                onScroll={handleScroll}
                 scrollEventThrottle={16}
-                // Grabbing the list mid-animation cancels the pill jump's claim on
-                // the viewport: tracking resumes immediately (also a safety net if
-                // the scrollToIndex promise never settles).
                 onScrollBeginDrag={() => {
-                  programmaticScrollRef.current = false;
+                  jumpRef.current = null;
                 }}
-                onViewableItemsChanged={handleViewableItemsChanged}
-                viewabilityConfig={MONTH_VIEWABILITY_CONFIG}
+                onCommitLayoutEffect={holdJump}
                 renderItem={renderSection}
-                contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
+                contentContainerStyle={{
+                  paddingHorizontal: 16,
+                  paddingBottom: bottomPadding,
+                  minHeight: jumpRoom,
+                }}
               />
             </ScrollHapticsBoundary>
           </View>

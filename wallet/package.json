@@ -29,8 +29,8 @@
   ],
   "dependencies": {
     "@cashu/cashu-ts": "5.0.0-rc.4",
-    "@gandlaf21/bolt11-decode": "^3.1.1",
     "@noble/hashes": "2.3.0",
+    "@scure/base": "2.3.0",
     "@scure/bip39": "2.3.0",
     "@sovranbitcoin/schemas": "^2.2.0",
     "neverthrow": "^8.2.0",
@@ -51,7 +51,6 @@
   },
   "devDependencies": {
     "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
-    "@scure/base": "2.3.0",
     "@types/react": "~19.2.2",
     "fast-check": "^4.0.0",
     "react": "19.2.3",

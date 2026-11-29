@@ -116,8 +116,6 @@ interface TransactionsFilterContextValue {
   filters: TransactionFilters;
   /** Changes the named filters and keeps the rest. */
   updateFilters: (changes: Partial<TransactionFilters>) => void;
-  selectedMonth: string | null;
-  setSelectedMonth: (month: string | null) => void;
   openFilterSheet: () => void;
   activeFilterCount: number;
 }
@@ -130,7 +128,6 @@ interface TransactionsFilterProviderProps {
 
 export function TransactionsFilterProvider({ children }: TransactionsFilterProviderProps) {
   const [filters, setFilters] = useState(DEFAULT_TRANSACTION_FILTERS);
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
 
   const updateFilters = useCallback((changes: Partial<TransactionFilters>) => {
     setFilters((current) => mergeTransactionFilters(current, changes));
@@ -143,21 +140,18 @@ export function TransactionsFilterProvider({ children }: TransactionsFilterProvi
       direction: filters.direction,
       status: filters.status,
       hasMintFilter: filters.mintUrl !== 'all',
-      hasSelectedMonth: !!selectedMonth,
     });
     router.navigate({ pathname: '/filters', params: filters });
-  }, [filters, selectedMonth]);
+  }, [filters]);
 
   const value = useMemo(
     () => ({
       filters,
       updateFilters,
-      selectedMonth,
-      setSelectedMonth,
       openFilterSheet,
       activeFilterCount: countActiveFilters(filters),
     }),
-    [filters, updateFilters, selectedMonth, openFilterSheet]
+    [filters, updateFilters, openFilterSheet]
   );
 
   return (

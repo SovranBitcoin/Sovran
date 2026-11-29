@@ -13,6 +13,8 @@ module.exports = {
     '<rootDir>/jest.webGlobals.js',
     '<rootDir>/jest.staticAssets.js',
   ],
+  // tsconfig's `baseUrl`: `assets/…`, `config/…` and `global.css` from the app root.
+  modulePaths: ['<rootDir>'],
   moduleNameMapper: {
     '^bitchat-module$': '<rootDir>/modules/bitchat-module/index.ts',
     '^nostr$': '<rootDir>/../nostr/src/index.ts',
@@ -63,8 +65,10 @@ module.exports = {
       '<rootDir>/node_modules/@cashu/coco-react/dist/index.js',
       '<rootDir>/../node_modules/@cashu/coco-react/dist/index.js',
     ],
-    '^@/shared/(.*)$': '<rootDir>/shared/$1',
-    '^@/features/(.*)$': '<rootDir>/features/$1',
+    // A platform-split directory has no web entry; tests replace it whole with
+    // a virtual mock, which still needs a file to map to.
+    '^@/shared/(.*)$': ['<rootDir>/shared/$1', '<rootDir>/shared/$1/index.ios.ts'],
+    '^@/features/(.*)$': ['<rootDir>/features/$1', '<rootDir>/features/$1/index.ios.ts'],
     '^@/sheets/(.*)$': '<rootDir>/shared/lib/popup/sheets/$1',
     '^@/navigation/(.*)$': '<rootDir>/navigation/$1',
     '^@/config/(.*)$': '<rootDir>/config/$1',
@@ -85,6 +89,6 @@ module.exports = {
   ],
   modulePathIgnorePatterns: ['/coco-cashu-plugin-p2pk-import/'],
   transformIgnorePatterns: [
-    'node_modules/(?!(?:\\.bun/[^/]+/node_modules/)?(?:(jest-)?react-native|@react-native(-community)?|@bacons/.*|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@sentry/react-native|native-base|react-native-svg|@shopify/react-native-skia|nostr-tools|@scure|@noble|coco-cashu-core|@cashu/cashu-ts|@cashu/coco-core|@cashu/coco-expo-sqlite|@cashu/coco-react|@sovranbitcoin/.*|wallet|nostr|bitchat-module|standard-navigation|cborg|@shopify/flash-list|ehbp|hpke|@panva/.*|@tinfoilsh/.*|@freedomofpress/.*))',
+    'node_modules/(?!(?:\\.bun/[^/]+/node_modules/)?(?:(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@sentry/react-native|native-base|react-native-svg|@shopify/react-native-skia|nostr-tools|@scure|@noble|coco-cashu-core|@cashu/cashu-ts|@cashu/coco-core|@cashu/coco-expo-sqlite|@cashu/coco-react|@sovranbitcoin/.*|wallet|nostr|bitchat-module|standard-navigation|cborg|@shopify/flash-list|ehbp|hpke|@panva/.*|@tinfoilsh/.*|@freedomofpress/.*))',
   ],
 };

@@ -190,9 +190,13 @@ const appResolveRequest = (context, moduleName, platform) => {
       platform
     );
   }
-  // Node stream primitives for pure-JS stream consumers.
-  if (moduleName === 'stream') {
-    return context.resolveRequest(context, 'readable-stream', platform);
+  // zod's `z.locales` namespace pulls in every translation of its error text.
+  // Only English is used, and zod imports that one by its own path.
+  if (
+    moduleName === '../locales/index.cjs' &&
+    /[\\/]zod[\\/]v4[\\/](classic|core)[\\/]/.test(context.originModulePath)
+  ) {
+    return { type: 'empty' };
   }
   if (appReactEntryPaths[moduleName]) {
     return { type: 'sourceFile', filePath: appReactEntryPaths[moduleName] };
