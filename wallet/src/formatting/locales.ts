@@ -22,10 +22,6 @@ export interface LocalizedReason {
 
 type TranslationMap = Record<string, string>;
 
-// ---------------------------------------------------------------------------
-// Translation dictionaries
-// ---------------------------------------------------------------------------
-
 const en: TranslationMap = {
   NFC_UNIT_SWITCH_FAILED: paymentCopyDefaults["nfc.unitSwitchFailed"],
   UNIT_NOT_FUNDED: paymentCopyDefaults["nfc.unitNotFunded"],
@@ -129,28 +125,14 @@ const de: TranslationMap = {
   NO_MINT_SUFFICIENT_BALANCE: 'Kein Mint mit ausreichendem Guthaben',
 };
 
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
-
 const locales: Record<string, TranslationMap> = { en, ar, de };
-
-// ---------------------------------------------------------------------------
-// Lookup
-// ---------------------------------------------------------------------------
 
 function resolveLocale(locale: string): TranslationMap {
   const exact = locales[locale];
   if (exact) return exact;
 
   const lang = locale.split('-')[0].toLowerCase();
-  const fallback = locales[lang] ?? en;
-  logger.debug('formatting.locale.resolveFallback', {
-    locale,
-    lang,
-    fallback: locales[lang] ? 'language' : 'en',
-  });
-  return fallback;
+  return locales[lang] ?? en;
 }
 
 function interpolate(
@@ -181,11 +163,6 @@ export function t(
   if (localized !== undefined) return interpolate(localized, locale, params);
   const english = en[code];
   if (english !== undefined) {
-    logger.debug('formatting.locale.translationFallback', {
-      code,
-      locale,
-      fallback: 'en',
-    });
     return interpolate(english, locale, params);
   }
   logger.warn('formatting.locale.translationMissing', { code, locale });
@@ -202,7 +179,6 @@ export function localizeReason(
   params?: Record<string, string | number>,
 ): LocalizedReason | null {
   if (code == null) {
-    logger.debug('formatting.locale.reasonSkipped', { locale });
     return null;
   }
   return {

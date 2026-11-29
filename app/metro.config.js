@@ -68,7 +68,6 @@ const localPackageEntryPaths = {
   'wallet/rollbackIntent': path.join(walletPath, 'src', 'operations', 'rollbackIntent.ts'),
   nostr: path.join(nostrPath, 'src', 'index.ts'),
   'nostr/map': path.join(nostrPath, 'src', 'map', 'index.ts'),
-  'nostr/recipes': path.join(nostrPath, 'src', 'recipes', 'index.ts'),
   'nostr/client': path.join(nostrPath, 'src', 'client', 'index.ts'),
   'nostr/schemas': path.join(nostrPath, 'src', 'schemas.ts'),
 };

@@ -1,9 +1,4 @@
-import {
-  createPaymentCopyResolver,
-  type PaymentCopyKey,
-  type PaymentCopyResolver,
-} from "../copy";
-import { logger } from "../logger";
+import { getPaymentCopy, type PaymentCopyKey } from "../copy";
 import { isSendTokenCancelled, isSendTokenComplete } from "./filters";
 
 type SendTokenReachabilityStatus =
@@ -29,10 +24,7 @@ interface SendTokenWarningCopyKeys {
 interface SendTokenReachabilityWarningOptions {
   mintWasOffline?: boolean;
   reachabilityStatus?: SendTokenReachabilityStatus;
-  paymentCopy?: PaymentCopyResolver;
 }
-
-const DEFAULT_PAYMENT_COPY = createPaymentCopyResolver();
 
 const SEND_TOKEN_WARNING_COPY = {
   mintOffline: {
@@ -56,20 +48,12 @@ function isActiveSendToken(
   return !isSendTokenComplete(entry) && !isSendTokenCancelled(entry);
 }
 
-function summarizeState(
-  entry: SendTokenStateEntry | null | undefined,
-): string | null {
-  if (!entry) return null;
-  return typeof entry.state === "string" ? entry.state : typeof entry.state;
-}
-
 function buildWarningCopy(
   copyKeys: SendTokenWarningCopyKeys,
-  paymentCopy: PaymentCopyResolver,
 ): SendTokenWarningCopy {
   return {
-    title: paymentCopy.text(copyKeys.title),
-    description: paymentCopy.text(copyKeys.description),
+    title: getPaymentCopy(copyKeys.title),
+    description: getPaymentCopy(copyKeys.description),
   };
 }
 
@@ -78,65 +62,28 @@ export function shouldShowMintOfflineWarning(
   mintWasOffline: boolean | undefined,
 ): boolean {
   const active = isActiveSendToken(entry);
-  const shouldShow = mintWasOffline === true && active;
-  logger.debug("history.sendTokenWarning.mintOffline", {
-    state: summarizeState(entry),
-    mintWasOffline: mintWasOffline === true,
-    active,
-    shouldShow,
-  });
-  return shouldShow;
+  return mintWasOffline === true && active;
 }
 
 export function getSendTokenReachabilityWarning(
   entry: SendTokenStateEntry | null | undefined,
   options: SendTokenReachabilityWarningOptions,
 ): SendTokenWarningCopy | null {
-  const paymentCopy = options.paymentCopy ?? DEFAULT_PAYMENT_COPY;
-
   if (shouldShowMintOfflineWarning(entry, options.mintWasOffline)) {
-    logger.info("history.sendTokenWarning.result", {
-      reason: "mint-offline",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus ?? null,
-    });
-    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintOffline, paymentCopy);
+    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintOffline);
   }
 
   if (!isActiveSendToken(entry)) {
-    logger.debug("history.sendTokenWarning.result", {
-      reason: "inactive",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus ?? null,
-    });
     return null;
   }
 
   if (options.reachabilityStatus === "device-offline") {
-    logger.info("history.sendTokenWarning.result", {
-      reason: "device-offline",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus,
-    });
-    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.deviceOffline, paymentCopy);
+    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.deviceOffline);
   }
 
   if (options.reachabilityStatus === "mint-unreachable") {
-    logger.info("history.sendTokenWarning.result", {
-      reason: "mint-unreachable",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus,
-    });
-    return buildWarningCopy(
-      SEND_TOKEN_WARNING_COPY.mintUnreachable,
-      paymentCopy,
-    );
+    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintUnreachable);
   }
 
-  logger.debug("history.sendTokenWarning.result", {
-    reason: "none",
-    state: summarizeState(entry),
-    reachabilityStatus: options.reachabilityStatus ?? null,
-  });
   return null;
 }

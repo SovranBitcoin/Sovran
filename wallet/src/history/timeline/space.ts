@@ -10,7 +10,7 @@
 // engine's promises on every frame, and the design-system matrix page draws
 // every frame. It is fixture data, imported only through `wallet/timeline-space`.
 
-import type { PaymentCopyResolver } from '../../copy';
+import { getPaymentCopy } from '../../copy';
 import {
   getAvailableActions,
   meltQuotePayAvailability,
@@ -19,7 +19,6 @@ import {
 import { canHandOverSendToken } from '../filters';
 import { transactionHeaderPhase, transactionHeaderTitle } from '../header-title';
 import { getCardLabel, getStatusColorType, getStatusHeader } from './classify';
-import { DEFAULT_PAYMENT_COPY } from './context';
 import { buildTimelineModel } from './engine';
 import type { BuildTimelineInput, TimelineModel } from './types';
 
@@ -179,7 +178,7 @@ function cardDisagreement(cardLabel: string, model: TimelineModel): string | nul
   const status = cardLabel.split(' • ')[1];
   if (status === undefined) return null;
   const key = Object.keys(CARD_STATUS_OUTCOMES).find(
-    (candidate) => DEFAULT_PAYMENT_COPY.text(`timeline.status.${candidate}` as never) === status
+    (candidate) => getPaymentCopy(`timeline.status.${candidate}` as never) === status
   );
   if (!key) return `card says ${status}, which no ending explains`;
   const { steps, outcome } = model;
@@ -243,8 +242,7 @@ function actionDisagreement(node: TimelineSpaceNode, model: TimelineModel): stri
 }
 
 export function describeTimelineSurfaces(
-  frame: Pick<TimelineFrame, 'node' | 'model'>,
-  paymentCopy?: PaymentCopyResolver
+  frame: Pick<TimelineFrame, 'node' | 'model'>
 ): TimelineSurfaces {
   const { historyEntry, tokenCreated, nostrSent } = frame.node.input;
   const { model } = frame;
@@ -254,20 +252,16 @@ export function describeTimelineSurfaces(
   // The entry decides a mint invoice's expiry by the device clock, the fixture
   // by its own; an open timeline under an "expired" title is that difference.
   const clockArtefact = entryPhase === 'expired' && outcome.kind === 'pending';
-  const cardLabel = getCardLabel(historyEntry, steps, tokenCreated, nostrSent, paymentCopy);
+  const cardLabel = getCardLabel(historyEntry, steps, tokenCreated, nostrSent);
   return {
     cardLabel,
     statusHeader: getStatusHeader(steps),
     statusColor: getStatusColorType(steps),
-    headerTitle: transactionHeaderTitle(historyEntry, {
-      timeline: model,
-      ...(paymentCopy ? { paymentCopy } : {}),
-    }),
+    headerTitle: transactionHeaderTitle(historyEntry, { timeline: model }),
     headerPhase,
     disagreement: titleDisagreement(headerPhase, model),
     entryOnlyDisagreement: clockArtefact ? null : titleDisagreement(entryPhase, model),
-    // Only with the default wording: the check matches the label's words.
-    cardDisagreement: paymentCopy ? null : cardDisagreement(cardLabel, model),
+    cardDisagreement: cardDisagreement(cardLabel, model),
     actionDisagreement: actionDisagreement(frame.node, model),
     offered: offeredActions(frame.node, model, false),
     offeredLive: offeredActions(frame.node, model, true),
@@ -283,10 +277,6 @@ export function timelineFrameAppearance(frame: Pick<TimelineFrame, 'model'>): st
     ),
   ].join('|');
 }
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 const base = { mintUrl: 'https://mint.example.com', unit: 'sat', createdAt: CREATED_AT };
 const entry = (fields: Record<string, unknown>) => ({ ...base, updatedAt: CREATED_AT, ...fields }) as never;
@@ -358,10 +348,6 @@ function stateEdge(from: StateValue, to: StateValue, opts: { backwards?: boolean
   return opts.backwards ? true : to.rank >= from.rank;
 }
 
-// ---------------------------------------------------------------------------
-// Mint
-// ---------------------------------------------------------------------------
-
 const MINT_STATES: StateValue[] = [
   { state: 'UNPAID', rank: 0 },
   { state: 'pending', rank: 0 },
@@ -432,10 +418,6 @@ const mintSpace = (onchain: boolean): TimelineSpace => ({
     }) &&
     (onchain || !from.at.expired || !!to.at.expired),
 });
-
-// ---------------------------------------------------------------------------
-// Melt
-// ---------------------------------------------------------------------------
 
 const MELT_STATES: StateValue[] = [
   { state: 'UNPAID', rank: 0 },
@@ -549,10 +531,6 @@ const meltSpace = (onchain: boolean): TimelineSpace => ({
     // the mint's PAID standing in for it). It is never withdrawn into nothing.
     (!from.at.offchain || !!to.at.offchain || !!PROGRESS[to.at.progress as string]?.hasPayment),
 });
-
-// ---------------------------------------------------------------------------
-// Send (plain, locked, payment request)
-// ---------------------------------------------------------------------------
 
 const SEND_STATES: StateValue[] = [
   { state: 'prepared', rank: 0 },
@@ -682,10 +660,6 @@ const paymentRequestSendSpace: TimelineSpace = {
     (!from.at.tokenCreated || !!to.at.tokenCreated) &&
     (to.at.nostr as number) >= (from.at.nostr as number),
 };
-
-// ---------------------------------------------------------------------------
-// Receive (token, payment request)
-// ---------------------------------------------------------------------------
 
 const RECEIVE_STATES: StateValue[] = [
   { state: 'prepared', rank: 0 },

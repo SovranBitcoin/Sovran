@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addressExplorerUrl,
   buildOnchainConfirmationProgressFromTx,
-  createMempoolSpaceChainAdapter,
+  defaultChainAdapter,
   getOnchainConfirmationProgress,
   matchUniqueSendOutpoint,
   MempoolAddressStatsSchema,
@@ -273,13 +273,11 @@ describe('getTransactionStatus HTTP contract', () => {
 
   it('returns null for an unindexed (404) txid instead of throwing', async () => {
     stubFetchStatus(404);
-    const adapter = createMempoolSpaceChainAdapter();
-    await expect(adapter.getTransactionStatus(TXID)).resolves.toBeNull();
+    await expect(defaultChainAdapter.getTransactionStatus(TXID)).resolves.toBeNull();
   });
 
   it('still throws on non-404 HTTP errors', async () => {
     stubFetchStatus(500);
-    const adapter = createMempoolSpaceChainAdapter();
-    await expect(adapter.getTransactionStatus(TXID)).rejects.toThrow('HTTP 500');
+    await expect(defaultChainAdapter.getTransactionStatus(TXID)).rejects.toThrow('HTTP 500');
   });
 });

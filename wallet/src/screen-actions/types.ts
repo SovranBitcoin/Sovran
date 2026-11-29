@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// Screen Actions — types
-// ---------------------------------------------------------------------------
-
 import type { FormattedString } from "../formatting/FormattedString";
 import type { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import type { ColadaSubscriptionBus } from "../subscriptions";
@@ -174,10 +170,6 @@ export type ScreenActionHandlerMap = {
   };
 };
 
-// ---------------------------------------------------------------------------
-// Screen Action Manager — runtime interface
-// ---------------------------------------------------------------------------
-
 export interface ScreenActionManager<S extends ScreenType> {
   /** Execute a named action. Sets loading, calls the handler, clears loading. */
   execute: (
@@ -199,10 +191,6 @@ export interface ScreenActionManager<S extends ScreenType> {
    */
   refresh: () => void;
 }
-
-// ---------------------------------------------------------------------------
-// Screen Action Session — framework-agnostic page update interface
-// ---------------------------------------------------------------------------
 
 export interface ScreenActionsBridge {
   /** Merged into action context after core runtime context. */

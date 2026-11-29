@@ -1,5 +1,4 @@
 import { localizeReason, type LocalizedReason } from "./formatting/locales";
-import { logger, mintUrlFields } from "./logger";
 import { isSwitchableUnit, SWITCHABLE_UNITS } from "./units/registry";
 import type {
   AmountEntryConstraints,
@@ -251,7 +250,7 @@ export function deriveMintMethodSupportFromInfo(
       reason: `Mint advertises ${normalizedUnit} but has no ${normalizedUnit} keysets`,
     };
   };
-  const support = {
+  return {
     mint: Object.fromEntries(
       METHODS.map((method) => [method, readGated(4, method)]),
     ),
@@ -260,30 +259,6 @@ export function deriveMintMethodSupportFromInfo(
     ),
     nut17: readNut17Support(mintInfo),
   };
-  // The parsed BOUNDS, not just the supported count. Whether a rail was offered
-  // below a mint's minimum turns on whether the bound was read at all, and
-  // "no AMOUNT_BELOW_MINT_MIN was logged" cannot tell "the mint advertises no
-  // bound" apart from "the amount was inside it".
-  const bounds = ([4, 5] as const).flatMap((nut) =>
-    METHODS.map((method) => {
-      const capability = (nut === 4 ? support.mint : support.melt)[method];
-      return capability?.supported
-        ? `${nut === 4 ? "mint" : "melt"}.${method}=${capability.minAmount ?? "_"}..${capability.maxAmount ?? "_"}`
-        : null;
-    }).filter((entry): entry is string => entry !== null),
-  );
-  logger.debug("mintCapabilities.deriveSupport", {
-    unit: normalizeUnit(unit),
-    hasMintInfo: isRecord(mintInfo),
-    mintSupported: Object.values(support.mint).filter(
-      (capability) => capability?.supported,
-    ).length,
-    meltSupported: Object.values(support.melt).filter(
-      (capability) => capability?.supported,
-    ).length,
-    bounds: bounds.join(","),
-  });
-  return support;
 }
 
 /**
@@ -376,10 +351,6 @@ export function pickHighestBalanceUnit(
   for (const unit of ordered) {
     if ((balanceByUnit[unit] ?? 0) > (balanceByUnit[best] ?? 0)) best = unit;
   }
-  logger.debug("mintCapabilities.pickHighestBalanceUnit", {
-    supported: ordered.join(","),
-    picked: best,
-  });
   return best;
 }
 
@@ -405,7 +376,6 @@ export function pickMintForUnit(
     ),
   );
   if (candidates.length === 0) {
-    logger.debug("mintCapabilities.pickMintForUnit.none", { unit: normalized });
     return null;
   }
   let best = candidates[0];
@@ -416,11 +386,6 @@ export function pickMintForUnit(
       best = mint;
     }
   }
-  logger.debug("mintCapabilities.pickMintForUnit.picked", {
-    unit: normalized,
-    candidateCount: candidates.length,
-    ...mintUrlFields(best.mintUrl),
-  });
   return best.mintUrl;
 }
 
@@ -445,21 +410,11 @@ export function resolveReceiveMethodMint(
   requirement: MintMethodRequirement,
 ): ReceiveMethodMintResolution {
   if (explicitMintUrl && ctx.trustedMintUrls.includes(explicitMintUrl)) {
-    logger.debug("mintCapabilities.receiveMethodMint.explicit", {
-      method: requirement.method,
-      unit: normalizeUnit(requirement.unit),
-    });
     return { mintUrl: explicitMintUrl, source: "explicit" };
   }
   const auto = ctx.trustedMintUrls.find((mintUrl) => {
     const capability = getMintMethodCapability(ctx, mintUrl, requirement);
     return capability.supported && !capability.disabled;
-  });
-  logger.debug("mintCapabilities.receiveMethodMint.derived", {
-    method: requirement.method,
-    unit: normalizeUnit(requirement.unit),
-    source: auto ? "auto" : "none",
-    hadStaleExplicit: !!explicitMintUrl,
   });
   return auto
     ? { mintUrl: auto, source: "auto" }
@@ -482,7 +437,7 @@ export function deriveMintMethodCapabilityMapFromTrustedMints(
   }[],
   unit: string = DEFAULT_UNIT,
 ): MintMethodCapabilityMap {
-  const map = Object.fromEntries(
+  return Object.fromEntries(
     trustedMints.map((mint) => [
       mint.mintUrl,
       mint.outsideAccount
@@ -490,26 +445,6 @@ export function deriveMintMethodCapabilityMapFromTrustedMints(
         : deriveMintMethodSupportFromInfo(mint.mintInfo, unit, mint.keysetUnits),
     ]),
   );
-  // Which mints this map says can MINT onchain, and on what bounds. Logged here
-  // as one line because the per-mint `deriveSupport` debug lines are emitted
-  // back-to-back and the logger dedupes by event name inside 50 ms, so only the
-  // first survives. This is the map the amount screen's rail menu is gated on;
-  // the mint picker derives its own from freshly fetched mint info, so naming
-  // the mint is what tells the two sources apart.
-  const onchainCapable = trustedMints
-    .filter((mint) => map[mint.mintUrl]?.mint?.onchain?.supported)
-    .map((mint) => {
-      const capability = map[mint.mintUrl].mint.onchain;
-      return `${mint.mintUrl}=${capability?.minAmount ?? "_"}..${capability?.maxAmount ?? "_"}`;
-    });
-  logger.info("mintCapabilities.deriveMap", {
-    mintCount: trustedMints.length,
-    unit: normalizeUnit(unit),
-    onchainCapableCount: onchainCapable.length,
-    onchainCapable,
-    outsideAccountCount: trustedMints.filter((mint) => mint.outsideAccount).length,
-  });
-  return map;
 }
 
 function outsideAccountSupport(unit: string): MintMethodSupport {
@@ -561,14 +496,7 @@ export function accountMintCandidates<T extends { mintUrl: string }>(
   candidates: readonly T[],
 ): T[] {
   const allowed = new Set(accountMintUrls(ctx));
-  const scoped = candidates.filter((candidate) => allowed.has(candidate.mintUrl));
-  if (scoped.length !== candidates.length) {
-    logger.debug("mintCapabilities.accountMintCandidates", {
-      before: candidates.length,
-      after: scoped.length,
-    });
-  }
-  return scoped;
+  return candidates.filter((candidate) => allowed.has(candidate.mintUrl));
 }
 
 function missingCapability(
@@ -595,12 +523,6 @@ export function getMintMethodCapability(
     ];
   const unit = normalizeUnit(requirement.unit);
   if (!support) {
-    logger.debug("mintCapabilities.lookup.missing", {
-      ...mintUrlFields(mintUrl),
-      operation: requirement.operation,
-      method: requirement.method,
-      unit,
-    });
     return missingCapability(requirement);
   }
   // The map is derived for ONE unit, and a mint's methods and NUT-04/05 bounds
@@ -610,13 +532,6 @@ export function getMintMethodCapability(
   // The wallet re-derives the map whenever the active unit changes, so this is
   // the window between the two, not a steady state.
   if (support.unit !== unit) {
-    logger.info("mintCapabilities.lookup.unitMismatch", {
-      ...mintUrlFields(mintUrl),
-      operation: requirement.operation,
-      method: requirement.method,
-      requestedUnit: unit,
-      capabilityUnit: support.unit,
-    });
     return missingCapability(requirement);
   }
   return support;
@@ -660,30 +575,15 @@ export function getCapabilityUnavailableReason(
   locale: string = "en",
 ): LocalizedReason | null {
   if (!isMethodImplemented(requirement)) {
-    logger.debug("mintCapabilities.unavailable.notImplemented", {
-      operation: requirement.operation,
-      method: requirement.method,
-      unit: normalizeUnit(requirement.unit),
-    });
     return {
       code: "PAYMENT_METHOD_NOT_IMPLEMENTED",
       message: `${methodLabel(requirement.method)} ${operationLabel(requirement.operation)} is not supported yet`,
     };
   }
   if (capability.disabled) {
-    logger.debug("mintCapabilities.unavailable.disabled", {
-      operation: requirement.operation,
-      method: requirement.method,
-      unit: normalizeUnit(requirement.unit),
-    });
     return localizeReason("MINT_METHOD_DISABLED", locale);
   }
   if (!capability.supported) {
-    logger.debug("mintCapabilities.unavailable.unsupported", {
-      operation: requirement.operation,
-      method: requirement.method,
-      unit: normalizeUnit(requirement.unit),
-    });
     return {
       code: "MINT_METHOD_UNSUPPORTED",
       message: `Mint does not support ${methodLabel(requirement.method)} ${operationLabel(
@@ -693,26 +593,12 @@ export function getCapabilityUnavailableReason(
   }
   if (amount != null && amount > 0) {
     if (capability.minAmount != null && amount < capability.minAmount) {
-      logger.debug("mintCapabilities.unavailable.belowMin", {
-        operation: requirement.operation,
-        method: requirement.method,
-        unit: normalizeUnit(requirement.unit),
-        amount,
-        minAmount: capability.minAmount,
-      });
       return localizeReason("AMOUNT_BELOW_MINT_MIN", locale, {
         min: capability.minAmount,
         unit: capability.unit,
       });
     }
     if (capability.maxAmount != null && amount > capability.maxAmount) {
-      logger.debug("mintCapabilities.unavailable.aboveMax", {
-        operation: requirement.operation,
-        method: requirement.method,
-        unit: normalizeUnit(requirement.unit),
-        amount,
-        maxAmount: capability.maxAmount,
-      });
       return localizeReason("AMOUNT_ABOVE_MINT_MAX", locale, {
         max: capability.maxAmount,
         unit: capability.unit,
@@ -726,18 +612,10 @@ export function hasMintSupportingMethod(
   ctx: Pick<WalletContext, "trustedMintUrls" | "mintMethodCapabilities">,
   requirement: MintMethodRequirement,
 ): boolean {
-  const result = ctx.trustedMintUrls.some((mintUrl) => {
+  return ctx.trustedMintUrls.some((mintUrl) => {
     const capability = getMintMethodCapability(ctx, mintUrl, requirement);
     return capability.supported && !capability.disabled;
   });
-  logger.debug("mintCapabilities.hasSupportingMint", {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    operation: requirement.operation,
-    method: requirement.method,
-    unit: normalizeUnit(requirement.unit),
-    result,
-  });
-  return result;
 }
 
 export function buildMethodAwareMintCandidates(
@@ -758,17 +636,8 @@ export function buildMethodAwareMintCandidates(
     : null;
   const amount = options.amount;
 
-  logger.debug("mintCapabilities.buildCandidates.start", {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    allowedMintCount: options.allowedMints?.length ?? 0,
-    hasAmount: amount != null && amount > 0,
-    requireBalance: !!options.requireBalance,
-    operation: requirement.operation,
-    method: requirement.method,
-    unit: normalizeUnit(requirement.unit),
-  });
 
-  const candidates = ctx.trustedMintUrls.map((mintUrl) => {
+  return ctx.trustedMintUrls.map((mintUrl) => {
     const balance = ctx.mintBalances[mintUrl] ?? 0;
     let reason: LocalizedReason | null = null;
 
@@ -799,22 +668,6 @@ export function buildMethodAwareMintCandidates(
       reason,
     };
   });
-  logger.info("mintCapabilities.buildCandidates.result", {
-    candidateCount: candidates.length,
-    availableCount: candidates.filter(
-      (candidate) => candidate.status !== "disabled",
-    ).length,
-    disabledCount: candidates.filter(
-      (candidate) => candidate.status === "disabled",
-    ).length,
-    reasonCodes: candidates
-      .map((candidate) => candidate.reason?.code)
-      .filter((code): code is string => !!code),
-    operation: requirement.operation,
-    method: requirement.method,
-    unit: normalizeUnit(requirement.unit),
-  });
-  return candidates;
 }
 
 export interface MintMethodAmountAvailability {
@@ -908,17 +761,6 @@ export function evaluateMintMethodAmountAvailability(
   const amountBoundsReason =
     availableCandidates.length === 0 ? pickAmountBoundsReason(candidates) : null;
 
-  logger.info("mintCapabilities.amountAvailability.result", {
-    candidateCount: candidates.length,
-    availableCount: availableCandidates.length,
-    hasSelectedCandidate: !!selectedCandidate,
-    selectedUnavailableReasonCode: selectedUnavailableReason?.code,
-    firstUnavailableReasonCode: firstUnavailableReason?.code,
-    amountBoundsReasonCode: amountBoundsReason?.code,
-    operation: requirement.operation,
-    method: requirement.method,
-    unit: normalizeUnit(requirement.unit),
-  });
 
   return {
     candidates,
@@ -1024,13 +866,6 @@ export function getUnitAmountEnvelope(
     // whenever a trusted mint exists, so the envelope only bites when the
     // user has no trusted mints, i.e. never.
     if (ctx.trustedMintUrls.length > 0) {
-      logger.debug("amount.envelope.resolved", {
-        unit: normalizedUnit,
-        destination,
-        min: null,
-        max: null,
-        rail: "ecash",
-      });
       return uncapped;
     }
     requirements = [
@@ -1040,13 +875,6 @@ export function getUnitAmountEnvelope(
   } else {
     // sendEcash / paymentRequest (ecash rails, balance-bound only) and
     // unknown destinations: never clamp typing.
-    logger.debug("amount.envelope.resolved", {
-      unit: normalizedUnit,
-      destination: destination ?? null,
-      min: null,
-      max: null,
-      rail: "ecash",
-    });
     return uncapped;
   }
 
@@ -1064,25 +892,12 @@ export function getUnitAmountEnvelope(
   const maxAmount = bounds.some((entry) => entry.max == null)
     ? null
     : Math.max(...bounds.map((entry) => entry.max as number));
-  logger.debug("amount.envelope.resolved", {
-    unit: normalizedUnit,
-    destination,
-    min: minAmount,
-    max: maxAmount,
-    railCount: bounds.length,
-  });
   return { unit: normalizedUnit, minAmount, maxAmount };
 }
 
 export function createAmountEntryMethodContext(
   ctx: WalletContext,
 ): AmountEntryMethodContext {
-  logger.debug("mintCapabilities.createAmountEntryContext", {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    balanceMintCount: Object.keys(ctx.mintBalances).length,
-    hasPreferredMint: !!ctx.preferredMintUrl,
-    hasMethodCapabilities: !!ctx.mintMethodCapabilities,
-  });
   return {
     trustedMintUrls: ctx.trustedMintUrls,
     mintBalances: ctx.mintBalances,
@@ -1098,20 +913,7 @@ export function methodContextHasSupportingMint(
   requirement: MintMethodRequirement,
 ): boolean {
   if (!ctx) {
-    const result = requirement.method === "bolt11";
-    logger.debug("mintCapabilities.methodContext.supporting.default", {
-      operation: requirement.operation,
-      method: requirement.method,
-      result,
-    });
-    return result;
+    return requirement.method === "bolt11";
   }
-  const result = hasMintSupportingMethod(ctx, requirement);
-  logger.debug("mintCapabilities.methodContext.supporting", {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    operation: requirement.operation,
-    method: requirement.method,
-    result,
-  });
-  return result;
+  return hasMintSupportingMethod(ctx, requirement);
 }

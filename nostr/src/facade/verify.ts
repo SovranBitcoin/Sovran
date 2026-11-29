@@ -96,7 +96,7 @@ export function signedFieldsOf(event: SignedEvent): SignedEvent {
   return { id, pubkey, created_at, kind, tags, content, sig };
 }
 
-function hashesToId(event: SignedEvent): boolean {
+export function hashesToId(event: Parameters<typeof getEventHash>[0] & { id: string }): boolean {
   try {
     return getEventHash(event) === event.id;
   } catch {

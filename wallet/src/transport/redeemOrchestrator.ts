@@ -154,7 +154,6 @@ export function createMeshRedeemOrchestrator(
     const manager = config.getManager();
     if (!manager) return;
     if (config.isRestoreSettled && !config.isRestoreSettled()) {
-      logger.debug("transport.redeem.waitingForRestore");
       return;
     }
 

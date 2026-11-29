@@ -1,10 +1,6 @@
 import type { SignedVertexRequest } from './vertex-request';
 import type { NostrTier } from '@sovranbitcoin/schemas';
-import {
-  aggregateValue,
-  profileMetadataByPubkey,
-  type NaggProfilesEnvelope,
-} from '../envelope';
+import { aggregateValue, type NaggProfilesEnvelope } from '../envelope';
 import type { RequestControls } from '../timeout';
 import type { ReadProvenance } from '../tiers';
 import { kind0Fields, type ProfileMetadata } from './profiles';
@@ -69,59 +65,25 @@ export type ProfileSearchBundle = { hits: ProfileSearchHit[]; vertexFresh?: bool
 export type ResolvedProfileSearch = ProfileSearchBundle & { tier: NostrTier; provenance?: ReadProvenance };
 
 /**
- * Build the ranked hits from a v2 `/nostr/search` envelope. The `pubkeys` list
- * is the COMPLETE ranked result (it includes profiles nagg has no local kind-0
- * for — those hits carry empty metadata); rank/score come from the `providers`
- * map (`providers[pk].vertex`), follower/following counts from the pubkey-keyed
- * aggregates. Zero-omitted aggregates map to null (unknown), matching v1's
- * nullable counts. v2 carries no `npub` — callers derive it when needed.
+ * The ranked hits of a direct Vertex answer: rank and score from `providers`,
+ * counts from the aggregates. A count the answer does not carry is null
+ * (unknown). It brings no kind-0 and no `npub`.
  */
 export function searchHitsFromEnvelope(envelope: NaggProfilesEnvelope): ProfileSearchHit[] {
-  const metadataByPubkey = profileMetadataByPubkey(envelope);
-  const ranked =
-    envelope.pubkeys.length > 0
-      ? envelope.pubkeys
-      : rankedPubkeysFromOrder(envelope);
-  return ranked.map((pubkey) => {
+  return envelope.pubkeys.map((pubkey) => {
     const vertex = envelope.providers[pubkey]?.vertex;
-    // Optional at runtime: callers that assemble an envelope by hand (tests,
-    // the Vertex refresh path) may not carry the map.
-    const identity = envelope.identities?.[pubkey];
-    const rank = typeof vertex?.rank === 'number' ? vertex.rank : (identity?.vertex.rank ?? null);
-    const score = typeof vertex?.score === 'number' ? vertex.score : (identity?.vertex.score ?? null);
-    // Aggregates omit zero and are absent on a deployment without the nostr
-    // module; the identity's reach answers there (and says null, not 0, when
-    // nagg could not resolve the person).
+    const figure = (value: unknown) => (typeof value === 'number' ? value : null);
     return {
       pubkey,
-      metadata: metadataByPubkey[pubkey] ?? {},
-      vertexFetchedAt: typeof vertex?.vertexFetchedAt === 'number' ? vertex.vertexFetchedAt : typeof vertex?.fetchedAt === 'number' ? vertex.fetchedAt : (identity?.vertex.fetchedAt ?? null),
+      metadata: {},
+      vertexFetchedAt: figure(vertex?.fetchedAt),
       vertexFresh: envelope.vertexFresh,
-      rank,
-      score,
-      followers: aggregateValue(envelope.aggregates, pubkey, 'followers') ?? identity?.reach.followers ?? null,
-      follows: aggregateValue(envelope.aggregates, pubkey, 'following') ?? identity?.reach.follows ?? null,
-      ...(identity ? { operatesMints: identity.operates.mints, operatesAiProviders: identity.operates.aiProviders } : {}),
+      rank: figure(vertex?.rank),
+      score: figure(vertex?.score),
+      followers: aggregateValue(envelope.aggregates, pubkey, 'followers') ?? null,
+      follows: aggregateValue(envelope.aggregates, pubkey, 'following') ?? null,
     };
   });
-}
-
-/** Fallback ranking when `pubkeys` is absent: the kind-0 authors in `order`. */
-function rankedPubkeysFromOrder(envelope: NaggProfilesEnvelope): string[] {
-  const authorByEventId = new Map<string, string>();
-  for (const event of envelope.events) {
-    if (event.kind === 0) authorByEventId.set(event.id, event.pubkey);
-  }
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const id of envelope.order) {
-    const pubkey = authorByEventId.get(id);
-    if (pubkey && !seen.has(pubkey)) {
-      seen.add(pubkey);
-      out.push(pubkey);
-    }
-  }
-  return out;
 }
 
 /**

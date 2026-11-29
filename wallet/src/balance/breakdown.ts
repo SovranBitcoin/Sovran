@@ -46,11 +46,6 @@ export function sumReservedSends(history: readonly HistoryEntry[]): number {
   );
 }
 
-/** Sum a list of coco amounts (e.g. in-flight receive operation amounts). */
-export function sumAmounts(values: readonly AmountValue[]): number {
-  return values.reduce<number>((sum, value) => sum + amountToNumber(value), 0);
-}
-
 export function emptyBalanceBreakdown(): WalletBalanceBreakdown {
   return {
     spendable: 0,

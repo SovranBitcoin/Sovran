@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// FormattedTimestamp — extends Number with locale-aware date formatting
-// ---------------------------------------------------------------------------
-
 // Module-scope locale-keyed caches. Intl formatter construction is the
 // expensive step (locale data lookup, ICU table allocation); reuse is safe
 // because formatters are immutable once built.

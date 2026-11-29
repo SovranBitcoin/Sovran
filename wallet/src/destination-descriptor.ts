@@ -19,7 +19,6 @@ import { createPaymentCopyResolver } from "./copy";
 import type { PaymentCopyKey, PaymentCopyResolver } from "./copy";
 import { decodeEcashTokenMetadata } from "./ecash";
 import { resolveIntent } from "./intent";
-import { logger } from "./logger";
 import type {
   DestinationAmount,
   DestinationDescriptor,
@@ -31,7 +30,7 @@ import type {
 } from "./types";
 
 interface DescribeDestinationOptions {
-  /** Locale-bound copy resolver. Defaults to the `en` resolver. */
+  /** Wording overrides. Defaults to the wallet's own wording. */
   copy?: PaymentCopyResolver;
 }
 
@@ -316,12 +315,5 @@ export function describeDestination(
       break;
   }
 
-  logger.debug("destination.describe.result", {
-    kind: described.kind,
-    action: described.action,
-    hasAmount: described.amount != null,
-    hasRecipient: !!described.recipient,
-    hasAlternatives: described.hasAlternatives,
-  });
   return described;
 }

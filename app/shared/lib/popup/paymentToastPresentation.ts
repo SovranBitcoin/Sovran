@@ -5,7 +5,7 @@
  * the timeline does.
  */
 
-import type { createPaymentCopyGroups } from 'wallet';
+import type { paymentToastCopy } from 'wallet';
 
 import type {
   PaymentToastContent,
@@ -16,7 +16,7 @@ import type {
 import { fmt, type PopupTextSegment } from './format';
 import type { StatusToastStatus } from './StatusToast';
 
-type ToastCopy = ReturnType<typeof createPaymentCopyGroups>['TOAST_COPY'];
+type ToastCopy = typeof paymentToastCopy;
 
 /** Lifecycle names the device-test probes read (`payment-status-<variant>-<stage>`). */
 type ToastStage = 'processing' | 'delivered' | 'warning' | 'confirmed' | 'failed';

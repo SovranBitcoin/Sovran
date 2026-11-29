@@ -193,10 +193,6 @@ export interface AmountEntryMethodContext {
   mintMethodCapabilities?: MintMethodCapabilityMap;
 }
 
-// ---------------------------------------------------------------------------
-// Parsed Payment Input
-// ---------------------------------------------------------------------------
-
 export type PaymentOptionKind =
   | 'ecashToken'
   | 'paymentRequest'
@@ -244,10 +240,6 @@ export interface ParsedPaymentInput {
   errors: string[];
 }
 
-// ---------------------------------------------------------------------------
-// Option Annotation
-// ---------------------------------------------------------------------------
-
 export type OptionStatus = 'recommended' | 'available' | 'disabled';
 
 export interface AnnotatedOption {
@@ -255,10 +247,6 @@ export interface AnnotatedOption {
   status: OptionStatus;
   reason: import('./formatting/locales').LocalizedReason | null;
 }
-
-// ---------------------------------------------------------------------------
-// Resolved Intent — what the wallet should do based on the parsed input.
-// ---------------------------------------------------------------------------
 
 export type ResolvedIntent =
   | { type: 'receiveToken'; option: PaymentOption }
@@ -415,10 +403,6 @@ export interface AmountEntryConstraints {
    */
   entrySource?: import('./machine/types').SendEntrySource;
 }
-
-// ---------------------------------------------------------------------------
-// Mint Selection
-// ---------------------------------------------------------------------------
 
 /**
  * Bulk catalog entry returned by `fetchMintCatalog`. One round-trip for every
@@ -599,21 +583,11 @@ export interface MintCandidate {
   reason?: import('./formatting/locales').LocalizedReason | null;
 }
 
-// ---------------------------------------------------------------------------
-// Guards
-// ---------------------------------------------------------------------------
-
 export interface GuardResult {
   guard: string;
   passed: boolean;
   reason?: import('./formatting/locales').LocalizedReason;
 }
-
-// ---------------------------------------------------------------------------
-// Wallet Capabilities — used for completeness checking.
-// The wallet declares what it supports; the library checks whether all
-// required capabilities for a given intent are covered.
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Proof Composition — which amounts the held proofs make as they are, by the
@@ -643,10 +617,6 @@ export interface FiatCompositionResult {
   nearestUpperFiat: { fiat: number; satoshis: number } | null;
   elapsedMs: number;
 }
-
-// ---------------------------------------------------------------------------
-// Recommendation Rules — used internally by annotate module
-// ---------------------------------------------------------------------------
 
 export type RecommendationRule = {
   applies: (option: PaymentOption, ctx: WalletContext, info?: PaymentRequestInfo | null) => boolean;
