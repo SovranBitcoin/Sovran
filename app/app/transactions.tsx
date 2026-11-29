@@ -75,8 +75,7 @@ function TransactionsRoute() {
   const params = useRouteParams(TransactionsRouteParamsSchema, {
     where: 'app.transactions',
   });
-  const { filters, updateFilters, selectedMonth, setSelectedMonth, openFilterSheet } =
-    useTransactionsFilter();
+  const { filters, updateFilters, openFilterSheet } = useTransactionsFilter();
   const [background] = useThemeColor(['surface'] as const);
 
   // Sync filter params from URL to context (when returning from filter flow)
@@ -174,12 +173,7 @@ function TransactionsRoute() {
         })}
       />
 
-      <TransactionsScreen
-        filters={shownFilters}
-        onTransactionPress={handleTransactionPress}
-        filterMonth={selectedMonth}
-        onMonthChange={setSelectedMonth}
-      />
+      <TransactionsScreen filters={shownFilters} onTransactionPress={handleTransactionPress} />
     </>
   );
 }
