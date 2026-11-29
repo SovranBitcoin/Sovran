@@ -123,13 +123,15 @@ function largestFirstBounds(
 }
 
 /**
- * Whether redeeming the notes Coco would send for `amount` costs all of it
- * (NUT-02, per input): the recipient's wallet rejects such a token. Replays
- * Coco's selection, which does not weigh the fee. False without fees.
+ * Whether the notes Coco would send for `amount` must not leave as they are:
+ * one is withheld (keyset not stored, or expired), or redeeming them costs all
+ * of it (NUT-02, per input), which the recipient's wallet rejects. Replays
+ * Coco's selection, which weighs neither. False for a plain list.
  */
 function feeConsumes(coins: HeldNotes, amount: number): boolean {
   const fees = coins.feesPpk;
   if (!fees) return false;
+  let withheld = false;
   const order = coins
     .map((_, index) => index)
     .sort(
@@ -144,12 +146,18 @@ function feeConsumes(coins: HeldNotes, amount: number): boolean {
     if (coin <= 0 || coin > remaining) continue;
     remaining -= coin;
     ppk += fees[index] ?? 0;
+    withheld ||= coins.withheld?.[index] === true;
   }
-  return remaining === 0 && Math.ceil(ppk / 1000) >= amount;
+  return remaining === 0 && (withheld || Math.ceil(ppk / 1000) >= amount);
 }
 
-/** The most any selection of these notes can cost to redeem; 0 without fees. */
+/**
+ * The largest amount `feeConsumes` could refuse: the most any selection can
+ * cost to redeem, or any amount at all once a note is withheld. 0 for a plain
+ * list.
+ */
 function maxRedemptionFee(coins: HeldNotes): number {
+  if (coins.withheld?.includes(true)) return Infinity;
   const ppk = (coins.feesPpk ?? []).reduce<number>(
     (total, fee) => total + (fee ?? 0),
     0,

@@ -37,6 +37,10 @@ export interface SeedKeyset {
   /** NUT-02 `input_fee_ppk`. */
   feePpk?: number;
   denominations?: readonly number[];
+  /** NUT-02 `final_expiry`, in unix seconds. */
+  finalExpiry?: number;
+  /** False: proofs carry this keyset's id, but the wallet has no record of it. */
+  stored?: false;
 }
 
 export interface SeedProof {
@@ -97,6 +101,7 @@ export async function seedCoco(input: {
       input_fee_ppk: feePpk,
     });
     keysetIds[name] = id;
+    if (keyset.stored === false) continue;
     await repos.keysetRepository.addKeyset({
       mintUrl: SEEDED_MINT_URL,
       id,
@@ -104,6 +109,7 @@ export async function seedCoco(input: {
       keypairs,
       active: true,
       feePpk,
+      ...(keyset.finalExpiry === undefined ? {} : { finalExpiry: keyset.finalExpiry }),
     });
   }
 

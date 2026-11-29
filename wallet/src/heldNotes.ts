@@ -9,26 +9,34 @@ import {
   getMintKeysets,
   getProofsBySecrets,
 } from './core/cocoInternals';
+import { errField, logger } from './logger';
 import { composeSatoshis } from './offline';
 import type { WalletContext } from './types';
 
 const NONE: number[] = [];
 
 /**
- * Note amounts, smallest first, carrying each note's NUT-02 `input_fee_ppk` at
- * the same index (null where the keyset is not stored). A plain array has
- * none, and no fee is then assumed.
+ * Note amounts, smallest first, carrying at the same index each note's NUT-02
+ * `input_fee_ppk` (null where the keyset is not stored) and whether it is
+ * withheld: its keyset is not stored, or is past its `final_expiry`, so the
+ * mint need no longer redeem it. A plain array carries neither, and nothing
+ * is then assumed of its notes.
  */
 export type HeldNotes = number[] & {
   readonly feesPpk?: readonly (number | null)[];
+  readonly withheld?: readonly boolean[];
 };
 
 export function notesWithFees(
   amounts: number[],
   feesPpk: readonly (number | null)[],
+  withheld: readonly boolean[] = feesPpk.map((fee) => fee === null),
 ): HeldNotes {
   // Not enumerable: the list still compares and serialises as its amounts.
-  return Object.defineProperty(amounts, 'feesPpk', { value: feesPpk });
+  return Object.defineProperties(amounts, {
+    feesPpk: { value: feesPpk },
+    withheld: { value: withheld },
+  });
 }
 
 interface NoteProof {
@@ -41,15 +49,22 @@ interface NoteProof {
 /** Proofs as each unit's notes. Among equal notes the costlier is listed first. */
 export function groupNotesByUnit(
   proofs: readonly NoteProof[],
-  keysets: readonly { id?: string; feePpk?: number }[],
+  keysets: readonly { id?: string; feePpk?: number; finalExpiry?: number }[],
+  nowSec = Date.now() / 1000,
 ): Record<string, HeldNotes> {
-  const feeById = new Map(keysets.map((keyset) => [keyset.id, keyset.feePpk]));
-  const byUnit: Record<string, { amount: number; fee: number | null }[]> = {};
+  const keysetById = new Map(keysets.map((keyset) => [keyset.id, keyset]));
+  const byUnit: Record<
+    string,
+    { amount: number; fee: number | null; withheld: boolean }[]
+  > = {};
   for (const proof of proofs) {
     if (proof.usedByOperationId != null) continue;
+    const keyset = keysetById.get(proof.id);
     (byUnit[(proof.unit || 'sat').toLowerCase()] ??= []).push({
       amount: Number(proof.amount.toString()),
-      fee: feeById.get(proof.id) ?? null,
+      fee: keyset ? (keyset.feePpk ?? 0) : null,
+      withheld:
+        !keyset || (keyset.finalExpiry != null && keyset.finalExpiry <= nowSec),
     });
   }
   return Object.fromEntries(
@@ -63,6 +78,7 @@ export function groupNotesByUnit(
         notesWithFees(
           notes.map((note) => note.amount),
           notes.map((note) => note.fee),
+          notes.map((note) => note.withheld),
         ),
       ];
     }),
@@ -70,8 +86,9 @@ export function groupNotesByUnit(
 }
 
 /**
- * Every unit's notes a send can use at one mint. A failed keyset read leaves
- * the fees unknown; a failed note read throws, and is never "holds no notes".
+ * Every unit's notes a send can use at one mint. A failed keyset read
+ * withholds every note (logged); a failed note read throws, and is never
+ * "holds no notes".
  */
 export async function readNotesByUnit(
   manager: Manager,
@@ -79,7 +96,10 @@ export async function readNotesByUnit(
 ): Promise<Record<string, HeldNotes>> {
   const [proofs, keysets] = await Promise.all([
     getAvailableProofs(manager, mintUrl),
-    getMintKeysets(manager, mintUrl).catch(() => []),
+    getMintKeysets(manager, mintUrl).catch((error: unknown) => {
+      logger.error('heldNotes.keysets.unavailable', { error: errField(error) });
+      return [];
+    }),
   ]);
   return groupNotesByUnit(proofs, keysets);
 }

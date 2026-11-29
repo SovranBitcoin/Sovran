@@ -63,10 +63,55 @@ describe('an amount the redemption fee would consume', () => {
     expect(composeSatoshis(notesWithFees([1, 1], [1000, 1000]), 2).exactMatch).toBe(false);
   });
 
-  it('makes no claim without fees, or for a keyset whose fee is not stored', () => {
+  it('makes no claim for a plain list, which carries no keyset facts', () => {
     expect(composeSatoshis([1], 1).exactMatch).toBe(true);
-    expect(composeSatoshis(notesWithFees([1], [null]), 1).exactMatch).toBe(true);
     expect(composeSatoshis(notesWithFees([1], [0]), 1).exactMatch).toBe(true);
+  });
+});
+
+/**
+ * Coco's offline selection consults a note's keyset only to order equal notes
+ * by fee. It will hand over a note whose keyset the wallet has no record of,
+ * or one the wallet already knows is past its NUT-02 `final_expiry`, which the
+ * mint need no longer redeem. Neither is sent as it is, by the same rule.
+ */
+describe('a note whose keyset is missing or has expired', () => {
+  it('is not exact when the keyset is not stored', () => {
+    const notes = notesWithFees([8], [null]);
+
+    expect(composeSatoshis(notes, 8)).toMatchObject({
+      exactMatch: false,
+      nearestLower: null,
+      nearestUpper: null,
+    });
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([]);
+  });
+
+  it('is not exact when the keyset has expired, and neither is any amount Coco would use it for', () => {
+    // The 8 has expired. Coco takes it first for 8, 12 and 16.
+    const notes = notesWithFees([4, 4, 8], [0, 0, 0], [false, false, true]);
+
+    expect(composeSatoshis(notes, 4).exactMatch).toBe(true);
+    expect(composeSatoshis(notes, 8)).toMatchObject({
+      exactMatch: false,
+      nearestLower: 4,
+      nearestUpper: null,
+    });
+    expect(composeSatoshis(notes, 12).exactMatch).toBe(false);
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([4]);
+  });
+
+  it('is skipped when Coco would take a sound note of the same amount first', () => {
+    // Equal amounts: Coco takes the cheaper to redeem. The expired one is the
+    // dearer here, so 4 is the sound note, and 8 needs both.
+    const notes = notesWithFees([4, 4], [100, 0], [true, false]);
+
+    expect(composeSatoshis(notes, 4).exactMatch).toBe(true);
+    expect(composeSatoshis(notes, 8).exactMatch).toBe(false);
+    // The other way round, Coco reaches for the expired one first.
+    expect(composeSatoshis(notesWithFees([4, 4], [0, 100], [true, false]), 4).exactMatch).toBe(
+      false,
+    );
   });
 });
 
@@ -95,6 +140,28 @@ describe('groupNotesByUnit', () => {
     expect(byUnit.sat!.feesPpk).toEqual([100, 0, 0, 100]);
     expect([...byUnit.usd!]).toEqual([8]);
     expect(byUnit.usd!.feesPpk).toEqual([null]);
+    // The note whose keyset is not stored is withheld; the others are not.
+    expect(byUnit.usd!.withheld).toEqual([true]);
+    expect(byUnit.sat!.withheld).toEqual([false, false, false, false]);
+  });
+
+  it('withholds a note whose keyset is past its final expiry, at the time asked', () => {
+    const dated = [{ id: 'dated', feePpk: 0, finalExpiry: 1_000 }];
+    const proofs = [{ id: 'dated', amount: amount(4), unit: 'sat' }];
+
+    expect(groupNotesByUnit(proofs, dated, 999).sat!.withheld).toEqual([false]);
+    expect(groupNotesByUnit(proofs, dated, 1_000).sat!.withheld).toEqual([true]);
+    // The fee is still the keyset's: Coco orders by it, expired or not.
+    expect(groupNotesByUnit(proofs, dated, 1_000).sat!.feesPpk).toEqual([0]);
+  });
+
+  it('reads a stored keyset with no fee recorded as free, not as missing', () => {
+    const byUnit = groupNotesByUnit(
+      [{ id: 'bare', amount: amount(4), unit: 'sat' }],
+      [{ id: 'bare' }],
+    );
+    expect(byUnit.sat!.feesPpk).toEqual([0]);
+    expect(byUnit.sat!.withheld).toEqual([false]);
   });
 
   it('leaves out a note a prepared operation has reserved', () => {

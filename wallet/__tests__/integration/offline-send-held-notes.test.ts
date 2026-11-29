@@ -590,4 +590,53 @@ describe("a local send whose notes changed between the amount screen and Send", 
       await manager.dispose();
     }
   });
+
+  it.each([
+    ["has expired", { unit: "sat", finalExpiry: 1_000 } as const],
+    ["is not stored", { unit: "sat", stored: false } as const],
+  ])("makes no token from a note whose keyset %s, and does not offer it", async (_name, keyset) => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: staleSec(),
+      keysets: { sound: { unit: "sat" }, other: keyset },
+      proofs: [{ amount: 2 }, { amount: 4, keyset: "other" }],
+    });
+    const tracker = createWalletContextTracker(manager);
+    await published(tracker);
+    try {
+      // The amount screen offers the sound note and nothing that needs the other.
+      const notes = heldNotes(tracker.getContext(), MINT_URL, "sat");
+      expect([...notes]).toEqual([2, 4]);
+      expect(notes.withheld).toEqual([false, true]);
+      expect(composeSatoshis(notes, 2).exactMatch).toBe(true);
+      expect(composeSatoshis(notes, 4).exactMatch).toBe(false);
+      expect(composeSatoshis(notes, 6).exactMatch).toBe(false);
+
+      // A screen that did not know (a plain list) lets 4 through to Coco,
+      // which selects the note. It is stopped before a token exists.
+      const operations = createDefaultOperations({
+        getManager: () => manager,
+      }) as Parameters<typeof runConfirmSendEffect>[0]["operations"];
+      const result = await runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount: 4 },
+        operations,
+        context: { unit: "sat", offline: true },
+        proofAmounts: [2, 4],
+        getOffline: () => true,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+
+      expect(sentSecrets(result)).toBeNull();
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: "chooseProofs",
+        data: { amount: 4, suggestions: { roundDown: { amount: 2 }, roundUp: null } },
+      });
+      expect(await reservedCount(manager)).toBe(0);
+      expect(await manager.ops.send.listPrepared()).toEqual([]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
 });
