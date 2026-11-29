@@ -3,21 +3,10 @@ import { act, renderHook } from '@testing-library/react-native';
 import { createQueryCacheStore } from '@/shared/lib/cache/createQueryCacheStore';
 import { useCachedRead } from '@/shared/lib/read/useCachedRead';
 
-// Created inside the factory (jest.mock is hoisted above any const in this file).
-jest.mock('@/shared/lib/logger', () => {
-  const readLog = { info: jest.fn(), warn: jest.fn(), debug: jest.fn() };
-  return {
-    log: { child: () => readLog, info: jest.fn(), warn: jest.fn(), debug: jest.fn() },
-    monotonicNow: () => Date.now(),
-    storeLog: { info: jest.fn(), warn: jest.fn(), debug: jest.fn() },
-    __readLog: readLog,
-  };
-});
-const mockReadLog = (
-  jest.requireMock('@/shared/lib/logger') as {
-    __readLog: Record<'info' | 'warn' | 'debug', jest.Mock>;
-  }
-).__readLog;
+jest.mock('@/shared/lib/logger', () => ({
+  monotonicNow: () => Date.now(),
+  storeLog: { info: jest.fn(), warn: jest.fn(), debug: jest.fn() },
+}));
 jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
   createProfileScopedStorage: () => ({
     getItem: async () => null,
@@ -72,38 +61,7 @@ function makeStore(staleTtlMs = 60_000) {
 
 const flush = () => act(async () => {});
 
-function events(kind: 'info' | 'debug' | 'warn') {
-  return mockReadLog[kind].mock.calls.map(([event, params]) => ({ event, params }));
-}
-
-beforeEach(() => {
-  jest.clearAllMocks();
-});
-
 describe('useCachedRead', () => {
-  it.each([
-    ['notifications', 'session'],
-    ['searchProfiles', 'aggregate'],
-    ['profiles', 'aggregate'],
-    ['feed', 'sequential'],
-    ['mintChanges', 'sequential'],
-    ['noteStats', 'http'],
-  ] as const)('logs a %s read with the %s strategy', async (surface, strategy) => {
-    const store = makeStore();
-    renderHook(() =>
-      useCachedRead<Page>({
-        store,
-        surface,
-        key: 'k',
-        viewerKey: 'v',
-        fetcher: () => new Promise(() => {}),
-      })
-    );
-    await flush();
-    const request = events('info').find((e) => e.event === `read.${surface}.request`);
-    expect(request?.params).toMatchObject({ strategy });
-  });
-
   it('on a cold start paints the stored entry while it revalidates', async () => {
     const store = makeStore(0);
     store.setEntry('k', { items: ['yesterday'] }, { viewerKey: 'v' });
@@ -111,7 +69,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'feed',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => new Promise(() => {}),
@@ -125,24 +82,17 @@ describe('useCachedRead', () => {
     });
   });
 
-  it('a fresh entry serves with zero round-trips and logs serve-fresh', async () => {
+  it('a fresh entry serves with zero round-trips', async () => {
     const store = makeStore();
     store.setEntry('k', { items: ['a'] }, { viewerKey: 'v' });
     const fetcher = jest.fn();
     const { result } = renderHook(() =>
-      useCachedRead<Page>({ store, surface: 'mintChanges', key: 'k', viewerKey: 'v', fetcher })
+      useCachedRead<Page>({ store, key: 'k', viewerKey: 'v', fetcher })
     );
     await flush();
     expect(result.current.status).toBe('ready');
     expect(result.current.data?.items).toEqual(['a']);
     expect(fetcher).not.toHaveBeenCalled();
-    const request = events('info').find((e) => e.event === 'read.mintChanges.request');
-    expect(request?.params).toMatchObject({
-      action: 'serve-fresh',
-      cached: true,
-      stale: false,
-      trigger: 'mount',
-    });
   });
 
   it('a stale entry paints immediately as revalidating, then settles ready', async () => {
@@ -152,7 +102,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => fetch.promise,
@@ -176,7 +125,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => fetch.promise,
@@ -189,10 +137,6 @@ describe('useCachedRead', () => {
       fetch.resolve({ data: { items: ['x'] } });
     });
     expect(result.current.status).toBe('ready');
-    const phases = events('debug')
-      .filter((e) => e.event === 'read.mintChanges.render')
-      .map((e) => e.params.phase);
-    expect(phases).toEqual(['skeleton', 'populated']);
   });
 
   it('a key change to an uncached key never shows the previous data unless keepPreviousData says so', async () => {
@@ -203,7 +147,6 @@ describe('useCachedRead', () => {
       ({ key, keep }: { key: string; keep: boolean }) =>
         useCachedRead<Page>({
           store,
-          surface: 'notifications',
           key,
           viewerKey: 'v',
           fetcher: () => fetch.promise,
@@ -223,10 +166,6 @@ describe('useCachedRead', () => {
     await flush();
     expect(result.current.status).toBe('revalidating');
     expect(result.current.data?.items).toEqual(['A']);
-    const request = events('info')
-      .filter((e) => e.event === 'read.notifications.request')
-      .at(-1);
-    expect(request?.params).toMatchObject({ trigger: 'key-change' });
   });
 
   it('a seed paints as revalidating from a prior step while the fetch runs', async () => {
@@ -235,7 +174,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'profileFeed',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => fetch.promise,
@@ -261,7 +199,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => (++call === 1 ? first.promise : second.promise),
@@ -278,8 +215,6 @@ describe('useCachedRead', () => {
     });
     expect(result.current.data?.items).toEqual(['second']);
     expect(store.getEntry('k')?.data.items).toEqual(['second']);
-    const superseded = events('debug').filter((e) => e.event === 'read.mintChanges.superseded');
-    expect(superseded.length).toBeGreaterThanOrEqual(1);
   });
 
   it('a failure with retained data keeps it on screen; without data it is an error', async () => {
@@ -288,7 +223,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => Promise.reject(new Error('offline')),
@@ -298,14 +232,11 @@ describe('useCachedRead', () => {
     expect(result.current.data?.items).toEqual(['kept']);
     expect(result.current.status).toBe('ready');
     expect(result.current.error).toBeInstanceOf(Error);
-    const failed = events('warn').find((e) => e.event === 'read.mintChanges.failed');
-    expect(failed?.params).toMatchObject({ retained: true, errorType: 'Error' });
 
     const empty = makeStore();
     const { result: r2 } = renderHook(() =>
       useCachedRead<Page>({
         store: empty,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => Promise.reject(new Error('offline')),
@@ -324,7 +255,6 @@ describe('useCachedRead', () => {
     const { result: e } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'feed',
         key: 'e',
         viewerKey: 'v',
         fetcher: jest.fn(),
@@ -334,7 +264,6 @@ describe('useCachedRead', () => {
     const { result: u } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'feed',
         key: 'u',
         viewerKey: 'v',
         fetcher: jest.fn(),
@@ -353,7 +282,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'dmThread',
         key: 'k',
         viewerKey: 'me',
         fetcher: () => fetch.promise,
@@ -371,7 +299,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'searchProfiles',
         key: 'k',
         viewerKey: 'v',
         fetcher: (ctx) => {
@@ -400,7 +327,6 @@ describe('useCachedRead', () => {
     const { result, rerender } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'followers',
         key: 'k',
         viewerKey: 'v',
         fetcher: () => fetch.promise,
@@ -424,7 +350,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: async ({ mode }) => {
@@ -447,7 +372,6 @@ describe('useCachedRead', () => {
     const { result } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'notifications',
         key: 'k',
         viewerKey: 'v',
         abortOnBlur: true,
@@ -479,7 +403,6 @@ describe('useCachedRead', () => {
     const { unmount } = renderHook(() =>
       useCachedRead<Page>({
         store,
-        surface: 'mintChanges',
         key: 'k',
         viewerKey: 'v',
         fetcher: (ctx) => {

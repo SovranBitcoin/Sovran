@@ -58,7 +58,6 @@ describe('fetchDmEnvelopes', () => {
       limit: 50,
       refresh: true,
       signal,
-      readId: 'read-1',
     });
     expect(mockGet.mock.calls).toStrictEqual([
       [
@@ -68,7 +67,6 @@ describe('fetchDmEnvelopes', () => {
           limit: 50,
           refresh: true,
           signal,
-          readId: 'read-1',
         },
       ],
     ]);

@@ -126,7 +126,6 @@ export async function fetchProfileStatsViaFacade(
   options: {
     viewerPubkey?: string;
     signal?: AbortSignal;
-    readId?: string;
     /** Skip the cache-first answer and ask the tiers (a cached header may lack a count). */
     refresh?: boolean;
   } = {}
@@ -138,7 +137,6 @@ export async function fetchProfileStatsViaFacade(
     ...(options.refresh ? { refresh: true } : {}),
     ...(options.viewerPubkey ? { viewerPubkey: options.viewerPubkey } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
-    ...(options.readId ? { readId: options.readId } : {}),
   });
   return result.match(
     (resolved) => resolved,
@@ -155,7 +153,7 @@ export async function fetchProfileStatsViaFacade(
  */
 export async function fetchFollowingCountViaFacade(
   pubkey: string,
-  options: { signal?: AbortSignal; readId?: string } = {}
+  options: { signal?: AbortSignal } = {}
 ): Promise<number | undefined> {
   const layer = buildNostrDataLayer();
   if (!layer) return undefined;
@@ -166,7 +164,6 @@ export async function fetchFollowingCountViaFacade(
     pubkey,
     withProfiles: false,
     ...(options.signal ? { signal: options.signal } : {}),
-    ...(options.readId ? { readId: options.readId } : {}),
   });
   return result.match(
     (graph) => (graph.contactsUpdatedAt > 0 ? graph.follows.length : undefined),

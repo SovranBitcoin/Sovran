@@ -174,7 +174,6 @@ export function MintReviewsScreen() {
 
   const read = useCachedRead<MintReviewsResponse>({
     store: mintReviewsCache,
-    surface: 'mintReviews',
     key: mintUrl ? mintReviewsKey(mintUrl) : null,
     viewerKey: '',
     fetcher: (ctx) => readMintReviews(mintUrl ?? '', ctx),

@@ -27,7 +27,6 @@ import { isSupersededError } from '@/shared/lib/cache/createQueryCacheStore';
 import { getDiscoveredMintMetadata } from '@/shared/lib/getDiscoveredMintMetadata';
 import { readMintReviews } from '@/features/mint/data/readMintReviews';
 import { extractMintNostrPubkey } from '@/shared/lib/nostr/extractMintNostrPubkey';
-import { newReadId, readErrorType, readEvents, readKeyHash } from '@/shared/lib/read/readLog';
 import {
   isMintMetaGroupStale,
   useCachedMintMetadata,
@@ -88,63 +87,11 @@ async function runAuditRead(mintUrl: string, signal: AbortSignal): Promise<boole
 
 async function runReviewsRead(mintUrl: string, signal: AbortSignal): Promise<boolean> {
   const key = mintReviewsKey(mintUrl);
-  const readId = newReadId('mintReviews');
-  const keyHash = readKeyHash(key);
-  const cached = mintReviewsCache.getEntry(key);
-  const t0 = Date.now();
-  readEvents.request({
-    readId,
-    surface: 'mintReviews',
-    keyHash,
-    mode: cached ? 'revalidate' : 'initial',
-    trigger: 'mount',
-    action: cached ? 'serve-stale-revalidate' : 'fetch',
-    strategy: 'aggregate',
-    cached: !!cached,
-    stale: true,
-    coldStart: !cached,
-    gen: mintReviewsCache.generation(key),
-  });
   try {
-    const data = await mintReviewsCache.run(key, (ctx) => readMintReviews(mintUrl, ctx), '', {
-      signal,
-      readId,
-    });
-    readEvents.done({
-      readId,
-      surface: 'mintReviews',
-      keyHash,
-      gen: mintReviewsCache.generation(key),
-      durationMs: Date.now() - t0,
-      source: 'network',
-      tier: data.tier,
-      count: data.recommendations.length,
-      empty: data.recommendations.length === 0,
-      degraded: data.degraded === true,
-      complete: true,
-    });
+    await mintReviewsCache.run(key, (ctx) => readMintReviews(mintUrl, ctx), '', { signal });
     return true;
   } catch (error) {
-    if (isSupersededError(error) || signal.aborted) {
-      readEvents.superseded({
-        readId,
-        surface: 'mintReviews',
-        keyHash,
-        gen: mintReviewsCache.generation(key),
-        reason: signal.aborted ? 'abort' : 'newer-request',
-      });
-      return true;
-    }
-    readEvents.failed({
-      readId,
-      surface: 'mintReviews',
-      keyHash,
-      gen: mintReviewsCache.generation(key),
-      durationMs: Date.now() - t0,
-      errorType: readErrorType(error),
-      retained: !!cached,
-    });
-    return false;
+    return isSupersededError(error) || signal.aborted;
   }
 }
 

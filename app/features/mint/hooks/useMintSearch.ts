@@ -52,7 +52,6 @@ export function useMintSearch(
 
   const read = useCachedRead<DiscoverMintsResponse>({
     store: mintDiscoverCache,
-    surface: 'discoverMints',
     key: enabled ? MINT_DISCOVER_CACHE_KEY : null,
     viewerKey: '',
     fetcher: async ({ signal }) => {

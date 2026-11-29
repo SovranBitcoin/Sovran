@@ -44,7 +44,9 @@ jest.mock('@/shared/stores/profile/ownProfileMetadataStore', () => ({
   useOwnProfileMetadataStore: () => undefined,
 }));
 jest.mock('@/shared/stores/global/profileStore', () => ({ useProfileStore: () => undefined }));
-jest.mock('@/shared/lib/nostr/fetchProfiles', () => ({ fetchProfilesViaFacade: jest.fn() }));
+jest.mock('@/shared/lib/nostr/fetchProfiles', () => ({
+  fetchProfilesViaFacade: jest.fn(async () => ({})),
+}));
 
 /** Renders with `pubkeys` rebuilt as a FRESH array each time, as callers do. */
 function renderWithLists(lists: string[][]): ReadonlyMap<string, NostrProfileMetadata>[] {

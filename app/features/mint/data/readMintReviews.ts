@@ -23,7 +23,6 @@ export async function readMintReviews(
   const result = await fetchMintReviews({
     mintUrl,
     signal: ctx.signal,
-    readId: ctx.readId,
     onUpdate: paint,
   });
   if (result.isErr()) throw result.error;

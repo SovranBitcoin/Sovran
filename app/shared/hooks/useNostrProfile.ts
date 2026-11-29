@@ -2,7 +2,7 @@ import { useNostrClient } from '@/runtime/nostrClient';
 import { refreshVertex, isVertexProfileStale } from '@/shared/lib/nostr/vertex/refreshVertex';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useLatestRef } from '@/shared/hooks/useLatestRef';
-import { readEvents, readKeyHash, newReadId } from '@/shared/lib/read/readLog';
+import { readKeyHash } from '@/shared/lib/read/readLog';
 
 import { aggregateValue, type facade } from 'nostr';
 
@@ -92,24 +92,13 @@ async function completeCounts(
   pubkey: string,
   profile: ProfileCounts,
   signal: AbortSignal,
-  readId: string,
-  onCounts: (counts: ProfileCounts, source: 'primal' | 'relay' | 'nagg' | 'contacts') => void,
+  onCounts: (counts: ProfileCounts) => void,
   options: { skipStats?: boolean } = {}
 ): Promise<ProfileCounts> {
   let counts: ProfileCounts = { followers: profile.followers, follows: profile.follows };
-  const keyHash = readKeyHash(pubkey);
-  const apply = (next: ProfileCounts, source: 'primal' | 'relay' | 'nagg' | 'contacts') => {
+  const apply = (next: ProfileCounts) => {
     counts = keepCounts(next, counts);
-    readEvents.partial({
-      readId,
-      surface: 'profileStats',
-      keyHash,
-      answered: [source],
-      pending: [],
-      count: (counts.followers !== undefined ? 1 : 0) + (counts.follows !== undefined ? 1 : 0),
-      gate: 'partial',
-    });
-    onCounts(counts, source);
+    onCounts(counts);
   };
   const tasks: Promise<void>[] = [];
   if (countsMissing(counts) && !options.skipStats) {
@@ -118,25 +107,22 @@ async function completeCounts(
     // follower count for pubkeys outside its kind-3 corpus). Cache-first would
     // hand that same header straight back and Primal would never be asked.
     tasks.push(
-      Promise.resolve(fetchProfileStatsViaFacade(pubkey, { signal, readId, refresh: true })).then(
+      Promise.resolve(fetchProfileStatsViaFacade(pubkey, { signal, refresh: true })).then(
         (stats) => {
           if (signal.aborted || !stats) return;
-          apply(
-            {
-              ...(stats.followersCount !== undefined ? { followers: stats.followersCount } : {}),
-              ...(stats.followingCount !== undefined ? { follows: stats.followingCount } : {}),
-            },
-            stats.tier === 'primal' || stats.tier === 'nagg' ? stats.tier : 'relay'
-          );
+          apply({
+            ...(stats.followersCount !== undefined ? { followers: stats.followersCount } : {}),
+            ...(stats.followingCount !== undefined ? { follows: stats.followingCount } : {}),
+          });
         }
       )
     );
   }
   if (counts.follows === undefined) {
     tasks.push(
-      Promise.resolve(fetchFollowingCountViaFacade(pubkey, { signal, readId })).then((follows) => {
+      Promise.resolve(fetchFollowingCountViaFacade(pubkey, { signal })).then((follows) => {
         if (signal.aborted || follows === undefined) return;
-        apply({ follows }, 'contacts');
+        apply({ follows });
       })
     );
   }
@@ -203,37 +189,7 @@ export function useNostrProfile(
       return;
     }
 
-    const readId = newReadId('profile');
-    const keyHash = readKeyHash(pubkey);
-    const t0 = Date.now();
     const seeded = seedFromCache(pubkey);
-    readEvents.request({
-      readId,
-      surface: 'profile',
-      keyHash,
-      mode: 'initial',
-      trigger: 'mount',
-      action: seeded ? 'serve-stale-revalidate' : 'fetch',
-      strategy: 'aggregate',
-      cached: !!seeded,
-      stale: !!seeded,
-      coldStart: !seeded,
-      gen: 0,
-    });
-    const done = (source: 'nagg' | 'primal' | 'relay' | 'cache', degraded: boolean) =>
-      readEvents.done({
-        readId,
-        surface: 'profile',
-        keyHash,
-        gen: 0,
-        durationMs: Date.now() - t0,
-        source: 'network',
-        tier: source,
-        count: 1,
-        empty: false,
-        degraded,
-        complete: true,
-      });
     setState((previous) => ({
       pubkey,
       data: previous.pubkey === pubkey ? previous.data : seeded,
@@ -259,7 +215,6 @@ export function useNostrProfile(
         pubkey,
         profile,
         signal,
-        readId,
         (partial) => {
           if (signal.aborted) return;
           setState((previous) => ({
@@ -278,24 +233,14 @@ export function useNostrProfile(
       }));
     };
 
-    const stats = await fetchProfileStatsViaFacade(pubkey, { signal, readId });
+    const stats = await fetchProfileStatsViaFacade(pubkey, { signal });
     if (signal.aborted) return;
     let counting: Promise<void> = Promise.resolve();
     if (stats) {
       const data = profileFullFromStats(pubkey, stats);
       settle(data);
-      done(stats.tier === 'cache' ? 'cache' : stats.tier, !!stats.provenance?.degraded);
       counting = fillCounts(data, { skipStats: true });
     } else {
-      readEvents.failed({
-        readId,
-        surface: 'profile',
-        keyHash,
-        gen: 0,
-        durationMs: Date.now() - t0,
-        errorType: 'all_tiers_exhausted',
-        retained: !!seeded,
-      });
       // Keep a seeded header on screen; only an unknown profile is an error.
       if (seeded) settle(seeded);
       else settle(null, new Error('profile unavailable from all tiers'));

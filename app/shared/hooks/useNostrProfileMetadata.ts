@@ -3,7 +3,6 @@ import { selectActivePubkey, useProfileStore } from '@/shared/stores/global/prof
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { getMockProfileMetadata } from '@/shared/stores/runtime/mockDataStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { facade } from 'nostr';
 import {
   NOSTR_METADATA_STALE_TTL_MS,
   cachedProfileToMetadata,
@@ -16,63 +15,9 @@ import {
   useProfileFetchSettlements,
 } from '@/shared/lib/nostr/useEntityCache';
 import { ensureProfilesViaFacade, fetchProfilesViaFacade } from '@/shared/lib/nostr/fetchProfiles';
-import { newReadId, readEvents, readKeyHash } from '@/shared/lib/read/readLog';
 
 /** A pubkey that missed is retried after this long (a tier may have been momentarily down). */
 const RETRY_ATTEMPT_WINDOW_MS = 60_000;
-
-/** One `read.profiles.*` request/done/failed triple around a facade profile fetch. */
-async function fetchProfilesLogged(
-  pubkeys: string[],
-  cached: number,
-  stale: number,
-  trigger: 'mount' | 'poll'
-): Promise<Record<string, facade.ProfileMetadata>> {
-  const readId = newReadId('profiles');
-  const keyHash = readKeyHash(pubkeys.join(','));
-  const t0 = Date.now();
-  readEvents.request({
-    readId,
-    surface: 'profiles',
-    keyHash,
-    mode: trigger === 'poll' ? 'revalidate' : 'initial',
-    trigger,
-    action: 'fetch',
-    strategy: 'aggregate',
-    cached: cached > 0,
-    stale: stale > 0,
-    coldStart: cached === 0,
-    gen: 0,
-  });
-  try {
-    const profiles = await fetchProfilesViaFacade(pubkeys);
-    const count = Object.keys(profiles).length;
-    readEvents.done({
-      readId,
-      surface: 'profiles',
-      keyHash,
-      gen: 0,
-      durationMs: Date.now() - t0,
-      source: 'network',
-      count,
-      empty: count === 0,
-      degraded: count < pubkeys.length,
-      complete: true,
-    });
-    return profiles;
-  } catch (error) {
-    readEvents.failed({
-      readId,
-      surface: 'profiles',
-      keyHash,
-      gen: 0,
-      durationMs: Date.now() - t0,
-      errorType: error instanceof Error ? error.name : typeof error,
-      retained: cached > 0,
-    });
-    return {};
-  }
-}
 
 interface UseNostrProfileMetadataResult {
   metadata: NostrProfileMetadata | undefined;
@@ -236,8 +181,7 @@ export function useNostrProfileMetadataMany(
         return remaining;
       });
     };
-    const cachedCount = batch.filter((pk) => records.has(pk)).length;
-    void fetchProfilesLogged(batch, cachedCount, cachedCount, 'mount').then(finish, finish);
+    void fetchProfilesViaFacade(batch).then(finish, finish);
     // `toFetchKey` is the serialized form of `toFetch`; depending on the array
     // itself would refire the fetch on every render that rebuilds it unchanged.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -69,14 +69,11 @@ export interface QueryCacheRunOptions {
   force?: boolean;
   /** Caller cancellation: an aborted run never writes and rejects with `SupersededError('abort')`. */
   signal?: AbortSignal;
-  /** Correlation id for `query_cache.run.*` and the caller's `read.*` events; minted when absent. */
-  readId?: string;
 }
 
 /** What a `run` fetcher receives. `partial` writes under the generation guard and returns whether it was accepted. */
 export interface QueryCacheRunContext<TData> {
   signal: AbortSignal | undefined;
-  readId: string;
   partial: (data: TData, cursor?: string) => boolean;
 }
 
@@ -283,7 +280,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
       storeLog.debug('query_cache.run.join_inflight', {
         ...logCtx,
         ...keyMeta(key),
-        readId: runOpts.readId ?? null,
         gen: existing.gen,
         viewerKeyLength: viewerKey.length,
       });
@@ -292,13 +288,11 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
     const gen = generation(key) + 1;
     genByKey.set(key, gen);
     const myScope = scopeGen;
-    const readId = runOpts.readId ?? `qc${gen.toString(36)}-${logKey}`;
     const t0 = monotonicNow();
     const elapsed = () => Math.round((monotonicNow() - t0) * 100) / 100;
     storeLog.info('query_cache.run.start', {
       ...logCtx,
       ...keyMeta(key),
-      readId,
       gen,
       force: !!runOpts.force,
       viewerKeyLength: viewerKey.length,
@@ -316,18 +310,17 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
     const partial = (data: TData, cursor?: string): boolean => {
       if (currency() !== 'ok') return false;
       use.getState().setEntry(key, data, { viewerKey, cursor });
-      storeLog.debug('query_cache.run.partial', { ...logCtx, ...keyMeta(key), readId, gen });
+      storeLog.debug('query_cache.run.partial', { ...logCtx, ...keyMeta(key), gen });
       return currency() === 'ok';
     };
 
-    const promise = fetcher({ signal: runOpts.signal, readId, partial }).then(
+    const promise = fetcher({ signal: runOpts.signal, partial }).then(
       ({ data, cursor }): TData | Promise<TData> => {
         const state = currency();
         if (state !== 'ok') {
           storeLog.info('query_cache.run.superseded', {
             ...logCtx,
             ...keyMeta(key),
-            readId,
             gen,
             currentGen: generation(key),
             reason: state,
@@ -343,7 +336,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
         storeLog.info('query_cache.run.done', {
           ...logCtx,
           ...keyMeta(key),
-          readId,
           gen,
           duration_ms: elapsed(),
           hasCursor: !!cursor,
@@ -355,7 +347,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
         storeLog.warn('query_cache.run.failed', {
           ...logCtx,
           ...keyMeta(key),
-          readId,
           gen,
           duration_ms: elapsed(),
           superseded: currency() !== 'ok',
@@ -372,7 +363,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
         storeLog.debug('query_cache.run.cleanup', {
           ...logCtx,
           ...keyMeta(key),
-          readId,
         });
       }
     };
