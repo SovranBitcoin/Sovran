@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createScreenActionSession } from "../../src/screen-actions/session";
 import { createDefaultScreenActionHandlers } from "../../src/screen-actions/defaultHandlers";
+import { cancellableSendsNow } from "../../src/history";
 import type { SendRollbackResult } from "../../src/machine/types";
 
 describe("screen action pending feedback", () => {
@@ -125,5 +126,38 @@ describe("screen action pending feedback", () => {
       expect(other.inspect().actions.cancel.available).toBe(false);
       other.dispose();
     }
+  });
+
+  // Cancelling a `prepared` send releases a local reservation: no mint is
+  // asked, so it works offline (and offline is when sends strand there). A
+  // send that executed is taken back by a swap at the mint, which needs the
+  // network. The history list and the detail screen ask the same function.
+  it("lets a prepared send be cancelled offline from its detail screen, and no other", async () => {
+    const prepared = { id: "s1", type: "send", state: "prepared", operationId: "op-1" };
+    const pending = { id: "s2", type: "send", state: "pending", operationId: "op-2", token: {} };
+    expect(cancellableSendsNow([prepared, pending], true)).toEqual([prepared]);
+    expect(cancellableSendsNow([prepared, pending], false)).toEqual([prepared, pending]);
+
+    const rollbackSend = vi.fn(async (): Promise<SendRollbackResult> => ({ kind: "neverExecuted" }));
+    const notify = vi.fn();
+    const defaults = createDefaultScreenActionHandlers({
+      getMachine: () => null,
+      getOperations: () => ({ rollbackSend }),
+      getOffline: () => true,
+      notify,
+      navigation: {},
+    });
+    for (const entrySeed of [prepared, pending]) {
+      const session = createScreenActionSession({
+        screenType: "sendToken",
+        handlers: {},
+        defaultHandlers: defaults.sendToken,
+        entrySeed,
+      });
+      await session.execute("cancel");
+      session.dispose();
+    }
+    expect(rollbackSend.mock.calls).toEqual([["op-1"]]);
+    expect(notify.mock.calls.map(([key]) => key)).toEqual(["onSendCancelled", "onSendCancelFailed"]);
   });
 });

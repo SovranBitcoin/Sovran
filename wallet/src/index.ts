@@ -73,6 +73,7 @@ export {
   normalizeContractState,
   normalizeTimelineMeltState,
   normalizeTimelineMintState,
+  cancellableSendsNow,
   isCancellablePendingEcash,
   railHeaderTitle,
   transactionHeaderTitle,

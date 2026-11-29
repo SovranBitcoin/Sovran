@@ -40,6 +40,20 @@ export function isCancellablePendingEcash(
   return isReservedPendingEcash(entry);
 }
 
+/**
+ * The sends among `sends` whose take-back can run now: all of them online,
+ * and offline only a `prepared` one. Cancelling a prepared send releases a
+ * reservation Coco holds locally, with no mint call, and offline is exactly
+ * when sends strand there (BTC-07); one that executed is reclaimed by a swap
+ * at the mint. The one rule for the history list and the send's own screen.
+ */
+export function cancellableSendsNow<T extends { state?: unknown }>(
+  sends: readonly T[],
+  offline: boolean,
+): T[] {
+  return sends.filter((send) => !offline || send.state === "prepared");
+}
+
 export function isMintQuotePaymentObserved(
   entry: { state?: unknown; remoteState?: unknown } | null | undefined,
 ): boolean {

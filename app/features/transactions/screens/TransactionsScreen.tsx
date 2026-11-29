@@ -39,7 +39,7 @@ import { useRollbackStore } from '@/shared/stores/runtime/rollbackStore';
 import { useOfflineStatus } from '@/runtime/connectivity';
 import { belongsToAccount } from '@/shared/lib/cashu/accountScope';
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
-import { matchesTransactionFilters } from 'wallet';
+import { cancellableSendsNow, matchesTransactionFilters } from 'wallet';
 import type { TransactionFilters } from '../components/TransactionsFilterContext';
 
 const MONTH_SELECTOR_HEIGHT = 48;
@@ -99,7 +99,7 @@ export function TransactionsScreen({
 
   const handleCancelOne = async (entry: SendHistoryEntry) => {
     if (useRollbackStore.getState().inFlight.has(entry.operationId)) return;
-    if (isOffline) {
+    if (cancellableSendsNow([entry], isOffline).length === 0) {
       staticPopup('cancel-transaction-offline');
       return;
     }
@@ -112,7 +112,9 @@ export function TransactionsScreen({
 
   const handleSweepVisible = async () => {
     if (isSweeping || visiblePendingEcash.length === 0) return;
-    if (isOffline) {
+    // Offline, the sweep takes back what needs no mint and leaves the rest.
+    const targets = cancellableSendsNow(visiblePendingEcash, isOffline);
+    if (targets.length === 0) {
       staticPopup('cancel-transaction-offline');
       return;
     }
@@ -121,7 +123,6 @@ export function TransactionsScreen({
     });
     setIsSweeping(true);
 
-    const targets = [...visiblePendingEcash];
     let success = 0;
     let failed = 0;
     for (const tx of targets) {

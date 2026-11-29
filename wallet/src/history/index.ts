@@ -1,5 +1,6 @@
 export {
   bucketTransaction,
+  cancellableSendsNow,
   isCancellablePendingEcash,
   isReservedPendingEcash,
   isMeltQuotePaid,

@@ -25,6 +25,7 @@ import type {
   MintQuoteMethod,
   PaymentMachine,
 } from "../machine/types";
+import { cancellableSendsNow } from "../history/filters";
 import { parseHistoryEntryOnce } from "../operations/historyEntry";
 import { getAvailableActions } from "./availability";
 import { withPaymentRequestSendOutcome } from "./paymentRequestPhase";
@@ -227,30 +228,20 @@ export function createDefaultScreenActionHandlers(
         const ops = getOperations();
         if (!ops?.rollbackSend) return;
 
-        if (getOffline?.() === true) {
-          // A prepared (never-executed) send releases its proof reservation
-          // purely locally in coco (releaseProofs — no mint contact), so
-          // cancelling it is safe while offline. A pending/executing send's
-          // reclaim swaps at the mint and stays offline-blocked. Failing
-          // sends strand in the prepared state precisely when the network
-          // drops — blocking their cancel offline strands the user's balance
-          // behind the exact condition that caused the failure (BTC-07).
-          const entryState = getString(entry, "state");
-          if (entryState !== "prepared") {
-            logger.info("screenAction.sendToken.cancel.blockedOffline", {
-              operationId,
-              state: entryState ?? null,
-            });
-            notify("onSendCancelFailed", {
-              operationId,
-              message: "Cancel transaction is not possible while offline.",
-              offline: true,
-            });
-            return;
-          }
-          logger.info("screenAction.sendToken.cancel.offlinePreparedAllowed", {
+        // Offline, only a prepared send can be taken back (`cancellableSendsNow`).
+        if (
+          cancellableSendsNow([entry], getOffline?.() === true).length === 0
+        ) {
+          logger.info("screenAction.sendToken.cancel.blockedOffline", {
             operationId,
+            state: getString(entry, "state") ?? null,
           });
+          notify("onSendCancelFailed", {
+            operationId,
+            message: "Cancel transaction is not possible while offline.",
+            offline: true,
+          });
+          return;
         }
 
         logger.info("screenAction.sendToken.cancel.start", { operationId });
