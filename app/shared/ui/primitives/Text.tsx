@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Text as DefaultText,
   TextStyle,
-  ColorValue,
   Platform,
   View,
   type GestureResponderEvent,
@@ -12,86 +11,7 @@ import {
 import { withAlpha } from '@/shared/lib/color';
 import { firePressHaptic } from './Haptics';
 
-import { LinearGradient } from 'expo-linear-gradient';
-import MaskedView from '@react-native-masked-view/masked-view';
-
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-
-interface GradientTextProps extends TextProps {
-  children: React.ReactNode;
-  style?: TextStyle;
-  gradientColors?: readonly [ColorValue, ColorValue, ...ColorValue[]];
-}
-
-const GradientText = ({ children, style, gradientColors, ...rest }: GradientTextProps) => {
-  const [shade200, shade300] = useThemeColor(['shade-200', 'shade-300'] as const);
-  return (
-    <MaskedView
-      maskElement={
-        <Text style={style} {...rest}>
-          {children}
-        </Text>
-      }>
-      <LinearGradient
-        colors={
-          (gradientColors || [shade200, shade300]) as readonly [
-            ColorValue,
-            ColorValue,
-            ...ColorValue[],
-          ]
-        }
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}>
-        <Text style={[style, { opacity: 0 }]} {...rest}>
-          {children}
-        </Text>
-      </LinearGradient>
-    </MaskedView>
-  );
-};
-
-interface StyledTextProps extends CustomTextProps {
-  primary?: boolean;
-  secondary?: boolean;
-  negative?: boolean;
-}
-
-export const StyledText = ({
-  primary,
-  secondary,
-  negative,
-  style,
-  children,
-  ...props
-}: StyledTextProps) => {
-  const [muted, accent, danger] = useThemeColor(['muted', 'accent', 'danger'] as const);
-
-  if (primary) {
-    return (
-      <GradientText style={style} {...props}>
-        {children}
-      </GradientText>
-    );
-  } else if (secondary) {
-    return (
-      <GradientText gradientColors={[muted, accent]} style={style}>
-        {children}
-      </GradientText>
-    );
-  } else if (negative) {
-    return (
-      <GradientText gradientColors={[danger, danger]} style={style}>
-        {children}
-      </GradientText>
-    );
-  }
-
-  return (
-    <Text style={style} {...props}>
-      {children}
-    </Text>
-  );
-};
 
 type TextProps = DefaultText['props'] & { id?: string };
 
