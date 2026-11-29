@@ -19,12 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { SEMANTIC_TOKENS } from '@/shared/hooks/useThemeColor';
-import {
-  STATIC_COLOR_TOKENS,
-  WALLPAPER_TOKENS,
-  getThemeVariables,
-  themeVariables,
-} from '@/shared/lib/themeEngine';
+import { STATIC_COLOR_TOKENS, getThemeVariables, themeVariables } from '@/shared/lib/themeEngine';
 
 // Hoisted above the imports by babel-plugin-jest-hoist; keeps this a node-only test.
 jest.mock('uniwind', () => ({ useCSSVariable: () => [] }));
@@ -45,7 +40,7 @@ function declaredColorVars(file: string): string[] {
   return [...css.matchAll(/^\s*(--color-[a-z0-9-]+)\s*:/gm)].map((match) => match[1]!);
 }
 
-const ALL_COLOR_TOKENS = [...SEMANTIC_TOKENS, ...STATIC_COLOR_TOKENS, ...WALLPAPER_TOKENS];
+const ALL_COLOR_TOKENS = [...SEMANTIC_TOKENS, ...STATIC_COLOR_TOKENS];
 
 describe('colour tokens', () => {
   const declared = new Set<string>([

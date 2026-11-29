@@ -1,10 +1,5 @@
 import { THEMES, type ThemeName, type ThemePalette } from '@/themes';
 import { luminance } from '@/shared/lib/color';
-import {
-  backgroundThemeDominantColors,
-  backgroundThemeGradientColors,
-  isBackgroundImageTheme,
-} from '@/config/backgroundImageThemes';
 
 type SemanticVars = Record<string, string>;
 
@@ -115,19 +110,6 @@ export const STATIC_COLOR_TOKENS = Object.keys(STATIC_COLOR_VALUES) as StaticCol
  */
 export const staticColor: Readonly<Record<StaticColorToken, string>> = STATIC_COLOR_VALUES;
 
-/** Wallpaper-derived tokens produced by `getDominantVars` / `getGradientVars`. */
-export const WALLPAPER_TOKENS = [
-  'dominant-100',
-  'dominant-200',
-  'dominant-300',
-  'dominant-400',
-  'dominant-500',
-  'gradient-100',
-  'gradient-200',
-  'gradient-300',
-] as const;
-export type WallpaperToken = (typeof WALLPAPER_TOKENS)[number];
-
 const STATIC_COLORS: SemanticVars = Object.fromEntries(
   Object.entries(STATIC_COLOR_VALUES).flatMap(([name, hex]) => [
     [`--${name}`, hex],
@@ -215,70 +197,9 @@ function buildSemanticVars(palette: ThemePalette): SemanticVars {
   };
 }
 
-function getDominantVars(themeName: string): SemanticVars {
-  const fallback: SemanticVars = {
-    '--dominant-100': '#666666',
-    '--dominant-200': '#555555',
-    '--dominant-300': '#444444',
-    '--dominant-400': '#333333',
-    '--dominant-500': '#222222',
-  };
-
-  if (!isBackgroundImageTheme(themeName)) return fallback;
-
-  const colors = backgroundThemeDominantColors[themeName];
-  if (!colors?.length) return fallback;
-
-  return {
-    '--dominant-100': colors[0]?.hex ?? '#666666',
-    '--dominant-200': colors[1]?.hex ?? '#555555',
-    '--dominant-300': colors[2]?.hex ?? '#444444',
-    '--dominant-400': colors[3]?.hex ?? '#333333',
-    '--dominant-500': colors[4]?.hex ?? '#222222',
-  };
-}
-
-function getGradientVars(themeName: string): SemanticVars {
-  const fallback: SemanticVars = {
-    '--gradient-100': '#888888',
-    '--gradient-200': '#555555',
-    '--gradient-300': '#222222',
-  };
-
-  if (!isBackgroundImageTheme(themeName)) return fallback;
-
-  const colors = backgroundThemeGradientColors[themeName];
-  if (!colors?.length) return fallback;
-
-  const light = colors.find((c) => c.position === 'light') ?? colors[0];
-  const mid = colors.find((c) => c.position === 'mid') ?? colors[1];
-  const dark = colors.find((c) => c.position === 'dark') ?? colors[2];
-
-  return {
-    '--gradient-100': light?.hex ?? '#888888',
-    '--gradient-200': mid?.hex ?? '#555555',
-    '--gradient-300': dark?.hex ?? '#222222',
-  };
-}
-
-/**
- * Add the `--color-*` form beside each `--*` var. Uniwind's runtime does not
- * follow `var()` chains, so `useThemeColor('dominant-300')` only resolves when
- * the Tailwind-token form is registered directly — the same reason
- * `STATIC_COLORS` carries both.
- */
-function withColorTokens(vars: SemanticVars): SemanticVars {
-  return Object.fromEntries(
-    Object.entries(vars).flatMap(([name, value]) => [
-      [name, value],
-      [`--color-${name.slice(2)}`, value],
-    ])
-  );
-}
-
 /**
  * Build the full set of CSS variables for a given theme.
- * Includes static color scales + HeroUI semantic vars + wallpaper vars.
+ * Includes static color scales + HeroUI semantic vars.
  * All values are registered with Uniwind so both className and useColor work.
  */
 export function getThemeVariables(themeName: string): SemanticVars {
@@ -290,8 +211,6 @@ export function getThemeVariables(themeName: string): SemanticVars {
   return {
     ...STATIC_COLORS,
     ...buildSemanticVars(palette),
-    ...withColorTokens(getDominantVars(themeName)),
-    ...withColorTokens(getGradientVars(themeName)),
   };
 }
 

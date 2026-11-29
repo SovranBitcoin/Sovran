@@ -180,11 +180,8 @@ export const useWallpaperStore = create<WallpaperState>({
           // Register theme in engine
           registerDownloadedTheme({
             themeName,
-            displayName: entry.displayName,
             localUri,
             palette: entry.palette,
-            dominantColors: entry.dominantColors,
-            gradientColors: entry.gradientColors,
           });
 
           // Update store
@@ -231,11 +228,8 @@ export const useWallpaperStore = create<WallpaperState>({
             normalized[themeName] = { ...downloaded[themeName], localUri: expectedUri };
             registerDownloadedTheme({
               themeName,
-              displayName: downloaded[themeName].displayName,
               localUri: expectedUri,
               palette: downloaded[themeName].palette,
-              dominantColors: downloaded[themeName].dominantColors,
-              gradientColors: downloaded[themeName].gradientColors,
             });
           }
         }
@@ -313,11 +307,8 @@ export const useWallpaperStore = create<WallpaperState>({
             normalizedDownloaded[themeName] = { ...wallpaper, localUri };
             registerDownloadedTheme({
               themeName,
-              displayName: wallpaper.displayName,
               localUri,
               palette: wallpaper.palette,
-              dominantColors: wallpaper.dominantColors,
-              gradientColors: wallpaper.gradientColors,
             });
           }
           useWallpaperStore.setState({ downloaded: normalizedDownloaded });

@@ -219,17 +219,6 @@
   --color-orange-400: var(--orange-400);
   --color-orange-500: var(--orange-500);
 
-  /* Wallpaper-specific vars (overridden at runtime by themeEngine) */
-  --color-dominant-100: var(--dominant-100);
-  --color-dominant-200: var(--dominant-200);
-  --color-dominant-300: var(--dominant-300);
-  --color-dominant-400: var(--dominant-400);
-  --color-dominant-500: var(--dominant-500);
-
-  --color-gradient-100: var(--gradient-100);
-  --color-gradient-200: var(--gradient-200);
-  --color-gradient-300: var(--gradient-300);
-
   /* Skeleton loading placeholder — decoupled from accent */
   --color-skeleton: var(--skeleton);
 }

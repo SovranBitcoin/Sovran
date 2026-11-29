@@ -1,7 +1,7 @@
 import { useCSSVariable } from 'uniwind';
 
 import { themeLog } from '@/shared/lib/logger';
-import type { StaticColorToken, WallpaperToken } from '@/shared/lib/themeEngine';
+import type { StaticColorToken } from '@/shared/lib/themeEngine';
 
 /**
  * Extended useThemeColor — resolves ANY color token from CSS variables.
@@ -97,7 +97,7 @@ export const SEMANTIC_TOKENS = [
 
 type SemanticToken = (typeof SEMANTIC_TOKENS)[number];
 
-type ColorToken = SemanticToken | StaticColorToken | WallpaperToken;
+type ColorToken = SemanticToken | StaticColorToken;
 
 type StringTuple<N extends number, A extends string[] = []> = A['length'] extends N
   ? A

@@ -8,15 +8,7 @@
 
 import { THEMES, type ThemePalette } from '@/themes';
 import { themeVariables, getThemeVariables } from '@/shared/lib/themeEngine';
-import {
-  backgroundImageThemes,
-  BACKGROUND_THEME_NAMES,
-  backgroundThemeDisplayNames,
-  backgroundThemeDominantColors,
-  backgroundThemeGradientColors,
-  type DominantColor,
-  type GradientColor,
-} from '@/config/backgroundImageThemes';
+import { backgroundImageThemes, BACKGROUND_THEME_NAMES } from '@/config/backgroundImageThemes';
 import { log } from '@/shared/lib/logger';
 
 // Capture bundled theme names at module load (before any dynamic registration)
@@ -24,11 +16,8 @@ const BUNDLED_THEME_NAMES = new Set(Object.keys(THEMES));
 
 interface DownloadedThemeData {
   themeName: string;
-  displayName: string;
   localUri: string;
   palette: ThemePalette;
-  dominantColors: DominantColor[];
-  gradientColors: GradientColor[];
 }
 
 /**
@@ -36,7 +25,7 @@ interface DownloadedThemeData {
  * Returns false if the theme name collides with a bundled theme.
  */
 export function registerDownloadedTheme(data: DownloadedThemeData): boolean {
-  const { themeName, displayName, localUri, palette, dominantColors, gradientColors } = data;
+  const { themeName, localUri, palette } = data;
 
   // Guard: reject collisions with bundled themes
   if (BUNDLED_THEME_NAMES.has(themeName)) {
@@ -58,18 +47,8 @@ export function registerDownloadedTheme(data: DownloadedThemeData): boolean {
   // 4. Set image source (file:// URI for downloaded images)
   (backgroundImageThemes as Record<string, any>)[themeName] = { uri: localUri };
 
-  // 5. Set display name
-  (backgroundThemeDisplayNames as Record<string, string>)[themeName] = displayName;
-
-  // 6. Set dominant colors
-  (backgroundThemeDominantColors as Record<string, DominantColor[]>)[themeName] = dominantColors;
-
-  // 7. Set gradient colors
-  (backgroundThemeGradientColors as Record<string, GradientColor[]>)[themeName] = gradientColors;
-
   log.info('theme.register.downloaded', {
     themeName,
-    displayName,
     localUri,
     hasImageSource: !!backgroundImageThemes[themeName],
     registeredBackgroundThemes: BACKGROUND_THEME_NAMES.length,
@@ -91,9 +70,6 @@ export function unregisterDownloadedTheme(themeName: string): void {
   if (idx !== -1) BACKGROUND_THEME_NAMES.splice(idx, 1);
 
   delete (backgroundImageThemes as Record<string, any>)[themeName];
-  delete (backgroundThemeDisplayNames as Record<string, string>)[themeName];
-  delete (backgroundThemeDominantColors as Record<string, DominantColor[]>)[themeName];
-  delete (backgroundThemeGradientColors as Record<string, GradientColor[]>)[themeName];
 
   log.info('theme.unregister.downloaded', {
     themeName,
