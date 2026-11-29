@@ -92,10 +92,8 @@ function largestFirstBounds(
 
 /**
  * The notes that may be sent at all. A withheld note (keyset not stored, or
- * expired) is left out before anything is searched, never searched and then
- * rejected: a failed keyset read withholds every note, and that must cost one
- * pass, not a walk per sum. Coco may still select such a note for an amount
- * the sound notes make; the check after prepare declines that send.
+ * expired) is left out before anything is searched: a failed keyset read
+ * withholds every note, and that must cost one pass, not a walk per sum.
  */
 function soundNotes(coins: HeldNotes): HeldNotes {
   const { withheld, feesPpk } = coins;
@@ -111,29 +109,39 @@ function soundNotes(coins: HeldNotes): HeldNotes {
 }
 
 /**
- * Whether redeeming the notes Coco would send for `amount` costs all of it
- * (NUT-02, per input): the recipient's wallet rejects such a token. Replays
- * Coco's selection, which does not weigh the fee. False for a plain list.
+ * Whether Coco's selection for `amount` is one the wallet would not send: it
+ * takes a withheld note (Coco picks from every note, by face value), or
+ * redeeming it costs all of it (NUT-02, per input), which the recipient's
+ * wallet rejects. Coco's order is replayed, its ties read against us; never
+ * true for a plain list. Sorts once, so each amount is one pass.
  */
-function feeConsumes(coins: HeldNotes, amount: number): boolean {
-  const fees = coins.feesPpk;
-  if (!fees) return false;
-  const order = coins
-    .map((_, index) => index)
+function refusedSelections(held: HeldNotes): (amount: number) => boolean {
+  const fees = held.feesPpk;
+  if (!fees) return () => false;
+  const order = held
+    .map((coin, index) => ({
+      coin,
+      fee: fees[index] ?? Infinity,
+      withheld: held.withheld?.[index] === true,
+    }))
+    .filter(({ coin }) => coin > 0)
     .sort(
       (a, b) =>
-        coins[b]! - coins[a]! ||
-        (fees[a] ?? Infinity) - (fees[b] ?? Infinity),
+        b.coin - a.coin ||
+        (a.fee === b.fee ? 0 : a.fee - b.fee) ||
+        Number(b.withheld) - Number(a.withheld),
     );
-  let remaining = amount;
-  let ppk = 0;
-  for (const index of order) {
-    const coin = coins[index]!;
-    if (coin <= 0 || coin > remaining) continue;
-    remaining -= coin;
-    ppk += fees[index] ?? 0;
-  }
-  return remaining === 0 && Math.ceil(ppk / 1000) >= amount;
+  return (amount) => {
+    let remaining = amount;
+    let ppk = 0;
+    for (const { coin, fee, withheld } of order) {
+      if (coin > remaining) continue;
+      if (withheld) return true;
+      remaining -= coin;
+      ppk += Number.isFinite(fee) ? fee : 0;
+    }
+    return remaining === 0 && Math.ceil(ppk / 1000) >= amount;
+  };
 }
 
 /** The most any selection of these notes can cost to redeem; 0 for a plain list. */
@@ -144,6 +152,9 @@ function maxRedemptionFee(coins: HeldNotes): number {
   );
   return Math.ceil(ppk / 1000);
 }
+
+/** Refused amounts stepped over while looking for a nearest one among withheld notes. */
+const MAX_WITHHELD_STEPS = 64;
 
 // ---------------------------------------------------------------------------
 // Public: Satoshi composition
@@ -189,25 +200,29 @@ export function composeSatoshis(
   const largestFirst = [...valid].sort((a, b) => b - a);
   const bounds = largestFirstBounds(largestFirst, target);
   // Only an amount no larger than the dearest redemption F can be consumed,
-  // and F is at most one unit per 1000 ppk held (so at most the note count
-  // at 1000 ppk). The loops below replay the walk, a sort and a pass, for at
-  // most F + 1 amounts each: O(F n log n), whatever the number of notes.
+  // and F is at most one unit per 1000 ppk held. With no withheld note the
+  // loops below therefore end within F + 1 amounts each; with one, they stop
+  // looking after as many again. Each amount is one pass over the notes.
   const dearest = maxRedemptionFee(coins);
+  const withholds = coins.length !== held.length;
   if (
-    dearest === 0 ||
-    (bounds.lower > dearest && (bounds.upper ?? Infinity) > dearest)
+    !withholds &&
+    (dearest === 0 ||
+      (bounds.lower > dearest && (bounds.upper ?? Infinity) > dearest))
   ) {
     return done(bounds.lower === target, bounds.lower || null, bounds.upper);
   }
-  // The nearest amounts either side that a recipient can still redeem.
+  const refused = refusedSelections(held);
+  const steps = dearest + MAX_WITHHELD_STEPS;
+  // The nearest amounts either side that would be sent.
   let lower = bounds.lower;
-  while (lower > 0 && feeConsumes(coins, lower)) {
-    lower = largestFirstBounds(largestFirst, lower - 1).lower;
+  for (let left = steps; lower > 0 && refused(lower); left -= 1) {
+    lower = left > 0 ? largestFirstBounds(largestFirst, lower - 1).lower : 0;
   }
   let upper = bounds.upper;
-  while (upper !== null && feeConsumes(coins, upper)) {
+  for (let left = steps; upper !== null && refused(upper); left -= 1) {
     const next = largestFirstBounds(largestFirst, upper + 1);
-    upper = next.lower === upper + 1 ? next.lower : next.upper;
+    upper = left <= 0 ? null : next.lower === upper + 1 ? next.lower : next.upper;
   }
   return done(lower === target, lower || null, upper);
 }
@@ -350,8 +365,10 @@ export function buildExactOfflineAmountIndex(
     sums = next;
   }
   const dearest = maxRedemptionFee(proofAmounts);
+  const refused = refusedSelections(held);
+  const withholds = proofAmounts.length !== held.length;
   const reachableSums = [...sums]
-    .filter((s) => s > 0 && !(s <= dearest && feeConsumes(proofAmounts, s)))
+    .filter((s) => s > 0 && !((withholds || s <= dearest) && refused(s)))
     .sort((a, b) => a - b);
   return {
     reachableSums,

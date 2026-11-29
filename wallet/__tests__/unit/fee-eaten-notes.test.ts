@@ -87,20 +87,46 @@ describe('a note whose keyset is missing or has expired', () => {
     expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([]);
   });
 
-  it('is left out before anything is searched: the sound notes alone decide', () => {
-    // The 8 has expired. What can be sent is what the two 4s make.
+  it('is never offered as an amount Coco would take the withheld note for', () => {
+    // The 8 has expired. The two 4s make 8, but Coco takes the 8 for it.
     const notes = notesWithFees([4, 4, 8], [0, 0, 0], [false, false, true]);
 
     expect(composeSatoshis(notes, 4).exactMatch).toBe(true);
-    expect(composeSatoshis(notes, 8).exactMatch).toBe(true);
-    expect(composeSatoshis(notes, 12)).toMatchObject({
+    expect(composeSatoshis(notes, 8)).toMatchObject({
       exactMatch: false,
-      nearestLower: 8,
+      nearestLower: 4,
       nearestUpper: null,
     });
-    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([4, 8]);
+    expect(composeSatoshis(notes, 12)).toMatchObject({
+      exactMatch: false,
+      nearestLower: 4,
+      nearestUpper: null,
+    });
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([4]);
     // The balance is still all of it: only what is offered offline changes.
     expect(buildExactOfflineAmountIndex(notes).totalReadyBalance).toBe(16);
+  });
+
+  it('among equal notes that cost the same, reads the tie against itself', () => {
+    const notes = notesWithFees([4, 4], [0, 0], [false, true]);
+
+    expect(composeSatoshis(notes, 4).exactMatch).toBe(false);
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([]);
+  });
+
+  it('steps past refused amounts to the next one that can be sent, either side', () => {
+    // Coco takes the expired 8 for 8 to 15; 7 and 16 need no part of it.
+    const notes = notesWithFees(
+      [1, 2, 4, 8, 8, 16],
+      [0, 0, 0, 0, 0, 0],
+      [false, false, false, false, true, false],
+    );
+
+    expect(composeSatoshis(notes, 10)).toMatchObject({
+      exactMatch: false,
+      nearestLower: 7,
+      nearestUpper: 16,
+    });
   });
 
   it('leaves the fee rule to the notes that remain', () => {
@@ -167,6 +193,25 @@ describe('how much is searched', () => {
     });
     expect(buildExactOfflineAmountIndex(notes).reachableSums).toHaveLength(2 ** 10 - 1);
     expect(reads.count).toBeLessThanOrEqual(6 * 2 * powers.length);
+  });
+
+  it('stops looking past withheld notes after a bounded number of amounts', () => {
+    // Coco takes the expired 1024 for every amount from 1024 up, so each of
+    // the 1,024 sums the sound notes make there is refused in turn.
+    const sound = powers.slice(0, 11);
+    const notes = notesWithFees(
+      [...sound, 1024],
+      [...sound.map(() => 0), 0],
+      [...sound.map(() => false), true],
+    );
+
+    expect(composeSatoshis(notes, 2047)).toMatchObject({
+      exactMatch: false,
+      nearestLower: null,
+      nearestUpper: null,
+    });
+    // Within the bound, the nearest amount that can be sent is found.
+    expect(composeSatoshis(notes, 1030).nearestLower).toBe(1023);
   });
 
   it('is bounded by the dearest redemption for many sound notes that charge a fee', () => {
