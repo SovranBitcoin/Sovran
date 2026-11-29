@@ -8,7 +8,6 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { sanitizeAvatarFallbackSeed } from '@/shared/lib/avatarFallback';
 import { generateClayAvatarTheme, generateSeededGradient } from '@/shared/lib/avatarGradient';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
-import { log } from '@/shared/lib/logger';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -242,34 +241,6 @@ it('keeps the same identity\u2019s loaded picture behind a changing URL', () => 
     renderer!.update(<Avatar state="image" picture="second.png" seed="same" />);
   });
   expect(new Set(uris())).toEqual(new Set(['first.png', 'second.png']));
-  act(() => {
-    renderer!.unmount();
-  });
-});
-
-it('logs visual branch transitions with lazy params and no duplicate branch entries', () => {
-  const debug = jest.mocked(log.debug);
-  debug.mockClear();
-  let renderer: TestRenderer.ReactTestRenderer;
-  act(() => {
-    renderer = TestRenderer.create(<Avatar state="loading" seed="sequence" />);
-  });
-  act(() => {
-    renderer!.update(<Avatar state="image" picture="real.png" seed="sequence" />);
-  });
-  act(() => {
-    renderer!.root.findByProps({ testID: 'expo-image' }).props.onLoad();
-  });
-  act(() => {
-    renderer!.update(<Avatar state="image" picture="real.png" seed="sequence" size={40} />);
-  });
-  const branches = debug.mock.calls
-    .filter(([event]) => event === 'visual.avatar.sequence')
-    .map(([, params]) => {
-      expect(typeof params).toBe('function');
-      return typeof params === 'function' ? params()?.branch : undefined;
-    });
-  expect(branches).toEqual(['loading', 'image']);
   act(() => {
     renderer!.unmount();
   });

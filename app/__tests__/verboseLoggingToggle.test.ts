@@ -2,10 +2,10 @@
  * @jest-environment node
  *
  * Turning off verbose logging silences debug/info/warn emissions across the
- * root logger and all child loggers (including render, call-timing and visual
- * layout-shift probes) while keeping error/fatal logs active.
+ * root logger and all child loggers (including call-timing)
+ * while keeping error/fatal logs active.
  */
-import { applyVerboseLogging, feedLog, log, storeLog } from '@/shared/lib/loggerCore';
+import { applyVerboseLogging, nostrLog, log, storeLog } from '@/shared/lib/loggerCore';
 import { withCallTiming } from '@/shared/lib/loggerCallTiming';
 
 afterEach(() => {
@@ -16,7 +16,7 @@ describe('applyVerboseLogging', () => {
   it('silences debug/info/warn across root and child loggers while keeping errors enabled', () => {
     applyVerboseLogging(true);
     expect(log.isLevelEnabled('debug')).toBe(true);
-    expect(feedLog.isLevelEnabled('info')).toBe(true);
+    expect(nostrLog.isLevelEnabled('info')).toBe(true);
     expect(storeLog.isLevelEnabled('warn')).toBe(true);
     expect(log.isLevelEnabled('error')).toBe(true);
 
@@ -24,14 +24,14 @@ describe('applyVerboseLogging', () => {
     expect(log.isLevelEnabled('debug')).toBe(false);
     expect(log.isLevelEnabled('info')).toBe(false);
     expect(log.isLevelEnabled('warn')).toBe(false);
-    expect(feedLog.isLevelEnabled('info')).toBe(false);
+    expect(nostrLog.isLevelEnabled('info')).toBe(false);
     expect(storeLog.isLevelEnabled('warn')).toBe(false);
     expect(log.isLevelEnabled('error')).toBe(true);
     expect(log.isLevelEnabled('fatal')).toBe(true);
 
     applyVerboseLogging(true);
     expect(log.isLevelEnabled('debug')).toBe(true);
-    expect(feedLog.isLevelEnabled('info')).toBe(true);
+    expect(nostrLog.isLevelEnabled('info')).toBe(true);
   });
 
   it('stops emitting debug timing logs through an already-wrapped call-timing proxy', () => {

@@ -12,25 +12,14 @@ import { FlashList } from '@shopify/flash-list';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import {
-  countRowRender,
-  useQueryResultLogger,
-  useStateChangeLogger,
-  useWhyDidRender,
-  type Logger,
-} from '@/shared/lib/logger';
+import type { Logger } from '@/shared/lib/logger';
 
 import { LiquidChatComposer } from './LiquidChatComposer';
 import { ChatMessageBubble } from './ChatMessageBubble';
 import { ChatSkeleton } from './ChatSkeleton';
 import { MESSAGE_ROW_STYLE } from './chatLayout';
 import { duration } from '@/shared/styles/tokens';
-import {
-  useChatKeyboardAnimationLogger,
-  useChatSurfacePerfLogger,
-  useComposerHeight,
-  useLoggedChatSend,
-} from './useChatSurfacePerfLogger';
+import { useComposerHeight, useLoggedChatSend } from './chatSend';
 import { useMessageGrouping } from './useMessageGrouping';
 import type { ChatBubbleMessage, ChatBubbleRenderArgs } from './types';
 import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
@@ -90,8 +79,6 @@ interface ChatScreenProps {
    * through the render args when `renderBubble` is supplied.
    */
   counterpartyAvatar?: React.ReactNode | null;
-  historyExtras?: (last: ChatBubbleMessage | undefined) => Record<string, unknown>;
-  kbStateExtras?: () => Record<string, unknown>;
   /**
    * Fired when the user scrolls to the START (top) of the history — used to
    * load older messages (server-paginated threads). `maintainVisibleContentPosition`
@@ -144,8 +131,6 @@ export function ChatScreen({
   topInset = 0,
   renderBubble,
   counterpartyAvatar,
-  historyExtras,
-  kbStateExtras,
   onStartReached,
   onStartReachedThreshold,
 }: ChatScreenProps) {
@@ -214,59 +199,7 @@ export function ChatScreen({
     top: keyboardHeight.value,
   }));
 
-  // Canonical chat.kav.keyboard_state / chat.list.history_change emits, so
-  // every DM-like surface stays observable in the same dashboards as the AI
-  // surface.
-  useChatSurfacePerfLogger({
-    log,
-    surface,
-    headerHeight,
-    messages,
-    historyExtras,
-    kbStateExtras,
-  });
-  useChatKeyboardAnimationLogger({ log, surface });
-
   const groupingMap = useMessageGrouping(messages);
-
-  // `log` is a prop here, so this cannot be a module constant — memoised
-  // instead, to keep a fresh options object off every ROW render.
-  const rowLogOptions = useMemo(() => ({ logger: log }), [log]);
-
-  // ── Instrumentation ───────────────────────────────────────────────────────
-  // Shared by every chat surface (DM, White Noise, Bitchat, AI), so one filter
-  // compares them. Counts and flags only: message bodies never reach a log.
-  useQueryResultLogger(
-    {
-      source: `ChatScreen:${surface}`,
-      status: isLoading ? 'loading' : messages.length === 0 ? 'empty' : 'ready',
-      count: messages.length,
-      extra: {
-        surface,
-        groups: groupingMap.size,
-        hasBanner: !!banner,
-        hasEmptyContent: !!emptyContent,
-        composerDisabled: !!composerDisabled,
-      },
-    },
-    log
-  );
-  useStateChangeLogger(`ChatScreen:${surface}`, { draftLen: draft.length, isLoading }, log);
-  useWhyDidRender(
-    `ChatScreen:${surface}`,
-    {
-      messages,
-      groupingMap,
-      counterpartyAvatar,
-      renderBubble,
-      banner,
-      emptyContent,
-      isLoading,
-      composerDisabled,
-      draftLen: draft.length,
-    },
-    log
-  );
 
   const dispatchSend = useLoggedChatSend({
     log,
@@ -287,9 +220,6 @@ export function ChatScreen({
 
   const renderItem = useCallback(
     ({ item }: { item: ChatBubbleMessage; index: number }) => {
-      // Rolled up per second for every chat surface (`<surface>/row`). A bubble
-      // redrawing because a LATER message arrived shows as `wasted` > 0.
-      countRowRender(`chat:${surface}`, item.id, rowLogOptions);
       const group = groupingMap.get(item.id);
       const isFirstInGroup = group?.isFirst ?? true;
       const isLastInGroup = group?.isLast ?? true;
@@ -308,7 +238,7 @@ export function ChatScreen({
         </RNView>
       );
     },
-    [counterpartyAvatar, groupingMap, renderBubble, surface, log, rowLogOptions]
+    [counterpartyAvatar, groupingMap, renderBubble]
   );
 
   const keyExtractor = useCallback((m: ChatBubbleMessage) => m.id, []);

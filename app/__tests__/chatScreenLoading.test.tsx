@@ -32,9 +32,7 @@ jest.mock('@/shared/ui/composed/chat/LiquidChatComposer', () => ({
   LiquidChatComposer: () => null,
 }));
 jest.mock('@/shared/ui/composed/chat/ChatMessageBubble', () => ({ ChatMessageBubble: () => null }));
-jest.mock('@/shared/ui/composed/chat/useChatSurfacePerfLogger', () => ({
-  useChatKeyboardAnimationLogger: () => {},
-  useChatSurfacePerfLogger: () => {},
+jest.mock('@/shared/ui/composed/chat/chatSend', () => ({
   useComposerHeight: () => [56, jest.fn()],
   useLoggedChatSend: () => jest.fn(),
 }));
@@ -46,12 +44,6 @@ jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: 'Pressable' })
 jest.mock('@/shared/ui/primitives/Skeleton', () => ({ Skeleton: 'Skeleton' }));
 jest.mock('@/shared/lib/logger', () => ({
   chatLog: { debug: jest.fn() },
-  // Render-diagnostics emitters (loggerRender) — no-ops here: they only emit.
-  useWhyDidRender: () => {},
-  useStateChangeLogger: () => {},
-  useQueryResultLogger: () => {},
-  useRowRenderLogger: () => {},
-  countRowRender: () => {},
 }));
 
 beforeAll(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));

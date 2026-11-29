@@ -15,7 +15,6 @@ import { hasFeature } from '@/shared/config/features';
 import { BitcoinNearYou } from '@/features/wallet/components/BitcoinNearYou';
 import { BootEntrance } from '@/shared/ui/composed/BootEntrance';
 import { LayoutDebugWrapper } from '@/shared/ui/composed/LayoutDebugWrapper';
-import { LayoutShiftProbe } from '@/shared/ui/composed/LayoutShiftProbe';
 import { HomeTop } from '@/features/wallet/home/HomeLayouts';
 import type { HomeActions } from '@/features/wallet/home/types';
 import { useAppStyle } from '@/shared/styles/appStyle';
@@ -227,11 +226,7 @@ export function WalletScreen() {
           <View style={styles.topArea}>
             <HomeTop
               actions={actions}
-              balance={
-                <LayoutShiftProbe tag="account-carousel">
-                  <Account minHeight={minBalanceHeight} />
-                </LayoutShiftProbe>
-              }
+              balance={<Account minHeight={minBalanceHeight} />}
               paymentsLocked={isSwapping}
             />
           </View>
@@ -245,31 +240,25 @@ export function WalletScreen() {
                 sits at the list's own step from Pending, not a section away. */}
             <View style={styles.payments}>
               {hasFeature('ecashMessages') ? <MessageEcashToReview /> : null}
-              <LayoutShiftProbe tag="transactions">
-                <Transactions
-                  account={ALL_UNITS_ACCOUNT}
-                  showMore={true}
-                  history={history}
-                  hideExpired={true}
-                  onVisiblePendingEcashChange={
-                    __DEV__
-                      ? (entries) =>
-                          walletLog.info('wallet.layout.pending_visible', { count: entries.length })
-                      : undefined
-                  }
-                />
-              </LayoutShiftProbe>
+              <Transactions
+                account={ALL_UNITS_ACCOUNT}
+                showMore={true}
+                history={history}
+                hideExpired={true}
+                onVisiblePendingEcashChange={
+                  __DEV__
+                    ? (entries) =>
+                        walletLog.info('wallet.layout.pending_visible', { count: entries.length })
+                    : undefined
+                }
+              />
             </View>
             {/* A month of nothing is two empty charts. They appear with the
                 first payment. */}
             {history.length > 0 ? (
               <>
-                <LayoutShiftProbe tag="spent-this-month">
-                  <SpentThisMonth history={history} unit={account.unit} />
-                </LayoutShiftProbe>
-                <LayoutShiftProbe tag="received-this-month">
-                  <ReceivedThisMonth history={history} unit={account.unit} />
-                </LayoutShiftProbe>
+                <SpentThisMonth history={history} unit={account.unit} />
+                <ReceivedThisMonth history={history} unit={account.unit} />
               </>
             ) : null}
             <BitcoinNearYou />

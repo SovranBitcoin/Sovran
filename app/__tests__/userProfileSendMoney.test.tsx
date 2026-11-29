@@ -45,7 +45,6 @@ jest.mock('@/shared/ui/primitives/PressableFeedback', () => ({}));
 jest.mock('@/shared/lib/nav/useRouteParams', () => ({}));
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({}));
 jest.mock('@/shared/hooks/useSingleFlight', () => ({}));
-jest.mock('@/shared/lib/debug/fadeRevealProbe', () => ({}));
 jest.mock('@/shared/lib/nostr/client', () => ({}));
 jest.mock('@/shared/lib/nostr/publish', () => ({}));
 jest.mock('@/shared/ui/composed/Section', () => ({}));
@@ -61,7 +60,6 @@ jest.mock('@/shared/hooks/useModerationActions', () => ({}));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({}));
 jest.mock('@/navigation/headerItems', () => ({}));
 jest.mock('@/shared/hooks/useNostrProfile', () => ({}));
-jest.mock('@/shared/ui/composed/VisualLayoutProbe', () => ({}));
 jest.mock('@/shared/lib/date', () => ({}));
 jest.mock('@/shared/providers/NostrKeysProvider', () => ({}));
 jest.mock('@/shared/lib/nav/profileRoutes', () => ({}));
@@ -70,7 +68,6 @@ jest.mock('@/shared/blocks/OperatorRunsSection', () => ({ OperatorRunsSection: (
 jest.mock('@/shared/stores/profile/recentPeopleStore', () => ({}));
 jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({}));
 jest.mock('@/shared/hooks/useThemeColor', () => ({}));
-jest.mock('@/shared/lib/contentShiftLog', () => ({}));
 
 const BOB = 'b4'.repeat(32);
 const startSendEcash = jest.fn(async (_opts: unknown) => undefined);

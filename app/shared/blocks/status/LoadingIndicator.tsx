@@ -34,11 +34,6 @@ import Svg, { Circle, Defs, Mask, Path, Rect } from 'react-native-svg';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { useLatestRef } from '@/shared/hooks/useLatestRef';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import {
-  useVisualLayoutLogger,
-  visualLayoutScopePart,
-  type VisualLayoutConfig,
-} from '@/shared/lib/contentShiftLog';
 
 import {
   CIRC,
@@ -71,17 +66,7 @@ interface SegmentedProgress {
   segmentCount: number;
 }
 
-type LoadingIndicatorVisualProps = {
-  visualScope?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualComponent?: string;
-  visualPhase?: string;
-  visualExtra?: VisualLayoutConfig['extra'];
-  visualDisabled?: boolean;
-};
-
-interface LoadingIndicatorProps extends LoadingIndicatorVisualProps {
+interface LoadingIndicatorProps {
   phase?: Phase;
   result?: Result;
   size?: number;
@@ -522,13 +507,6 @@ export function LoadingIndicator({
   strokeWidthPx,
   pendingColor,
   onDebugEvent,
-  visualScope = 'loading.status_indicator',
-  visualKey,
-  visualSurface = 'shared',
-  visualComponent = 'LoadingIndicator',
-  visualPhase,
-  visualExtra,
-  visualDisabled,
 }: LoadingIndicatorProps): React.ReactElement {
   const [themeFg, themeSuccess, themeDanger, themeWarning] = useThemeColor([
     'foreground',
@@ -638,27 +616,6 @@ export function LoadingIndicator({
     playOnMount,
     rawPhaseProp: phase,
     rawResultProp: result,
-  });
-
-  const { ref: attachVisualLayoutNode, onLayout: reportVisualLayout } = useVisualLayoutLogger({
-    enabled: visualDisabled !== true,
-    scope: visualScope,
-    surface: visualSurface,
-    component: visualComponent,
-    itemKey: visualKey ? visualLayoutScopePart(visualKey) : undefined,
-    itemType: 'status-indicator',
-    phase: visualPhase ?? effectivePhase,
-    extra: () => ({
-      size,
-      phase: effectivePhase,
-      result: effectiveResult,
-      transitionDelayMs,
-      playOnMount,
-      segmented: isSegmentedMode,
-      completedSegments: normalizedSegmentedProgress?.completedSegments ?? null,
-      segmentCount: normalizedSegmentedProgress?.segmentCount ?? null,
-      ...(typeof visualExtra === 'function' ? visualExtra() : (visualExtra ?? {})),
-    }),
   });
 
   // Mount in terminal state when phase='done': skip the ring/fill/icon
@@ -1001,11 +958,7 @@ export function LoadingIndicator({
   // mask — with zero animated nodes left to go stale.
   if (settledStatic && shouldShowResult) {
     return (
-      <View
-        ref={attachVisualLayoutNode}
-        collapsable={false}
-        style={{ width: size, height: size }}
-        onLayout={reportVisualLayout}>
+      <View collapsable={false} style={{ width: size, height: size }}>
         <Svg width={size} height={size} viewBox="0 0 100 100">
           <Defs>
             <Mask id="iconMaskStatic">
@@ -1093,11 +1046,7 @@ export function LoadingIndicator({
   }
 
   return (
-    <View
-      ref={attachVisualLayoutNode}
-      collapsable={false}
-      style={{ width: size, height: size }}
-      onLayout={reportVisualLayout}>
+    <View collapsable={false} style={{ width: size, height: size }}>
       {/* Disc + glyphs (mask cut-out). Scales/fades via outer Animated.View. */}
       <Animated.View style={[StyleSheet.absoluteFill, fillWrapStyle]}>
         <Svg width={size} height={size} viewBox="0 0 100 100">

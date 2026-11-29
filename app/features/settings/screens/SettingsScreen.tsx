@@ -9,8 +9,6 @@ import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { truncateMiddle } from '@/shared/lib/strings';
 import { Screen as ScreenWrapper } from '@/shared/ui/composed/Screen';
-import { LayoutShiftProbe } from '@/shared/ui/composed/LayoutShiftProbe';
-import { useShiftLogger, VISUAL_LOGGING_ENABLED } from '@/shared/lib/contentShiftLog';
 import { Section } from '@/shared/ui/composed/Section';
 import * as Application from 'expo-application';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
@@ -99,7 +97,6 @@ const TRIPLE_TAP_WINDOW_MS = 1500;
 
 export const SettingsScreen = () => {
   useLifecycleLogger('SettingsScreen');
-  const shift = useShiftLogger('SettingsScreen');
   const sendLocationEnabled = useSettingsStore((state) => state.sendLocationEnabled);
   const setSendLocationEnabled = useSettingsStore((state) => state.setSendLocationEnabled);
   const devMode = useSettingsStore((state) => state.experimental);
@@ -160,263 +157,236 @@ export const SettingsScreen = () => {
 
   return (
     <ScreenWrapper name="SettingsScreen" scroll="custom" safeArea="scroll">
-      <ScreenScrollView
-        className="px-4"
-        onContentSizeChange={
-          VISUAL_LOGGING_ENABLED
-            ? (width, height) => {
-                shift.report('settings.shift.content.width', 'content.width', width);
-                shift.report('settings.shift.content.height', 'content.height', height);
-              }
-            : undefined
-        }>
-        <LayoutShiftProbe tag="settings.account">
-          <Section title="Account">
-            <ProfileButton />
-          </Section>
-        </LayoutShiftProbe>
+      <ScreenScrollView className="px-4">
+        <Section title="Account">
+          <ProfileButton />
+        </Section>
         {/* Network is the only preference now, and only in builds with Nostr. */}
         {hasFeature('nostr') ? (
-          <LayoutShiftProbe tag="settings.preferences">
-            <Section title="Preferences">
-              <ListGroup variant="secondary">
-                <SettingsListLinkItem
-                  href="/(settings-flow)/network"
-                  title="Network"
-                  testID="settings-network-row"
-                  description="Aggregators, caching, and relays"
-                />
-              </ListGroup>
-            </Section>
-          </LayoutShiftProbe>
+          <Section title="Preferences">
+            <ListGroup variant="secondary">
+              <SettingsListLinkItem
+                href="/(settings-flow)/network"
+                title="Network"
+                testID="settings-network-row"
+                description="Aggregators, caching, and relays"
+              />
+            </ListGroup>
+          </Section>
         ) : null}
-        <LayoutShiftProbe tag="settings.app-information">
-          <Section title="App Information">
-            <ListGroup variant="secondary">
-              <SettingsListActionItem
-                title="View source on GitHub"
-                testID="settings-source-row"
-                onPress={() => {
-                  void openExternalUrl('https://github.com/SovranBitcoin/Sovran');
-                }}
-              />
-              <Separator className="mx-4" />
-              <SettingsListActionItem
-                title="Contact the Developer"
-                testID="settings-contact-row"
-                onPress={() => {
-                  void openExternalUrl('https://x.com/SovranBitcoin');
-                }}
-              />
-            </ListGroup>
-          </Section>
-        </LayoutShiftProbe>
-        <LayoutShiftProbe tag="settings.security">
-          <Section title="Security">
-            <ListGroup variant="secondary">
-              <SettingsListLinkItem
-                href="/(settings-flow)/keyring"
-                title="P2PK Keys"
-                testID="settings-keyring-row"
-              />
-              <Separator className="mx-4" />
-              <SettingsListLinkItem
-                href="/(settings-flow)/recovery"
-                title="Recover wallet"
-                testID="settings-recovery-row"
-                description="Restore ecash from all mints using your seed"
-              />
-            </ListGroup>
-          </Section>
-        </LayoutShiftProbe>
+        <Section title="App Information">
+          <ListGroup variant="secondary">
+            <SettingsListActionItem
+              title="View source on GitHub"
+              testID="settings-source-row"
+              onPress={() => {
+                void openExternalUrl('https://github.com/SovranBitcoin/Sovran');
+              }}
+            />
+            <Separator className="mx-4" />
+            <SettingsListActionItem
+              title="Contact the Developer"
+              testID="settings-contact-row"
+              onPress={() => {
+                void openExternalUrl('https://x.com/SovranBitcoin');
+              }}
+            />
+          </ListGroup>
+        </Section>
+        <Section title="Security">
+          <ListGroup variant="secondary">
+            <SettingsListLinkItem
+              href="/(settings-flow)/keyring"
+              title="P2PK Keys"
+              testID="settings-keyring-row"
+            />
+            <Separator className="mx-4" />
+            <SettingsListLinkItem
+              href="/(settings-flow)/recovery"
+              title="Recover wallet"
+              testID="settings-recovery-row"
+              description="Restore ecash from all mints using your seed"
+            />
+          </ListGroup>
+        </Section>
 
-        <LayoutShiftProbe tag="settings.privacy">
-          <Section title="Privacy">
-            <ListGroup variant="secondary">
-              <SettingsToggleItem
-                title="Location Stamps"
-                testID="settings-location-stamps-toggle"
-                description="Attach your approximate location when making transactions. (metadata only stored on your device)"
-                isSelected={sendLocationEnabled ?? false}
-                onSelectedChange={setSendLocationEnabled}
-              />
-            </ListGroup>
-          </Section>
-        </LayoutShiftProbe>
+        <Section title="Privacy">
+          <ListGroup variant="secondary">
+            <SettingsToggleItem
+              title="Location Stamps"
+              testID="settings-location-stamps-toggle"
+              description="Attach your approximate location when making transactions. (metadata only stored on your device)"
+              isSelected={sendLocationEnabled ?? false}
+              onSelectedChange={setSendLocationEnabled}
+            />
+          </ListGroup>
+        </Section>
 
-        <LayoutShiftProbe tag="settings.legal">
-          <Section title="Legal">
-            <ListGroup variant="secondary">
-              <SettingsListLinkItem
-                href="/(settings-flow)/terms"
-                title="Terms and Conditions"
-                testID="settings-terms-row"
-              />
-              <Separator className="mx-4" />
-              <SettingsListLinkItem
-                href="/(settings-flow)/privacy"
-                title="Privacy Policy"
-                testID="settings-privacy-row"
-              />
-            </ListGroup>
-          </Section>
-        </LayoutShiftProbe>
+        <Section title="Legal">
+          <ListGroup variant="secondary">
+            <SettingsListLinkItem
+              href="/(settings-flow)/terms"
+              title="Terms and Conditions"
+              testID="settings-terms-row"
+            />
+            <Separator className="mx-4" />
+            <SettingsListLinkItem
+              href="/(settings-flow)/privacy"
+              title="Privacy Policy"
+              testID="settings-privacy-row"
+            />
+          </ListGroup>
+        </Section>
 
         {devMode ? (
-          <LayoutShiftProbe tag="settings.developer">
-            <Section title="Developer">
-              <ListGroup variant="secondary">
-                <SettingsListActionItem
-                  title="Preview call-to-action"
-                  testID="settings-dev-cta"
-                  onPress={() =>
-                    actionMenuPopup({
-                      title: 'Preview call-to-action',
-                      buttons: CTA_DEFINITIONS.map((cta) => ({
-                        text: cta.content.title,
-                        testID: `settings-dev-cta-${cta.id}`,
-                        onPress: () => useCtaStore.getState().preview(cta.id),
-                      })),
-                    })
-                  }
-                />
-                <Separator className="mx-4" />
-                <SettingsListActionItem
-                  title="Export database"
-                  testID="settings-export-database-row"
-                  onPress={handleExportDatabase}
-                />
-                <Separator className="mx-4" />
-                {/* Every setting here is live, but tunes what most people never change. */}
-                <SettingsListLinkItem
-                  href="/(settings-flow)/routing"
-                  title="Swap routing"
-                  testID="settings-routing-row"
-                />
-                <Separator className="mx-4" />
-                <SettingsListLinkItem
-                  href="/(settings-flow)/storage"
-                  title="Storage inventory"
-                  testID="settings-storage-row"
-                  description="View persisted storage keys and coco database files"
-                />
-                <Separator className="mx-4" />
-                <SettingsListLinkItem
-                  href="/(settings-flow)/design-system"
-                  title="Design system"
-                  description="Preview shared UI components"
-                  testID="settings-design-system-row"
-                />
-                <Separator className="mx-4" />
-                {SHOW_LOGS ? (
-                  <>
-                    <SettingsToggleItem
-                      title="Verbose logging"
-                      description="Log renders, layout shifts, and diagnostics. Turn off to reduce dev lag."
-                      testID="settings-verbose-logging-toggle"
-                      isSelected={verboseLoggingEnabled}
-                      onSelectedChange={setVerboseLoggingEnabled}
-                    />
-                    <Separator className="mx-4" />
-                  </>
-                ) : null}
-                <SettingsToggleItem
-                  title="Layout guides"
-                  testID="settings-layout-guides-toggle"
-                  isSelected={layoutGuides}
-                  onSelectedChange={setLayoutGuides}
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Show taps"
-                  testID="settings-show-taps-toggle"
-                  isSelected={showTouches}
-                  onSelectedChange={setShowTouches}
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Mock Mode"
-                  testID="settings-mock-mode-toggle"
-                  isSelected={mockMode}
-                  onSelectedChange={setMockMode}
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Mock Offline"
-                  isSelected={mockOffline}
-                  onSelectedChange={setMockOffline}
-                  testID="settings-mock-offline-toggle"
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Mock Fail Send"
-                  isSelected={mockFailSend}
-                  onSelectedChange={setMockFailSend}
-                  testID="settings-mock-fail-send-toggle"
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Mock Fail Melt"
-                  isSelected={mockFailMelt}
-                  onSelectedChange={setMockFailMelt}
-                  testID="settings-mock-fail-melt-toggle"
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Mock Fail Payment Request"
-                  testID="settings-mock-fail-payment-request-toggle"
-                  isSelected={mockFailPaymentRequest}
-                  onSelectedChange={setMockFailPaymentRequest}
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Restart app on profile switch"
-                  testID="settings-restart-on-profile-switch-toggle"
-                  isSelected={restartOnProfileSwitch}
-                  onSelectedChange={setRestartOnProfileSwitch}
-                />
-                <Separator className="mx-4" />
-                <SettingsToggleItem
-                  title="Mock no-glass"
-                  testID="settings-mock-no-glass-toggle"
-                  isSelected={mockNoGlass}
-                  onSelectedChange={setMockNoGlass}
-                />
-              </ListGroup>
-            </Section>
-          </LayoutShiftProbe>
-        ) : null}
-
-        <LayoutShiftProbe tag="settings.danger-zone">
-          <Section title="Danger Zone" isDanger>
+          <Section title="Developer">
             <ListGroup variant="secondary">
+              <SettingsListActionItem
+                title="Preview call-to-action"
+                testID="settings-dev-cta"
+                onPress={() =>
+                  actionMenuPopup({
+                    title: 'Preview call-to-action',
+                    buttons: CTA_DEFINITIONS.map((cta) => ({
+                      text: cta.content.title,
+                      testID: `settings-dev-cta-${cta.id}`,
+                      onPress: () => useCtaStore.getState().preview(cta.id),
+                    })),
+                  })
+                }
+              />
+              <Separator className="mx-4" />
+              <SettingsListActionItem
+                title="Export database"
+                testID="settings-export-database-row"
+                onPress={handleExportDatabase}
+              />
+              <Separator className="mx-4" />
+              {/* Every setting here is live, but tunes what most people never change. */}
               <SettingsListLinkItem
-                href="/(settings-flow)/delete"
-                title="Delete account"
-                testID="settings-delete-row"
-                isDanger
+                href="/(settings-flow)/routing"
+                title="Swap routing"
+                testID="settings-routing-row"
+              />
+              <Separator className="mx-4" />
+              <SettingsListLinkItem
+                href="/(settings-flow)/storage"
+                title="Storage inventory"
+                testID="settings-storage-row"
+                description="View persisted storage keys and coco database files"
+              />
+              <Separator className="mx-4" />
+              <SettingsListLinkItem
+                href="/(settings-flow)/design-system"
+                title="Design system"
+                description="Preview shared UI components"
+                testID="settings-design-system-row"
+              />
+              <Separator className="mx-4" />
+              {SHOW_LOGS ? (
+                <>
+                  <SettingsToggleItem
+                    title="Verbose logging"
+                    description="Log renders, layout shifts, and diagnostics. Turn off to reduce dev lag."
+                    testID="settings-verbose-logging-toggle"
+                    isSelected={verboseLoggingEnabled}
+                    onSelectedChange={setVerboseLoggingEnabled}
+                  />
+                  <Separator className="mx-4" />
+                </>
+              ) : null}
+              <SettingsToggleItem
+                title="Layout guides"
+                testID="settings-layout-guides-toggle"
+                isSelected={layoutGuides}
+                onSelectedChange={setLayoutGuides}
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Show taps"
+                testID="settings-show-taps-toggle"
+                isSelected={showTouches}
+                onSelectedChange={setShowTouches}
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Mock Mode"
+                testID="settings-mock-mode-toggle"
+                isSelected={mockMode}
+                onSelectedChange={setMockMode}
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Mock Offline"
+                isSelected={mockOffline}
+                onSelectedChange={setMockOffline}
+                testID="settings-mock-offline-toggle"
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Mock Fail Send"
+                isSelected={mockFailSend}
+                onSelectedChange={setMockFailSend}
+                testID="settings-mock-fail-send-toggle"
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Mock Fail Melt"
+                isSelected={mockFailMelt}
+                onSelectedChange={setMockFailMelt}
+                testID="settings-mock-fail-melt-toggle"
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Mock Fail Payment Request"
+                testID="settings-mock-fail-payment-request-toggle"
+                isSelected={mockFailPaymentRequest}
+                onSelectedChange={setMockFailPaymentRequest}
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Restart app on profile switch"
+                testID="settings-restart-on-profile-switch-toggle"
+                isSelected={restartOnProfileSwitch}
+                onSelectedChange={setRestartOnProfileSwitch}
+              />
+              <Separator className="mx-4" />
+              <SettingsToggleItem
+                title="Mock no-glass"
+                testID="settings-mock-no-glass-toggle"
+                isSelected={mockNoGlass}
+                onSelectedChange={setMockNoGlass}
               />
             </ListGroup>
           </Section>
-        </LayoutShiftProbe>
+        ) : null}
 
-        <LayoutShiftProbe tag="settings.version">
-          <Pressable
-            onPress={handleVersionPress}
-            testID="settings-version-row"
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel="App version">
-            <VStack gap={4}>
-              <Text className="text-foreground/50 text-center" bold size={13}>
-                {name}
-              </Text>
-              <Text className="text-foreground/50 text-center" size={13} medium>
-                App Version {version} ({buildNumber})
-              </Text>
-            </VStack>
-          </Pressable>
-        </LayoutShiftProbe>
+        <Section title="Danger Zone" isDanger>
+          <ListGroup variant="secondary">
+            <SettingsListLinkItem
+              href="/(settings-flow)/delete"
+              title="Delete account"
+              testID="settings-delete-row"
+              isDanger
+            />
+          </ListGroup>
+        </Section>
+
+        <Pressable
+          onPress={handleVersionPress}
+          testID="settings-version-row"
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel="App version">
+          <VStack gap={4}>
+            <Text className="text-foreground/50 text-center" bold size={13}>
+              {name}
+            </Text>
+            <Text className="text-foreground/50 text-center" size={13} medium>
+              App Version {version} ({buildNumber})
+            </Text>
+          </VStack>
+        </Pressable>
       </ScreenScrollView>
     </ScreenWrapper>
   );

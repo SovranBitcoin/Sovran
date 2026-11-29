@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -16,11 +16,6 @@ import { withAlpha } from '@/shared/lib/color';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { useScreenBackground } from '@/shared/ui/composed/ScreenFooterContext';
-import {
-  useVisualLayoutLogger,
-  visualLayoutScopePart,
-  type VisualLayoutConfig,
-} from '@/shared/lib/contentShiftLog';
 
 const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
 
@@ -30,10 +25,9 @@ const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
  * The container's own width is authoritative once measured; the screen width is
  * the pre-measure stand-in so the very first frame still sweeps a sane
  * distance. Rounding plus the equality guard keeps sub-pixel layout jitter from
- * re-rendering the sweep. The caller's visual-layout logger still sees every
- * layout event.
+ * re-rendering the sweep.
  */
-function useShimmerSweep(visualLayout: { onLayout?: (event: LayoutChangeEvent) => void }): {
+function useShimmerSweep(): {
   sweepWidth: number;
   handleLayout: (event: LayoutChangeEvent) => void;
 } {
@@ -42,7 +36,6 @@ function useShimmerSweep(visualLayout: { onLayout?: (event: LayoutChangeEvent) =
   const handleLayout = (event: LayoutChangeEvent) => {
     const w = Math.round(event.nativeEvent.layout.width);
     setContainerWidth((prev) => (prev === w ? prev : w));
-    visualLayout.onLayout?.(event);
   };
   return { sweepWidth: containerWidth > 0 ? containerWidth : screenWidth, handleLayout };
 }
@@ -55,59 +48,6 @@ const LOADING_HIGHLIGHT_WIDTH_RATIO = 1.1;
 const GRADIENT_LOCATIONS = [0, 0.5, 1] as const;
 const GRADIENT_START = { x: 0, y: 0.5 } as const;
 const GRADIENT_END = { x: 1, y: 0.5 } as const;
-
-type SkeletonShimmerVisualProps = {
-  visualScope?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualComponent?: string;
-  visualPhase?: string;
-  visualExtra?: VisualLayoutConfig['extra'];
-  visualDisabled?: boolean;
-};
-
-function useSkeletonShimmerVisualLayout({
-  active,
-  defaultComponent,
-  defaultItemType,
-  defaultPhase,
-  visualScope = 'loading.skeleton_shimmer',
-  visualKey,
-  visualSurface = 'shared',
-  visualComponent,
-  visualPhase,
-  visualExtra,
-  visualDisabled,
-}: SkeletonShimmerVisualProps & {
-  active: boolean;
-  defaultComponent: string;
-  defaultItemType: string;
-  defaultPhase: string;
-}) {
-  // Per-instance key via useId — the previous module-counter + lazy-ref-init
-  // pattern was a render side effect the React Compiler refuses to compile
-  // (every shimmer component rendered unmemoized).
-  const instanceKey = `shimmer:${useId()}`;
-
-  const reporter = useVisualLayoutLogger({
-    enabled: visualDisabled !== true,
-    scope: visualScope,
-    surface: visualSurface,
-    component: visualComponent ?? defaultComponent,
-    itemKey: visualKey ? visualLayoutScopePart(visualKey) : instanceKey,
-    itemType: defaultItemType,
-    phase: visualPhase ?? (active ? defaultPhase : 'idle'),
-    extra: () => ({
-      active,
-      ...(typeof visualExtra === 'function' ? visualExtra() : (visualExtra ?? {})),
-    }),
-  });
-  // Destructured here, once for both shimmer components: the compiler can't
-  // tell a `.ref` property read in JSX is a ref OBJECT and would skip the
-  // consuming component ("Cannot access refs during render").
-  const { ref: hostRef } = reporter;
-  return { hostRef, onLayout: reporter.onLayout };
-}
 
 function shimmerColors(
   highlightColor: string | undefined,
@@ -138,21 +78,13 @@ function ShimmerGradient({ colors }: { colors: readonly [string, string, string]
 export function SkeletonLoadingShimmer({
   active,
   highlightColor,
-  ...visualProps
 }: {
   active: boolean;
   highlightColor?: string;
-} & SkeletonShimmerVisualProps) {
+}) {
   const themeBackground = useThemeColor('surface');
   const background = useScreenBackground() ?? themeBackground;
   const progress = useSharedValue(0);
-  const { hostRef, onLayout } = useSkeletonShimmerVisualLayout({
-    active,
-    defaultComponent: 'SkeletonLoadingShimmer',
-    defaultItemType: 'skeleton-loading-shimmer',
-    defaultPhase: 'loading',
-    ...visualProps,
-  });
 
   useEffect(() => {
     if (active) return;
@@ -186,7 +118,7 @@ export function SkeletonLoadingShimmer({
     active
   );
 
-  const { sweepWidth, handleLayout } = useShimmerSweep({ onLayout });
+  const { sweepWidth, handleLayout } = useShimmerSweep();
   const highlightWidth = Math.max(40, Math.round(sweepWidth * LOADING_HIGHLIGHT_WIDTH_RATIO));
 
   const shimmerStyle = useAnimatedStyle(() => {
@@ -205,7 +137,6 @@ export function SkeletonLoadingShimmer({
   if (!active)
     return (
       <View
-        ref={hostRef}
         collapsable={false}
         onLayout={handleLayout}
         // An idle overlay covers its region: it must never take a tap meant
@@ -217,7 +148,6 @@ export function SkeletonLoadingShimmer({
 
   return (
     <View
-      ref={hostRef}
       collapsable={false}
       onLayout={handleLayout}
       pointerEvents="none"

@@ -45,9 +45,6 @@ interface StateSwitchProps<T> {
   crossfadeContent?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualDisabled?: boolean;
 }
 
 // One key per kind of content: the three data states share a key, so React
@@ -66,9 +63,6 @@ export function StateSwitch<T>({
   crossfadeContent,
   style,
   testID,
-  visualKey,
-  visualSurface,
-  visualDisabled,
 }: StateSwitchProps<T>) {
   const renderContent = () =>
     matchViewState<T, ReactNode>(state, {
@@ -95,10 +89,6 @@ export function StateSwitch<T>({
       crossfadeContent={crossfadeContent}
       style={style}
       testID={testID}
-      visualKey={visualKey}
-      visualSurface={visualSurface}
-      visualComponent="StateSwitch"
-      visualDisabled={visualDisabled}
     />
   );
 }

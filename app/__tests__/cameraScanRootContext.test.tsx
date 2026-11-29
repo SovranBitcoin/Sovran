@@ -127,7 +127,6 @@ jest.mock('@/features/payments/components/MessageEcashToReview', () => ({
 jest.mock('@/features/wallet/components/BitcoinNearYou', () => ({ BitcoinNearYou: mockNothing }));
 jest.mock('@/shared/ui/composed/BootEntrance', () => ({ BootEntrance: mockChildren }));
 jest.mock('@/shared/ui/composed/LayoutDebugWrapper', () => ({ LayoutDebugWrapper: mockChildren }));
-jest.mock('@/shared/ui/composed/LayoutShiftProbe', () => ({ LayoutShiftProbe: mockChildren }));
 jest.mock('@/shared/ui/composed/BackgroundView', () => ({
   ScrollableGradientOverlay: mockNothing,
 }));

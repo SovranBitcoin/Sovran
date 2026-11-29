@@ -380,14 +380,7 @@ const STATS = {
 
 function StatsFixture({ values, loading = false }: { values: GridStat[]; loading?: boolean }) {
   const { StatsGrid } = ui();
-  return (
-    <StatsGrid
-      stats={values}
-      loading={loading}
-      visualKey="design-system-ui-kit-stats"
-      visualSurface="design-system"
-    />
-  );
+  return <StatsGrid stats={values} loading={loading} />;
 }
 
 // ── GlassSearchBar ──────────────────────────────────────────────
@@ -470,7 +463,7 @@ function ViewStateRows({
   return (
     <View className="gap-2">
       {names.map((name) => (
-        <Text key={name} loading={loading} placeholder="Mint name" bold size={15} visualDisabled>
+        <Text key={name} loading={loading} placeholder="Mint name" bold size={15}>
           {name}
         </Text>
       ))}
@@ -485,7 +478,6 @@ function StateSwitchFixture({ state }: { state: ViewState<readonly string[]> }) 
     <StateSwitch
       state={state}
       wave="none"
-      visualDisabled
       renderLoading={() => <ViewStateRows names={VIEW_STATE_MINTS} loading />}
       renderEmpty={() => (
         <Text size={15} color={muted}>

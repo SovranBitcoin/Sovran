@@ -32,21 +32,9 @@ import {
   filterMintsForCurrencyTab,
 } from '@/features/mint/lib/availableCurrencies';
 import { useStickyCurrencyTabs } from '@/features/mint/hooks/useStickyCurrencyTabs';
-import { useShiftLogger } from '@/shared/lib/contentShiftLog';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import {
-  cashuLog,
-  countRowRender,
-  mintUrlLogFields,
-  useLifecycleLogger,
-  useQueryResultLogger,
-  useStateChangeLogger,
-  useWhyDidRender,
-} from '@/shared/lib/logger';
-
-/** Hoisted: a fresh options object per ROW render is pure instrumentation cost in a release build. */
-const ROW_LOG_OPTIONS = { logger: cashuLog } as const;
+import { cashuLog, mintUrlLogFields, useLifecycleLogger } from '@/shared/lib/logger';
 
 const CURRENCY_TABS_HEIGHT = MINT_CURRENCY_TABS_HEIGHT;
 
@@ -235,7 +223,6 @@ export function MintListScreen({
   };
 
   const {
-    totalHeaderHeight,
     setTotalHeaderHeight,
     handleScroll,
     currencyTabs,
@@ -245,14 +232,6 @@ export function MintListScreen({
     selectedCurrency,
     onCurrencyChange: handleCurrencyChange,
   });
-
-  // Content-shift telemetry: with the currency-tab strip pinned to a fixed
-  // height, the reserved header height should settle on the first measure and
-  // never produce a follow-up delta. A non-null delta here = a shift regressed.
-  const shift = useShiftLogger('MintListScreen');
-  useEffect(() => {
-    shift.report('mint.list.header.shift', 'totalHeaderHeight', totalHeaderHeight);
-  }, [totalHeaderHeight, shift]);
 
   // Enrichment can shrink the tab set (e.g. an advertised-but-keyless unit
   // disappears); never leave the filter pointing at a tab that no longer
@@ -276,39 +255,6 @@ export function MintListScreen({
     cashuLog.info('mint.list.select', { ...mintUrlLogFields(item.mintUrl), unit: item.unit });
     onMintSelect(item);
   };
-
-  // ── Instrumentation ───────────────────────────────────────────────────────
-  // The header shift probe above covers layout. These cover data and renders:
-  // which rows are cold vs cached vs live as enrichment lands, which local
-  // state churns while it does, and what re-rendered the screen.
-  // Thunk: `items.filter(...)` below is a full scan per render otherwise.
-  useQueryResultLogger(() => ({
-    source: 'MintListScreen.items',
-    status: loading ? 'loading' : 'ready',
-    count: filteredItems.length,
-    extra: {
-      items: items.length,
-      hidden: items.length - filteredItems.length,
-      tabs: availableCurrencies.length,
-      selectedCurrency,
-      unknownUnits: items.filter((item) => !item.supportedUnits).length,
-    },
-  }));
-  useStateChangeLogger('MintListScreen', () => ({ selectedCurrency, totalHeaderHeight }), cashuLog);
-  useWhyDidRender(
-    'MintListScreen',
-    () => ({
-      items,
-      filteredItems,
-      loading,
-      selectedCurrency,
-      availableCurrencies,
-      totalHeaderHeight,
-      onMintSelect,
-      onInspectMint,
-    }),
-    cashuLog
-  );
 
   const emptyComponent = (
     <Text style={{ color: withAlpha(foreground, 0.66), textAlign: 'center', marginTop: 20 }}>
@@ -346,10 +292,6 @@ export function MintListScreen({
   // or carries a real cached/live name + icon.
   const renderRow = (info: MintRowInfo) => {
     const { item } = info;
-    // Aggregated per second, so a fifty-mint list costs one log line, not
-    // fifty. `wasted` rising with `rows` means enrichment redrew rows that did
-    // not change.
-    countRowRender('MintListScreen', item.mintUrl, ROW_LOG_OPTIONS);
     return item.metaState === 'cold' ? renderSkeletonItem(info) : renderItem(info);
   };
 
@@ -398,8 +340,6 @@ export function MintListScreen({
       <SkeletonContentCrossfade
         loading={showSkeleton}
         style={{ flex: 1 }}
-        visualKey="mint-selector-list"
-        visualSurface="mint-selector"
         renderSkeleton={() => renderList(SKELETON_ITEMS, true)}
         renderContent={() => renderList(filteredItems, false)}
       />

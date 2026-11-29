@@ -26,18 +26,13 @@ export const LOADING_INDICATOR_SCENARIOS = [
     title,
     covers: [LOADING_INDICATOR_SOURCE],
     render: () => (
-      <LoadingIndicator
-        size={LOADING_INDICATOR_PREVIEW_SIZE}
-        phase={phase}
-        result={result}
-        visualDisabled
-      />
+      <LoadingIndicator size={LOADING_INDICATOR_PREVIEW_SIZE} phase={phase} result={result} />
     ),
   })),
   ...LOADING_INDICATOR_SIZES.map((size) => ({
     id: `size-${size}`,
     title: `${size}px`,
     covers: [LOADING_INDICATOR_SOURCE],
-    render: () => <LoadingIndicator size={size} phase="loading" result="success" visualDisabled />,
+    render: () => <LoadingIndicator size={size} phase="loading" result="success" />,
   })),
 ] satisfies readonly DesignSystemScenario[];

@@ -4,7 +4,7 @@
 
 import { act, renderHook } from '@testing-library/react-native';
 
-import { useLoggedChatSend } from '@/shared/ui/composed/chat/useChatSurfacePerfLogger';
+import { useLoggedChatSend } from '@/shared/ui/composed/chat/chatSend';
 import type { Logger } from '@/shared/lib/logger';
 
 type Emit = [event: string, fields: Record<string, unknown>];

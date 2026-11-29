@@ -17,9 +17,6 @@ jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => mockFore
 jest.mock('@/shared/hooks/useColorScheme', () => ({ useColorScheme: () => 'dark' }));
 jest.mock('@/shared/lib/version', () => ({ supportsBlur: () => false }));
 jest.mock('@/shared/ui/capability', () => ({}));
-jest.mock('@/shared/lib/contentShiftLog', () => ({
-  useVisualLayoutLogger: () => ({ ref: jest.fn(), onLayout: jest.fn() }),
-}));
 
 // Keep the screen's unrelated navigation, wallet, and feed services out of this
 // render test. The identity row uses the real Text, stack, View, and icon.
@@ -30,7 +27,6 @@ jest.mock('@/shared/ui/primitives/PressableFeedback', () => ({}));
 jest.mock('@/shared/lib/nav/useRouteParams', () => ({}));
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({}));
 jest.mock('@/shared/hooks/useSingleFlight', () => ({}));
-jest.mock('@/shared/lib/debug/fadeRevealProbe', () => ({}));
 jest.mock('@/shared/lib/nostr/client', () => ({}));
 jest.mock('@/shared/lib/nostr/publish', () => ({}));
 jest.mock('@/shared/ui/composed/Section', () => ({}));
@@ -49,7 +45,6 @@ jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({}));
 jest.mock('@/navigation/headerItems', () => ({}));
 jest.mock('@/shared/lib/popup', () => ({}));
 jest.mock('@/shared/hooks/useNostrProfile', () => ({}));
-jest.mock('@/shared/ui/composed/VisualLayoutProbe', () => ({}));
 jest.mock('@/shared/lib/date', () => ({}));
 jest.mock('@/shared/providers/NostrKeysProvider', () => ({}));
 jest.mock('@/shared/lib/nav/profileRoutes', () => ({}));

@@ -1,6 +1,5 @@
 import { ListRow } from '@/shared/ui/composed/ListRow';
 import { avatarStateFor } from '@/shared/lib/imageLoadState';
-import { useShiftLogger } from '@/shared/lib/contentShiftLog';
 import React, { useEffect, useState } from 'react';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { AppState } from 'react-native';
@@ -60,7 +59,6 @@ export function ProfileDetailsScreen({
 }) {
   const paint = useStylePaint();
   const { pad, item } = paint.style.space;
-  const shift = useShiftLogger('SettingsProfileScreen');
   const [visibleFields, setVisibleFields] = useState({
     mnemonic: false,
     nsec: false,
@@ -190,14 +188,7 @@ export function ProfileDetailsScreen({
           </View>
         ) : undefined
       }>
-      <View
-        onLayout={(event) => {
-          shift.report(
-            'settings.profile.shift.content.height',
-            'content.height',
-            event.nativeEvent.layout.height
-          );
-        }}>
+      <View>
         {children}
         {!rootOnly && (
           <>

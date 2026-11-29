@@ -126,8 +126,6 @@ const BalanceDisplay: React.FC<BalanceDisplayProps> = ({
             wave="none"
             crossfadeContent
             progressOverride={loadingProgress}
-            visualKey="balance-display"
-            visualComponent="BalanceDisplay"
             renderSkeleton={() => (
               <View
                 className="flex-row items-center"

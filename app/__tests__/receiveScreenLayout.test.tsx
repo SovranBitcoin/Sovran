@@ -217,14 +217,6 @@ jest.mock('@/shared/lib/logger', () => ({
     info: jest.fn(),
     warn: jest.fn(),
   },
-  // The loading placeholder's SkeletonLoadingShimmer routes through
-  // contentShiftLog, which reads feedLog.isLevelEnabled. Disabled → no logging.
-  feedLog: {
-    isLevelEnabled: () => false,
-    info: jest.fn(),
-    warn: jest.fn(),
-    debug: jest.fn(),
-  },
   useLifecycleLogger: jest.fn(),
 }));
 

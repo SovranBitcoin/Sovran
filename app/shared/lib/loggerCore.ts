@@ -1126,8 +1126,7 @@ export const log = createLogger({
 });
 
 /**
- * Runtime switch for verbose dev logging (debug / info / warn + render &
- * layout-shift probes). Errors and fatals still emit so real crashes never
+ * Runtime switch for verbose dev logging (debug / info / warn). Errors and fatals still emit so real crashes never
  * go silent. No-op in production builds (always off).
  */
 export function applyVerboseLogging(enabled: boolean): void {
@@ -1212,7 +1211,6 @@ export const cashuLog = log.child({ module: 'cashu' });
 export const nostrLog = log.child({ module: 'nostr' });
 export const walletLog = log.child({ module: 'wallet' });
 export const paymentLog = log.child({ module: 'payment' });
-export const feedLog = log.child({ module: 'feed' });
 export const apiLog = log.child({ module: 'api' });
 export const storeLog = log.child({ module: 'store' });
 export const aiLog = log.child({ module: 'ai' });

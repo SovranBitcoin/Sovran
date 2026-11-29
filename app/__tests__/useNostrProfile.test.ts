@@ -39,9 +39,6 @@ jest.mock('@/shared/lib/logger', () => {
   return {
     log: { ...sink, child: () => sink },
     monotonicNow: () => Date.now(),
-    // Render-diagnostics emitter (loggerRender) — a no-op here: it only emits,
-    // and these tests assert on the hook's returned state.
-    useQueryResultLogger: () => {},
   };
 });
 

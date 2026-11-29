@@ -16,11 +16,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import MaskedView from '@react-native-masked-view/masked-view';
 
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import {
-  useVisualLayoutLogger,
-  visualLayoutScopePart,
-  type VisualLayoutConfig,
-} from '@/shared/lib/contentShiftLog';
 
 interface GradientTextProps extends TextProps {
   children: React.ReactNode;
@@ -144,13 +139,6 @@ interface CustomTextProps extends TextProps {
    *  children so swapping to real content produces no visual jump. */
   fallback?: React.ReactNode;
   color?: string;
-  visualScope?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualComponent?: string;
-  visualPhase?: string;
-  visualExtra?: VisualLayoutConfig['extra'];
-  visualDisabled?: boolean;
 }
 
 /** The boolean weight props, in the order they win when more than one is set. */
@@ -285,19 +273,7 @@ export function UntranslatedText({ size = 14, italic = false, ...props }: Custom
  * unavailable (e.g. `placeholder="Username"` ≈ name-length bar).
  */
 export function Text({ loading, size = 14, italic = false, ...props }: CustomTextProps) {
-  const {
-    children,
-    placeholder,
-    fallback,
-    visualScope,
-    visualKey,
-    visualSurface,
-    visualComponent,
-    visualPhase,
-    visualExtra,
-    visualDisabled,
-    ...otherProps
-  } = props;
+  const { children, placeholder, fallback, ...otherProps } = props;
   const foreground = useThemeColor('foreground');
   // Skeleton fill — kept low-opacity so a list of placeholders reads as
   // ambient "stuff is loading" rather than a row of bold rectangles. The
@@ -312,13 +288,6 @@ export function Text({ loading, size = 14, italic = false, ...props }: CustomTex
         italic={italic}
         placeholder={placeholder}
         fallback={fallback}
-        visualScope={visualScope}
-        visualKey={visualKey}
-        visualSurface={visualSurface}
-        visualComponent={visualComponent}
-        visualPhase={visualPhase}
-        visualExtra={visualExtra}
-        visualDisabled={visualDisabled}
         loadingColor={loadingColor}
         textProps={otherProps}>
         {children}
@@ -352,27 +321,8 @@ type TextLoadingPlaceholderProps = {
   size: number;
   textProps: Omit<
     CustomTextProps,
-    | 'children'
-    | 'fallback'
-    | 'italic'
-    | 'loading'
-    | 'placeholder'
-    | 'size'
-    | 'visualComponent'
-    | 'visualDisabled'
-    | 'visualExtra'
-    | 'visualKey'
-    | 'visualPhase'
-    | 'visualScope'
-    | 'visualSurface'
+    'children' | 'fallback' | 'italic' | 'loading' | 'placeholder' | 'size'
   >;
-  visualScope?: string;
-  visualKey?: string;
-  visualSurface?: string;
-  visualComponent?: string;
-  visualPhase?: string;
-  visualExtra?: VisualLayoutConfig['extra'];
-  visualDisabled?: boolean;
 };
 
 function TextLoadingPlaceholder({
@@ -383,31 +333,9 @@ function TextLoadingPlaceholder({
   placeholder,
   size,
   textProps,
-  visualScope = 'loading.text',
-  visualKey,
-  visualSurface = 'shared',
-  visualComponent = 'TextLoading',
-  visualPhase = 'loading',
-  visualExtra,
-  visualDisabled,
 }: TextLoadingPlaceholderProps): React.ReactElement {
   const placeholderText =
     placeholder ?? children ?? (typeof fallback === 'string' ? fallback : '\u00A0');
-  const { ref: attachLayoutNode, onLayout: reportLayout } = useVisualLayoutLogger({
-    enabled: visualDisabled !== true,
-    scope: visualScope,
-    surface: visualSurface,
-    component: visualComponent,
-    itemKey: visualKey ? visualLayoutScopePart(visualKey) : undefined,
-    itemType: 'text-loading',
-    phase: visualPhase,
-    extra: () => ({
-      size,
-      placeholderLength: typeof placeholderText === 'string' ? placeholderText.length : null,
-      hasFallback: fallback != null,
-      ...(typeof visualExtra === 'function' ? visualExtra() : (visualExtra ?? {})),
-    }),
-  });
   const loadingBarStyle = React.useMemo<StyleProp<ViewStyle>>(
     () => [loadingInsetStyle, { borderRadius: 4, backgroundColor: loadingColor }],
     [loadingColor]
@@ -429,12 +357,7 @@ function TextLoadingPlaceholder({
   }, [textProps.style]);
 
   return (
-    <View
-      ref={attachLayoutNode}
-      collapsable={false}
-      pointerEvents="none"
-      style={wrapperStyle}
-      onLayout={reportLayout}>
+    <View collapsable={false} pointerEvents="none" style={wrapperStyle}>
       <View style={loadingBarStyle} />
       <UntranslatedText size={size} italic={italic} {...textProps} style={hiddenTextCompositeStyle}>
         {placeholderText}

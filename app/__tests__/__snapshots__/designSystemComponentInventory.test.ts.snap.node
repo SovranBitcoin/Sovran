@@ -185,7 +185,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/composed/KeypadKey.tsx",
     "shared/ui/composed/LayoutDebugWrapper.tsx",
     "shared/ui/composed/LayoutGuides.tsx",
-    "shared/ui/composed/LayoutShiftProbe.tsx",
     "shared/ui/composed/List.tsx",
     "shared/ui/composed/ListGroup.tsx",
     "shared/ui/composed/MapVignette.tsx",
@@ -214,7 +213,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/composed/ToastHost.tsx",
     "shared/ui/composed/TouchIndicator.tsx",
     "shared/ui/composed/UnderlineTabs.tsx",
-    "shared/ui/composed/VisualLayoutProbe.tsx",
     "shared/ui/composed/chat/CashuTokenBubble.tsx",
     "shared/ui/composed/chat/ChatMessageBubble.tsx",
     "shared/ui/composed/chat/ChatScreen.tsx",
@@ -241,6 +239,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/primitives/View/Stack.tsx",
     "shared/ui/primitives/icon-symbol.tsx",
   ],
-  "total": 235,
+  "total": 233,
 }
 `;

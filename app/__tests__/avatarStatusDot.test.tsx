@@ -19,9 +19,6 @@ jest.mock('@/shared/lib/logger', () => ({
 }));
 
 jest.mock('@/shared/lib/imageCache', () => ({ prefetchImage: jest.fn() }));
-jest.mock('@/shared/lib/contentShiftLog', () => ({
-  useVisualLayoutLogger: () => ({}),
-}));
 jest.mock('@/shared/ui/primitives/ClaySilhouetteAvatar', () => ({
   ClaySilhouetteAvatar: () => null,
 }));

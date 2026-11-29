@@ -90,7 +90,7 @@ interface SettingsState {
    */
   fileLoggingEnabled: boolean;
   /**
-   * Dev toggle: emit debug/info/warn logs and run render/layout-shift probes.
+   * Dev toggle: emit debug/info/warn logs.
    * Turn off to eliminate dev-build logging overhead on device; errors and
    * fatals still emit. Dev-only; inert in production and E2E log builds.
    */

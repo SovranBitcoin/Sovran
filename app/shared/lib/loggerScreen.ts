@@ -10,13 +10,11 @@
 //                   the native stack began and finished animating this page in
 //                   or out (`closing`); `.end` carries the animation's length.
 //                   The page is still moving between the first commit and
-//                   `.end`, which is what a test runner waits for.
+//                   `.end`.
 //   screen.shell    the page committed its frame while its content is still
 //                   deferred: it is on screen, and empty
 //   screen.mount    first render → first commit (`shell_ms`) and → the commit
 //                   that shows the deferred content (`content_ms`)
-//   render.why      which Screen input changed on each later commit, with the
-//                   running render count (`useWhyDidRender`)
 //
 // Kept off the public logger barrel on purpose: this file imports expo-router,
 // which the barrel's non-UI consumers must not load.
@@ -26,7 +24,6 @@ import { useNavigationContainerRef } from 'expo-router';
 import { NavigationContext } from 'expo-router/react-navigation';
 
 import { log, monotonicNow, SHOW_LOGS } from './loggerCore';
-import { useWhyDidRender } from './loggerRender';
 
 /** The part of a page's navigation object that reports its animation. */
 interface TransitionSource {
@@ -77,8 +74,7 @@ function observeRouteChanges(source: RouteChangeSource | null | undefined): void
   source.addListener('__unsafe_action__', (event) => {
     const { action, noop } = event.data;
     // Said at the moment it is asked for: a page is about to move, before any
-    // page has rendered or any slide begun. The end-to-end runner's "is the
-    // screen still" counts from here.
+    // page has rendered or any slide begun.
     if (!noop) log.debug('nav.action', { action: action.type });
     if (noop || NO_DESTINATION_ACTIONS.has(action.type)) return;
     pendingRouteChange = { at: monotonicNow(), action: action.type };
@@ -100,11 +96,7 @@ const roundMs = (ms: number) => Math.round(ms * 100) / 100;
 const useRouteChangeSource: () => RouteChangeSource | null =
   typeof useNavigationContainerRef === 'function' ? useNavigationContainerRef : () => null;
 
-function useScreenPerfLive(
-  name: string,
-  contentReady: boolean,
-  inputs: () => Record<string, unknown>
-): void {
+function useScreenPerfLive(name: string, contentReady: boolean): void {
   const routeChanges = useRouteChangeSource();
   const [startedAt] = useState(monotonicNow);
   const shellMs = useRef<number | null>(null);
@@ -166,22 +158,15 @@ function useScreenPerfLive(
       offEnd();
     };
   }, [name, page]);
-
-  // Its own key: several pages already call `useWhyDidRender` under their
-  // screen name, and sharing it would merge two different sets of inputs.
-  useWhyDidRender(`Screen(${name})`, inputs);
 }
 
 /**
- * Per-page performance instrumentation for `Screen`. Pass the Screen's `name`,
- * whether its deferred content has mounted, and a thunk of the values that feed
- * its render.
+ * Per-page performance instrumentation for `Screen`. Pass the Screen's `name`
+ * and whether its deferred content has mounted.
  *
- * Like the render hooks, this does work on every commit, so a release build
- * gets a no-op chosen once at module init from the build-time `SHOW_LOGS`.
+ * This does work on every commit, so a release build gets a no-op chosen once
+ * at module init from the build-time `SHOW_LOGS`.
  */
-export const useScreenPerf: (
-  name: string,
-  contentReady: boolean,
-  inputs: () => Record<string, unknown>
-) => void = SHOW_LOGS ? useScreenPerfLive : () => {};
+export const useScreenPerf: (name: string, contentReady: boolean) => void = SHOW_LOGS
+  ? useScreenPerfLive
+  : () => {};

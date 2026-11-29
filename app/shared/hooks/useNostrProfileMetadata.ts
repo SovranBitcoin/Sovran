@@ -17,7 +17,6 @@ import {
 } from '@/shared/lib/nostr/useEntityCache';
 import { ensureProfilesViaFacade, fetchProfilesViaFacade } from '@/shared/lib/nostr/fetchProfiles';
 import { newReadId, readEvents, readKeyHash } from '@/shared/lib/read/readLog';
-import { useQueryResultLogger } from '@/shared/lib/logger';
 
 /** A pubkey that missed is retried after this long (a tier may have been momentarily down). */
 const RETRY_ATTEMPT_WINDOW_MS = 60_000;
@@ -133,32 +132,6 @@ export function useNostrProfileMetadata(pubkey: string | undefined): UseNostrPro
   const isResolving = !!pubkey && !fixture && cached.isResolving;
   const isLoading = isMissing && isResolving;
 
-  // Logged in the hook, not per screen: ~30 call sites consume this, and each
-  // one re-renders when a kind-0 lands. `source` is the same for all of them, so
-  // log-doctor's DATA HOOK UPDATES row is the total churn this one cache
-  // inflicts on the app — the number a screen-level probe can never show.
-  useQueryResultLogger({
-    source: 'useNostrProfileMetadata',
-    status: !pubkey
-      ? 'idle'
-      : optimistic
-        ? 'optimistic'
-        : isLoading
-          ? 'loading'
-          : isResolving
-            ? 'resolving'
-            : metadata
-              ? 'ready'
-              : 'empty',
-    count: metadata ? 1 : 0,
-    extra: {
-      nameKnown: !!metadata?.name,
-      pictureKnown: !!metadata?.picture,
-      nip05Known: !!metadata?.nip05,
-      isMissing,
-    },
-  });
-
   return { metadata, isLoading: !optimistic && isLoading, isResolving: !optimistic && isResolving };
 }
 
@@ -273,23 +246,6 @@ export function useNostrProfileMetadataMany(
   const isLoading =
     pubkeys.some((pk) => pendingPubkeys.has(pk)) ||
     toFetch.some((pk) => !attempted.current.has(pk));
-
-  // The batched form is the one that redraws a whole list: every arriving batch
-  // rebuilds `metadata`, so `resolved` climbing toward `asked` one batch at a
-  // time is the signal that a list is repainting per batch instead of once.
-  // Pair it with the `<List>/row` render.count rollups.
-  useQueryResultLogger({
-    source: 'useNostrProfileMetadataMany',
-    status: isLoading ? 'loading' : 'ready',
-    count: metadata.size,
-    extra: {
-      asked: pubkeys.length,
-      resolved: metadata.size,
-      missing: pubkeys.length - metadata.size,
-      pending: pendingPubkeys.size,
-      toFetch: toFetch.length,
-    },
-  });
 
   const loadingPubkeys = useMemo(
     () =>

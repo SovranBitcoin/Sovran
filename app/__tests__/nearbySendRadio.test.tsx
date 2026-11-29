@@ -244,9 +244,6 @@ jest.mock('@/shared/lib/logger', () => {
   return {
     Log: ({ children }: { children?: ReactNode }) => children,
     useLifecycleLogger: jest.fn(),
-    useQueryResultLogger: jest.fn(),
-    useWhyDidRender: jest.fn(),
-    useStateChangeLogger: jest.fn(),
     redactError: (error: unknown) => error,
     ...Object.fromEntries(
       ['log', 'bitchatLog', 'paymentLog', 'storeLog', 'cashuLog', 'nostrLog', 'mintLog'].map(

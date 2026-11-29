@@ -4,8 +4,8 @@ import type Animated from 'react-native-reanimated';
  *   <Screen name="XyzScreen" footer={<BottomButtons>...}>...content...</Screen>
  *
  * What it handles internally:
- *   - log-doctor screen boundary (`Log` path context + testID tree)
- *   - per-page mount, navigation and render timing (`useScreenPerf`)
+ *   - screen boundary (`Log`'s `screen-…` testID)
+ *   - per-page mount and navigation timing (`useScreenPerf`)
  *   - safe-area top + native header height (inherits from ModalLayoutWrapper)
  *   - scroll mode: auto (ScrollView) | animated (Animated.ScrollView) | none | custom
  *   - footer rendering + auto-measured bottom padding so content never hides
@@ -55,7 +55,7 @@ type ScreenScrollMode = 'auto' | 'animated' | 'none' | 'custom';
 interface ScreenProps {
   scrollViewRef?: React.Ref<ScrollView>;
   scrollContentRef?: React.RefObject<View | null>;
-  /** Required. Names the screen boundary for log-doctor + phone-tree testID paths. */
+  /** Required. Names the screen: the root's testID and the timing logs. */
   name: string;
   children: ReactNode;
   /**
@@ -171,7 +171,7 @@ export function Screen({
 
   // Defer the content subtree so the modal present starts on a cheap frame.
   // The Log boundary + ModalLayoutWrapper background stay mounted immediately,
-  // so the modal shows its themed background (no white flash) and log-doctor's
+  // so the modal shows its themed background (no white flash) and the
   // screen testID appears right away; only `children`/`footer` wait one tick.
   const contentReady = useDeferredMount(deferContent);
 
@@ -210,21 +210,9 @@ export function Screen({
   const safeAreaTopPadding =
     (headerHeight > 0 ? headerHeight : insets.top) + androidSheetScrimOverhang;
 
-  // Every page that renders a Screen gets mount, navigation and render timing
+  // Every page that renders a Screen gets mount and navigation timing
   // from here, keyed by `name` — pages do not instrument themselves.
-  useScreenPerf(name, contentReady, () => ({
-    children,
-    footer,
-    stickyContent,
-    headerBand,
-    scroll,
-    safeArea,
-    contentReady,
-    measuredFooterHeight,
-    headerHeight,
-    insets,
-    resolvedBgColor,
-  }));
+  useScreenPerf(name, contentReady);
 
   const framedChildren =
     safeArea === true && useCustomScrollView ? (

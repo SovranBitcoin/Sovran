@@ -528,8 +528,6 @@ function ReceiveScreenForUnit({
         <SkeletonContentCrossfade
           loading={!receiveEntryData}
           wave="none"
-          visualKey="receive-hub"
-          visualSurface="receive"
           renderSkeleton={() => (
             <ReceiveRailPlaceholder
               sectionTitle="RECEIVE ADDRESS"

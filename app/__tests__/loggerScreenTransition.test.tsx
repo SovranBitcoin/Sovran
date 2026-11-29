@@ -53,7 +53,7 @@ describe('page transition logging', () => {
     debug.mock.calls.filter(([event]) => String(event).startsWith('nav.transition.'));
 
   it('logs when the page starts moving and when it has stopped, with how long it took', () => {
-    renderHook(() => useScreenPerf('SendScreen', true, () => ({})), { wrapper });
+    renderHook(() => useScreenPerf('SendScreen', true), { wrapper });
 
     mockListeners.get('transitionStart')?.({ data: { closing: false } });
     now += 352;
@@ -66,7 +66,7 @@ describe('page transition logging', () => {
   });
 
   it('says a page is closing when it is the one leaving', () => {
-    renderHook(() => useScreenPerf('SendScreen', true, () => ({})), { wrapper });
+    renderHook(() => useScreenPerf('SendScreen', true), { wrapper });
 
     mockListeners.get('transitionStart')?.({ data: { closing: true } });
     now += 300;
@@ -80,7 +80,7 @@ describe('page transition logging', () => {
 
   it('says a page is on screen and empty while its content is deferred', () => {
     const { rerender } = renderHook(
-      ({ ready }: { ready: boolean }) => useScreenPerf('SendScreen', ready, () => ({})),
+      ({ ready }: { ready: boolean }) => useScreenPerf('SendScreen', ready),
       { wrapper, initialProps: { ready: false } }
     );
     const pageEntries = () =>
@@ -93,13 +93,13 @@ describe('page transition logging', () => {
   });
 
   it('does not call a page empty when its content is there from the first commit', () => {
-    renderHook(() => useScreenPerf('SendScreen', true, () => ({})), { wrapper });
+    renderHook(() => useScreenPerf('SendScreen', true), { wrapper });
 
     expect(debug.mock.calls.filter(([event]) => event === 'screen.shell')).toEqual([]);
   });
 
   it('stops listening when the page is gone', () => {
-    const { unmount } = renderHook(() => useScreenPerf('SendScreen', true, () => ({})), {
+    const { unmount } = renderHook(() => useScreenPerf('SendScreen', true), {
       wrapper,
     });
 

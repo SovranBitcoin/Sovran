@@ -19,11 +19,9 @@ import { View } from '@/shared/ui/primitives/View/View';
 /** Shared average-score display; the bars represent rating levels, not review counts. */
 export function RatingBarChart({
   score,
-  visualSurface = 'mint-info',
   empty = false,
 }: {
   score: number;
-  visualSurface?: 'mint-info' | 'mint-reviews';
   /**
    * Nobody has rated the mint: draw the stars at the finished height with
    * "No ratings yet" in place of a score. Off by default, so a negative
@@ -150,8 +148,6 @@ export function RatingBarChart({
   return (
     <SkeletonContentCrossfade
       loading={showSkeleton}
-      visualKey={`${visualSurface}-rating`}
-      visualSurface={visualSurface}
       renderSkeleton={renderSkeleton}
       renderContent={renderContent}
     />

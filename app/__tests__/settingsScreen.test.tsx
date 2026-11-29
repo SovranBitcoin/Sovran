@@ -58,11 +58,6 @@ jest.mock('@/shared/lib/logger', () => ({
   storeLog: { info: jest.fn(), warn: jest.fn(), debug: jest.fn() },
   redactError: (error: unknown) => error,
 }));
-jest.mock('@/shared/lib/contentShiftLog', () => ({
-  useShiftLogger: () => ({ report: jest.fn() }),
-  useVisualLayoutLogger: () => ({}),
-  VISUAL_LOGGING_ENABLED: false,
-}));
 jest.mock('@/shared/lib/color', () => ({
   ...jest.requireActual('@/shared/lib/color'),
   withAlpha: (color: string) => color,
