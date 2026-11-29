@@ -9,7 +9,7 @@
 // Do not add normalization logic here — keep it in normalize.ts.
 // ---------------------------------------------------------------------------
 
-import { nip19 } from "nostr-tools";
+import * as nip19 from "nostr-tools/nip19";
 
 import { decodeBolt11Invoice } from "./bolt11";
 import { isValidEcashToken as decodeIsValidEcashToken } from "./ecash";
