@@ -33,19 +33,6 @@ export interface ShareAdapter {
   }) => Promise<void>;
 }
 
-/**
- * NFC adapter.
- *
- * JSON-shaped contract: encoded payment payloads only. Session ownership and
- * native module details stay inside the consumer.
- */
-export interface NfcAdapter {
-  readPaymentRequest: () => Promise<string>;
-  writeToken: (token: string) => Promise<void>;
-  releaseSession: () => Promise<void>;
-  isAvailable: () => Promise<boolean>;
-}
-
 export interface ChainTransactionStatus {
   txid: string;
   confirmed: boolean;

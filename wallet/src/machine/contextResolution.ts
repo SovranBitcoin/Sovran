@@ -2,8 +2,6 @@ import {
   accountMintCandidates,
   buildMethodAwareMintCandidates,
   createAmountEntryMethodContext,
-  getCapabilityUnavailableReason,
-  getMintMethodCapability,
 } from "../mint-capabilities";
 import { localizeReason } from "../formatting/locales";
 import { isValidSatAmount } from "../guards";
@@ -15,11 +13,7 @@ import {
   selectMint,
 } from "../mint-selection";
 import { heldNotes } from "../heldNotes";
-import type {
-  MintCandidate,
-  MintMethodRequirement,
-  WalletContext,
-} from "../types";
+import type { MintCandidate, WalletContext } from "../types";
 import {
   buildChooseAmountFallback,
   buildChooseProofsData,
@@ -27,6 +21,9 @@ import {
   findFullAmountCandidates,
 } from "./amountFallback";
 import {
+  buildMethodCandidates,
+  hasOnlyBalanceFailures,
+  isMintValidForFlow,
   methodRequirementForDestination,
   previewStep,
   toMintError,
@@ -35,33 +32,8 @@ import type {
   Destination,
   FlowContext,
   FlowEvent,
-  FlowStep,
-  StepDataMap,
+  FlowTransitionResult,
 } from "./types";
-
-interface ContextResolutionResult<S extends FlowStep = FlowStep> {
-  step: S;
-  context: FlowContext;
-  data: StepDataMap[S];
-}
-
-function needsSpendableBalance(destination: Destination): boolean {
-  return destination !== "mintQuote";
-}
-
-function buildMethodCandidates(
-  walletCtx: WalletContext,
-  requirement: MintMethodRequirement,
-  amount: number | undefined,
-  allowedMints: string[] | undefined,
-  destination: Destination,
-): MintCandidate[] {
-  return buildMethodAwareMintCandidates(walletCtx, requirement, {
-    amount,
-    allowedMints,
-    requireBalance: needsSpendableBalance(destination),
-  });
-}
 
 function hideMethodUnsupportedCandidates(
   candidates: MintCandidate[],
@@ -74,63 +46,13 @@ function hideMethodUnsupportedCandidates(
   });
 }
 
-function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
-  return (
-    candidates.length > 0 &&
-    candidates.every((candidate) => {
-      const code = candidate.reason?.code;
-      return code === "INSUFFICIENT_BALANCE" || code === "NO_BALANCE";
-    })
-  );
-}
-
-function isMintValidForFlow(
-  mintUrl: string,
-  walletCtx: WalletContext,
-  amount: number | undefined,
-  supportedMintUrls: string[] | undefined,
-  destination: Destination,
-  ctx: FlowContext,
-): boolean {
-  if (!walletCtx.trustedMintUrls.includes(mintUrl)) {
-    return false;
-  }
-  if (supportedMintUrls?.length && !supportedMintUrls.includes(mintUrl)) {
-    return false;
-  }
-  const requirement = methodRequirementForDestination(
-    destination,
-    ctx,
-    ctx.unit,
-  );
-  if (requirement) {
-    const capability = getMintMethodCapability(walletCtx, mintUrl, requirement);
-    const unavailableReason = getCapabilityUnavailableReason(
-      capability,
-      requirement,
-      amount,
-    );
-    if (unavailableReason != null) {
-      return false;
-    }
-  }
-  if (!needsSpendableBalance(destination)) {
-    return true;
-  }
-  const balance = walletCtx.mintBalances[mintUrl] ?? 0;
-  if (amount != null && amount > 0) {
-    return balance >= amount;
-  }
-  return balance > 0;
-}
-
 function buildSelectMintRedirect(
   ctx: FlowContext,
   walletCtx: WalletContext,
   destination: Destination,
   candidates: MintCandidate[],
   amount: number | undefined,
-): ContextResolutionResult<"selectMint"> {
+): FlowTransitionResult<"selectMint"> {
   const requirement = methodRequirementForDestination(
     destination,
     ctx,
@@ -145,7 +67,7 @@ function buildSelectMintRedirect(
       : candidates,
   );
 
-  const result: ContextResolutionResult<"selectMint"> = {
+  const result: FlowTransitionResult<"selectMint"> = {
     step: "selectMint",
     context: { ...ctx, destination },
     data: {
@@ -168,7 +90,7 @@ function buildSelectMintRedirect(
 
 type RevalidateResult =
   | { kind: "ok"; mintUrl: string }
-  | { kind: "redirect"; result: ContextResolutionResult };
+  | { kind: "redirect"; result: FlowTransitionResult };
 
 function revalidateMintForAmount(
   ctx: FlowContext,
@@ -353,7 +275,7 @@ export function requestMintSelector(
   event: FlowEvent & { type: "REQUEST_MINT_SELECTOR" },
   currentCtx: FlowContext,
   walletCtx: WalletContext,
-): ContextResolutionResult<"selectMint"> {
+): FlowTransitionResult<"selectMint"> {
   // A persist-only selection (NPC mint, or a receive-rail's "Receiving with"
   // mint) only chooses which mint backs that address/offer. It must never
   // inherit a stale receive/send `destination` (e.g. a `mintQuote` left over
@@ -474,7 +396,7 @@ export function resolveFromContext(
   ctx: FlowContext,
   walletCtx: WalletContext,
   enableEcashSendMemo = false,
-): ContextResolutionResult {
+): FlowTransitionResult {
   const destination = ctx.destination ?? "sendEcash";
   const unit = ctx.unit;
   // NaN, Infinity, fractional and non-positive amounts resolve like a missing

@@ -112,7 +112,7 @@ function firstMethodError(
   return errorResult("NO_VALID_MINT", reason?.message ?? fallbackMessage);
 }
 
-function buildMethodCandidates(
+export function buildMethodCandidates(
   walletCtx: WalletContext,
   requirement: MintMethodRequirement,
   amount: number | undefined,
@@ -126,7 +126,7 @@ function buildMethodCandidates(
   });
 }
 
-function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
+export function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
   return (
     candidates.length > 0 &&
     candidates.every((candidate) => {
@@ -136,7 +136,7 @@ function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
   );
 }
 
-function isMintValidForFlow(
+export function isMintValidForFlow(
   mintUrl: string,
   walletCtx: WalletContext,
   amount: number | undefined,

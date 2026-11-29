@@ -48,6 +48,15 @@ describe('resolveNext when no mint can pay', () => {
   });
 });
 
+it('never sends from a mint that is not trusted, whatever it holds', () => {
+  const next = resolveNext(sendEcash, ctx({ amount: 100, mintUrl: UNTRUSTED_MINT }), {
+    ...WALLETS.default,
+    mintBalances: { ...WALLETS.default.mintBalances, [UNTRUSTED_MINT]: 100_000 },
+  });
+  expect(next.step).toBe('selectMint');
+  expect(JSON.stringify(next)).not.toContain(UNTRUSTED_MINT);
+});
+
 it('FormattedString keeps the end in start mode', () => {
   const s = new FormattedString('abcdef', 'start');
   expect(s.truncate(2)).toBe('...ef');

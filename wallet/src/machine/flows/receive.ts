@@ -3,13 +3,7 @@ import {
   createAmountEntryMethodContext,
 } from '../../mint-capabilities';
 import type { MintMethodRequirement, WalletContext } from '../../types';
-import type { FlowContext, FlowStep, StepDataMap } from '../types';
-
-interface ReceiveFlowTransitionResult<S extends FlowStep = FlowStep> {
-  step: S;
-  context: FlowContext;
-  data: StepDataMap[S];
-}
+import type { FlowContext, FlowTransitionResult } from '../types';
 
 function selectLightningMint(
   walletCtx: WalletContext,
@@ -35,7 +29,7 @@ function selectLightningMint(
 export function startReceiveLightningFlow(
   walletCtx: WalletContext,
   unit: string,
-): ReceiveFlowTransitionResult<'enterAmount'> {
+): FlowTransitionResult<'enterAmount'> {
   const mintUrl = selectLightningMint(walletCtx, unit);
   const context: FlowContext = {
     unit,
@@ -62,7 +56,7 @@ export function startReceiveLightningFlow(
 export function startReceiveFlow(
   walletCtx: WalletContext,
   unit: string,
-): ReceiveFlowTransitionResult<'receiveHub'> {
+): FlowTransitionResult<'receiveHub'> {
   return {
     step: 'receiveHub',
     context: { unit },
@@ -79,7 +73,7 @@ export function startReceiveFlow(
 export function startReceiveQrFlow(
   walletCtx: WalletContext,
   unit: string,
-): ReceiveFlowTransitionResult<'navigateToReceive'> {
+): FlowTransitionResult<'navigateToReceive'> {
   return {
     step: 'navigateToReceive',
     context: { unit },

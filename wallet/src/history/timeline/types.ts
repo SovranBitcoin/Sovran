@@ -10,28 +10,8 @@
 import type { MeltQuoteBolt11Response } from "@cashu/cashu-ts";
 import type { HistoryEntry } from "@cashu/coco-core";
 
+import type { OnchainConfirmationProgress } from "../../chain/onchain";
 import type { SpendingConditions } from "../../p2pk";
-
-export interface OnchainConfirmationProgress {
-  hasPayment: boolean;
-  hasUnconfirmedPayment: boolean;
-  receivedSats: number;
-  currentConfirmations: number | null;
-  requiredConfirmations: number;
-  isSatisfied: boolean;
-  /**
-   * How deep our explorer actually sees the transaction, NOT capped at the
-   * required count. Only a hint: the mint credits from its own node, and how
-   * far past the requirement our count has run is how we notice it has not.
-   */
-  observedConfirmations?: number | null;
-  /**
-   * `requiredConfirmations` is the depth the mint itself published, not the
-   * wallet's fallback. Nothing may be concluded about the mint's behaviour
-   * from a depth we guessed.
-   */
-  requirementFromMint?: boolean;
-}
 
 export type TimelineStepType =
   | "complete"

@@ -31,13 +31,13 @@ import { errField, logger } from "../logger";
 import { createPaymentMachine } from "../machine/createMachine";
 import type {
   ClipboardAdapter,
-  NfcAdapter,
   QrDecoderAdapter,
   ShareAdapter,
 } from "../adapters/types";
 import type { Manager } from "@cashu/coco-core";
 import type {
   MachineOperations,
+  NfcIOAdapter,
   NotificationHandlerMap,
   PaymentMachine,
   ScanSources,
@@ -126,7 +126,7 @@ export interface ColadaProviderProps {
   getUnit?: () => string;
   clipboardAdapter?: ClipboardAdapter;
   shareAdapter?: ShareAdapter;
-  nfcAdapter?: NfcAdapter;
+  nfcAdapter?: NfcIOAdapter;
   qrDecoderAdapter?: QrDecoderAdapter;
   /** Where `machine.scan()` reads clipboard, gallery and NFC input from. */
   scanSources?: ScanSources;
@@ -213,7 +213,7 @@ function buildProviderMachine(
       typeof createPaymentMachine
     >[0]["createURDecoder"];
     scanSources: ScanSources | undefined;
-    nfcAdapter: NfcAdapter | undefined;
+    nfcAdapter: NfcIOAdapter | undefined;
     handlersFactory: ColadaProviderProps["handlers"];
     subscriptionBus: ColadaSubscriptionBus;
   },

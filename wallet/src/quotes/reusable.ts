@@ -39,7 +39,7 @@ export interface EnsureReusableMintQuoteInput {
   unit: string;
 }
 
-type ReusableMintQuote = Awaited<
+export type ReusableMintQuote = Awaited<
   ReturnType<Manager["quotes"]["mint"]["create"]>
 >;
 

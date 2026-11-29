@@ -14,13 +14,13 @@ import { decodeBolt11Invoice } from "../../bolt11";
 import { defaultDetectors } from "../../detectors";
 import { looksLikeBitcoinAddress, parsePaymentInput } from "../../parse";
 import { getPaymentCopy } from "../../copy";
+import type { OnchainConfirmationProgress } from "../../chain/onchain";
 import { amountToNumber, type AmountValue } from "../../amount";
 import { logger } from "../../logger";
 import { describeSendLock, getPaymentRequest } from "../../annotations";
 import { normalizeTimelineMintState, normalizeTimelineMeltState } from "../states";
 import type {
   BuildTimelineInput,
-  OnchainConfirmationProgress,
   TimelineContext,
   TimelineFlowVariant,
   TimelineStepType,

@@ -9,14 +9,11 @@ import {
   reusableQuoteKey,
   rotateReusableMintQuote,
   type EnsureReusableMintQuoteInput,
+  type ReusableMintQuote,
   type ReusableQuoteIdentityStore,
 } from "../quotes/reusable";
 import { useColadaManager } from "./ColadaProvider";
 import { useLatestRef } from "./useLatestRef";
-
-type ReusableMintQuote = Awaited<
-  ReturnType<Manager["quotes"]["mint"]["create"]>
->;
 
 interface UseReusableMintQuoteResult {
   /** The standing quote (offer/address in `quote.request`), null while loading. */

@@ -3,19 +3,12 @@ import { selectMint } from "../../mint-selection";
 import type { WalletContext } from "../../types";
 import type {
   FlowContext,
-  FlowStep,
+  FlowTransitionResult,
   RecipientProfile,
   SendEntrySource,
-  StepDataMap,
 } from "../types";
 import { logger } from "../../logger";
 import { normalizeP2pkLock, type P2pkLockSpec } from "../../p2pk";
-
-interface SendFlowTransitionResult<S extends FlowStep = FlowStep> {
-  step: S;
-  context: FlowContext;
-  data: StepDataMap[S];
-}
 
 interface StartSendEcashOptions {
   offline?: boolean;
@@ -47,7 +40,7 @@ interface StartSendEcashOptions {
  */
 export function startSendFlow(
   unit: string,
-): SendFlowTransitionResult<"selectDestination"> {
+): FlowTransitionResult<"selectDestination"> {
   return {
     step: "selectDestination",
     context: { unit },
@@ -59,7 +52,7 @@ export function startSendEcashFlow(
   walletCtx: WalletContext,
   unit: string,
   opts: StartSendEcashOptions = {},
-): SendFlowTransitionResult {
+): FlowTransitionResult {
   // The spec wins when both are given; the bare key is what the Nut Drop
   // callers still pass.
   const requestedLock = opts.p2pkLock ?? opts.p2pkLockPubkey;

@@ -653,6 +653,13 @@ type EventData<T extends FlowEvent["type"]> = Omit<
   "type"
 >;
 
+/** Where a flow goes next: the step, its data and the context it runs with. */
+export interface FlowTransitionResult<S extends FlowStep = FlowStep> {
+  step: S;
+  context: FlowContext;
+  data: StepDataMap[S];
+}
+
 type MaybeAsync = void | Promise<void>;
 
 export type StepHandlerMap = {
