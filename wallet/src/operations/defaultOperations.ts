@@ -258,12 +258,19 @@ async function executeSendWithRescue(
     !(await preparedSendIsSendable(mgr, operation))
   ) {
     logger.warn(`operations.${logPrefix}.refused`, { operationId: operation.id });
-    await mgr.ops.send.cancel(operation.id).catch((error: unknown) => {
-      throw new SendHeldError(operation.id, error);
-    });
+    const release = (id: string) =>
+      mgr.ops.send.cancel(id).catch((error: unknown) => {
+        throw new SendHeldError(id, error);
+      });
+    await release(operation.id);
     if (!input.prepareSwap) throw new OfflineSendRefused();
-    // With the mint to ask, the notes are swapped for fresh ones instead.
+    // With the mint to ask, the notes are swapped for fresh ones instead,
+    // unless that costs a fee: the person approved the amount alone.
     const swap = await input.prepareSwap();
+    if (amountToNumber(swap.fee) > 0) {
+      await release(swap.id);
+      throw new Error("Swapping the notes for this send would cost a fee");
+    }
     return executeSendWithRescue(mgr, swap, { ...input, prepareSwap: undefined });
   }
   try {
@@ -1261,8 +1268,6 @@ export function createDefaultOperations(
       });
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeNfcSend",
-        prepareSwap: () =>
-          mgr.ops.send.prepare({ mintUrl, amount, unit, forceSwap: true }),
       });
       logger.info("operations.executeNfcSend.tokenCreated", {
         operationId: operation.id,
@@ -1999,8 +2004,6 @@ export function createDefaultOperations(
         // below.
         const { operation, token } = await executeSendWithRescue(mgr, prepared, {
           logPrefix: "executePaymentRequest.nostr",
-          prepareSwap: () =>
-            mgr.ops.send.prepare({ mintUrl, amount, unit, forceSwap: true }),
         });
         operationId = operation.id;
         logger.info("operations.executePaymentRequest.nostr.tokenCreated", {

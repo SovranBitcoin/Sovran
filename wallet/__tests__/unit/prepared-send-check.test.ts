@@ -102,34 +102,58 @@ describe.each(["executeSend", "executeOfflineSend"] as const)(
   },
 );
 
-describe("a send that may ask the mint, when the selected notes may not leave as they are", () => {
-  const nfc = { mintUrl: MINT, amount: 100, unit: "sat" };
-  it.each([
-    ["executeSend", REQUEST],
-    ["executeNfcSend", nfc],
-  ] as const)("%s swaps them for fresh ones, once the first send is cancelled", async (send, request) => {
-    const { calls, operations } = standIn({ needsSwap: false }, "unknown-keyset");
-    calls.prepare.mockImplementation(async (asked) => {
+describe("executeSend, when the selected notes may not leave as they are", () => {
+  /** The first prepare selects an unknown note; the swap costs `fee`. */
+  function refusedThenSwap(fee: number) {
+    const made = standIn({ needsSwap: false }, "unknown-keyset");
+    made.calls.prepare.mockImplementation(async (asked) => {
       const swap = (asked as { forceSwap?: boolean }).forceSwap === true;
-      if (swap) expect(calls.cancel.mock.calls).toEqual([["first"]]);
+      if (swap) expect(made.calls.cancel.mock.calls).toEqual([["first"]]);
       return {
         id: swap ? "swap" : "first",
         mintUrl: MINT,
         unit: "sat",
         inputProofSecrets: ["held"],
         needsSwap: swap,
+        fee: Amount.from(swap ? fee : 0),
       };
     });
+    return made;
+  }
 
-    await operations[send]!(request);
+  it("swaps them for fresh ones, once the first send is cancelled", async () => {
+    const { calls, operations } = refusedThenSwap(0);
+
+    await operations.executeSend!(REQUEST);
 
     const asked = { mintUrl: MINT, amount: 100, unit: "sat" };
     expect(calls.prepare.mock.calls).toEqual([[asked], [{ ...asked, forceSwap: true }]]);
-    expect(calls.execute.mock.calls.map(([id]) => id)).toEqual(["swap"]);
+    expect(calls.execute.mock.calls).toEqual([["swap", { memo: "thanks" }]]);
     expect(calls.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it("is held, and nothing else is prepared, when the first send cannot be cancelled", async () => {
+  it("does not swap at a fee the person was not shown, and holds nothing", async () => {
+    const { calls, operations } = refusedThenSwap(1);
+
+    await expect(operations.executeSend!(REQUEST)).rejects.toThrow("would cost a fee");
+    expect(calls.execute).not.toHaveBeenCalled();
+    expect(calls.cancel.mock.calls).toEqual([["first"], ["swap"]]);
+  });
+});
+
+describe("executeNfcSend, when the selected notes may not leave as they are", () => {
+  const nfc = { mintUrl: MINT, amount: 100, unit: "sat" };
+
+  it("is declined with nothing held, and starts no second send", async () => {
+    const { calls, operations } = standIn({ needsSwap: false }, "unknown-keyset");
+
+    await expect(operations.executeNfcSend!(nfc)).rejects.toMatchObject({ name: "OfflineSendError" });
+    expect(calls.prepare).toHaveBeenCalledTimes(1);
+    expect(calls.execute).not.toHaveBeenCalled();
+    expect(calls.cancel.mock.calls).toEqual([["send-op"]]);
+  });
+
+  it("is held when the first send cannot be cancelled", async () => {
     const { calls, operations } = standIn({ needsSwap: false }, "unknown-keyset");
     calls.cancel.mockRejectedValue(new Error("database is locked"));
 

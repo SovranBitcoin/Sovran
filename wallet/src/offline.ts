@@ -202,7 +202,7 @@ export function composeSatoshis(
   // Only an amount no larger than the dearest redemption F can be consumed,
   // and F is at most one unit per 1000 ppk held. With no withheld note the
   // loops below therefore end within F + 1 amounts each; with one, they stop
-  // looking after as many again. Each amount is one pass over the notes.
+  // after a fixed number. Each amount is one pass over the notes.
   const dearest = maxRedemptionFee(coins);
   const withholds = coins.length !== held.length;
   if (
@@ -213,7 +213,7 @@ export function composeSatoshis(
     return done(bounds.lower === target, bounds.lower || null, bounds.upper);
   }
   const refused = refusedSelections(held);
-  const steps = dearest + MAX_WITHHELD_STEPS;
+  const steps = withholds ? MAX_WITHHELD_STEPS : dearest;
   // The nearest amounts either side that would be sent.
   let lower = bounds.lower;
   for (let left = steps; lower > 0 && refused(lower); left -= 1) {
