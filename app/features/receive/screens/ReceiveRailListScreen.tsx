@@ -15,6 +15,7 @@ import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Stack, useFocusEffect } from 'expo-router';
+import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { setStringAsync } from 'expo-clipboard';
@@ -102,9 +103,6 @@ const NON_COPYABLE_TOAST: Record<
   },
 };
 
-// How long a copy tap waits for a reload in flight before giving up.
-const REFRESH_WAIT_MS = 4_000;
-
 async function loadRailItems(
   manager: Manager,
   rail: ReceiveRail,
@@ -151,6 +149,8 @@ interface ReceiveRailRowProps {
   muted: string;
   accent: string;
   green: string;
+  /** The list is reloading: the row stays drawn, dimmed and untappable. */
+  disabled: boolean;
   onPress: (item: ReceiveRailItem) => void;
 }
 
@@ -159,6 +159,7 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
   muted,
   accent,
   green,
+  disabled,
   onPress,
 }: ReceiveRailRowProps) {
   const badge = STATUS_BADGE[item.status];
@@ -186,8 +187,10 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
         item.listening === true && item.status !== 'paid' ? 'Listening' : badge.label,
         ...descriptionParts,
       ].join(', ')}
-      accessibilityState={{ selected: item.isCurrent }}
-      onPress={() => onPress(item)}>
+      accessibilityState={{ selected: item.isCurrent, disabled }}
+      isDisabled={disabled}
+      style={disabled ? DISABLED_ROW : undefined}
+      onPress={disabled ? undefined : () => onPress(item)}>
       <PressableFeedback.Scale>
         <ListGroup.Item disabled>
           <ListGroup.ItemPrefix>
@@ -234,6 +237,9 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
   );
 });
 
+// The dim ListRow gives a disabled row.
+const DISABLED_ROW = { opacity: 0.5 };
+
 const ParamsSchema = z.object({
   rail: z.enum(['paymentRequest', 'onchain', 'bolt12']),
   unit: z.string().max(16).default('sat'),
@@ -259,6 +265,8 @@ export function ReceiveRailListScreen() {
     items: ReceiveRailItem[];
     /** The rail and unit `items` were loaded for. */
     loadedFor?: string;
+    /** A refocus is reloading the rows still drawn: they stay, but cannot be tapped. */
+    refreshing?: boolean;
   }>({
     loading: true,
     failed: false,
@@ -283,10 +291,6 @@ export function ReceiveRailListScreen() {
   // coming back from a detail screen does not flash a spinner; a copy re-checks
   // trust itself, so a row gone stale in that moment cannot hand anything out.
   const shownReload = useRef(reloadCount);
-  // The reload a refocus has in flight, if any. A row drawn before it started
-  // may be stale (a single-use request that completed while the list was
-  // covered), so a tap waits for it and acts on the row it returns.
-  const pendingRefresh = useRef<Promise<ReceiveRailItem[] | null> | null>(null);
   const loadOnFocus = useCallback(() => {
     if (!rail) return;
     let cancelled = false;
@@ -296,28 +300,24 @@ export function ReceiveRailListScreen() {
     shownReload.current = reloadCount;
     setState((shown) =>
       refocusOnly && shown.items.length > 0 && shown.loadedFor === loadingFor
-        ? shown
+        ? { ...shown, refreshing: true }
         : { loading: true, failed: false, items: [] }
     );
-    const refresh = loadRailItems(manager, rail, unit);
-    const tracked = refresh.then(
-      (items) => items,
-      () => null
-    );
-    pendingRefresh.current = tracked;
-    void tracked.then(() => {
-      if (pendingRefresh.current === tracked) pendingRefresh.current = null;
-    });
     void (async () => {
       try {
-        const items = await refresh;
+        const items = await loadRailItems(manager, rail, unit);
         if (!cancelled) setState({ loading: false, failed: false, items, loadedFor: loadingFor });
       } catch (error) {
         paymentLog.warn('receive.rail_list.load_failed', {
           rail,
           error: error instanceof Error ? error.message : String(error),
         });
-        if (!cancelled) setState({ loading: false, failed: true, items: [] });
+        if (!cancelled)
+          setState((shown) =>
+            shown.refreshing
+              ? { ...shown, refreshing: false }
+              : { loading: false, failed: true, items: [] }
+          );
       }
     })();
     return () => {
@@ -369,57 +369,26 @@ export function ReceiveRailListScreen() {
     [manager, reload]
   );
 
-  const actOnRow = useCallback(
-    (item: ReceiveRailItem) => {
-      if (isRailItemCopyable(item.status)) {
-        void copyItem(item);
-        return;
-      }
-      if (item.linkEntry) {
-        // Push the transaction detail into this same (receive-flow) stack — it
-        // slides in from the side, and Back returns to this list.
-        paymentLog.info('receive.rail_list.open_transaction', { rail: item.rail });
-        navigateToTransactionDetail(item.linkEntry, 'receive_rail_list');
-        return;
-      }
-      // Non-copyable with nothing to open — explain why (privacy for paid).
-      const toast =
-        NON_COPYABLE_TOAST[item.status as keyof typeof NON_COPYABLE_TOAST] ??
-        NON_COPYABLE_TOAST.paid;
-      paymentLog.info('receive.rail_list.copy_blocked', { rail: item.rail, status: item.status });
-      paramPopup('action-unavailable', toast);
-    },
-    [copyItem]
-  );
-
-  // The one rule is `isRailItemCopyable(status)`, for the drawn row and the
-  // tapped one alike. While a reload is in flight the drawn row may be stale,
-  // so the tap waits for it (a few seconds at most) and uses the row it found.
-  const handlePress = useCallback(
-    async (item: ReceiveRailItem) => {
-      const refresh = pendingRefresh.current;
-      if (!refresh) {
-        actOnRow(item);
-        return;
-      }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const items = await Promise.race([
-        refresh,
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), REFRESH_WAIT_MS);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (!items) {
-        paymentLog.warn('receive.rail_list.refresh_unavailable', { rail: item.rail });
-        staticPopup('copy-failed');
-        return;
-      }
-      const fresh = items.find((candidate) => candidate.key === item.key);
-      actOnRow(fresh ?? { ...item, status: 'cancelled', linkEntry: undefined });
-    },
-    [actOnRow]
-  );
+  // One tap at a time: a second one is dropped until the first, a copy's trust
+  // check and clipboard write included, has finished.
+  const handlePress = useSingleFlight(async (item: ReceiveRailItem) => {
+    if (isRailItemCopyable(item.status)) {
+      await copyItem(item);
+      return;
+    }
+    if (item.linkEntry) {
+      // Push the transaction detail into this same (receive-flow) stack — it
+      // slides in from the side, and Back returns to this list.
+      paymentLog.info('receive.rail_list.open_transaction', { rail: item.rail });
+      navigateToTransactionDetail(item.linkEntry, 'receive_rail_list');
+      return;
+    }
+    // Non-copyable with nothing to open — explain why (privacy for paid).
+    const toast =
+      NON_COPYABLE_TOAST[item.status as keyof typeof NON_COPYABLE_TOAST] ?? NON_COPYABLE_TOAST.paid;
+    paymentLog.info('receive.rail_list.copy_blocked', { rail: item.rail, status: item.status });
+    paramPopup('action-unavailable', toast);
+  });
 
   if (!params || !rail) return null;
 
@@ -486,6 +455,7 @@ export function ReceiveRailListScreen() {
                     muted={muted}
                     accent={accent}
                     green={green}
+                    disabled={!!state.refreshing}
                     onPress={handlePress}
                   />
                 </React.Fragment>

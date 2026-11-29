@@ -492,8 +492,10 @@ describe('receive rail presentation', () => {
     await act(async () => {
       renderer = TestRenderer.create(<ReceiveRailListScreen />);
     });
-    const press = () =>
-      renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+    // The press guard holds the returned promise until the copy is done.
+    const press = () => {
+      void renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+    };
 
     let write!: { resolve: () => void; reject: (error: Error) => void };
     setStringAsync.mockImplementationOnce(
@@ -587,7 +589,7 @@ describe('receive rail presentation', () => {
       act(() => renderer.unmount());
     });
 
-    describe('a tap while a refocus reload is pending', () => {
+    describe('a refocus reload in flight', () => {
       const popupMock = () =>
         jest.requireMock<{
           copyPopup: jest.Mock;
@@ -595,8 +597,22 @@ describe('receive rail presentation', () => {
           staticPopup: jest.Mock;
         }>('@/shared/lib/popup');
       const clipboard = () => jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
-      const pressOffer = (renderer: TestRenderer.ReactTestRenderer) =>
-        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+      const row = (renderer: TestRenderer.ReactTestRenderer) =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0];
+      const mountThenRefocus = async () => {
+        let renderer!: TestRenderer.ReactTestRenderer;
+        await act(async () => {
+          renderer = TestRenderer.create(<ReceiveRailListScreen />);
+        });
+        let settle!: { resolve: (items: unknown[]) => void; reject: (error: Error) => void };
+        mockLoadItems.mockReturnValueOnce(
+          new Promise((resolve, reject) => {
+            settle = { resolve, reject };
+          })
+        );
+        act(() => mockRefocus());
+        return { renderer, settle };
+      };
 
       beforeEach(() => {
         clipboard().setStringAsync.mockReset();
@@ -605,28 +621,22 @@ describe('receive rail presentation', () => {
         popupMock().staticPopup.mockClear();
       });
 
-      it('waits for the reload and does not copy a request that completed meanwhile', async () => {
-        let renderer!: TestRenderer.ReactTestRenderer;
-        await act(async () => {
-          renderer = TestRenderer.create(<ReceiveRailListScreen />);
-        });
-        let resolve!: (items: unknown[]) => void;
-        mockLoadItems.mockReturnValueOnce(
-          new Promise((done) => {
-            resolve = done;
-          })
-        );
-        act(() => mockRefocus());
-        // The stale row is still drawn and tappable.
-        let tap!: Promise<void>;
-        await act(async () => {
-          tap = Promise.resolve(pressOffer(renderer));
-        });
-        expect(clipboard().setStringAsync).not.toHaveBeenCalled();
-        await act(async () => {
-          resolve([{ ...offer, status: 'paid' }]);
-          await tap;
-        });
+      it('keeps the rows in place but disables them until it settles', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        expect(row(renderer).props.isDisabled).toBe(true);
+        expect(row(renderer).props.accessibilityState).toMatchObject({ disabled: true });
+        expect(row(renderer).props.onPress).toBeUndefined();
+        expect(loadingShown(renderer)).toBe(false);
+        await act(async () => settle.resolve([offer]));
+        expect(row(renderer).props.isDisabled).toBe(false);
+        expect(row(renderer).props.accessibilityState).toMatchObject({ disabled: false });
+        act(() => renderer.unmount());
+      });
+
+      it('blocks a request that completed meanwhile by the normal rule', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        await act(async () => settle.resolve([{ ...offer, status: 'paid' }]));
+        await act(async () => row(renderer).props.onPress());
         expect(clipboard().setStringAsync).not.toHaveBeenCalled();
         expect(popupMock().copyPopup).not.toHaveBeenCalled();
         expect(popupMock().paramPopup).toHaveBeenCalledWith(
@@ -636,54 +646,60 @@ describe('receive rail presentation', () => {
         act(() => renderer.unmount());
       });
 
-      it('still copies when the reload confirms the row is copyable', async () => {
-        let renderer!: TestRenderer.ReactTestRenderer;
-        await act(async () => {
-          renderer = TestRenderer.create(<ReceiveRailListScreen />);
-        });
-        let resolve!: (items: unknown[]) => void;
-        mockLoadItems.mockReturnValueOnce(
-          new Promise((done) => {
-            resolve = done;
-          })
-        );
-        act(() => mockRefocus());
-        let tap!: Promise<void>;
-        await act(async () => {
-          tap = Promise.resolve(pressOffer(renderer));
-        });
-        await act(async () => {
-          resolve([offer]);
-          await tap;
-        });
+      it('copies once when the reload returns the row copyable', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        await act(async () => settle.resolve([offer]));
+        await act(async () => row(renderer).props.onPress());
+        expect(clipboard().setStringAsync).toHaveBeenCalledTimes(1);
         expect(clipboard().setStringAsync).toHaveBeenCalledWith('lno-offer');
         act(() => renderer.unmount());
       });
 
-      it('gives up waiting after a few seconds and copies nothing', async () => {
-        jest.useFakeTimers();
-        try {
-          let renderer!: TestRenderer.ReactTestRenderer;
-          await act(async () => {
-            renderer = TestRenderer.create(<ReceiveRailListScreen />);
-          });
-          mockLoadItems.mockReturnValueOnce(new Promise(() => {}));
-          act(() => mockRefocus());
-          let tap!: Promise<void>;
-          await act(async () => {
-            tap = Promise.resolve(pressOffer(renderer));
-          });
-          await act(async () => {
-            jest.advanceTimersByTime(10_000);
-            await tap;
-          });
-          expect(clipboard().setStringAsync).not.toHaveBeenCalled();
-          expect(popupMock().staticPopup).toHaveBeenCalledWith('copy-failed');
-          act(() => renderer.unmount());
-        } finally {
-          jest.useRealTimers();
-        }
+      it('re-enables the rows as they were when the reload fails', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        await act(async () => settle.reject(new Error('db unavailable')));
+        expect(row(renderer).props.isDisabled).toBe(false);
+        await act(async () => row(renderer).props.onPress());
+        expect(clipboard().setStringAsync).toHaveBeenCalledWith('lno-offer');
+        act(() => renderer.unmount());
       });
+
+      it('does nothing once the screen is left mid-reload', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        act(() => renderer.unmount());
+        await act(async () => settle.resolve([offer]));
+        expect(clipboard().setStringAsync).not.toHaveBeenCalled();
+        expect(popupMock().copyPopup).not.toHaveBeenCalled();
+        expect(popupMock().paramPopup).not.toHaveBeenCalled();
+      });
+    });
+
+    it('ignores a second tap while a copy is still in progress', async () => {
+      const clipboard = jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
+      clipboard.setStringAsync.mockReset();
+      let finish!: () => void;
+      clipboard.setStringAsync.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+      );
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      const press = () =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+      await act(async () => {
+        void press();
+        void press();
+      });
+      await act(async () => finish());
+      expect(clipboard.setStringAsync).toHaveBeenCalledTimes(1);
+      // The guard releases once the copy is done.
+      await act(async () => press());
+      expect(clipboard.setStringAsync).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
     });
 
     it('does not copy an offer whose mint is no longer trusted when tapped', async () => {
