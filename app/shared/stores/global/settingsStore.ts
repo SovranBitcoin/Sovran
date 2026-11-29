@@ -295,7 +295,6 @@ interface SettingsActions {
   setMockFailSend: (enabled: boolean) => void;
   setMockFailMelt: (enabled: boolean) => void;
   setMockFailPaymentRequest: (enabled: boolean) => void;
-  setWhitenoiseEnabled: (enabled: boolean) => void;
   setRestartOnProfileSwitch: (enabled: boolean) => void;
   setMockNoGlass: (enabled: boolean) => void;
   setLayoutGuides: (enabled: boolean) => void;
@@ -319,7 +318,6 @@ interface SettingsActions {
 
   // Nostr data-layer per-tier enablement (dev)
   setVertexCreditsEnabled: (enabled: boolean) => void;
-  setNaggTierEnabled: (enabled: boolean) => void;
   setPrimalTierEnabled: (enabled: boolean) => void;
   setRelayTierEnabled: (enabled: boolean) => void;
   setPrimalHostEnabled: (url: string, enabled: boolean) => void;
@@ -387,10 +385,6 @@ export const useSettingsStore = create<SettingsStore>({ name: 'settings-store', 
           storeLog.info('store.settings.set_mock_fail_payment_request', { enabled });
           set({ mockFailPaymentRequest: enabled });
         },
-        setWhitenoiseEnabled: (enabled: boolean) => {
-          storeLog.info('store.settings.set_whitenoise_enabled', { enabled });
-          set({ whitenoiseEnabled: enabled });
-        },
         setRestartOnProfileSwitch: (enabled) => set({ restartOnProfileSwitch: enabled }),
         setMockNoGlass: (enabled: boolean) => {
           storeLog.info('store.settings.set_mock_no_glass', { enabled });
@@ -454,10 +448,6 @@ export const useSettingsStore = create<SettingsStore>({ name: 'settings-store', 
 
         // Nostr data-layer tiers (dev)
         setVertexCreditsEnabled: (enabled: boolean) => set({ vertexCreditsEnabled: enabled }),
-        setNaggTierEnabled: (enabled: boolean) => {
-          storeLog.info('store.settings.set_nagg_tier_enabled', { enabled });
-          set({ naggTierEnabled: enabled });
-        },
         setPrimalTierEnabled: (enabled: boolean) => {
           storeLog.info('store.settings.set_primal_tier_enabled', { enabled });
           set({ primalTierEnabled: enabled });

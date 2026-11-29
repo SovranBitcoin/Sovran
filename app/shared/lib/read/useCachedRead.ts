@@ -24,7 +24,6 @@ import {
 import type { QueryCacheEntry } from '@/shared/lib/cache/queryCacheTypes';
 
 type ReadMode = 'initial' | 'refresh' | 'revalidate';
-type ReadSource = 'cache' | 'network' | 'seed' | 'partial';
 export type ReadStatus = 'loading' | 'revalidating' | 'ready' | 'empty' | 'error';
 
 interface CachedReadFetchContext<TData> extends QueryCacheRunContext<TData> {
@@ -41,19 +40,6 @@ interface UseCachedReadOptions<TData> {
   viewerKey: string;
   fetcher: (ctx: CachedReadFetchContext<TData>) => Promise<{ data: TData; cursor?: string }>;
   /**
-   * A synchronous value from a PRIOR step (route seed, entity cache) shown
-   * while the first fetch runs. Must be cheap: it is evaluated on render. It is
-   * not written to the store, so a fetch still happens.
-   */
-  seed?: () => TData | undefined;
-  /**
-   * Treat a seed as this session's freshest page: it is written into the
-   * store on first commit (same viewer key), so the first focus serves it
-   * with zero round-trips instead of revalidating behind it. For a hand-over
-   * from the screen that just fetched it, never for a derived guess.
-   */
-  seedFresh?: boolean;
-  /**
    * Data present but nothing to show → `'empty'`; a result carrying an
    * "unavailable" marker (hunch rule ui/read-states) → `'error'`. Default: `'ready'`.
    */
@@ -66,20 +52,12 @@ interface UseCachedReadOptions<TData> {
   keepPreviousData?: (previousKey: string, nextKey: string) => boolean;
   /** Revalidate on refocus when the entry is stale (default true). A fresh entry is never refetched. */
   focusRevalidate?: boolean;
-  /**
-   * Abort the in-flight run when the screen blurs (default false: the result
-   * still belongs in the cache). Set for reads bound to a resource the screen
-   * tears down on blur (a live session), whose late result would be wrong.
-   */
-  abortOnBlur?: boolean;
   enabled?: boolean;
 }
 
 interface UseCachedReadResult<TData> {
   data: TData | undefined;
   status: ReadStatus;
-  /** Where the visible data came from. */
-  source: ReadSource | undefined;
   stale: boolean;
   /** A `partial()` write from the current fetch is on screen; more is coming. */
   partial: boolean;
@@ -104,14 +82,7 @@ type Flight<TData> = {
 export function useCachedRead<TData>(
   options: UseCachedReadOptions<TData>
 ): UseCachedReadResult<TData> {
-  const {
-    store,
-    key,
-    viewerKey,
-    enabled = true,
-    focusRevalidate = true,
-    abortOnBlur = false,
-  } = options;
+  const { store, key, viewerKey, enabled = true, focusRevalidate = true } = options;
 
   // 1. The visible value IS the store entry. A viewer-key mismatch reads as
   //    absent so a late completion for another profile can never paint here.
@@ -150,25 +121,6 @@ export function useCachedRead<TData>(
     fetcherRef.current = options.fetcher;
   });
 
-  // 3b. The seed is taken ONCE per key (it may be a destructive one-shot
-  //     hand-over), through the derived-state pattern rather than a ref written
-  //     in render. A `seedFresh` seed becomes the cached entry on first commit;
-  //     this effect is declared BEFORE the focus effect so the initial read
-  //     already finds it and serves it with zero round-trips.
-  const [seedState, setSeedState] = useState<{ key: string | null; value: TData | undefined }>(
-    () => ({ key: key ?? null, value: key ? options.seed?.() : undefined })
-  );
-  if (seedState.key !== (key ?? null)) {
-    setSeedState({ key: key ?? null, value: key ? options.seed?.() : undefined });
-  }
-  const seedFresh = options.seedFresh ?? false;
-  useEffect(() => {
-    if (!seedFresh || !key || seedState.key !== key || seedState.value === undefined) return;
-    if (store.getEntry(key)) return;
-    store.setEntry(key, seedState.value, { viewerKey });
-    store.markTouched(key);
-  }, [seedFresh, key, seedState, store, viewerKey]);
-
   const start = useCallback(
     (mode: ReadMode) => {
       if (!enabled || !key) return;
@@ -178,7 +130,6 @@ export function useCachedRead<TData>(
       const force = mode === 'refresh';
       if (!force && cachedForViewer && store.isFresh(cachedForViewer)) {
         // Zero round-trips: the "use the cached version" rule.
-        store.markTouched(key);
         return;
       }
 
@@ -232,20 +183,11 @@ export function useCachedRead<TData>(
       focusedKeyRef.current = key;
       if (first) start('initial');
       else if (focusRevalidate) start('revalidate');
-      if (!abortOnBlur) return;
-      return () => {
-        abortRef.current?.abort();
-        abortRef.current = null;
-        // The aborted run's `finally` skips clearing its flight, and a refocus
-        // on a still-fresh entry serves it without starting a new one.
-        setFlight(null);
-      };
-    }, [enabled, key, focusRevalidate, abortOnBlur, start])
+    }, [enabled, key, focusRevalidate, start])
   );
   useEffect(() => () => abortRef.current?.abort(), []);
 
   // 5. Derive the visible value + status.
-  const seeded = !entry && !keep ? seedState.value : undefined;
   // "In flight" ends the moment this read's result is in the store — the
   // flight state clears one commit later, and that gap must not read as a
   // revalidating→populated transition. A partial write does not end it.
@@ -254,17 +196,13 @@ export function useCachedRead<TData>(
   const failed = !!failure && failure.key === key;
   const stale = !!entry && !store.isFresh(entry);
   // A stored entry always paints, on a cold start too.
-  const data: TData | undefined = entry ? entry.data : keep ? previousEntry!.data : seeded;
-  let source: ReadSource | undefined;
-  if (entry) source = flight?.partial && fetching ? 'partial' : fetching ? 'cache' : 'network';
-  else if (keep) source = 'cache';
-  else if (seeded !== undefined) source = 'seed';
+  const data: TData | undefined = entry ? entry.data : keep ? previousEntry!.data : undefined;
 
   let status: ReadStatus;
   if (data !== undefined) {
     const cls = options.classify?.(data) ?? 'ready';
     if (cls === 'error') status = 'error';
-    else if (fetching || keep || seeded !== undefined) status = 'revalidating';
+    else if (fetching || keep) status = 'revalidating';
     else status = cls;
   } else if (failed) status = 'error';
   else status = 'loading';
@@ -274,7 +212,6 @@ export function useCachedRead<TData>(
   return {
     data,
     status,
-    source,
     stale,
     partial: !!flight?.partial && fetching,
     isFetching: fetching,

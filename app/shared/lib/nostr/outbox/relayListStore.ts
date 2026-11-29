@@ -42,7 +42,6 @@ interface RelayListActions {
   addRelay: (url: string, marker: { read: boolean; write: boolean }) => boolean;
   removeRelay: (url: string) => void;
   setMarker: (url: string, marker: { read: boolean; write: boolean }) => void;
-  restoreDefaults: () => void;
   /** A list dated `createdAtSec` holding `entries` was accepted by a relay: it is the saved list. */
   markPublished: (createdAtSec: number, entries: RelayListEntry[]) => void;
   /** This session's sync has the relays' answer about `pubkey`'s relay list. */
@@ -146,11 +145,6 @@ export const useRelayListStore = create<RelayListStore>({
       setMarker: (url, marker) => {
         if (wouldOverfill(editable(get()), url)) return;
         set({ entries: upsert(editable(get()), url, marker), source: 'local' });
-      },
-
-      restoreDefaults: () => {
-        storeLog.info('nostr.relays.restore_defaults');
-        set({ entries: defaultEntries(), source: 'local' });
       },
 
       markPublished: (createdAtSec, entries) => {

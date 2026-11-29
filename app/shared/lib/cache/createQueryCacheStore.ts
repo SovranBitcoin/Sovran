@@ -10,9 +10,6 @@
  *   - LRU eviction by `fetchedAt`, in-flight dedupe, SWR via `useCachedRead`
  *     (`shared/lib/read/useCachedRead.ts`) — the one React consumer.
  *
- * Cold-start vs warm navigation is tracked here via an in-memory touched-epoch
- * map (never persisted), so the cold-start gate costs no AsyncStorage writes.
- *
  * Writes are generation-guarded (hunch rule async/owner-scope): every `run` for a key takes a
  * new generation, `clear()` bumps a store-wide scope generation, and a
  * completion whose generation is no longer current never writes — an older
@@ -111,10 +108,8 @@ export interface QueryCacheStore<TData> {
   removeEntry: (key: string) => void;
   clear: () => void;
   isFresh: (entry: QueryCacheEntry<TData> | undefined) => boolean;
-  isColdStart: (key: string) => boolean;
-  markTouched: (key: string) => void;
   /**
-   * Run the fetcher, store the result, and mark the key touched. Concurrent
+   * Run the fetcher, store the result. Concurrent
    * calls for the same key join the in-flight run unless `force` is set
    * (pull-to-refresh), in which case the older run is superseded: its
    * completion is not written and its awaiters receive the newer result.
@@ -127,7 +122,6 @@ export interface QueryCacheStore<TData> {
   ) => Promise<TData>;
   /** Current per-key generation (tests + the read hook's log params). */
   generation: (key: string) => number;
-  staleTtlMs: number;
 }
 
 // Every store created this session, so a profile wipe can invalidate all
@@ -250,8 +244,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
           )
         );
 
-  // In-memory only (never persisted): which keys were touched this session.
-  const touchedEpochByKey = new Map<string, number>();
   // Generation guards. `genByKey` advances per run; `scopeGen` advances on
   // clear(). A completion writes only if both still match what it started with.
   const genByKey = new Map<string, number>();
@@ -264,14 +256,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
   const getEntry = (key: string): QueryCacheEntry<TData> | undefined => use.getState().byKey[key];
   const isFresh = (entry: QueryCacheEntry<TData> | undefined): boolean =>
     !!entry && Date.now() - entry.fetchedAt < opts.staleTtlMs;
-  const isColdStart = (key: string): boolean => touchedEpochByKey.get(key) !== currentCacheEpoch();
-  const markTouched = (key: string): void => {
-    touchedEpochByKey.set(key, currentCacheEpoch());
-    storeLog.debug('query_cache.touch', {
-      ...logCtx,
-      ...keyMeta(key),
-    });
-  };
   const generation = (key: string): number => genByKey.get(key) ?? 0;
 
   const run: QueryCacheStore<TData>['run'] = (key, fetcher, viewerKey, runOpts = {}) => {
@@ -332,7 +316,6 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
           throw new SupersededError(state);
         }
         use.getState().setEntry(key, data, { viewerKey, cursor });
-        markTouched(key);
         storeLog.info('query_cache.run.done', {
           ...logCtx,
           ...keyMeta(key),
@@ -377,11 +360,8 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
     removeEntry: (key) => use.getState().removeEntry(key),
     clear: () => use.getState().clear(),
     isFresh,
-    isColdStart,
-    markTouched,
     run,
     generation,
-    staleTtlMs: opts.staleTtlMs,
   };
   const entry = liveStores.find((entry) => entry.store === use);
   if (entry)
@@ -398,20 +378,15 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
           genByKey.set(key, generation(key) + 1);
           inFlight.delete(key);
           latestRun.delete(key);
-          touchedEpochByKey.delete(key);
           store.removeEntry(key);
         }
       },
     };
   registerAccountScoped(
     `query-cache:${opts.name}`,
-    () => {
-      store.clear();
-      touchedEpochByKey.clear();
-    },
+    () => store.clear(),
     () =>
       Object.keys(use.getState().byKey).length === 0 &&
-      touchedEpochByKey.size === 0 &&
       inFlight.size === 0 &&
       latestRun.size === 0 &&
       genByKey.size === 0
