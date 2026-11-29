@@ -166,9 +166,6 @@
     "tailwindcss": "4.3.2",
     "typescript": "~5.9.2"
   },
-  "optionalDependencies": {
-    "sharp": "^0.34.5"
-  },
   "reanimated": {
     "staticFeatureFlags": {
       "ENABLE_SHARED_ELEMENT_TRANSITIONS": false
