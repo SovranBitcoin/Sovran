@@ -57,7 +57,7 @@ function normalizeUrl(url: string): string {
 // (`picture`, `icon_url`). Restrict to https/http so a relay-supplied
 // `javascript:` / `data:` / `file:` / `chrome:` URL never reaches the
 // image loader. http is permitted (some self-hosted mints publish
-// http-only logos) but logged so it's visible in log-doctor.
+// http-only logos) but logged so it is visible.
 export function isSafeImageUrl(url: string): boolean {
   try {
     const proto = new URL(url).protocol;

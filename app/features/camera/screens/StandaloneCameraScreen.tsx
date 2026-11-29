@@ -24,7 +24,7 @@ const ParamsSchema = cameraRouteParamsSchema.extend({
 });
 
 export function StandaloneCameraScreen() {
-  // Logger name distinguishes the wrapper from the inner CameraScreen so log-doctor
+  // Logger name distinguishes the wrapper from the inner CameraScreen so logged
   // mount sequences are unambiguous: shell mount → inner mount → inner unmount → shell unmount.
   useLifecycleLogger('StandaloneCameraShell');
   const params = useRouteParams(ParamsSchema, { where: 'camera.standalone' });

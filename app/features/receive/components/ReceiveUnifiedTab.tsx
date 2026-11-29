@@ -131,7 +131,7 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
 
   // Which rail gates the skeleton? Log each rail's first settle relative to
   // mount (duration_ms ≈ 0 ⇒ served from the colada cache) plus the moment
-  // the whole tab settles — log-doctor: `receive.unified.`.
+  // the whole tab settles (`receive.unified.` in the logs).
   const mountTsRef = useRef(Date.now());
   const railLoggedRef = useRef<Record<string, boolean>>({});
   useEffect(() => {

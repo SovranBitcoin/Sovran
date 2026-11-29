@@ -10,7 +10,7 @@ import { log } from './loggerCore';
  * In React Native, InteractionManager.runAfterInteractions() fires immediately
  * when no animations are registered, and setTimeout callbacks are delayed when
  * the JS thread is blocked. This helper logs the *intended* vs *actual* delay
- * so frozen-thread issues show up clearly in log-doctor's timeline.
+ * so frozen-thread issues show up clearly in the logs.
  */
 export function deferWork(label: string, work: () => void, delayMs = 0): { cancel: () => void } {
   const scheduled = performance.now();
