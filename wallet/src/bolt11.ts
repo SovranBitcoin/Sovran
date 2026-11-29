@@ -2,11 +2,11 @@
 // Bolt11 lightning invoice decoding
 //
 // The single canonical place colada decodes a bolt11 invoice. `defaultDetectors`
-// delegates here for the amount, and wallet apps import this instead of reaching
-// for `@gandlaf21/bolt11-decode` directly (e.g. for invoice expiry math).
+// delegates here for the amount, and wallet apps import this for invoice expiry
+// math. Reads only the fields in `Bolt11Info`; the signature is not checked.
 // ---------------------------------------------------------------------------
 
-import { decode } from "@gandlaf21/bolt11-decode";
+import { bech32 } from "@scure/base";
 
 import { logger } from "./logger";
 
@@ -35,8 +35,95 @@ interface Bolt11Info {
   expirySec: number | null;
   /** Invoice description / memo, or null. */
   description: string | null;
-  paymentHash: string | null;
 }
+
+const NETWORKS = ["bc", "tb", "tbs", "bcrt", "sb"];
+const MSATS_PER_BTC = 100000000000n;
+const MAX_MSATS = 2100000000000000000n;
+const DIVISORS = new Map([
+  ["", 1n],
+  ["m", 1000n],
+  ["u", 1000000n],
+  ["n", 1000000000n],
+  ["p", 1000000000000n],
+]);
+
+const SIGNATURE_WORDS = 104;
+const TAG_EXPIRY = 6;
+const TAG_DESCRIPTION = 13;
+
+const wordsToNumber = (words: number[]): number =>
+  words.reduceRight(
+    (total, word, i) => total + word * Math.pow(32, words.length - 1 - i),
+    0,
+  );
+
+/** The whole bytes in `words`; a partial last byte is padding. */
+const wordsToUtf8 = (words: number[]): string => {
+  const bytes: number[] = [];
+  let value = 0;
+  let bits = 0;
+  for (const word of words) {
+    value = ((value << 5) | word) & 0xfff;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((value >> bits) & 0xff);
+    }
+  }
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    Uint8Array.from(bytes),
+  );
+};
+
+/** Millisats in the human-readable part (`2500u`). Throws when out of range. */
+const hrpMsats = (digits: string, multiplier: string): bigint => {
+  const divisor = DIVISORS.get(multiplier);
+  if (divisor === undefined) throw new Error("invalid multiplier");
+  const amount = BigInt(digits);
+  const msats = (amount * MSATS_PER_BTC) / divisor;
+  if ((multiplier === "p" && amount % 10n !== 0n) || msats > MAX_MSATS)
+    throw new Error("amount out of range");
+  return msats;
+};
+
+interface DecodedInvoice {
+  msats: number | null;
+  timestamp: number;
+  expiry?: number;
+  description?: string;
+}
+
+/** Throws on anything that is not a well-formed invoice. */
+const decodeInvoice = (invoice: string): DecodedInvoice => {
+  if (invoice.slice(0, 2).toLowerCase() !== "ln")
+    throw new Error("not an invoice");
+  const { prefix, words: allWords } = bech32.decode(
+    invoice as `${string}1${string}`,
+    false,
+  );
+  const words = allWords.slice(0, -SIGNATURE_WORDS);
+
+  let hrp = prefix.match(/^ln(\S+?)(\d*)([a-zA-Z]?)$/);
+  // No amount: the last letter of the network was read as the multiplier.
+  if (hrp && !hrp[2]) hrp = prefix.match(/^ln(\S+)$/);
+  if (!hrp || !NETWORKS.includes(hrp[1])) throw new Error("unknown network");
+
+  const decoded: DecodedInvoice = {
+    msats: hrp[2] ? Number(hrpMsats(hrp[2], hrp[3])) : null,
+    timestamp: wordsToNumber(words.slice(0, 7)),
+  };
+  // Tagged fields: one tag word, two length words, then the value. First wins.
+  for (let at = 7; at < words.length; ) {
+    const end = at + 3 + wordsToNumber(words.slice(at + 1, at + 3));
+    const value = words.slice(at + 3, end);
+    if (words[at] === TAG_EXPIRY) decoded.expiry ??= wordsToNumber(value);
+    if (words[at] === TAG_DESCRIPTION)
+      decoded.description ??= wordsToUtf8(value);
+    at = end;
+  }
+  return decoded;
+};
 
 const tryDecode = <T>(fn: () => T): T | null => {
   try {
@@ -46,49 +133,26 @@ const tryDecode = <T>(fn: () => T): T | null => {
   }
 };
 
-const sectionValue = (
-  sections: { name?: string; value?: unknown }[] | undefined,
-  name: string,
-): unknown => sections?.find((s) => s?.name === name)?.value;
-
 /**
- * Decode a bolt11 invoice's fields (amount, timestamp, expiry, description,
- * payment hash). Pure and throw-safe — returns null for any non-invoice /
+ * Decode a bolt11 invoice's fields (amount, timestamp, expiry, description).
+ * Pure and throw-safe — returns null for any non-invoice /
  * undecodable input.
  */
 export function decodeBolt11Invoice(invoice: string): Bolt11Info | null {
-  const decoded = tryDecode(() => decode(invoice));
+  const decoded = tryDecode(() => decodeInvoice(invoice));
   if (!decoded) {
     logger.debug("bolt11.decode.failed", { inputLength: invoice.length });
     return null;
   }
-  const sections = decoded.sections as
-    | { name?: string; value?: unknown }[]
-    | undefined;
-
-  // bolt11-decode surfaces the amount section `value` as msats — as a string in
-  // some builds, a number in others — so coerce before dividing. Sub-sat
-  // precision rounds UP to the next whole sat (see Bolt11Info.amountSat).
-  const msatsRaw = sectionValue(sections, "amount");
-  const msats =
-    typeof msatsRaw === "string" ? Number(msatsRaw) : (msatsRaw as number);
-  const amountMsat =
-    typeof msats === "number" && Number.isFinite(msats) && msats > 0
-      ? msats
-      : null;
-  const amountSat = amountMsat === null ? null : Math.ceil(amountMsat / 1000);
-
-  const timestamp = sectionValue(sections, "timestamp");
-  const description = sectionValue(sections, "description");
-  const paymentHash = sectionValue(sections, "payment_hash");
+  // Sub-sat precision rounds UP to the next whole sat (see Bolt11Info.amountSat).
+  const amountMsat = decoded.msats || null;
 
   const info: Bolt11Info = {
-    amountSat,
+    amountSat: amountMsat === null ? null : Math.ceil(amountMsat / 1000),
     amountMsat,
-    timestampSec: typeof timestamp === "number" ? timestamp : null,
-    expirySec: typeof decoded.expiry === "number" ? decoded.expiry : null,
-    description: typeof description === "string" ? description : null,
-    paymentHash: typeof paymentHash === "string" ? paymentHash : null,
+    timestampSec: decoded.timestamp,
+    expirySec: decoded.expiry ?? null,
+    description: decoded.description ?? null,
   };
   logger.debug("bolt11.decode.ok", {
     hasAmount: info.amountSat != null,

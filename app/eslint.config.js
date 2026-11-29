@@ -1,7 +1,6 @@
 /* global __dirname */
 const { defineConfig } = require('eslint/config');
 const expoConfig = require('eslint-config-expo/flat');
-const eslintPluginPrettierRecommended = require('eslint-plugin-prettier/recommended');
 const viewStatePlugin = require('./eslint-plugin-view-state');
 
 // The `.tsx` files the React Compiler cannot compile, straight from the ratchet
@@ -49,6 +48,14 @@ const storeRegistryPlugin = {
   },
 };
 
+// A leading underscore marks a binding that is discarded on purpose.
+const UNUSED_VARS = {
+  vars: 'all',
+  varsIgnorePattern: '^_',
+  args: 'after-used',
+  argsIgnorePattern: '^_',
+};
+
 module.exports = defineConfig([
   // Global ignores — apply to every config below. Listed first because a
   // flat-config block with only `ignores` (no `files`) is treated as a
@@ -74,7 +81,6 @@ module.exports = defineConfig([
     ],
   },
   expoConfig,
-  eslintPluginPrettierRecommended,
   // Type-aware linting for the TS/TSX project. `projectService: true` lets
   // typescript-eslint pick up `tsconfig.json` without us hand-maintaining a
   // `parserOptions.project` array. Required for any rule that needs type
@@ -154,9 +160,6 @@ module.exports = defineConfig([
     },
   },
   {
-    plugins: {
-      'unused-imports': require('eslint-plugin-unused-imports'),
-    },
     settings: {
       'import/resolver': {
         typescript: {
@@ -224,25 +227,8 @@ module.exports = defineConfig([
             "Use `fetchJson` from '@/shared/lib/apiClient' instead of reaching for `global.fetch`.",
         },
       ],
-      // Remove unused imports
-      'unused-imports/no-unused-imports': 'error',
-      // `eslint-config-expo` also turns on `@typescript-eslint/no-unused-vars`,
-      // but WITHOUT the `^_` ignore patterns below. Left on, the two rules
-      // report the same code to different standards: a deliberately-discarded
-      // `for (const _char of …)` binding passes one and fails the other. The
-      // plugin's documented setup is to disable the base rule and let this one
-      // own the check.
-      '@typescript-eslint/no-unused-vars': 'off',
-      // Remove unused variables but allow prefix `_` to ignore
-      'unused-imports/no-unused-vars': [
-        'warn',
-        {
-          vars: 'all',
-          varsIgnorePattern: '^_',
-          args: 'after-used',
-          argsIgnorePattern: '^_',
-        },
-      ],
+      // The TypeScript block below owns this check for `.ts`/`.tsx`.
+      'no-unused-vars': ['error', UNUSED_VARS],
       // Pairing a value with a type of the same name is a first-class TS idiom:
       // `const X = z.object(…)` + `type X = z.infer<typeof X>` in
       // `shared/lib/apiClient.ts`, and `const X = {…} as const` +
@@ -390,6 +376,17 @@ module.exports = defineConfig([
       ],
     },
     ignores: ['dist/*'],
+  },
+  {
+    files: ['**/*.ts', '**/*.tsx'],
+    rules: {
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        // `eslint --fix` deletes unused imports.
+        { ...UNUSED_VARS, enableAutofixRemoval: { imports: true } },
+      ],
+    },
   },
   // The shared Pressable IS the wrapper — it must import the raw RN
   // name. Allow only that one file to break the rule above.
