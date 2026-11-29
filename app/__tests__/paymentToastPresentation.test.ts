@@ -17,7 +17,6 @@ import type {
 
 jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn() }));
 
-
 const payment = (
   variant: PaymentToastVariant,
   extra: Partial<Extract<PaymentToastContent, { kind: 'payment' }>> = {}
