@@ -15,7 +15,6 @@ jest.mock('@/shared/lib/logger', () => ({
   popupLog: { info: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/shared/lib/popup/CompactToast', () => ({ CompactToast: () => null }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EStaticToastRenderMarker: () => null }));
 
 type Options = {
   component: (props: Record<string, unknown>) => React.ReactElement;

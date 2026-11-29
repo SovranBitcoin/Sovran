@@ -154,10 +154,6 @@ jest.mock('@/shared/ui/capability', () => ({
 jest.mock('@/shared/lib/popup/useToastSurface', () => ({
   useToastSurface: () => ({ fg: 'white', bg: 'black' }),
 }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({
-  E2EPaymentToastRenderMarker: () => null,
-  E2EStaticToastRenderMarker: () => null,
-}));
 jest.mock('@/shared/lib/popup/CompactToast', () => ({
   CompactToast: ({ label }: { label: string }) =>
     jest

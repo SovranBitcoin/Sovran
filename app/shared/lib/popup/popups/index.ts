@@ -450,7 +450,7 @@ type ParamPopupKey = keyof typeof PARAM_POPUPS;
 type PopupParams<K extends ParamPopupKey> = Parameters<(typeof PARAM_POPUPS)[K]>[0];
 
 export function staticPopup(key: StaticPopupKey, overrides?: PopupOverrides): void {
-  popup({ ...STATIC_POPUPS[key], ...overrides, e2eProbeKey: key });
+  popup({ ...STATIC_POPUPS[key], ...overrides });
 }
 
 /**
@@ -487,5 +487,5 @@ export function paramPopup<K extends ParamPopupKey>(
   // Same DEV-only probe seam as staticPopup: the key alone is mirrored into
   // AX (never the built message/params), so simulator plans can observe
   // param popups too.
-  popup({ ...build(params), ...overrides, e2eProbeKey: key });
+  popup({ ...build(params), ...overrides });
 }

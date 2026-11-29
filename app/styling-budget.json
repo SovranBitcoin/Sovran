@@ -285,7 +285,7 @@
   },
   "features/settings/screens/SettingsKeyringScreen.tsx": {
     "inline-style": 3,
-    "stack-layout-props": 7
+    "stack-layout-props": 5
   },
   "features/settings/screens/SettingsRecoveryScreen.tsx": {
     "inline-style": 15,
@@ -484,9 +484,6 @@
   },
   "shared/lib/popup/CompactToast.tsx": {
     "inline-style": 3
-  },
-  "shared/lib/popup/E2EActionMenuProbe.tsx": {
-    "inline-style": 6
   },
   "shared/lib/popup/PaymentStatusToast.tsx": {
     "inline-style": 3

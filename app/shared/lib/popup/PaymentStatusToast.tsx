@@ -18,7 +18,6 @@ import { isAmountSegment } from './format';
 import { presentPaymentToast } from './paymentToastPresentation';
 import { openToastTransaction } from './paymentToastTarget';
 import { StatusToast } from './StatusToast';
-import { E2EPaymentToastRenderMarker } from './E2EToastProbe';
 
 const SEGMENT_FONT_SIZE = 13;
 
@@ -154,23 +153,16 @@ export function PaymentStatusToast({ paymentToastId, ...toastProps }: PaymentSta
     phase === 'done' && canOpen
       ? { label: 'View', onPress: onOpen, testID: 'payment-status-view' }
       : undefined;
-  const probeVariant = content.kind === 'payment' ? content.variant : undefined;
+  const paymentVariant = content.kind === 'payment' ? content.variant : undefined;
   const selectorVariant =
-    probeVariant === undefined
+    paymentVariant === undefined
       ? 'swap'
-      : probeVariant === 'receive-ecash'
+      : paymentVariant === 'receive-ecash'
         ? 'receive'
-        : probeVariant;
+        : paymentVariant;
 
   return (
     <>
-      {probeVariant ? (
-        <E2EPaymentToastRenderMarker
-          variant={probeVariant}
-          stage={presented.stage}
-          {...(action ? { onView: action.onPress } : {})}
-        />
-      ) : null}
       <StatusToast
         status={presented.status}
         title={title}

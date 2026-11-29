@@ -144,15 +144,6 @@ jest.mock('@/features/wallet/hooks/useActiveUnit', () => ({
 }));
 jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EHerouiMenuProbe: mockNothing }));
 jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EToastProbe: mockNothing }));
-jest.mock('@/features/wallet/components/E2EReadyProofProbe', () => ({
-  E2EReadyProofProbe: mockNothing,
-}));
-jest.mock('@/features/wallet/components/WalletSelectedMintProbe', () => ({
-  WalletSelectedMintProbe: mockNothing,
-}));
-jest.mock('@/features/wallet/components/WalletWallpaperProbe', () => ({
-  WalletWallpaperProbe: mockNothing,
-}));
 jest.mock('@/shared/config/features', () => ({
   hasFeature: () => false,
   shipsSendMethod: () => true,

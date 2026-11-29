@@ -24,7 +24,6 @@ import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { withoutNoAddressClaim } from '@/features/send/lib/npcFallbackWording';
 import { hasP2PKLock } from '@/features/send/lib/p2pkLock';
 import type { SendDelivery } from '@/features/send/lib/sendDelivery';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 
 import type { ButtonHandlerProps } from '@/shared/ui/composed/ButtonHandler';
 
@@ -430,7 +429,6 @@ export function AmountSelector({
           the root-layout probe, so toast evidence (mint-unreachable /
           general-error on quote failures) must be mirrored in-surface for the
           mint-fault scenarios — same rule as ReceiveScreen. */}
-      <E2EToastProbe />
       <AmountEntryView
         rawInput={rawInput}
         numericValue={numericValue}

@@ -20,7 +20,6 @@ export interface CtaContext {
   oldEcash: LegacyClaimPrompt | null;
   dismissed: CtaDismissals;
   mockMode: boolean;
-  automation: boolean;
 }
 /** What a prompt's body is written from. */
 export interface CtaBodyView {

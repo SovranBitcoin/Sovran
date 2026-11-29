@@ -1,6 +1,6 @@
 import { shouldCollapseIdentity } from './identityHeaderMotion';
 import { NavigationContext } from 'expo-router/react-navigation';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent, View as NativeView } from 'react-native';
 import Animated, {
   Extrapolation,
@@ -13,11 +13,9 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
 
 import { HEADER_EDGE_INSET, useCenteredTitleMaxWidth } from '@/navigation/headerLayout';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { headerIdentity } from '@/shared/styles/tokens';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
@@ -322,23 +320,7 @@ export function useIdentityHeader({
     ),
     /** Pass to `Screen`'s `headerBand`: the name the collapsed bar hands down a line. */
     headerBand: identity ? <IdentityNameBand name={identity.name} progress={progress} /> : null,
-    probe: __DEV__ ? <IdentityHeaderProbe flipped={flipped} /> : null,
+    /** FOLLOWUP(F307): TransactionDetailShell's read is all that is left. */
+    probe: null,
   };
-}
-
-/** Development evidence updates locally; an identity handoff never rerenders its page. */
-function IdentityHeaderProbe({ flipped }: { flipped: SharedValue<boolean> }) {
-  const [collapsed, setCollapsed] = useState(false);
-  useAnimatedReaction(
-    () => flipped.get(),
-    (next, previous) => {
-      if (next !== previous) scheduleOnRN(setCollapsed, next);
-    }
-  );
-  return (
-    <E2EAccessibilityProbe
-      testID={collapsed ? 'identity-header-collapsed' : 'identity-header-expanded'}
-      accessibilityLabel={collapsed ? 'Identity in navigation header' : 'Identity in page'}
-    />
-  );
 }

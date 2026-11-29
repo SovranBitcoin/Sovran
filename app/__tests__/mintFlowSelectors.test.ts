@@ -59,12 +59,6 @@ describe('mint flow e2e selectors', () => {
     expect(source).toContain('accessibilityLabel="Close search"');
   });
 
-  it('mirrors toast evidence inside the mint-list modal', () => {
-    const source = read('features/mint/screens/MintListScreen.tsx');
-    expect(source).toContain("import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';");
-    expect(source).toContain('<E2EToastProbe />');
-  });
-
   it('pins wallet-mint-selector on the wallet home header pill', () => {
     expect(read('app/(drawer)/(tabs)/index/_layout.tsx')).toContain(
       'testID="wallet-mint-selector"'

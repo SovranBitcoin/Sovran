@@ -44,7 +44,6 @@ import {
   useStateChangeLogger,
   useWhyDidRender,
 } from '@/shared/lib/logger';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 
 /** Hoisted: a fresh options object per ROW render is pure instrumentation cost in a release build. */
 const ROW_LOG_OPTIONS = { logger: cashuLog } as const;
@@ -396,7 +395,6 @@ export function MintListScreen({
       onHeaderHeightChange={setTotalHeaderHeight}
       bgColor={surface}>
       {/* iOS modal AX hides the root probe; mirror toast evidence in-sheet. */}
-      <E2EToastProbe />
       <SkeletonContentCrossfade
         loading={showSkeleton}
         style={{ flex: 1 }}

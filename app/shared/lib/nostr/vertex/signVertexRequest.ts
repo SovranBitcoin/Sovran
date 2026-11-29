@@ -4,7 +4,7 @@ import type { NostrClient } from 'nostr/client';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 
 export function vertexAutomationDisabled(): boolean {
-  return useSettingsStore.getState().mockMode || !!process.env.EXPO_PUBLIC_E2E_STATE_MIRROR;
+  return useSettingsStore.getState().mockMode;
 }
 
 type SignError = { type: 'no-signer' | 'disabled' | 'sign-failed' };

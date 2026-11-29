@@ -13,7 +13,6 @@ const ctx: CtaContext = {
   oldEcash: null,
   dismissed: {},
   mockMode: false,
-  automation: false,
 };
 it('queues update before backup regardless of registry order and ignores legacy dismissals', () => {
   expect(
@@ -85,8 +84,7 @@ it('supports a registry policy with a custom snooze duration', () => {
   expect(selectNextCta(input, definitions)).toBeNull();
   expect(selectNextCta({ ...input, nowMs: ctx.nowMs + 100 }, definitions)).not.toBeNull();
 });
-it('suppresses auto-show under automation and backup under Mock Mode', () => {
-  expect(selectNextCta({ ...ctx, automation: true })).toBeNull();
+it('suppresses backup under Mock Mode', () => {
   expect(selectNextCta({ ...ctx, mockMode: true })?.id).toBe('update-required');
   expect(selectNextCta({ ...ctx, latest: null, mockMode: true })).toBeNull();
 });

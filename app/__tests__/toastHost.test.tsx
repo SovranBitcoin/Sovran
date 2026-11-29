@@ -44,7 +44,6 @@ jest.mock('@/shared/lib/popup/CompactToast', () => ({
       .requireActual<typeof import('react')>('react')
       .createElement('Toast', { testID: `toast-${label}`, accessibilityLabel: label }),
 }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EStaticToastRenderMarker: () => null }));
 
 type Hide = (ids?: string | string[] | 'all') => void;
 

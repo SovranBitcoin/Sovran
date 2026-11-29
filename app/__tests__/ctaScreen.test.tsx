@@ -53,7 +53,6 @@ jest.mock('@/shared/ui/primitives/Button', () => ({ Button: 'Button' }));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: 'Pressable' }));
 jest.mock('@/shared/ui/primitives/SelectableCheck', () => ({ SelectableCheck: 'Check' }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => 'foreground' }));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: 'Probe' }));
 jest.mock('@/shared/stores/runtime/mockDataStore', () => ({ purgeLegacyMockData: jest.fn() }));
 jest.mock('@/shared/lib/url', () => ({ openExternalUrl: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({

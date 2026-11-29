@@ -35,7 +35,6 @@ export type StandardSheetPayload = {
   status?: LiveSheetStatus;
   /** DEV-only e2e probe key (popup key only, never message/params) mirrored
    * into AX by the sheet body — same seam as toast popups. */
-  e2eProbeKey?: string;
 };
 
 /** Custom action sheet: sheetId + typed payload */

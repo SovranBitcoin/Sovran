@@ -54,8 +54,6 @@ import { useNostrSocialStore } from '@/shared/stores/profile/nostrSocialStore';
 import { consumePendingZap, peekPendingZap } from '@/shared/stores/runtime/pendingZapStore';
 import { ZappedPostSection } from '@/features/transactions/components/detail/ZappedPostSection';
 import { useMeltPay } from '../hooks/useMeltPay';
-import { MeltDestinationFingerprintProbe } from '../components/MeltDestinationFingerprintProbe';
-import { MeltSelectedMintProbe } from '../components/MeltSelectedMintProbe';
 
 const QUOTE_CARD_HORIZONTAL_MARGIN = 16;
 
@@ -337,10 +335,6 @@ export function LightningSendScreen({
       }
       beforeStatus={
         <>
-          <MeltSelectedMintProbe mintUrl={entry.mintUrl} transactionId={entry.id} />
-          {entry.metadata?.meltTarget ? (
-            <MeltDestinationFingerprintProbe destination={entry.metadata.meltTarget} />
-          ) : null}
           <ZappedPostSection entry={entry} />
           {isPaid ? <TransactionLocationSection transactionId={entry.id} /> : null}
         </>

@@ -18,7 +18,6 @@ import { capitalize, type MintChangePhrase } from '@/features/mint/lib/mintChang
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { formatDate, formatRelativeUnixSeconds } from '@/shared/lib/date';
 import { Log, useLifecycleLogger } from '@/shared/lib/logger';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import { useCachedMintMetadata } from '@/shared/stores/global/mintMetadataStore';
 import { alpha, fontSize, spacing } from '@/shared/styles/tokens';
@@ -173,12 +172,6 @@ export function MintChangesScreen() {
 
   return (
     <Screen name="MintChangesScreen" scroll="custom" safeArea="scroll" bgColor={surface}>
-      {revisions.length > 0 && (
-        <E2EAccessibilityProbe
-          testID="mint-changes-populated"
-          accessibilityLabel="Mint update history loaded"
-        />
-      )}
       <Log name="MintChangesContent" style={styles.root}>
         <List
           screen

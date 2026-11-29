@@ -5,7 +5,6 @@ export function selectNextCta(
   ctx: CtaContext,
   definitions = CTA_DEFINITIONS
 ): CtaDefinition | null {
-  if (ctx.automation) return null;
   return (
     definitions
       .filter((cta) => {

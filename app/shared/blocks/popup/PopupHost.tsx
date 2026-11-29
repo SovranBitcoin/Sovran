@@ -33,8 +33,6 @@ import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { alpha } from '@/shared/styles/tokens';
 import { ActionMenuSheetContent } from '@/shared/lib/popup/popups/actionMenuSheet';
-import { markE2EActionMenuPresented } from '@/shared/lib/popup/E2EActionMenuProbe';
-import { E2EStaticToastRenderMarker } from '@/shared/lib/popup/E2EToastProbe';
 import { NfcTapContent } from '@/shared/lib/popup/popups/nfcTapSheet';
 import { SendMemoContent } from '@/shared/lib/popup/popups/sendMemoSheet';
 import type {
@@ -178,7 +176,6 @@ function StandardContent({
       {/* Same DEV-only probe seam as buttonless toast popups: mirror the
           popup KEY into the toast-probe store so simulator plans can observe
           buttoned (sheet-variant) popups too. */}
-      <E2EStaticToastRenderMarker probeKey={payload.e2eProbeKey} />
       <View key={`sheet-icon-${openSeq}`}>{resolvePopupIcon(payload.icon, 88)}</View>
       {hasLiveStatus ? (
         <Animated.Text
@@ -427,7 +424,6 @@ function SheetPopup() {
       }}
       onPresented={() => {
         popupHostLog.info('popupHost.presented', { openSeq: shown.seq, sheetId });
-        if (sheetId === 'action-menu') markE2EActionMenuPresented(shown.seq);
       }}
       onClosed={() => setShown((value) => (value?.seq === shown.seq ? null : value))}
       detached={!isCustom}

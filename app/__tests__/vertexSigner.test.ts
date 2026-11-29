@@ -17,10 +17,6 @@ beforeEach(() => {
     sig: 'sig',
     pubkey: 'pubkey',
   }));
-  delete process.env.EXPO_PUBLIC_E2E_STATE_MIRROR;
-});
-afterEach(() => {
-  delete process.env.EXPO_PUBLIC_E2E_STATE_MIRROR;
 });
 
 it('uses the supplied active signer and returns the signed public event', async () => {
@@ -37,9 +33,8 @@ it('returns typed no-signer and signing-failure errors', async () => {
     type: 'sign-failed',
   });
 });
-it.each(['mock', 'automation'])('never signs during %s', async (mode) => {
-  mockMode = mode === 'mock';
-  if (mode === 'automation') process.env.EXPO_PUBLIC_E2E_STATE_MIRROR = '1';
+it('never signs in mock mode', async () => {
+  mockMode = true;
   expect((await signVertexRequest(unsigned, client)).isErr()).toBe(true);
   expect(mockSign).not.toHaveBeenCalled();
 });

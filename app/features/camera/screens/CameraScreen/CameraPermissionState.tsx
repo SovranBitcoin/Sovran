@@ -2,7 +2,6 @@ import React from 'react';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import type { CameraPermissionView } from '@/features/camera/hooks/useHandleCameraPermission';
@@ -35,7 +34,6 @@ export function CameraPermissionState({
       testID={unavailable ? 'camera-unavailable' : 'camera-required'}>
       {/* Grant access on a blocked permission fires the camera-permission
           HeroUI toast (FWO/AX-invisible) — mirror it for simulator plans. */}
-      <E2EToastProbe />
       <Text className="text-foreground mb-2 text-center" size={20} weight="semibold">
         {unavailable ? 'Couldn’t check camera access' : 'Camera permission required'}
       </Text>

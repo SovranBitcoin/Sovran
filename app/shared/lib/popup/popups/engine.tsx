@@ -43,7 +43,6 @@ interface PopupConfig {
   type?: PopupSeverity;
   live?: LiveSheetConfig;
   /** Closed static-popup key used only by the DEV rendered-toast probe. */
-  e2eProbeKey?: string;
 }
 
 /** A warning or error repeated before this much quiet buzzes once. */
@@ -76,7 +75,6 @@ export const popup = (config: PopupConfig) => {
     buttons,
     type,
     variant: explicitVariant,
-    e2eProbeKey,
     ...options
   } = config;
 
@@ -114,7 +112,6 @@ export const popup = (config: PopupConfig) => {
       buttonLayout: options.buttonLayout,
       onClose: options.onClose,
       live: options.live,
-      e2eProbeKey,
     };
     if (options.live) {
       Object.assign(sheetConfig, options.live.get());
@@ -133,7 +130,6 @@ export const popup = (config: PopupConfig) => {
     durationMs: options.durationMs,
     onShow: options.onOpen,
     onHide: options.onClose ? () => options.onClose!({ reason: 'dismiss' }) : undefined,
-    e2eProbeKey,
   };
   showToast(toastConfig);
 };

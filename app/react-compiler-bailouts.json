@@ -22,7 +22,6 @@
       "Cannot access refs during render"
     ],
     "shared/hooks/useNostrProfileMetadata.ts": [
-      "Cannot access refs during render",
       "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
     ],
     "shared/hooks/useShallowMemo.ts": ["Cannot access refs during render"],
@@ -41,9 +40,6 @@
     ],
     "shared/lib/nostr/useEntityCache.ts": [
       "React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled"
-    ],
-    "shared/lib/popup/E2EActionMenuProbe.tsx": [
-      "(BuildHIR::lowerExpression) Support UpdateExpression where argument is a global"
     ],
     "shared/providers/NostrKeysProvider.tsx": [
       "(BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause",

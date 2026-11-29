@@ -29,8 +29,6 @@ import {
   type ActionMenuPrimaryAction,
 } from '@/shared/lib/popup/popups/actionMenu';
 import Icon from 'assets/icons';
-import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
-import { markE2EHerouiMenu } from '@/shared/lib/popup/E2EActionMenuProbe';
 import {
   MenuItem,
   MenuRowTint,
@@ -159,7 +157,6 @@ function ActionMenuInstance({
   if (currentPayload && currentPayload !== payload) setPayload(currentPayload);
   const isOpen = currentPayload !== null;
   const [closed, setClosed] = useState(!isOpen);
-  const [presented, setPresented] = useState(false);
   const liveRef = useRef(true);
   useEffect(() => {
     liveRef.current = true;
@@ -210,12 +207,6 @@ function ActionMenuInstance({
       setIsSubmitting(false);
     }
   }, [payload]);
-
-  // Mirror the live request into the existing non-secret accessibility probe.
-  useEffect(() => {
-    markE2EHerouiMenu(isOpen ? (payload?.title ?? '') : null);
-    return () => markE2EHerouiMenu(null);
-  }, [isOpen, payload?.title]);
 
   const close = useCallback(
     (afterClose?: () => void) => {
@@ -443,7 +434,6 @@ function ActionMenuInstance({
     <Sheet
       open={isOpen}
       onDismissRequest={handleDismissRequest}
-      onPresented={() => setPresented(true)}
       onClosed={handleClosed}
       height={snapPoint as `${number}%` | undefined}
       footer={footer}
@@ -451,12 +441,6 @@ function ActionMenuInstance({
       scrimTestID="action-menu-dismiss"
       scrimLabel="Dismiss menu"
       contentClassName={useScrollBody ? 'flex-1 px-0 pt-0 pb-0' : 'px-3 pt-2 pb-0'}>
-      {__DEV__ && presented && isOpen ? (
-        <E2EAccessibilityProbe
-          testID="action-menu-presented"
-          accessibilityLabel="Action menu presented"
-        />
-      ) : null}
       {useScrollBody ? (
         <>
           {/* Sticky title — outside the scroll viewport so it isn't clipped

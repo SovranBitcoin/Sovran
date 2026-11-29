@@ -399,7 +399,6 @@ export function MintInfoScreen() {
             />
           </BottomButtons>
         }>
-        {morph.probe}
         <DetailsSection
           trigger="none"
           label="Mint details"

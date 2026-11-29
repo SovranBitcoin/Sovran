@@ -109,18 +109,10 @@ export const usePaymentStatusStore = create<PaymentStatusStore>({
   scope: 'session',
 })(() => ({ toasts: [] }));
 
-/** The e2e harness cannot screenshot inside the 3 s result window (per-step
- * evidence capture alone costs ~1 s), so its owned Metro slows results via env.
- * Unset outside e2e dev sessions. */
-const E2E_DISMISS_MS = __DEV__ ? Number(process.env.EXPO_PUBLIC_E2E_TOAST_DISMISS_MS) : NaN;
-
 export const paymentToasts = createPaymentToastMachine<PaymentToastContent>({
   // Toasts are the active account's: an event that arrives under another
   // account finds none of them.
   owner: () => activeAccountKey() ?? null,
-  ...(Number.isFinite(E2E_DISMISS_MS) && E2E_DISMISS_MS > 0
-    ? { timing: { resultMs: E2E_DISMISS_MS } }
-    : {}),
   // A result that arrived before its toast knew which payment it was: the
   // toast keeps saying what it is (a payment request stays one) and gains the
   // result's way to open the transaction.

@@ -424,22 +424,16 @@ describe('receive rail presentation', () => {
     await act(async () => {
       renderer = TestRenderer.create(<ReceiveRailListScreen />);
     });
-    expect(
-      renderer.root.findAllByProps({ testID: 'receive-rail-list-failed-bolt12' }).length
-    ).toBeGreaterThan(0);
-    expect(renderer.root.findAllByProps({ testID: 'receive-rail-list-empty-bolt12' })).toHaveLength(
-      0
-    );
+    const retry = () => renderer.root.findAllByProps({ testID: 'receive-rail-list-retry' });
+    const emptyShown = () => JSON.stringify(renderer.toJSON()).includes('Nothing here yet.');
+    expect(retry().length).toBeGreaterThan(0);
+    expect(emptyShown()).toBe(false);
     mockLoadItems.mockResolvedValueOnce([]);
     await act(async () => {
       renderer.root.findByProps({ testID: 'receive-rail-list-retry' }).props.onPress();
     });
-    expect(
-      renderer.root.findAllByProps({ testID: 'receive-rail-list-failed-bolt12' })
-    ).toHaveLength(0);
-    expect(
-      renderer.root.findAllByProps({ testID: 'receive-rail-list-empty-bolt12' }).length
-    ).toBeGreaterThan(0);
+    expect(retry()).toHaveLength(0);
+    expect(emptyShown()).toBe(true);
     act(() => renderer.unmount());
   });
   it.each([

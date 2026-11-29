@@ -29,14 +29,6 @@ describe('wallet surface e2e selectors', () => {
     }
   });
 
-  it('pins the wallet-selected-mint probe on the wallet home', () => {
-    const probe = read('features/wallet/components/WalletSelectedMintProbe.tsx');
-    expect(probe).toContain('testID={`wallet-selected-mint:${host}`}');
-    expect(read('features/wallet/screens/WalletScreen.tsx')).toContain(
-      '<WalletSelectedMintProbe />'
-    );
-  });
-
   it('pins per-row mint-inspect ids on the mint selector', () => {
     const source = read('features/mint/screens/MintListScreen.tsx');
     expect(source).toContain('testID={`mint-inspect:${mintUrl}`}');
@@ -215,18 +207,7 @@ describe('wallet surface e2e selectors', () => {
     expect(drawer).toContain('testID="drawer-import-account"');
   });
 
-  it('pins the wallet wallpaper probe and gallery card AX identity', () => {
-    const probe = read('features/wallet/components/WalletWallpaperProbe.tsx');
-    // Slug probe (persisted album selection) AND image-render probe (the
-    // wallpaper actually decoded and painted) — the latter is what a scenario
-    // must assert so a truncated download that renders black can't pass green.
-    expect(probe).toContain('testID={`wallet-wallpaper:${slug}`}');
-    expect(probe).toContain('testID={`wallet-wallpaper-image:${imageStatus}`}');
-    expect(read('features/wallet/screens/WalletScreen.tsx')).toContain('<WalletWallpaperProbe />');
-    // SpriteView must feed the image-render store from the <Image> callbacks.
-    const sprite = read('shared/ui/composed/SpriteView.tsx');
-    expect(sprite).toContain('markWallpaperLoaded(activeTheme)');
-    expect(sprite).toContain('markWallpaperFailed(activeTheme)');
+  it('pins the gallery card AX identity', () => {
     // Gallery album cards are addressable only via the pressable wrapper —
     // the inner card View's testID never becomes an AX element — and are
     // announced by the album name with their selected state.

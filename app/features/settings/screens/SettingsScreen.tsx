@@ -95,7 +95,7 @@ const ProfileButton = () => {
 
 // e2e simulator taps arrive ~2s apart (one HID session per tap), which can
 // never satisfy a human triple-tap window — the owned e2e Metro widens it.
-const TRIPLE_TAP_WINDOW_MS = Number(process.env.EXPO_PUBLIC_E2E_TRIPLE_TAP_WINDOW_MS ?? '') || 1500;
+const TRIPLE_TAP_WINDOW_MS = 1500;
 
 export const SettingsScreen = () => {
   useLifecycleLogger('SettingsScreen');

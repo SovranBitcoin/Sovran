@@ -18,7 +18,6 @@ import { Surface } from '@/shared/ui/composed/Surface';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useColorScheme } from '@/shared/hooks/useColorScheme';
 import { INVARIANT_BLACK, INVARIANT_WHITE } from '@/shared/lib/brandColors';
-import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { qrPlaceholderFrames, type QrPlaceholderFrame } from '@/shared/lib/qrPlaceholderFrames';
 import { SCRAMBLE_DECODE_MS } from '@/shared/lib/scrambleText';
 
@@ -101,7 +100,7 @@ function QrJunkLayers({ expectedLength, size }: { expectedLength: number; size: 
   useEffect(() => {
     // A perpetual tick stops uiautomator ever reaching idle, which blinds every
     // Android e2e AX dump — the same gate Skeleton/ElapsedSeconds carry.
-    const active = !reducedMotion && !IS_ANDROID_E2E && frameCount > 1;
+    const active = !reducedMotion && frameCount > 1;
     if (!active) activeIndex.set(0);
     frameCallback.setActive(active);
     return () => frameCallback.setActive(false);

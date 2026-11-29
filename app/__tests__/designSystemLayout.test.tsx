@@ -39,7 +39,6 @@ jest.mock('@/shared/blocks/CtaScreen', () => ({ CtaView: 'CtaView' }));
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
 }));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: 'Probe' }));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({
   ScreenHeaderAction: 'ScreenHeaderAction',
 }));

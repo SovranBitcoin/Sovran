@@ -214,9 +214,6 @@ jest.mock('@/shared/ui/composed/EcashNote', () => ({ EcashNote: () => null }));
 jest.mock('@/shared/ui/composed/BottomButtons', () => ({ BottomButtons: () => null }));
 jest.mock('@/shared/ui/composed/ButtonHandler', () => ({ ButtonHandler: () => null }));
 jest.mock('@/features/send/screens/AmountSelector', () => ({ AmountSelector: () => null }));
-jest.mock('@/features/send/components/AmountSelectedMintProbe', () => ({
-  AmountSelectedMintProbe: () => null,
-}));
 jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EActionMenuProbe: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({ ScreenErrorState: () => null }));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({ ScreenHeaderAction: () => null }));

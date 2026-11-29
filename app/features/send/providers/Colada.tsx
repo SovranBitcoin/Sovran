@@ -80,7 +80,6 @@ import { useSettingsStore, type DisplayCurrency } from '@/shared/stores/global/s
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 import { buildDetectors } from '@/shared/config/featureDetectors';
 import { onchainFeeChoices } from '@/features/send/lib/onchainFeeChoices';
-import { isPaymentRequestFailureMockEnabled } from '@/features/send/lib/paymentRequestFailureMock';
 
 // Per-mint NUT-06 deadline used by `fetchMintInfo` below. Only matters on a
 // true cache miss; SWR hits resolve synchronously. Kept well under coco's
@@ -414,15 +413,10 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
         // Trust-review screen still pulls per-mint detail (swap-by-swap timing)
         // from the local audit / KYM caches populated by `useAuditedMint`.
         enrichMintReviewInfo: getSovranMintEnrichment,
-        // Transport-level fault testing lives in shared/lib/e2e/mintFaults
-        // (mock.mint-faults e2e capability); these remain the operation-level
-        // dev toggles for manual Settings-driven testing.
+        // Dev toggles for manual Settings-driven testing.
         shouldMockFailPaymentRequest: () =>
-          isPaymentRequestFailureMockEnabled({
-            settingsEnabled: useSettingsStore.getState().mockFailPaymentRequest,
-            fundedE2EEnvironmentValue: process.env.EXPO_PUBLIC_E2E_MOCK_FAIL_PAYMENT_REQUEST,
-            nodeEnv: process.env.NODE_ENV,
-          }),
+          process.env.NODE_ENV !== 'production' &&
+          useSettingsStore.getState().mockFailPaymentRequest,
         shouldMockFailMelt: () => useSettingsStore.getState().mockFailMelt,
         shouldMockFailSend: () => useSettingsStore.getState().mockFailSend,
         logger: paymentLog,

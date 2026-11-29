@@ -61,7 +61,6 @@ import {
   peekCachedLightningTarget,
   resolveProfileLightningTarget,
 } from '@/shared/lib/nostr/profileLightningTarget';
-import { E2EActionMenuProbe } from '@/shared/lib/popup/E2EActionMenuProbe';
 import { extractLightningTarget } from 'wallet';
 import { usePaymentFlowMachine } from 'wallet/react';
 import { useWalletContext } from '@/runtime/WalletProjection';
@@ -1375,7 +1374,6 @@ export function UserProfileScreen() {
       {/* The Send-Message/Send-Money menus present in a FullWindowOverlay whose
           rows never reach iOS AX — this dev-only marker is the waitable
           evidence e2e uses before a coordinate row selection. */}
-      <E2EActionMenuProbe />
       {/* e2e marker: the profile screen has no other stable AX root (stats
           labels collide with the drawer, header actions are AX-collapsed); the
           suffix distinguishes the viewer's OWN profile from someone else's. */}
@@ -1423,7 +1421,6 @@ export function UserProfileScreen() {
         })}
       />
 
-      {morph.probe}
       {pubkey ? (
         <ProfileBody
           onScroll={morph.onScroll}

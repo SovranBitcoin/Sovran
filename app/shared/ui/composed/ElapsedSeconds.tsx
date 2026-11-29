@@ -24,7 +24,6 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 
-import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 
 interface AnimatedTextProps {
@@ -91,7 +90,7 @@ export const ElapsedSeconds: React.FC<ElapsedSecondsProps> = ({
   // A perpetual tick stops uiautomator ever reaching idle, which blinds every
   // Android e2e AX dump — the same gate Skeleton/LoadingIndicator/
   // ExpiryCountdown carry.
-  const active = running && !IS_ANDROID_E2E;
+  const active = running;
   useEffect(() => {
     if (!active) return;
     firstFrameMs.set(-1);

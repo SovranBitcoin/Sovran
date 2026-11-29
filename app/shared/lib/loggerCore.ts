@@ -195,14 +195,12 @@ const LEVEL_CONSOLE_METHOD: Record<LogLevel, 'debug' | 'info' | 'warn' | 'error'
 
 const IS_DEV = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 
-/** Set when the end-to-end test build is bundled. That build has no bundler to
- *  print to, and its runner reads the app's log, so logging stays on in it. */
-export const IS_E2E_LOG_BUILD = process.env.EXPO_PUBLIC_E2E_LOGS === '1';
+/** FOLLOWUP(F307): the end-to-end test build is gone; AppRoot's read is all that is left. */
+export const IS_E2E_LOG_BUILD = false;
 
-// Master switch: development builds and the end-to-end test build. Store builds
-// short-circuit at the top of `emit` and skip the JS-thread heartbeat
-// side-effect entirely.
-export const SHOW_LOGS = IS_DEV || IS_E2E_LOG_BUILD;
+// Master switch: development builds. Store builds short-circuit at the top of
+// `emit` and skip the JS-thread heartbeat side-effect entirely.
+export const SHOW_LOGS = IS_DEV;
 
 // ─── Monotonic Clock ────────────────────────────────────────────────────────
 //
@@ -217,10 +215,9 @@ export const monotonicNow: () => number =
 const _t0 = monotonicNow();
 const LOG_SESSION_ID = `${Date.now().toString(36)}-${Math.round(_t0).toString(36)}`;
 /** Milliseconds since the logger loaded: the clock every entry's `_t` is on. */
-export function logClockMs(): number {
+function now(): number {
   return Math.round((monotonicNow() - _t0) * 100) / 100;
 }
-const now = logClockMs;
 
 // ─── Expo Device Info (lazy-loaded) ──────────────────────────────────────────
 
@@ -784,10 +781,8 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 const MEASUREMENT_EVENTS: ReadonlySet<string> = new Set([
   'coco.call',
   'cache.store.write',
-  // A step mark, a touch, and each page's slide beginning or ending are single
-  // facts a test runner counts: two pages slide at once, and a step's two marks
-  // are a few milliseconds apart.
-  'e2e.step',
+  // A touch and each page's slide beginning or ending are single facts: two
+  // pages slide at once.
   'nav.action',
   'nav.transition',
   'nav.transition.end',
@@ -1133,11 +1128,10 @@ export const log = createLogger({
 /**
  * Runtime switch for verbose dev logging (debug / info / warn + render &
  * layout-shift probes). Errors and fatals still emit so real crashes never
- * go silent. No-op in production builds (always off) and E2E log builds
- * (always on so the test runner sees every step).
+ * go silent. No-op in production builds (always off).
  */
 export function applyVerboseLogging(enabled: boolean): void {
-  if (!SHOW_LOGS || IS_E2E_LOG_BUILD) return;
+  if (!SHOW_LOGS) return;
   log.setLevel(enabled ? 'debug' : 'error');
 }
 

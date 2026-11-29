@@ -20,11 +20,6 @@ import TestRenderer, { act } from 'react-test-renderer';
 
 import { ActionMenuHost } from '@/shared/blocks/popup/ActionMenuHost';
 import {
-  E2EActionMenuProbe,
-  E2EActionMenuRenderMarker,
-  markE2EActionMenuPresented,
-} from '@/shared/lib/popup/E2EActionMenuProbe';
-import {
   actionMenuPopup,
   dismissActionMenuPopup,
   getActionMenuSnapshot,
@@ -286,18 +281,6 @@ describe('action-menu host', () => {
   });
 
   it("opens a primary action's queued popup only after the menu finishes closing", async () => {
-    const harness = (successorRendered: boolean) => (
-      <>
-        <ActionMenuHost />
-        {successorRendered ? <E2EActionMenuRenderMarker presentationKey="action-menu" /> : null}
-        <E2EActionMenuProbe />
-      </>
-    );
-    act(() => {
-      renderer = TestRenderer.create(harness(false));
-    });
-    const probe = () =>
-      renderer!.root.findAllByProps({ testID: 'e2e-action-menu-open:action-menu' });
     const r = open({
       title: 'Paste a link',
       primaryAction: {
@@ -319,17 +302,11 @@ describe('action-menu host', () => {
     });
     expect(getActionMenuSnapshot().payload).toBeNull();
     expect(usePopupStore.getState().isOpen).toBe(false);
-    expect(probe()).toHaveLength(0);
     act(() => finishAnimations());
     expect(usePopupStore.getState()).toMatchObject({
       isOpen: true,
       current: { sheetId: 'action-menu' },
     });
-    // The e2e probe waits for the successor to render and land.
-    expect(probe()).toHaveLength(0);
-    act(() => renderer!.update(harness(true)));
-    act(() => markE2EActionMenuPresented(usePopupStore.getState().openSeq));
-    expect(probe().length).toBeGreaterThan(0);
   });
 
   it('keeps the second menu up when the first instance reports late', () => {
@@ -376,15 +353,6 @@ describe('action-menu host', () => {
     )[0]!;
     expect(input.props.keyboardType).toBe('url');
     expect(input.props.accessibilityLabel).toBe('Server URL');
-  });
-
-  it('shows the presented probe only once the sheet has landed', () => {
-    const r = open({ title: 'Presented' });
-    expect(r.root.findAllByProps({ testID: 'action-menu-presented' })).toHaveLength(0);
-    layOutAndLand(r);
-    expect(r.root.findAllByProps({ testID: 'action-menu-presented' }).length).toBeGreaterThan(0);
-    act(() => dismissActionMenuPopup());
-    expect(r.root.findAllByProps({ testID: 'action-menu-presented' })).toHaveLength(0);
   });
 
   it('scrolls a footer menu body inside SheetScrollView and pins the footer rows', () => {

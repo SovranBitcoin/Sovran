@@ -1,25 +1,24 @@
 /**
- * Anti-drift gate for the e2e state mirror's store manifest: every store file
- * under the store directories whose module scope calls zustand's `create(`
- * must be registered in E2E_STORE_MANIFEST, so a newly added store can never
- * silently vanish from e2e state snapshots.
- *
- * Exclusions (helpers and per-call factories, documented in storeManifest.ts)
- * are explicit here so adding one is a reviewed decision.
+ * Every store file under the store directories that creates a store at module
+ * scope must be loaded by E2EStateMirror, so it registers and hydrates at
+ * start, unless it is listed here as a reviewed exclusion.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const APP_ROOT = join(__dirname, '..');
 
-// Source-parsed rather than imported: importing the manifest would drag every
-// store module (and their native transitive deps) into jest. The literal keys
-// plus the type-checked Record<string, MirrorableStore> shape give the same
-// guarantee without the dependency surface.
+// Source-parsed rather than imported: importing it would drag every store
+// module (and their native transitive deps) into jest.
 function manifestKeys(): Set<string> {
-  const source = readFileSync(join(APP_ROOT, 'shared/lib/e2e/storeManifest.ts'), 'utf8');
-  const body = source.split('E2E_STORE_MANIFEST')[1] ?? '';
-  return new Set(Array.from(body.matchAll(/'([a-z]+\/[A-Za-z0-9]+)':/g), (m) => m[1]));
+  const source = readFileSync(join(APP_ROOT, 'shared/lib/e2e/E2EStateMirror.tsx'), 'utf8');
+  const loaded = Array.from(source.matchAll(/^import '@\/(.+)';$/gm), (m) => m[1]);
+  return new Set(
+    loaded.map((file) => {
+      const scope = Object.keys(STORE_DIRS).find((key) => file.startsWith(STORE_DIRS[key]));
+      return `${scope}/${file.split('/').pop()}`;
+    })
+  );
 }
 
 const STORE_DIRS: Record<string, string> = {
@@ -29,7 +28,7 @@ const STORE_DIRS: Record<string, string> = {
   bitchat: 'features/bitchat/stores',
 };
 
-/** Files intentionally absent from the mirror. Every exclusion needs a durable
+/** Files intentionally not loaded at start. Every exclusion needs a durable
  * reason: either there is no enumerable store instance, the state contains
  * plaintext secrets that must never enter debug artifacts, or the store is
  * inert and loading it would only rewrite saved data nobody reads. */
@@ -58,7 +57,7 @@ function storeFiles(): string[] {
   return found.sort();
 }
 
-describe('E2E_STORE_MANIFEST completeness', () => {
+describe('stores loaded at start', () => {
   it('registers every zustand store file (or lists it as an explicit exclusion)', () => {
     const keys = manifestKeys();
     expect(keys.size).toBeGreaterThan(30); // parse sanity: the regex found the literal
