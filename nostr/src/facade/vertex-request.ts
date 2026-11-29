@@ -35,12 +35,3 @@ export function buildVertexRequest(
     content: '',
   };
 }
-
-/** UTF-8 JSON, unpadded base64url; works in native runtimes without Buffer. */
-export function encodeSignedVertexRequest(event: SignedVertexRequest): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(event));
-  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}

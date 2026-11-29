@@ -17,7 +17,6 @@ module.exports = {
     '^bitchat-module$': '<rootDir>/modules/bitchat-module/index.ts',
     '^nostr$': '<rootDir>/../nostr/src/index.ts',
     '^nostr/map$': '<rootDir>/../nostr/src/map/index.ts',
-    '^nostr/recipes$': '<rootDir>/../nostr/src/recipes/index.ts',
     '^nostr/client$': '<rootDir>/../nostr/src/client/index.ts',
     '^nostr/schemas$': '<rootDir>/../nostr/src/schemas.ts',
     '^wallet$': '<rootDir>/../wallet/src/index.ts',
