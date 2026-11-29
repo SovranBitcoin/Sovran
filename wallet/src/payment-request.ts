@@ -16,6 +16,7 @@ import {
 } from "./errors";
 import { P2PK_PUBKEY_RE, p2pkXOnly } from "./p2pk";
 import { logger } from "./logger";
+import { parseNostrRecipient } from "./recipient";
 import { canonicalizePaymentRequest } from "./payment-request-canonical";
 import { splitSupportedMethods } from "./payment-request-methods";
 import type {
@@ -200,11 +201,14 @@ export function paymentRequestDelivery(
     const host = tryDecode(() => new URL(post.target).host);
     return { via: "post", host: host || post.target };
   }
-  const nostr = transports.find(takesNip17);
+  // Usable: takes NIP-17, and its target names someone a message can go to.
+  const nostr = transports.find(
+    (transport) => takesNip17(transport) && parseNostrRecipient(transport.target),
+  );
   if (nostr) return { via: "nostr", transport: nostr };
   return {
     via: "none",
-    reason: transports.some((transport) => transport.type === "nostr")
+    reason: transports.some((t) => t.type === "nostr" && !takesNip17(t))
       ? NOSTR_TRANSPORT_UNSUPPORTED
       : PAYMENT_REQUEST_UNDELIVERABLE,
   };

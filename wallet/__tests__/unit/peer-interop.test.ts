@@ -472,8 +472,11 @@ describe("payment requests the peers emit", () => {
     });
     // No peer's Nostr request is one Sovran refuses for its `n` tag when it
     // is scanned: each either declares NIP-17 or carries no `n` tag at all.
+    // The one exception is CDK's own test vector, whose npub is a made-up
+    // string that fails its bech32 checksum: nobody can be sent to it.
     if (fixture.transports.includes("nostr")) {
-      expect(nip17Transport(info!), fixture.source).not.toBeNull();
+      const madeUp = fixture.target?.startsWith("npub1qqqq") ?? false;
+      expect(nip17Transport(info!) === null, fixture.source).toBe(madeUp);
     }
     if (fixture.target) {
       expect(info!.transports?.[0]?.target).toBe(fixture.target);

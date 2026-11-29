@@ -1981,14 +1981,6 @@ export function createDefaultOperations(
         transportCount: info.transports?.length ?? 0,
       });
 
-      // Where the ecash goes; the screens asked the same function. A request
-      // this wallet cannot deliver is refused before anything is reserved.
-      const delivery = paymentRequestDelivery(info);
-      if (delivery.via === "none") {
-        logger.warn("operations.executePaymentRequest.undeliverable");
-        throw new AuthoredError(delivery.reason);
-      }
-
       // The machine enforces request-unit === active unit at scan time
       // (BTC-04); assert it again at the money seam so a future caller that
       // bypasses the machine can't stamp the payload with a unit the
@@ -2006,6 +1998,13 @@ export function createDefaultOperations(
       }
 
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
+      // Where the ecash goes; the screens asked the same function. A request
+      // this wallet cannot deliver is refused before anything is reserved.
+      const delivery = paymentRequestDelivery(info);
+      if (delivery.via === "none") {
+        logger.warn("operations.executePaymentRequest.undeliverable");
+        throw new AuthoredError(delivery.reason);
+      }
       await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
 
       let operationId: string;

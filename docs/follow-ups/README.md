@@ -217,6 +217,5 @@ reports) keep their evidence, and link here for anything still open.
 | [F261](F261.md) | medium | upstream | A locked (P2PK) tapped request is refused; paying it needs the token saved before the swap result is used |
 | [F262](F262.md) | medium | fix | The contact an ecash send is messaged to is armed in a store, not carried by the send's own flow |
 | [F264](F264.md) | low | decision | A request listing POST and Nostr is paid over POST whatever order it lists them in |
-| [F265](F265.md) | medium | decision | A payment request's Nostr target is not checked to be a readable recipient before ecash is reserved |
 
 <!-- list:end -->

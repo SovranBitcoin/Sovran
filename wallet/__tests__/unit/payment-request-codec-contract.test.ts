@@ -195,9 +195,9 @@ describe("NUT-18 transport tags reach the caller", () => {
   // not the first that happens to carry the tag. A POST transport is answered
   // ahead of any of them, wherever it stands: that is where Coco delivers.
   it("answers the first usable Nostr transport in the request's order", () => {
-    const untaggedA = { type: "nostr", target: "nprofile1a" };
-    const nip17B = { type: "nostr", target: "nprofile1b", tags: [["n", "17"]] };
-    const nip04A = { type: "nostr", target: "nprofile1a", tags: [["n", "4"]] };
+    const untaggedA = { type: "nostr", target: NOSTR_TARGET };
+    const nip17B = { type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", tags: [["n", "17"]] };
+    const nip04A = { type: "nostr", target: NOSTR_TARGET, tags: [["n", "4"]] };
     const post = { type: "post", target: "https://x" };
     expect(answered({ transports: [untaggedA, nip17B] })).toBe(untaggedA);
     expect(answered({ transports: [nip17B, untaggedA] })).toBe(nip17B);

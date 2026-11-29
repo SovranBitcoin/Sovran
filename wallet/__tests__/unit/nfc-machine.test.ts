@@ -1048,9 +1048,9 @@ describe("an NFC request that names a transport", () => {
     takenBack: calls(tm, "rollbackSend"),
   });
   const transportCases: [string, NonNullable<PaymentRequestInfo["transports"]>][] = [
-    ["declares NIP-17", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }]],
-    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1payee", tags: [["n", "4"]] }]],
-    ["names no NIP at all", [{ type: "nostr", target: "nprofile1payee" }]],
+    ["declares NIP-17", [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", tags: [["n", "17"]] }]],
+    ["names NIP-04 only", [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", tags: [["n", "4"]] }]],
+    ["names no NIP at all", [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }]],
     ["is HTTP POST", [{ type: "post", target: "https://payee.example/pay" }]],
     ["is absent", []],
   ];
@@ -1167,7 +1167,7 @@ describe("an NFC request locked to a P2PK key", () => {
     ["that also offers a NIP-17 transport", {
       hasSpendingCondition: true,
       lockP2pkPubkey: key,
-      transports: [{ type: "nostr", target: "nprofile1payee", tags: [["n", "17"]] }],
+      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", tags: [["n", "17"]] }],
     }],
     ["under a condition that is not P2PK", { hasSpendingCondition: true }],
   ])("is refused %s, with nothing reserved, written or sent", async (_name, request) => {

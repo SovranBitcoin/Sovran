@@ -28,7 +28,7 @@ import { isCancellablePendingEcash } from "../../src/history";
 import type { WalletContext } from "../../src/types";
 
 const MINT = "https://mint1.example.com";
-const PAYEE = "nprofile1payee";
+const PAYEE = "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks";
 
 const nostr = (...nips: string[]) => [
   {
@@ -554,6 +554,36 @@ describe("what a scanned request shows and records is where its ecash goes", () 
     expect(label(encoded)).toBe("Not supported");
     expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "failed" });
     expect(w.coco.reservations()).toBe(0);
+  });
+
+  // A target that is not a hex key, an npub or an nprofile cannot be sent
+  // to. It is skipped like a transport for another NIP, so it neither masks a
+  // readable one listed after it nor costs a token that has to be taken back.
+  const unreadable = { type: PaymentRequestTransportType.NOSTR, target: "nprofile1notakey" };
+
+  it("[unreadable A, valid B]: B is shown and paid", async () => {
+    const w = wallet();
+    const encoded = encode([unreadable, viaNostr(B, "17")]);
+    await w.tm.machine.scan!(encoded, { source: "qr" });
+    expect(w.tm.machine.getContext().recipientPubkey).toBe(B);
+    expect(label(encoded)).toBe("Nostr");
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "delivered" });
+    expect(w.published().map(({ to }) => to)).toEqual([inbox(B)]);
+    expect(w.coco.tokensCreated()).toBe(1);
+  });
+
+  it("[unreadable A] alone: declined before anything is reserved", async () => {
+    const w = wallet();
+    const encoded = encode([unreadable]);
+    expect(paymentRequestDelivery(decodePaymentRequestInfo(encoded)!)).toEqual({
+      via: "none",
+      reason: PAYMENT_REQUEST_UNDELIVERABLE,
+    });
+    await w.tm.machine.scan!(encoded, { source: "qr" });
+    expect(label(encoded)).toBe("Not supported");
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "failed" });
+    expect(w.coco.reservations()).toBe(0);
+    expect(w.publish).not.toHaveBeenCalled();
   });
 
   it("a transport of a kind this wallet does not know is not payable either", () => {

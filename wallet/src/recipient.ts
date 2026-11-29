@@ -26,27 +26,32 @@ import { fetchNip05Pubkey } from './nip05';
 import { type RequestControls } from './safeFetch';
 
 /**
- * Normalize a Nostr identity string (hex pubkey, `npub1…`, `nprofile1…`,
- * optionally `nostr:`-prefixed) to a lowercase x-only hex pubkey.
- * Undefined when the input is none of those.
+ * Who a Nostr identity string names: a hex pubkey, `npub1…` or `nprofile1…`,
+ * optionally `nostr:`-prefixed, as a lowercase x-only hex pubkey and the
+ * relays an nprofile carries. Undefined when the input is none of those.
+ *
+ * The one reading of a payment request's Nostr target: the transport choice,
+ * the payee shown and the direct-message sender all ask it, so a target is
+ * usable for all of them or for none.
  */
-export function normalizeNostrPubkey(input: string): string | undefined {
+export function parseNostrRecipient(
+  input: string,
+): { pubkey: string; relays?: string[] } | undefined {
   const value = input.trim().replace(/^nostr:/i, '');
-  if (/^[0-9a-f]{64}$/i.test(value)) {
-    return value.toLowerCase();
-  }
+  if (/^[0-9a-f]{64}$/i.test(value)) return { pubkey: value.toLowerCase() };
   try {
     const decoded = nip19.decode(value);
-    if (decoded.type === 'npub') {
-      return decoded.data;
-    }
-    if (decoded.type === 'nprofile') {
-      return decoded.data.pubkey;
-    }
+    if (decoded.type === 'npub') return { pubkey: decoded.data };
+    if (decoded.type === 'nprofile') return decoded.data;
   } catch {
     return undefined;
   }
   return undefined;
+}
+
+/** The pubkey `parseNostrRecipient` reads, or undefined. */
+export function normalizeNostrPubkey(input: string): string | undefined {
+  return parseNostrRecipient(input)?.pubkey;
 }
 
 /**
