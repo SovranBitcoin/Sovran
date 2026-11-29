@@ -21,6 +21,7 @@ import { composeSatoshis } from "../../src/offline";
 import { runConfirmSendEffect } from "../../src/machine/effects";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
+  freshSec,
   reservedCount,
   SEEDED_MINT_URL as MINT_URL,
   seedCoco,
@@ -634,6 +635,62 @@ describe("a local send whose notes changed between the amount screen and Send", 
       expect(await reservedCount(manager)).toBe(0);
       expect(await manager.ops.send.listPrepared()).toEqual([]);
       expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  /** A free 1-sat note and one at 100 ppk, with another send holding the free one. */
+  async function freeNoteTaken(mintUpdatedAtSec: number) {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec,
+      keysets: { free: { unit: "sat" }, paid: { unit: "sat", feePpk: 100 } },
+      proofs: [{ amount: 1 }, { amount: 1, keyset: "paid" }],
+    });
+    const tracker = createWalletContextTracker(manager);
+    await published(tracker);
+    const screenNotes = heldNotes(tracker.getContext(), MINT_URL, "sat");
+    const other = await manager.ops.send.prepare({
+      mintUrl: MINT_URL,
+      amount: 1,
+      unit: "sat",
+      offline: true,
+    });
+    const operations = createDefaultOperations({
+      getManager: () => manager,
+    }) as Parameters<typeof runConfirmSendEffect>[0]["operations"];
+    const confirm = (offline: boolean) =>
+      runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount: 1 },
+        operations,
+        context: { unit: "sat", offline },
+        proofAmounts: screenNotes,
+        getOffline: () => offline,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+    return { manager, tracker, other, operations, confirm };
+  }
+
+  it("makes no token by the online fallback either, when the mint can be asked", async () => {
+    // Fresh stored mint data: the ordinary send prepares without a request,
+    // and Coco's online selection also finds the 100 ppk note an exact match.
+    const { manager, tracker, other, operations, confirm } = await freeNoteTaken(freshSec());
+    const executed = vi.spyOn(manager.ops.send, "execute");
+    try {
+      const result = await confirm(false);
+
+      // Neither the local send nor the fallback made a token of that note.
+      expect(sentSecrets(result)).toBeNull();
+      expect(executed).not.toHaveBeenCalled();
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: "SEND_FAILED",
+        data: { offlineSendRefusal: "no_exact_match" },
+      });
+      expect(await reservedCount(manager)).toBe(1);
+      expect((await manager.ops.send.listPrepared()).map((op) => op.id)).toEqual([other.id]);
+      expect(await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" })).toEqual([1]);
     } finally {
       tracker.dispose();
       await manager.dispose();

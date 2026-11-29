@@ -74,7 +74,11 @@ import {
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
 } from "../mint-capabilities";
-import { preparedSendIsSendable, readNotesByUnit } from "../heldNotes";
+import {
+  preparedSendIsSendable,
+  readNotesByUnit,
+  type PreparedSelection,
+} from "../heldNotes";
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
@@ -229,7 +233,7 @@ function buildMeltEntry(
  */
 async function executeSendWithRescue(
   mgr: Manager,
-  operation: { id: string },
+  operation: { id: string; needsSwap?: boolean } & PreparedSelection,
   input: {
     logPrefix:
       | "executeSend"
@@ -240,9 +244,23 @@ async function executeSendWithRescue(
     executeOptions?: { memo?: string };
     /** Dev mock-fail gate — inside the try so the rescue path is exercised. */
     mockFail?: boolean;
+    /** FOLLOWUP(F291): the two request-paying sends are not checked yet. */
+    uncheckedSelection?: true;
   },
 ): Promise<Awaited<ReturnType<Manager["ops"]["send"]["execute"]>>> {
   const { logPrefix } = input;
+  // Notes that leave as they are, with no swap, are held to the amount
+  // screen's rule first, whichever path prepared the send: Coco selected them
+  // by face value from what was free at that moment. Nothing has left yet.
+  if (
+    !input.uncheckedSelection &&
+    operation.needsSwap !== true &&
+    !(await preparedSendIsSendable(mgr, operation))
+  ) {
+    logger.warn(`operations.${logPrefix}.refused`, { operationId: operation.id });
+    await mgr.ops.send.cancel(operation.id);
+    throw new OfflineSendRefused();
+  }
   try {
     if (input.mockFail) {
       throw new Error("Mock send failure (dev)");
@@ -891,17 +909,6 @@ export function createDefaultOperations(
         ...mintUrlFields(mintUrl),
         amount,
       });
-      // Coco chose by face value from what was free at this moment, which may
-      // not be what the amount screen approved. Nothing has left the wallet.
-      if (!(await preparedSendIsSendable(mgr, prepared, amount))) {
-        logger.warn("operations.executeOfflineSend.refused", {
-          operationId: prepared.id,
-          amount,
-        });
-        await mgr.ops.send.cancel(prepared.id);
-        throw new OfflineSendRefused();
-      }
-
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeOfflineSend",
         executeOptions: { memo: normalizeMemo(memo) },
@@ -1245,6 +1252,7 @@ export function createDefaultOperations(
       });
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeNfcSend",
+        uncheckedSelection: true,
       });
       logger.info("operations.executeNfcSend.tokenCreated", {
         operationId: operation.id,
@@ -1981,6 +1989,7 @@ export function createDefaultOperations(
         // below.
         const { operation, token } = await executeSendWithRescue(mgr, prepared, {
           logPrefix: "executePaymentRequest.nostr",
+          uncheckedSelection: true,
         });
         operationId = operation.id;
         logger.info("operations.executePaymentRequest.nostr.tokenCreated", {

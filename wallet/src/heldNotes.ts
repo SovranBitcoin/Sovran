@@ -128,32 +128,37 @@ export function notesUnavailableAt(
   return !!mintUrl && (walletCtx?.notesUnavailable?.includes(mintUrl) ?? false);
 }
 
+/** What a prepared send says of the proofs it selected. */
+export interface PreparedSelection {
+  mintUrl?: string;
+  unit?: string;
+  inputProofSecrets?: string[];
+}
+
 /**
- * Whether the notes a prepared send selected may leave as a token, by the
- * amount screen's own rule. The screen approved the amount from a snapshot;
- * Coco selects at Send from what is free then, by face value only, so its
- * choice is held to the same rule before a token exists. A selection that is
- * not listed, or cannot be read, does not pass.
+ * Whether the notes a prepared send selected may leave as a token as they
+ * are, by the amount screen's own rule. The screen approved the amount from a
+ * snapshot; Coco selects at Send from what is free then, by face value only.
+ * A selection that is not listed, or cannot be read, does not pass.
  */
 export async function preparedSendIsSendable(
   manager: Manager,
-  prepared: { mintUrl: string; unit: string; inputProofSecrets?: string[] },
-  amount: number,
+  { mintUrl, unit, inputProofSecrets: secrets }: PreparedSelection,
 ): Promise<boolean> {
   try {
-    const secrets = prepared.inputProofSecrets;
-    if (!Array.isArray(secrets)) {
+    if (!mintUrl || !unit || !Array.isArray(secrets)) {
       throw new CocoInternalsError('PreparedSendOperation.inputProofSecrets');
     }
     const [proofs, keysets] = await Promise.all([
-      getProofsBySecrets(manager, prepared.mintUrl, secrets),
-      getMintKeysets(manager, prepared.mintUrl),
+      getProofsBySecrets(manager, mintUrl, secrets),
+      getMintKeysets(manager, mintUrl),
     ]);
     if (proofs.length !== secrets.length) return false;
     // Reserved by this very send: not a reason to leave them out here.
     const selected = proofs.map((proof) => ({ ...proof, usedByOperationId: undefined }));
-    const notes = groupNotesByUnit(selected, keysets)[prepared.unit.toLowerCase()];
-    return !!notes && composeSatoshis(notes, amount).exactMatch;
+    const notes = groupNotesByUnit(selected, keysets)[unit.toLowerCase()] ?? [];
+    const amount = notes.reduce((total, note) => total + note, 0);
+    return notes.length === secrets.length && composeSatoshis(notes, amount).exactMatch;
   } catch (error) {
     logger.error('heldNotes.preparedSend.unreadable', { error: errField(error) });
     return false;

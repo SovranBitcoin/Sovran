@@ -88,10 +88,12 @@ describe("Coco internals the wallet reads", () => {
       expect(prepared).toMatchObject({ mintUrl: MINT_URL, unit: "sat" });
       const selected = await getProofsBySecrets(manager, MINT_URL, prepared.inputProofSecrets);
       expect(selected.map((proof) => Number(proof.amount.toString()))).toEqual([4]);
-      expect(await preparedSendIsSendable(manager, prepared, 4)).toBe(true);
+      expect(await preparedSendIsSendable(manager, prepared)).toBe(true);
+      // Whether it swaps is said too: only a send that does not is checked.
+      expect(prepared.needsSwap).toBe(false);
       // A selection that is not listed cannot be checked, so it does not pass.
       expect(
-        await preparedSendIsSendable(manager, { ...prepared, inputProofSecrets: undefined }, 4),
+        await preparedSendIsSendable(manager, { ...prepared, inputProofSecrets: undefined }),
       ).toBe(false);
       await expect(getProofsBySecrets({} as Manager, MINT_URL, [])).rejects.toThrow(
         "proofRepository.getProofsBySecrets",
