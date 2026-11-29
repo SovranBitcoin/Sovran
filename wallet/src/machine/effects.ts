@@ -827,6 +827,8 @@ function buildNfcWriteBackError(args: {
   rolledBack: boolean;
   stage: 'prepare' | 'write';
   locale: string;
+  /** The send that may still hold ecash, for the notice to open. */
+  operationId?: string;
 }): NfcWriteBackEffectError {
   const tokenOutstanding = args.stage === 'write' && !args.rolledBack;
   // The cause is logged below; what the person needs is that the payment
@@ -860,6 +862,7 @@ function buildNfcWriteBackError(args: {
           authored,
           rolledBack: args.rolledBack,
           stage: args.stage,
+          ...(args.operationId ? { operationId: args.operationId } : {}),
         },
       },
     ],
@@ -1881,11 +1884,27 @@ export function runNfcWriteBackEffect({
 
         await releaseSession(true);
 
+        // The send that may still hold ecash: a token not taken back, or a
+        // reservation the failed send could not cancel.
+        const left = rolledBack
+          ? undefined
+          : (nfcSendResult?.operationId ?? heldOperationIdOf(cause));
+        // Overtaken during the cleanup: the failure is no longer this
+        // machine's to show as a step, but what was left still is the payer's
+        // to know, once, with the send it is about.
+        if (isStale('executeNfcSend.cleanup')) {
+          logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend.cleanup' });
+          return left
+            ? staleEnd(writeStarted ? 'unknown' : 'held', left)
+            : staleEnd('nothing');
+        }
+
         throw buildNfcWriteBackError({
           cause,
           rolledBack,
           stage: nfcSendResult ? 'write' : 'prepare',
           locale,
+          operationId: left,
         });
       }
 

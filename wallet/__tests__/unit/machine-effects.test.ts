@@ -853,6 +853,111 @@ describe('runNfcWriteBackEffect', () => {
     expect(result.isOk() && result.value).toEqual({ kind: 'stale', delivered: false });
   });
 
+  // A reset can also land while the failed tap is cleaning up, after the
+  // check that would have ended it stale. The failure is then no longer this
+  // machine's step to show, but what the tap left is still said once, with
+  // the send it is about.
+  describe('a reset that lands during the cleanup of a failed tap', () => {
+    const made = {
+      token: 'cashuBnfc-token',
+      historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+      operationId: 'operation-1',
+    };
+
+    it.each([
+      ['the token is taken back: nothing to say', { kind: 'reclaimed' as const }, undefined],
+      [
+        'the take-back fails: the payment may have reached the terminal',
+        { kind: 'unknown' as const, reason: 'lookupFailed' as const },
+        'The payment may have reached the terminal. Check your history before you pay again.',
+      ],
+    ])('the write failed and the reset came during the take-back; %s', async (_name, takeBack, message) => {
+      let overtaken = false;
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => made,
+        rollbackSend: vi.fn(async () => {
+          overtaken = true;
+          return takeBack;
+        }),
+        nfcAdapter: {
+          writeToken: async () => Promise.reject(new Error('Tag removed')),
+          releaseSession: vi.fn(async () => {}),
+        },
+        context: sendContext,
+        isStale: () => overtaken,
+      });
+
+      expect(result.isOk() && result.value).toEqual({
+        kind: 'stale',
+        delivered: false,
+        ...(message
+          ? {
+              notifications: [
+                {
+                  type: 'onNfcWriteFailed',
+                  data: { message, stage: 'write', authored: true, rolledBack: false, operationId: 'operation-1' },
+                },
+              ],
+            }
+          : {}),
+      });
+    });
+
+    it('the send failed, its cancel failed, and the reset came while the session closed', async () => {
+      let overtaken = false;
+      const failure = new Error('mint returned 500');
+      markReservationHeld(failure, 'prepared-send-1');
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => Promise.reject(failure),
+        nfcAdapter: {
+          writeToken: vi.fn(async () => {}),
+          releaseSession: vi.fn(async () => {
+            overtaken = true;
+          }),
+        },
+        context: sendContext,
+        isStale: () => overtaken,
+      });
+
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: 'stale',
+        delivered: false,
+        notifications: [
+          {
+            type: 'onNfcWriteFailed',
+            data: { message: RESERVATION_HELD, stage: 'prepare', operationId: 'prepared-send-1' },
+          },
+        ],
+      });
+    });
+
+    // Not overtaken at all: the ordinary failure names the send too, so its
+    // notice can open it, and names none when the ecash came back.
+    it.each([
+      [{ kind: 'unknown' as const, reason: 'lookupFailed' as const }, 'operation-1'],
+      [{ kind: 'reclaimed' as const }, undefined],
+    ])('an ordinary failed write names the send only when it may still hold ecash %#', async (takeBack, operationId) => {
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => made,
+        rollbackSend: vi.fn(async () => takeBack),
+        nfcAdapter: {
+          writeToken: async () => Promise.reject(new Error('Tag removed')),
+          releaseSession: vi.fn(async () => {}),
+        },
+        context: sendContext,
+        isStale: () => false,
+      });
+
+      expect(result.isErr() && result.error.notifications[0].data).toMatchObject({ stage: 'write' });
+      expect(
+        result.isErr() && (result.error.notifications[0].data as { operationId?: string }).operationId,
+      ).toBe(operationId);
+    });
+  });
+
   it('rolls back and releases the NFC session when write-back fails', async () => {
     const writeFailure = new Error('Tag removed');
     const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
