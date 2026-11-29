@@ -11,7 +11,7 @@ interface E2EAccessibilityProbeProps {
 
 /**
  * A 1×1 accessibility node carrying a screen's state, in development builds only.
- * FOLLOWUP(F307): its mounts in the transaction and keyring screens are all that is left.
+ * FOLLOWUP(F308): its mounts in the transaction and keyring screens are all that is left.
  */
 export function E2EAccessibilityProbe({
   testID,

@@ -5,7 +5,7 @@
  * importer and must keep registering for installs that saved them.
  *
  * Renders nothing. The native-test state mirror that used to live here is gone
- * (FOLLOWUP(F307): drop the mount from AppRoot and rename this module).
+ * (FOLLOWUP(F308): drop the mount from AppRoot and rename this module).
  */
 import '@/shared/stores/global/btcMapStore';
 import '@/shared/stores/global/mempoolAddressCache';

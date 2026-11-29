@@ -39,10 +39,6 @@ interface StateSwitchProps<T> {
   wave?: 'region' | 'none';
   /** Passed to `SkeletonContentCrossfade`. */
   exit?: 'fade' | 'none';
-  /** Passed to `SkeletonContentCrossfade`. */
-  surfaceColor?: string;
-  /** Passed to `SkeletonContentCrossfade`. */
-  crossfadeContent?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -59,8 +55,6 @@ export function StateSwitch<T>({
   renderError,
   wave,
   exit,
-  surfaceColor,
-  crossfadeContent,
   style,
   testID,
 }: StateSwitchProps<T>) {
@@ -85,8 +79,6 @@ export function StateSwitch<T>({
       renderContent={renderContent}
       wave={wave}
       exit={exit}
-      surfaceColor={surfaceColor}
-      crossfadeContent={crossfadeContent}
       style={style}
       testID={testID}
     />

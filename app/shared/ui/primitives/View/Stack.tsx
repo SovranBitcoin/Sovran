@@ -1,5 +1,5 @@
 import React from 'react';
-import { FlexStyle, DimensionValue, StyleSheet, View as RNView } from 'react-native';
+import { FlexStyle, StyleSheet, View as RNView } from 'react-native';
 import { View, ViewProps } from './View';
 import { supportsBlur } from '@/shared/lib/version';
 
@@ -9,9 +9,6 @@ export type StackProps = ViewProps & {
   justify?: FlexStyle['justifyContent'];
   flex?: number;
   wrap?: FlexStyle['flexWrap'];
-  flexGrow?: number;
-  flexShrink?: number;
-  flexBasis?: DimensionValue;
 };
 
 /**
@@ -30,9 +27,6 @@ const Stack = React.forwardRef<RNView, StackProps & { direction: 'row' | 'column
       align,
       justify,
       flex,
-      flexGrow,
-      flexShrink,
-      flexBasis,
       wrap,
       style,
       children,
@@ -52,9 +46,6 @@ const Stack = React.forwardRef<RNView, StackProps & { direction: 'row' | 'column
         ...(justify !== undefined && { justifyContent: justify }),
         ...(wrap !== undefined && { flexWrap: wrap }),
         ...(flex !== undefined && { flex }),
-        ...(flexGrow !== undefined && { flexGrow }),
-        ...(flexShrink !== undefined && { flexShrink }),
-        ...(flexBasis !== undefined && { flexBasis }),
         ...(gap !== undefined && { gap }),
       },
       style,

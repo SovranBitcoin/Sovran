@@ -318,7 +318,7 @@ export function useIdentityHeader({
     ),
     /** Pass to `Screen`'s `headerBand`: the name the collapsed bar hands down a line. */
     headerBand: identity ? <IdentityNameBand name={identity.name} progress={progress} /> : null,
-    /** FOLLOWUP(F307): TransactionDetailShell's read is all that is left. */
+    /** FOLLOWUP(F308): TransactionDetailShell's read is all that is left. */
     probe: null,
   };
 }

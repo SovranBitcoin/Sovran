@@ -171,7 +171,7 @@ const LEVEL_CONSOLE_METHOD: Record<LogLevel, 'debug' | 'info' | 'warn' | 'error'
 
 const IS_DEV = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 
-/** FOLLOWUP(F307): the end-to-end test build is gone; AppRoot's read is all that is left. */
+/** FOLLOWUP(F308): the end-to-end test build is gone; AppRoot's read is all that is left. */
 export const IS_E2E_LOG_BUILD = false;
 
 // Master switch: development builds. Store builds short-circuit at the top of

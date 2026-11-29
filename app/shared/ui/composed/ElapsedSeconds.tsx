@@ -44,8 +44,6 @@ interface ElapsedSecondsProps {
   running: boolean;
   size?: number;
   color: string;
-  /** Rendered before the count, e.g. `'· '`. */
-  prefix?: string;
   style?: TextStyle;
   testID?: string;
 }
@@ -56,19 +54,18 @@ interface ElapsedSecondsProps {
  * remote function and Reanimated throws "Tried to synchronously call a Remote
  * Function" the moment the readout first renders.
  */
-function label(totalSeconds: number, prefix: string): string {
+function label(totalSeconds: number): string {
   'worklet';
-  if (totalSeconds < 60) return `${prefix}${totalSeconds}s`;
+  if (totalSeconds < 60) return `${totalSeconds}s`;
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return `${prefix}${minutes}m ${seconds}s`;
+  return `${minutes}m ${seconds}s`;
 }
 
 export const ElapsedSeconds: React.FC<ElapsedSecondsProps> = ({
   running,
   size = 14,
   color,
-  prefix = '',
   style,
   testID,
 }) => {
@@ -108,7 +105,7 @@ export const ElapsedSeconds: React.FC<ElapsedSecondsProps> = ({
   );
 
   const animatedProps = useAnimatedProps<AnimatedTextProps>(() => ({
-    text: label(seconds.get(), prefix),
+    text: label(seconds.get()),
   }));
 
   const readoutStyle = React.useMemo(
@@ -124,7 +121,7 @@ export const ElapsedSeconds: React.FC<ElapsedSecondsProps> = ({
       pointerEvents="none"
       accessibilityRole="text"
       underlineColorAndroid="transparent"
-      defaultValue={label(0, prefix)}
+      defaultValue={label(0)}
       animatedProps={animatedProps}
       testID={testID}
       style={readoutStyle}
