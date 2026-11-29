@@ -12,7 +12,7 @@ import { usePaymentFlowMachine } from 'wallet/react';
 import { useCameraPermissionGate } from '../../hooks/useHandleCameraPermission';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useWalletContextWithOverride } from '@/runtime/WalletProjection';
-import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log, log, useLifecycleLogger } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
@@ -33,8 +33,7 @@ export const cameraRouteParamsSchema = z.object({
     .string()
     .regex(/^[a-z]{2,8}$/, 'unit must be a short lowercase token')
     .optional(),
-  /** The payment root that opened the camera; absent when opened mid-flow. */
-  root: z.enum(['wallet.scan_qr', 'send.scan_qr']).optional(),
+  root: z.unknown().optional(), // `scanRootToken()`; anything else is ignored
 });
 
 interface ScanOutcome {
@@ -117,7 +116,7 @@ function LiveCameraScreen() {
 
   // Once per open: what a scan then sets up must survive a return here.
   useEffect(() => {
-    if (root) clearPaymentContext(root);
+    if (root === scanRootToken()) clearPaymentContext('camera.scan_qr');
   }, [root]);
 
   useEffect(() => {

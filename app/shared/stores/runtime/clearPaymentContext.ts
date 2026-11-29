@@ -6,6 +6,10 @@ import { useNearPaySessionStore } from './nearPayStore';
 import { clearPendingZaps } from './pendingZapStore';
 import { useSendLockStore } from './sendLockStore';
 
+let token: string | undefined;
+/** Marks a camera opened by a Scan QR button; random per run, so no link can carry it. */
+export const scanRootToken = () => (token ??= crypto.getRandomValues(new Uint32Array(4)).join('-'));
+
 /**
  * Clear all in-progress payment "context" — the runtime stores that steer where
  * an ecash Send is routed.

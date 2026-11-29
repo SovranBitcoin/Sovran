@@ -194,6 +194,7 @@ import React from 'react';
 import { AppState } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
+import { rewriteSystemPath } from '@/app/+native-intent';
 import { CameraScreen } from '@/features/camera/screens/CameraScreen/CameraScreen';
 import { SendScreen } from '@/features/send/screens/SendScreen';
 import { WalletScreen } from '@/features/wallet/screens/WalletScreen';
@@ -295,6 +296,36 @@ describe.each(['Wallet', 'Send'] as const)('Scan QR from %s', (from) => {
     expect(lock()).toMatchObject(LOCK);
     close();
   });
+});
+
+it.each(['wallet.scan_qr', 'send.scan_qr', '1', 'true', '', 'undefined'])(
+  'a camera link with root=%j, even just after a scan from Wallet, clears nothing',
+  async (root) => {
+    mockPermission.current = { granted: true, canAskAgain: true };
+    const { close } = await scanFrom('Wallet');
+    close();
+    useAmountDraftStore.getState().stash(DRAFT);
+    useSendLockStore.getState().set(LOCK);
+    const link = new URL(rewriteSystemPath(`sovran://camera?unit=sat&root=${root}`));
+    mockRoute.params = Object.fromEntries(link.searchParams);
+    const camera = await mount(<CameraScreen />);
+    expect(mockMachine.reset).toHaveBeenCalledTimes(2);
+    expect(draft()).toMatchObject(DRAFT);
+    expect(lock()).toMatchObject(LOCK);
+    act(() => camera.unmount());
+  }
+);
+
+it('a camera link after a refused scan from Wallet clears nothing', async () => {
+  mockPermission.current = { granted: false, canAskAgain: false };
+  const { close } = await scanFrom('Wallet');
+  close();
+  mockPermission.current = { granted: true, canAskAgain: true };
+  mockRoute.params = { root: 'wallet.scan_qr' };
+  const camera = await mount(<CameraScreen />);
+  expect(draft()).toMatchObject(DRAFT);
+  expect(lock()).toMatchObject(LOCK);
+  act(() => camera.unmount());
 });
 
 it('a camera opened mid-flow, as from the amount screen, keeps the payment context', async () => {

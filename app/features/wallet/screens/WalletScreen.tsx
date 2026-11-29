@@ -25,7 +25,7 @@ import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { usePaymentFlowMachine } from 'wallet/react';
 import { useWalletContext } from '@/runtime/WalletProjection';
 import { useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
-import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
 import { useAmbientNfcArm } from '@/features/wallet/hooks/useAmbientNfcArm';
 import { useWalletTabFocusPublisher } from '@/features/wallet/hooks/useWalletTabFocusPublisher';
 import { Log, useLifecycleLogger, walletLog } from '@/shared/lib/logger';
@@ -97,14 +97,13 @@ export function WalletScreen() {
     void machine.startReceive({ reset: true });
   };
 
-  // The camera screen asks for permission itself, so the tap opens it at once;
-  // as a payment root (`root`) it clears the context once it can scan.
+  // Opens at once: the camera asks for permission, then clears the context.
   const handleScanQR = () => {
     walletLog.info('wallet.action.scan_qr', { unit: account.unit });
     router.navigate({
       pathname: '/camera',
       // Payment routes carry the mint's REAL unit, never the account unit.
-      params: { root: 'wallet.scan_qr', unit: toRealUnit(account.unit) },
+      params: { root: scanRootToken(), unit: toRealUnit(account.unit) },
     });
   };
 

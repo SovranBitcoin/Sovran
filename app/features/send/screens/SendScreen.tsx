@@ -52,7 +52,7 @@ import { CONTACT_SEARCH_MIN_LENGTH } from '@/shared/lib/contactSearch';
 import { useOverlaidContactSearch } from '@/features/search/hooks/useOverlaidContactSearch';
 import { useQuickPayPeople, type QuickPayPerson } from '@/features/send/hooks/useQuickPayPeople';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
-import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
 import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 import {
   startContactSend as startContactSendTo,
@@ -256,10 +256,8 @@ export function SendScreen({ unit }: { unit: string }) {
   }, [runDestinationScan, trimmed]);
 
   // ── Method handlers ──────────────────────────────────────────────────────
-  // The camera screen asks for permission itself, so the tap opens it at once;
-  // as a payment root (`root`) it clears the context once it can scan.
   const handleQrScan = useCallback(() => {
-    router.navigate({ pathname: '/camera', params: { root: 'send.scan_qr', unit } });
+    router.navigate({ pathname: '/camera', params: { root: scanRootToken(), unit } });
   }, [unit]);
 
   const handleCreateEcash = useCallback(() => {
