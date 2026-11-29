@@ -26,7 +26,6 @@ import {
 import { MonthSelector } from '@/features/transactions/components/MonthSelector';
 import type { MonthItem } from '@/features/transactions/lib/months';
 import { HistoryEntry, SendHistoryEntry } from '@cashu/coco-core';
-import { amountToNumber } from 'wallet/amount';
 import { useHistoryWithMelts } from '@/features/transactions/hooks/useHistoryWithMelts';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
@@ -40,6 +39,7 @@ import { useOfflineStatus } from '@/runtime/connectivity';
 import { belongsToAccount } from '@/shared/lib/cashu/accountScope';
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { cancellableSendsNow, matchesTransactionFilters } from 'wallet';
+import { pendingSweepOf } from '../lib/pendingSweep';
 import type { TransactionFilters } from '../components/TransactionsFilterContext';
 
 const MONTH_SELECTOR_HEIGHT = 48;
@@ -110,17 +110,13 @@ export function TransactionsScreen({
     await reclaimOne(entry.operationId);
   };
 
+  // What "cancel all" will take back right now, and what its button says.
+  const sweep = pendingSweepOf(visiblePendingEcash, isOffline, selectedCurrency);
+
   const handleSweepVisible = async () => {
-    if (isSweeping || visiblePendingEcash.length === 0) return;
-    // Offline, the sweep takes back what needs no mint and leaves the rest.
-    const targets = cancellableSendsNow(visiblePendingEcash, isOffline);
-    if (targets.length === 0) {
-      staticPopup('cancel-transaction-offline');
-      return;
-    }
-    log.info('transactions.pending.sweep.visible.start', {
-      count: visiblePendingEcash.length,
-    });
+    if (isSweeping || !sweep) return;
+    const { targets } = sweep;
+    log.info('transactions.pending.sweep.visible.start', { count: targets.length });
     setIsSweeping(true);
 
     let success = 0;
@@ -140,12 +136,6 @@ export function TransactionsScreen({
       paramPopup('rollback-partial', { success, failed, total: targets.length });
     }
   };
-
-  const totalVisiblePendingAmount = visiblePendingEcash.reduce(
-    (sum, tx) => sum + amountToNumber(tx.amount),
-    0
-  );
-  const visibleUnit = visiblePendingEcash[0]?.unit || selectedCurrency;
 
   const { history, isFetching, loadMore, hasMore } = useHistoryWithMelts(HISTORY_PAGE_SIZE);
 
@@ -240,28 +230,25 @@ export function TransactionsScreen({
   // Since the list spans all months, the sweep covers every cancellable
   // pending send in the list, not just the month currently on screen; the
   // button label carries the exact count and amount.
-  const showSweepFooter = tab === 'Pending' && visiblePendingEcash.length > 0;
-
-  const sweepFooter = showSweepFooter ? (
-    <BottomButtons>
-      <ButtonHandler
-        buttons={[
-          {
-            text: isSweeping ? 'Cancelling...' : `Cancel ${visiblePendingEcash.length} pending`,
-            // The amount does not fit a pill on a small phone and grows
-            // without limit; it is spoken here and shown on the rows above.
-            accessibilityLabel: `Cancel ${visiblePendingEcash.length} pending, ${totalVisiblePendingAmount} ${visibleUnit.toUpperCase()}`,
-            variant: 'primary',
-            icon: 'mdi:broom',
-            loading: isSweeping,
-            disabled: isSweeping,
-            testID: 'transactions-cancel-visible-pending',
-            onPress: handleSweepVisible,
-          },
-        ]}
-      />
-    </BottomButtons>
-  ) : undefined;
+  const sweepFooter =
+    tab === 'Pending' && sweep ? (
+      <BottomButtons>
+        <ButtonHandler
+          buttons={[
+            {
+              text: isSweeping ? 'Cancelling...' : sweep.label,
+              accessibilityLabel: sweep.accessibilityLabel,
+              variant: 'primary',
+              icon: 'mdi:broom',
+              loading: isSweeping,
+              disabled: isSweeping,
+              testID: 'transactions-cancel-visible-pending',
+              onPress: handleSweepVisible,
+            },
+          ]}
+        />
+      </BottomButtons>
+    ) : undefined;
 
   return (
     <Screen
