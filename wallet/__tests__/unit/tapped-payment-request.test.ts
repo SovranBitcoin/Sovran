@@ -416,7 +416,8 @@ describe("a tapped payment request without an amount", () => {
 describe("a scanned request that lists several Nostr transports", () => {
   const inbox = (hex: string) => nip19.nprofileEncode({ pubkey: hex, relays: ["wss://relay.example"] });
   const A = "aa".repeat(32);
-  const B = "bb".repeat(32);
+  // On the curve, as a real key is: the x of secret key 2.
+  const B = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5";
   const transport = (hex: string, ...nips: string[]) => ({
     type: PaymentRequestTransportType.NOSTR,
     target: inbox(hex),
@@ -472,7 +473,8 @@ describe("a scanned request that lists several Nostr transports", () => {
 // shown, labelled and recorded as that, not as its Nostr inbox.
 describe("what a scanned request shows and records is where its ecash goes", () => {
   const A = "aa".repeat(32);
-  const B = "bb".repeat(32);
+  // On the curve, as a real key is: the x of secret key 2.
+  const B = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5";
   const inbox = (hex: string) => nip19.nprofileEncode({ pubkey: hex, relays: ["wss://relay.example"] });
   const viaNostr = (hex: string, ...nips: string[]) => ({
     type: PaymentRequestTransportType.NOSTR,
@@ -570,6 +572,27 @@ describe("what a scanned request shows and records is where its ecash goes", () 
     expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "delivered" });
     expect(w.published().map(({ to }) => to)).toEqual([inbox(B)]);
     expect(w.coco.tokensCreated()).toBe(1);
+  });
+
+  // A target can decode and still name nobody: an npub that carries one
+  // byte, or 32 bytes that are not the x of any point on the curve. A message
+  // cannot be encrypted to either, so neither is chosen.
+  it.each([
+    ["an npub that decodes to a one-byte key", "npub14vcr2qpt"],
+    ["64 hex characters that are no public key", "cd".repeat(32)],
+  ])("[%s, valid B]: B is shown and paid; alone, it is declined", async (_name, target) => {
+    const noKey = { type: PaymentRequestTransportType.NOSTR, target };
+    const w = wallet();
+    await w.tm.machine.scan!(encode([noKey, viaNostr(B, "17")]), { source: "qr" });
+    expect(w.tm.machine.getContext().recipientPubkey).toBe(B);
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "delivered" });
+    expect(w.published().map(({ to }) => to)).toEqual([inbox(B)]);
+
+    const alone = wallet();
+    await alone.tm.machine.scan!(encode([noKey]), { source: "qr" });
+    expect(alone.tm.machine.getContext().recipientPubkey).toBeUndefined();
+    expect(await alone.tm.machine.confirmPaymentRequest()).toEqual({ kind: "failed" });
+    expect(alone.coco.reservations()).toBe(0);
   });
 
   // A `nostr:` prefix is spelling, not a different target: the screen names

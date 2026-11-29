@@ -125,6 +125,9 @@ describe('sendDirectMessageToRelays', () => {
     `nostr:${nip19.nprofileEncode({ pubkey: recipient, relays: ['wss://r.example'] })}`,
     ` ${recipient.toUpperCase()} `,
     'nprofile1notakey',
+    // Decodes, and names no one: one byte, and 32 bytes off the curve.
+    'npub14vcr2qpt',
+    'cd'.repeat(32),
     `nostr:${nip19.noteEncode('a'.repeat(64))}`,
     '',
   ])('addresses %p exactly when the wallet reads it as a recipient', async (target) => {

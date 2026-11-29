@@ -4,7 +4,7 @@ import { createAmountEntryMethodContext } from "../mint-capabilities";
 import { parsePaymentInput } from "../parse";
 import { isValidSatAmount } from "../guards";
 import { paymentRequestDelivery } from "../payment-request";
-import { normalizeNostrPubkey } from "../recipient";
+import { parseNostrRecipient } from "../recipient";
 import { normalizeP2pkLock, type P2pkLockSpec } from "../p2pk";
 import type { Detectors, WalletContext } from "../types";
 import { previewStep, resolveNext, type StepResult } from "./resolveNext";
@@ -167,8 +167,7 @@ function handleExecute(
       // no Nostr payee, whatever other transports it lists.
       const delivery = paymentRequestDelivery(intent.info);
       if (delivery.via === "nostr") {
-        const recipientPubkey = normalizeNostrPubkey(delivery.transport.target);
-        if (recipientPubkey) ctx.recipientPubkey = recipientPubkey;
+        ctx.recipientPubkey = parseNostrRecipient(delivery.transport.target)?.pubkey;
       }
       break;
     }

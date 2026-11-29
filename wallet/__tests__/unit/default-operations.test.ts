@@ -30,12 +30,12 @@ import {
 
 import { defaultDetectors } from "../../src/detectors";
 
-// Changed 2026-11-29 with the owner's approval: the Nostr recipient these
-// tests pay was the placeholder "nprofile1abc", which is not a decodable
-// nprofile. A request's Nostr target must now parse before anything is
-// reserved, so it is a real nprofile (key ab…ab, no relays). The same swap
-// was needed for the one other paid placeholder, "nprofile1nip17" (now key
-// cd…cd). Only those two values changed; no assertion did.
+// Changed 2026-11-29 with the owner's approval: the Nostr recipients these
+// tests pay were the placeholders "nprofile1abc" and "nprofile1nip17", which
+// are not decodable nprofiles. A request's Nostr target must now name a real
+// key before anything is reserved, so each is the nprofile (no relays) of a
+// key on the curve: the public keys of the secret keys 1 and 2. Only those
+// two values changed; no assertion did.
 
 const MINT1 = "https://mint1.example.com";
 
@@ -232,7 +232,7 @@ describe("payment request recipient fees", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -261,7 +261,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", tags }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu", tags }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -287,7 +287,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", ...(tags ? { tags } : {}) }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu", ...(tags ? { tags } : {}) }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -296,7 +296,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqNip17", amount: 100, unit: "sat" });
     expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
     expect(sendNostrDM).toHaveBeenCalledTimes(1);
-    expect(sendNostrDM.mock.calls[0][0].nprofile).toBe("nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks");
+    expect(sendNostrDM.mock.calls[0][0].nprofile).toBe("nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu");
   });
 
   it("sends to the NIP-17 transport when the request also lists one it cannot use", async () => {
@@ -308,7 +308,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       unit: "sat",
       transports: [
         { type: "nostr", target: "nprofile1nip04", tags: [["n", "4"]] },
-        { type: "nostr", target: "nprofile1qqsvmnwdehxumnwdehxumnwdehxumnwdehxumnwdehxumnwdehxumnganty0u", tags: [["n", "17"]] },
+        { type: "nostr", target: "nprofile1qqsvvprlj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaeg6hkryv", tags: [["n", "17"]] },
       ],
     });
     const ops = createDefaultOperations({
@@ -316,7 +316,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       sendNostrDM,
     });
     await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqBoth", amount: 100, unit: "sat" });
-    expect(sendNostrDM.mock.calls.map(([dm]) => dm.nprofile)).toEqual(["nprofile1qqsvmnwdehxumnwdehxumnwdehxumnwdehxumnwdehxumnwdehxumnganty0u"]);
+    expect(sendNostrDM.mock.calls.map(([dm]) => dm.nprofile)).toEqual(["nprofile1qqsvvprlj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaeg6hkryv"]);
   });
 
   it("prepares fiat proofs in the request unit and omits an absent request id", async () => {
@@ -326,7 +326,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "usd",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -353,7 +353,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 8,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -371,7 +371,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [`${MINT1.toUpperCase()}/`],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -389,7 +389,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       amount: 100,
       unit: "sat",
       hasSpendingCondition: true,
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -404,14 +404,14 @@ describe("executePaymentRequest — Nostr transport", () => {
   it.each([false, true])("preserves plain P2PK and refuses extra conditions (tags=%s)", async (tagged) => {
     const pubkey = `02${"ab".repeat(32)}`;
     const request = new PaymentRequest(
-      [{ type: PaymentRequestTransportType.NOSTR, target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      [{ type: PaymentRequestTransportType.NOSTR, target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
       "locked-request", 100, "sat", [MINT1], undefined, undefined,
       { kind: "P2PK", data: pubkey, tags: tagged ? [["sigflag", "SIG_ALL"]] : [] },
     ).toEncodedRequest();
     mockGetPRInfo.mockReturnValue({
       requestId: "locked-request", mints: [MINT1], amount: 100, unit: "sat",
       hasSpendingCondition: true, lockP2pkPubkey: pubkey,
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const manager = createMockManager();
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
@@ -438,7 +438,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -458,7 +458,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     );
     expect(sendNostrDM).toHaveBeenCalledOnce();
     const [{ nprofile: target, message: payloadStr }] = sendNostrDM.mock.calls[0];
-    expect(target).toBe("nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks");
+    expect(target).toBe("nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu");
 
     const payload = JSON.parse(payloadStr);
     expect(payload).toMatchObject({
@@ -482,7 +482,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
@@ -505,7 +505,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
     const ops = createDefaultOperations({
@@ -534,7 +534,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
@@ -553,7 +553,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
     const ops = createDefaultOperations({
@@ -574,7 +574,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -598,7 +598,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 500.5,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -624,7 +624,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     mockGetPRInfo.mockReturnValue({
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
       ...request,
     });
     const ops = createDefaultOperations({
@@ -649,7 +649,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mockGetPRInfo.mockReturnValue({
         amount: 100,
         unit: "sat",
-        transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+        transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
         ...request,
       });
       const ops = createDefaultOperations({
@@ -669,7 +669,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 500,
       unit: "usd",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -1894,7 +1894,7 @@ describe("synthetic history entries keep the operation's unit", () => {
       mints: [MINT1],
       amount: 100,
       unit: "usd",
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -2160,7 +2160,7 @@ describe("executeNfcSend — request with a NUT-10 lock", () => {
     ["a P2PK lock on a request with a Nostr transport", {
       hasSpendingCondition: true,
       lockP2pkPubkey: key,
-      transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks", tags: [["n", "17"]] }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu", tags: [["n", "17"]] }],
     }],
   ])("refuses %s before reserving any ecash", async (_name, lock) => {
     const manager = createMockManager();
@@ -2429,7 +2429,7 @@ describe("payment request supported methods", () => {
       const manager = createMockManager({ mint: melts(...methods) });
       mockGetPRInfo.mockReturnValue({
         ...info([...mints]),
-        transports: [{ type: "nostr", target: "nprofile1qqs2h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cw843ks" }],
+        transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
       });
       const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager, sendNostrDM });
 
