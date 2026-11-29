@@ -983,11 +983,7 @@ function toConfirmSendEffectError(args: {
               ...(args.cause instanceof SendHeldError
                 ? {
                     heldOperationId: args.cause.operationId,
-                    title: getPaymentCopy(
-                      'send.heldAfterRefusal.title',
-                      undefined,
-                      { locale: args.locale },
-                    ),
+                    title: args.cause.title,
                   }
                 : {}),
               ...(copy && refusal

@@ -15,7 +15,6 @@
 // ---------------------------------------------------------------------------
 
 import type { HeldNotes } from './heldNotes';
-import { logger } from './logger';
 import type {
   ExactOfflineAmountIndex,
   CompositionResult,
@@ -52,37 +51,6 @@ function compositionResult(
     nearestUpper,
     elapsedMs: performance.now() - startedAt,
   };
-}
-
-function proofSummary(proofAmounts: number[]): {
-  proofCount: number;
-  validProofCount: number;
-  proofTotal: number;
-} {
-  const valid = proofAmounts.filter(isPositiveInteger);
-  return {
-    proofCount: proofAmounts.length,
-    validProofCount: valid.length,
-    proofTotal: valid.reduce((total, amount) => total + amount, 0),
-  };
-}
-
-function logCompositionResult(
-  coins: number[],
-  result: CompositionResult,
-  reason: string,
-): void {
-  logger.debug('offline.composeSatoshis.result', {
-    ...proofSummary(coins),
-    target: result.target,
-    exactMatch: result.exactMatch,
-    hasNearestLower: result.nearestLower != null,
-    nearestLower: result.nearestLower,
-    hasNearestUpper: result.nearestUpper != null,
-    nearestUpper: result.nearestUpper,
-    elapsedMs: result.elapsedMs,
-    reason,
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -123,15 +91,33 @@ function largestFirstBounds(
 }
 
 /**
- * Whether the notes Coco would send for `amount` must not leave as they are:
- * one is withheld (keyset not stored, or expired), or redeeming them costs all
- * of it (NUT-02, per input), which the recipient's wallet rejects. Replays
- * Coco's selection, which weighs neither. False for a plain list.
+ * The notes that may be sent at all. A withheld note (keyset not stored, or
+ * expired) is left out before anything is searched, never searched and then
+ * rejected: a failed keyset read withholds every note, and that must cost one
+ * pass, not a walk per sum. Coco may still select such a note for an amount
+ * the sound notes make; the check after prepare declines that send.
+ */
+function soundNotes(coins: HeldNotes): HeldNotes {
+  const { withheld, feesPpk } = coins;
+  if (!feesPpk || !withheld?.includes(true)) return coins;
+  const amounts: number[] = [];
+  const fees: (number | null)[] = [];
+  withheld.forEach((isWithheld, index) => {
+    if (isWithheld) return;
+    amounts.push(coins[index]!);
+    fees.push(feesPpk[index] ?? 0);
+  });
+  return Object.assign(amounts, { feesPpk: fees });
+}
+
+/**
+ * Whether redeeming the notes Coco would send for `amount` costs all of it
+ * (NUT-02, per input): the recipient's wallet rejects such a token. Replays
+ * Coco's selection, which does not weigh the fee. False for a plain list.
  */
 function feeConsumes(coins: HeldNotes, amount: number): boolean {
   const fees = coins.feesPpk;
   if (!fees) return false;
-  let withheld = false;
   const order = coins
     .map((_, index) => index)
     .sort(
@@ -146,18 +132,12 @@ function feeConsumes(coins: HeldNotes, amount: number): boolean {
     if (coin <= 0 || coin > remaining) continue;
     remaining -= coin;
     ppk += fees[index] ?? 0;
-    withheld ||= coins.withheld?.[index] === true;
   }
-  return remaining === 0 && (withheld || Math.ceil(ppk / 1000) >= amount);
+  return remaining === 0 && Math.ceil(ppk / 1000) >= amount;
 }
 
-/**
- * The largest amount `feeConsumes` could refuse: the most any selection can
- * cost to redeem, or any amount at all once a note is withheld. 0 for a plain
- * list.
- */
+/** The most any selection of these notes can cost to redeem; 0 for a plain list. */
 function maxRedemptionFee(coins: HeldNotes): number {
-  if (coins.withheld?.includes(true)) return Infinity;
   const ppk = (coins.feesPpk ?? []).reduce<number>(
     (total, fee) => total + (fee ?? 0),
     0,
@@ -174,35 +154,21 @@ function maxRedemptionFee(coins: HeldNotes): number {
  * nearest amounts below and above it that it can.
  */
 export function composeSatoshis(
-  coins: HeldNotes,
+  held: HeldNotes,
   target: number,
 ): CompositionResult {
+  const coins = soundNotes(held);
   const t0 = performance.now();
   const done = (
     exactMatch: boolean,
     nearestLower: number | null,
     nearestUpper: number | null,
-    reason: string,
-  ): CompositionResult => {
-    const result = compositionResult(
-      exactMatch,
-      target,
-      nearestLower,
-      nearestUpper,
-      t0,
-    );
-    logCompositionResult(coins, result, reason);
-    return result;
-  };
+  ): CompositionResult =>
+    compositionResult(exactMatch, target, nearestLower, nearestUpper, t0);
 
   const valid = coins.filter((c) => c > 0);
   if (valid.length === 0) {
-    return done(
-      false,
-      null,
-      null,
-      coins.length === 0 ? 'empty-proofs' : 'no-positive-proofs',
-    );
+    return done(false, null, null);
   }
 
   const totalSum = valid.reduce((a, b) => a + b, 0);
@@ -213,27 +179,25 @@ export function composeSatoshis(
     !Number.isSafeInteger(totalSum) ||
     !Number.isSafeInteger(target)
   ) {
-    return done(false, null, null, 'unsafe-amounts');
+    return done(false, null, null);
   }
 
   if (target <= 0) {
-    return done(false, null, Math.min(...valid), 'non-positive-target');
+    return done(false, null, Math.min(...valid));
   }
 
   const largestFirst = [...valid].sort((a, b) => b - a);
   const bounds = largestFirstBounds(largestFirst, target);
-  // Only an amount no larger than the dearest redemption can be consumed.
+  // Only an amount no larger than the dearest redemption F can be consumed,
+  // and F is at most one unit per 1000 ppk held (so at most the note count
+  // at 1000 ppk). The loops below replay the walk, a sort and a pass, for at
+  // most F + 1 amounts each: O(F n log n), whatever the number of notes.
   const dearest = maxRedemptionFee(coins);
   if (
     dearest === 0 ||
     (bounds.lower > dearest && (bounds.upper ?? Infinity) > dearest)
   ) {
-    return done(
-      bounds.lower === target,
-      bounds.lower || null,
-      bounds.upper,
-      'largest-first',
-    );
+    return done(bounds.lower === target, bounds.lower || null, bounds.upper);
   }
   // The nearest amounts either side that a recipient can still redeem.
   let lower = bounds.lower;
@@ -245,7 +209,7 @@ export function composeSatoshis(
     const next = largestFirstBounds(largestFirst, upper + 1);
     upper = next.lower === upper + 1 ? next.lower : next.upper;
   }
-  return done(lower === target, lower || null, upper, 'largest-first-less-fee');
+  return done(lower === target, lower || null, upper);
 }
 
 // ---------------------------------------------------------------------------
@@ -305,18 +269,6 @@ export function composeFiat(
       nearestUpperFiat: null,
       elapsedMs: performance.now() - t0,
     };
-    logger.debug('offline.composeFiat.result', {
-      ...proofSummary(coins),
-      requestedFiat: result.requestedFiat,
-      satsPerFiat,
-      satoshiIntervalLow: satoshiInterval[0],
-      satoshiIntervalHigh: satoshiInterval[1],
-      exactFiatMatch: result.exactFiatMatch,
-      matchedSatoshis: result.matchedSatoshis,
-      hasNearestLowerFiat: false,
-      hasNearestUpperFiat: false,
-      elapsedMs: result.elapsedMs,
-    });
     return result;
   }
 
@@ -363,20 +315,6 @@ export function composeFiat(
     nearestUpperFiat,
     elapsedMs: performance.now() - t0,
   };
-  logger.debug('offline.composeFiat.result', {
-    ...proofSummary(coins),
-    requestedFiat: result.requestedFiat,
-    satsPerFiat,
-    satoshiIntervalLow: satoshiInterval[0],
-    satoshiIntervalHigh: satoshiInterval[1],
-    exactFiatMatch: result.exactFiatMatch,
-    matchedSatoshis: result.matchedSatoshis,
-    hasNearestLowerFiat: result.nearestLowerFiat != null,
-    nearestLowerSatoshis: result.nearestLowerFiat?.satoshis ?? null,
-    hasNearestUpperFiat: result.nearestUpperFiat != null,
-    nearestUpperSatoshis: result.nearestUpperFiat?.satoshis ?? null,
-    elapsedMs: result.elapsedMs,
-  });
   return result;
 }
 
@@ -391,17 +329,14 @@ export function composeFiat(
  * for a sum smaller than the proof.
  */
 export function buildExactOfflineAmountIndex(
-  proofAmounts: HeldNotes,
+  held: HeldNotes,
 ): ExactOfflineAmountIndex {
+  // The balance counts every note; only the sound ones are offered.
+  const total = held.filter(isPositiveInteger).reduce((a, b) => a + b, 0);
+  const proofAmounts = soundNotes(held);
   const valid = proofAmounts.filter(isPositiveInteger);
-  const total = valid.reduce((a, b) => a + b, 0);
 
-  if (valid.length === 0 || total === 0) {
-    logger.debug('offline.exactAmountIndex.result', {
-      ...proofSummary(proofAmounts),
-      reachableCount: 0,
-      reason: 'empty',
-    });
+  if (valid.length === 0) {
     return { reachableSums: [], totalReadyBalance: total };
   }
 
@@ -418,11 +353,6 @@ export function buildExactOfflineAmountIndex(
   const reachableSums = [...sums]
     .filter((s) => s > 0 && !(s <= dearest && feeConsumes(proofAmounts, s)))
     .sort((a, b) => a - b);
-  logger.debug('offline.exactAmountIndex.result', {
-    ...proofSummary(proofAmounts),
-    reachableCount: reachableSums.length,
-    reason: 'built',
-  });
   return {
     reachableSums,
     totalReadyBalance: total,

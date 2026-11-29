@@ -87,31 +87,108 @@ describe('a note whose keyset is missing or has expired', () => {
     expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([]);
   });
 
-  it('is not exact when the keyset has expired, and neither is any amount Coco would use it for', () => {
-    // The 8 has expired. Coco takes it first for 8, 12 and 16.
+  it('is left out before anything is searched: the sound notes alone decide', () => {
+    // The 8 has expired. What can be sent is what the two 4s make.
     const notes = notesWithFees([4, 4, 8], [0, 0, 0], [false, false, true]);
 
     expect(composeSatoshis(notes, 4).exactMatch).toBe(true);
-    expect(composeSatoshis(notes, 8)).toMatchObject({
+    expect(composeSatoshis(notes, 8).exactMatch).toBe(true);
+    expect(composeSatoshis(notes, 12)).toMatchObject({
       exactMatch: false,
-      nearestLower: 4,
+      nearestLower: 8,
       nearestUpper: null,
     });
-    expect(composeSatoshis(notes, 12).exactMatch).toBe(false);
-    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([4]);
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([4, 8]);
+    // The balance is still all of it: only what is offered offline changes.
+    expect(buildExactOfflineAmountIndex(notes).totalReadyBalance).toBe(16);
   });
 
-  it('is skipped when Coco would take a sound note of the same amount first', () => {
-    // Equal amounts: Coco takes the cheaper to redeem. The expired one is the
-    // dearer here, so 4 is the sound note, and 8 needs both.
-    const notes = notesWithFees([4, 4], [100, 0], [true, false]);
+  it('leaves the fee rule to the notes that remain', () => {
+    // The sound 1 costs its whole value to redeem; the expired one is not counted.
+    const notes = notesWithFees([1, 1], [100, 0], [false, true]);
 
-    expect(composeSatoshis(notes, 4).exactMatch).toBe(true);
-    expect(composeSatoshis(notes, 8).exactMatch).toBe(false);
-    // The other way round, Coco reaches for the expired one first.
-    expect(composeSatoshis(notesWithFees([4, 4], [0, 100], [true, false]), 4).exactMatch).toBe(
-      false,
+    expect(composeSatoshis(notes, 1).exactMatch).toBe(false);
+    expect(composeSatoshis(notes, 2).exactMatch).toBe(false);
+  });
+});
+
+/**
+ * Work, not time. A keyset read that fails withholds every note at a mint,
+ * and the amount screen asks about amounts on every keystroke: searching the
+ * sums of withheld notes only to reject each one took seconds for 20 notes.
+ * Each test counts how often a note's keyset facts are read.
+ */
+describe('how much is searched', () => {
+  const powers = Array.from({ length: 20 }, (_, index) => 2 ** index);
+  /** `notes` with its keyset facts behind counters. */
+  function counted(amounts: number[], fees: number[], withheld: boolean[]) {
+    const reads = { count: 0 };
+    const counting = <T extends object>(list: T): T =>
+      new Proxy(list, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) reads.count += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    return { notes: notesWithFees([...amounts], counting(fees), counting(withheld)), reads };
+  }
+
+  it('searches nothing when every note is withheld', () => {
+    const { notes, reads } = counted(
+      powers,
+      powers.map(() => 0),
+      powers.map(() => true),
     );
+
+    expect(composeSatoshis(notes, 600_000)).toMatchObject({
+      exactMatch: false,
+      nearestLower: null,
+      nearestUpper: null,
+    });
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toEqual([]);
+    // One pass over the notes to leave them out, per call. The sums of 20
+    // powers of two number 1,048,575.
+    expect(reads.count).toBeLessThanOrEqual(4 * powers.length);
+  });
+
+  it('searches only the sound notes when half are withheld', () => {
+    const { notes, reads } = counted(
+      powers,
+      powers.map(() => 0),
+      powers.map((_, index) => index % 2 === 1),
+    );
+
+    // The sound notes are 1, 4, 16, …: 5 is 4 + 1, 2 is not made.
+    expect(composeSatoshis(notes, 5).exactMatch).toBe(true);
+    expect(composeSatoshis(notes, 2)).toMatchObject({
+      exactMatch: false,
+      nearestLower: 1,
+      nearestUpper: 4,
+    });
+    expect(buildExactOfflineAmountIndex(notes).reachableSums).toHaveLength(2 ** 10 - 1);
+    expect(reads.count).toBeLessThanOrEqual(6 * 2 * powers.length);
+  });
+
+  it('is bounded by the dearest redemption for many sound notes that charge a fee', () => {
+    // 64 notes of 1 at 100 ppk: any selection costs at most ceil(6400 / 1000) = 7.
+    const count = 64;
+    const { notes, reads } = counted(
+      Array.from({ length: count }, () => 1),
+      Array.from({ length: count }, () => 100),
+      Array.from({ length: count }, () => false),
+    );
+
+    // 1 is consumed by its fee; so is nothing from 2 up (2 costs 1).
+    expect(composeSatoshis(notes, 1)).toMatchObject({
+      exactMatch: false,
+      nearestLower: null,
+      nearestUpper: 2,
+    });
+    expect(composeSatoshis(notes, 40).exactMatch).toBe(true);
+    // At most 2 x (7 + 1) replays of the walk per call, each one sort and one
+    // pass: nowhere near the 2^64 subsets.
+    const perReplay = count * (2 * Math.ceil(Math.log2(count)) + 2);
+    expect(reads.count).toBeLessThanOrEqual(2 * 2 * 8 * perReplay);
   });
 });
 

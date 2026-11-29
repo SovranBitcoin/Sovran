@@ -202,6 +202,7 @@ export class UnitRateUnavailableError extends Error {
  * reserved. History lists it with Cancel, which releases them.
  */
 export class SendHeldError extends AuthoredError {
+  readonly title = getPaymentCopy("send.heldAfterRefusal.title");
   constructor(
     readonly operationId: string,
     cause: unknown,
