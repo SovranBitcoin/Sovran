@@ -38,17 +38,7 @@ const WEB_WALLET_HOSTS: readonly {
  * Remove zero-width characters and BOM, then trim whitespace.
  */
 export function sanitizeInput(value: string): string {
-  const zeroWidthMatches = value.match(ZERO_WIDTH_RE);
-  const sanitized = value.replace(ZERO_WIDTH_RE, '').trim();
-  if (sanitized.length !== value.length || zeroWidthMatches) {
-    logger.debug('normalize.sanitize.changed', {
-      inputLength: value.length,
-      outputLength: sanitized.length,
-      zeroWidthCount: zeroWidthMatches?.length ?? 0,
-      trimmed: sanitized.length !== value.replace(ZERO_WIDTH_RE, '').length,
-    });
-  }
-  return sanitized;
+  return value.replace(ZERO_WIDTH_RE, '').trim();
 }
 
 /**
@@ -56,15 +46,7 @@ export function sanitizeInput(value: string): string {
  */
 export function safeDecodeURIComponent(value: string): string {
   try {
-    const decoded = decodeURIComponent(value);
-    if (decoded !== value) {
-      logger.debug('normalize.decode.changed', {
-        inputLength: value.length,
-        outputLength: decoded.length,
-        percentCount: (value.match(/%/g) ?? []).length,
-      });
-    }
-    return decoded;
+    return decodeURIComponent(value);
   } catch {
     logger.warn('normalize.decode.failed', {
       inputLength: value.length,
@@ -80,25 +62,11 @@ export function safeDecodeURIComponent(value: string): string {
  */
 export function stripPrefixes(value: string, prefixes: string[]): string {
   let next = sanitizeInput(value);
-  let strippedCount = 0;
-  const strippedPrefixes: string[] = [];
 
   for (;;) {
     const lower = next.toLowerCase();
     const matched = prefixes.find((p) => lower.startsWith(p));
-    if (!matched) {
-      if (strippedCount > 0) {
-        logger.debug('normalize.prefixes.stripped', {
-          inputLength: value.length,
-          outputLength: next.length,
-          strippedCount,
-          prefixes: strippedPrefixes,
-        });
-      }
-      return next;
-    }
-    strippedCount += 1;
-    strippedPrefixes.push(matched);
+    if (!matched) return next;
     next = next.slice(matched.length).trim();
   }
 }
@@ -138,10 +106,6 @@ export function stripCashuPrefixes(value: string): string {
 function extractWebWalletToken(value: string): string | null {
   const trimmed = sanitizeInput(value);
   if (!/^https?:\/\//i.test(trimmed)) {
-    logger.debug('normalize.webWallet.skipped', {
-      reason: 'not_http_url',
-      inputLength: trimmed.length,
-    });
     return null;
   }
 
@@ -161,33 +125,15 @@ function extractWebWalletToken(value: string): string | null {
     if (entry.source === 'query' && entry.param) {
       const raw = url.searchParams.get(entry.param);
       if (raw) {
-        const token = safeDecodeURIComponent(raw).trim();
-        logger.info('normalize.webWallet.tokenExtracted', {
-          host,
-          source: entry.source,
-          param: entry.param,
-          tokenLength: token.length,
-        });
-        return token;
+        return safeDecodeURIComponent(raw).trim();
       }
     } else if (entry.source === 'fragment') {
       const frag = url.hash.replace(/^#/, '');
       if (frag) {
-        const token = safeDecodeURIComponent(frag).trim();
-        logger.info('normalize.webWallet.tokenExtracted', {
-          host,
-          source: entry.source,
-          tokenLength: token.length,
-        });
-        return token;
+        return safeDecodeURIComponent(frag).trim();
       }
     }
   }
-  logger.debug('normalize.webWallet.noToken', {
-    host,
-    queryKeyCount: Array.from(url.searchParams.keys()).length,
-    hasFragment: url.hash.length > 0,
-  });
   return null;
 }
 
@@ -233,16 +179,6 @@ export function inputVariants(raw: string): Set<string> {
     variants.add(webWalletToken);
     variants.add(stripGenericPrefixes(webWalletToken));
   }
-
-  logger.debug('normalize.inputVariants.result', {
-    rawLength: raw.length,
-    sanitizedLength: sanitized.length,
-    variantCount: variants.size,
-    addedStripped: stripped !== sanitized,
-    addedDecodedRaw: decodedRaw !== sanitized,
-    addedDecodedStripped: decodedStripped !== stripped,
-    webWalletTokenLength: webWalletToken?.length ?? null,
-  });
 
   return variants;
 }

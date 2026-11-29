@@ -133,10 +133,6 @@ const MintInfoRow = z.looseObject({
   /** The NUT-06 nostr contact as nagg resolved it, hex. */
   operatorPubkey: z.string().max(128).optional().catch(undefined),
 });
-const MintInfoResponse = z.looseObject({
-  mints: z.array(MintInfoRow).max(64),
-  identities: NaggIdentitiesSchema.optional(),
-});
 export type MintInfoRow = z.infer<typeof MintInfoRow>;
 // nagg's mint-info changelog: every tracked mint's NUT-06 revisions, newest
 // first, each carrying the RFC-6902 patch that produced it. Lenient like
@@ -633,7 +629,7 @@ export const MINT_INFO_MAX_URLS = 50;
 export const fetchMintInfos = async (
   mintUrls: readonly string[],
   controls?: RequestControls
-): Promise<Result<z.infer<typeof MintInfoResponse>['mints'], Error>> => {
+): Promise<Result<MintInfoRow[], Error>> => {
   const { normalizeMintUrlKey } = require('@/shared/lib/url') as {
     normalizeMintUrlKey: typeof import('@/shared/lib/url').normalizeMintUrlKey;
   };

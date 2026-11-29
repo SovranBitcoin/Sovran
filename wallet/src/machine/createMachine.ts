@@ -3,7 +3,6 @@ import { parsePaymentInput } from "../parse";
 import { rankMintCandidates } from "../mint-selection";
 import { isValidSatAmount } from "../guards";
 import { defaultDetectors } from "../detectors";
-import type { P2pkLockSpec } from "../p2pk";
 import { createMintRowRules } from "../mint-list-rows";
 import {
   failedOperationOf,
@@ -45,19 +44,14 @@ import {
 } from "./meltPayTarget";
 import { meltQuotePreviewMatches } from "./meltQuotePreview";
 import { heldNotes } from "../heldNotes";
-import type { UnitAmount } from "../amount-actions";
 import type { MintListItem, PaymentOption } from "../types";
 import type {
   CreateMachineConfig,
-  AmountEntryDisplayMetadata,
-  Destination,
   ExecutionState,
   FlowContext,
   FlowEvent,
   FlowStep,
   SendFallbackId,
-  MeltQuoteMethod,
-  MintQuoteMethod,
   MintSelectorScope,
   NfcIOAdapter,
   PaymentMachine,
@@ -65,10 +59,8 @@ import type {
   PaymentRequestPreviewPhase,
   MeltPreviewPhase,
   ProcessResult,
-  RecipientProfile,
   ScanOptions,
   ScanSourceResult,
-  SendEntrySource,
   StepDataMap,
 } from "./types";
 
@@ -234,10 +226,6 @@ type NfcTapEnd =
   | { kind: "paid" }
   | { kind: "stopped"; error?: StepDataMap["error"] }
   | { kind: "threw"; error: unknown };
-
-// ---------------------------------------------------------------------------
-// createPaymentMachine
-// ---------------------------------------------------------------------------
 
 export function createPaymentMachine(
   config: CreateMachineConfig,
@@ -930,7 +918,7 @@ export function createPaymentMachine(
     // Sorted with the SAME comparator the async enrichment uses, so the
     // first painted frame is already in the final order and the enriched
     // rows land without re-shuffling the list.
-    const items = walletCtx.trustedMintUrls
+    return walletCtx.trustedMintUrls
       .map((mintUrl): MintListItem => {
         const balance =
           balanceByCandidate.get(mintUrl) ??
@@ -946,12 +934,6 @@ export function createPaymentMachine(
         };
       })
       .sort(compareMintDisplayOrder);
-    logger.debug("machine.selectMint.fallbackItems", {
-      candidateCount: data.candidates.length,
-      itemCount: items.length,
-      scope: data.scope ?? null,
-    });
-    return items;
   }
 
   function startMintListEnrichment(
@@ -2594,22 +2576,10 @@ export function createPaymentMachine(
         }
       : undefined;
 
-  const enterAmount = (
-    amount: UnitAmount,
-    mintUrl: string,
-    opts?: {
-      destination?: Destination;
-      mintQuoteMethod?: MintQuoteMethod;
-      meltQuoteMethod?: MeltQuoteMethod;
-      offline?: boolean;
-      meltTarget?: string;
-      meltTargetIsNpcFallback?: boolean;
-      recipientPubkey?: string;
-      recipientProfile?: RecipientProfile;
-      /** See the AMOUNT_ENTERED event — tri-state: leave, clear, or set. */
-      p2pkLock?: P2pkLockSpec | null;
-      amountEntryDisplay?: AmountEntryDisplayMetadata;
-    },
+  const enterAmount: PaymentMachine["enterAmount"] = (
+    amount,
+    mintUrl,
+    opts,
   ) =>
     send({
       type: "AMOUNT_ENTERED",
@@ -2680,17 +2650,7 @@ export function createPaymentMachine(
     return send({ type: "START_SEND" });
   };
 
-  const startSendEcash = (opts?: {
-    reset?: boolean;
-    meltTarget?: string;
-    meltTargetIsNpcFallback?: boolean;
-    recipientPubkey?: string;
-    recipientProfile?: RecipientProfile;
-    p2pkLockPubkey?: string;
-    p2pkLock?: P2pkLockSpec;
-    allowedMints?: string[];
-    entrySource?: SendEntrySource;
-  }) => {
+  const startSendEcash: PaymentMachine["startSendEcash"] = (opts) => {
     if (opts?.reset) resetInternal();
     return send({
       type: "START_SEND_ECASH",

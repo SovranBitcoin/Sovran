@@ -1,11 +1,12 @@
-import { getEventHash, verifyEvent } from 'nostr-tools/pure';
+import { verifyEvent } from 'nostr-tools/pure';
 import type { WebSocketLike } from '../websocket';
 import { createRelaySocketPool, type RelaySocketPool } from './socket-pool';
 import { ok, err, type Result } from 'neverthrow';
 import { DEFAULT_TIMEOUT_MS, type RequestControls } from '../../timeout';
 import type { NaggError } from '../../errors';
 import { nostrLog } from '../../log';
-import { signedFieldsOf } from '../verify';
+import type { RawWireEvent } from '../event';
+import { hashesToId, signedFieldsOf } from '../verify';
 
 // ---------------------------------------------------------------------------
 // Raw-relay pool protocol (tier 3, the floor)
@@ -47,14 +48,7 @@ export type NostrFilter = {
   search?: string;
 } & { [tag: `#${string}`]: string[] | undefined };
 
-export type RawRelayEvent = {
-  id?: string;
-  pubkey?: string;
-  kind: number;
-  content?: string;
-  tags?: unknown;
-  created_at?: number;
-};
+export type RawRelayEvent = RawWireEvent;
 
 /**
  * Kinds whose handling depends on who signed them: the DM envelopes, NIP-17
@@ -96,15 +90,6 @@ function createSignatureVerifier(verify: SignatureCheck): (event: SignedEvent) =
     }
     return true;
   };
-}
-
-function hashesToId(event: Parameters<typeof getEventHash>[0] & { id: string }): boolean {
-  try {
-    return getEventHash(event) === event.id;
-  } catch {
-    // Not serialisable as an event.
-    return false;
-  }
 }
 
 /**

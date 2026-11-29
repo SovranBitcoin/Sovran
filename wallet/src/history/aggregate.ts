@@ -20,7 +20,6 @@ import type {
   ReceiveOperation,
 } from "@cashu/coco-core";
 
-import { logger } from "../logger";
 import { inFlightReceiveToHistoryEntry } from "./inFlightReceives";
 import { pendingPaymentRequestToHistoryEntry } from "./pendingPaymentRequests";
 
@@ -31,7 +30,6 @@ export async function listInFlightReceiveEntries(
   manager: Manager,
 ): Promise<HistoryEntry[]> {
   const ops: ReceiveOperation[] = await manager.ops.receive.listInFlight();
-  logger.debug("history.aggregate.inFlightReceives", { count: ops.length });
   return ops.map(inFlightReceiveToHistoryEntry);
 }
 
@@ -64,10 +62,6 @@ export async function listPendingPaymentRequestEntries(
     await manager.paymentRequests.incoming.list({ state: "active" });
   const cutoff = now - PENDING_PAYMENT_REQUEST_MAX_AGE_MS;
   const fresh = ops.filter((op) => op.singleUse && op.createdAt >= cutoff);
-  logger.debug("history.aggregate.pendingPaymentRequests", {
-    count: ops.length,
-    shown: fresh.length,
-  });
   return fresh.map(pendingPaymentRequestToHistoryEntry);
 }
 

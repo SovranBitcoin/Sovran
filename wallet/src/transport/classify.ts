@@ -84,11 +84,6 @@ export function classifyMeshToken(
   let p2pkCount = 0;
   let otherConditionCount = 0;
 
-  logger.debug("transport.classifyMeshToken.start", {
-    tokenLength: tokenString.length,
-    hasProfileKey: myKey.length > 0,
-  });
-
   try {
     // No mint keysets are available on the mesh path, and none are needed:
     // the lock is in each proof's secret, not its keyset id. Reading metadata
@@ -172,16 +167,6 @@ export function classifyMeshToken(
       amount,
       unit,
     };
-    logger.info("transport.classifyMeshToken.result", {
-      classification,
-      ...mintUrlFields(mintUrl),
-      amount,
-      unit,
-      proofCount: token.proofs.length,
-      p2pkCount,
-      lockedToMeCount,
-      otherConditionCount,
-    });
     return result;
   } catch (err) {
     logger.warn("transport.classifyMeshToken.decodeFailed", {
@@ -212,8 +197,5 @@ function isWellKnownConditionSecret(secret: string): boolean {
  * this.
  */
 export function meshTokenDedupeKey(tokenString: string): string {
-  logger.debug("transport.meshTokenDedupeKey", {
-    tokenLength: tokenString.length,
-  });
   return bytesToHex(sha256(utf8ToBytes(tokenString)));
 }

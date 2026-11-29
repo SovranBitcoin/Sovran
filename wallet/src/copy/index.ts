@@ -1,10 +1,7 @@
 export {
   createPaymentCopyResolver,
   getPaymentCopy,
-  resolvePaymentCopy,
+  type PaymentCopyResolver,
 } from './resolve';
-export { createPaymentCopyGroups } from './groups';
-export type {
-  PaymentCopyKey,
-  PaymentCopyResolver,
-} from './types';
+export { paymentToastCopy } from './toast';
+export type { PaymentCopyKey } from './defaults';

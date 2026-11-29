@@ -1,28 +1,6 @@
 import { NetworkError, HttpResponseError } from "@cashu/coco-core";
 
-import { logger } from "./logger";
 import { getPaymentCopy } from "./copy";
-
-function summarizeError(err: unknown): Record<string, unknown> {
-  if (err instanceof HttpResponseError) {
-    return {
-      errorKind: "http-response",
-      status: err.status,
-      name: err.name,
-      messageLength: err.message.length,
-    };
-  }
-  if (err instanceof Error) {
-    return {
-      errorKind: err instanceof NetworkError ? "network" : "error",
-      name: err.name,
-      messageLength: err.message.length,
-    };
-  }
-  return {
-    errorKind: err == null ? "nullish" : typeof err,
-  };
-}
 
 /** Coco's wrappers for a mint that could not be read while refreshing it. */
 const MINT_UNREACHABLE_ERROR_NAMES = new Set([
@@ -56,10 +34,6 @@ export function isMintOfflineError(err: unknown): boolean {
     }
     current = current instanceof Error ? current.cause : undefined;
   }
-  logger.debug("errors.mintOffline.classify", {
-    ...summarizeError(err),
-    result,
-  });
   return result;
 }
 

@@ -42,9 +42,6 @@ export function parseHistoryEntryOnce(
   raw: string | null | undefined,
 ): ParsedHistoryEntry | null {
   if (!raw) {
-    logger.debug('historyEntry.parseSkipped', {
-      reason: raw == null ? 'nullish' : 'empty',
-    });
     return null;
   }
   const json = parseJson(raw);
@@ -64,17 +61,5 @@ export function parseHistoryEntryOnce(
     });
     return null;
   }
-  const parsed = result.data;
-  logger.debug('historyEntry.parseSucceeded', {
-    rawLength: raw.length,
-    keyCount: Object.keys(parsed).length,
-    hasId: !!parsed.id,
-    idLength: parsed.id?.length ?? 0,
-    type: parsed.type ?? null,
-    amount: parsed.amount ?? null,
-    metadataKeyCount: parsed.metadata
-      ? Object.keys(parsed.metadata).length
-      : 0,
-  });
-  return parsed;
+  return result.data;
 }

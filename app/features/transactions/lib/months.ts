@@ -54,29 +54,3 @@ export function monthItemsFromKeys(keys: Iterable<string>): MonthItem[] {
   const items = unique.map(monthItemFromKey).filter((item): item is MonthItem => item !== null);
   return items.sort((a, b) => (a.year !== b.year ? b.year - a.year : b.month - a.month));
 }
-
-/**
- * Index of the first section (in display order) belonging to `monthKey`.
- *
- * `sections` is NOT assumed chronological: the All tab concatenates
- * pending → confirmed → expired blocks, so an old stuck-pending section can
- * precede newer confirmed ones. The fallback therefore compares month VALUES
- * (nearest older month, i.e. the largest key below the requested one) rather
- * than trusting array order. Returns -1 only when `sections` is empty.
- */
-export function findScrollIndexForMonth(
-  sections: readonly { monthKey: string }[],
-  monthKey: string
-): number {
-  const exact = sections.findIndex((section) => section.monthKey === monthKey);
-  if (exact >= 0) return exact;
-
-  let best = -1;
-  for (let i = 0; i < sections.length; i++) {
-    const key = sections[i].monthKey;
-    if (key >= monthKey) continue;
-    if (best === -1 || key > sections[best].monthKey) best = i;
-  }
-  if (best >= 0) return best;
-  return sections.length - 1;
-}

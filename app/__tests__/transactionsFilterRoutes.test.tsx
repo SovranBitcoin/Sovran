@@ -129,7 +129,7 @@ it('opens the sheet with every filter under its own name, at its default', () =>
   open({});
   expect(sheetParams()).toEqual({ pathname: '/filters', params: DEFAULT_SHEET_PARAMS });
   expect(header().badge).toBe(0);
-  expect(mockScreenProps).toMatchObject({ filters: DEFAULT_SHEET_PARAMS, filterMonth: null });
+  expect(mockScreenProps).toMatchObject({ filters: DEFAULT_SHEET_PARAMS });
 });
 
 it('takes every filter param, shows it on the list and the badge, and hands it back to the sheet', () => {

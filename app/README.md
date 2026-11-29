@@ -52,7 +52,7 @@ Sovran uses the names below in the same sense as the sibling protocol repositori
 | NUT-13 restore            | Deterministic secret/counter restore used by Coco-backed recovery flows.                                                                                                       | `../../nuts/13.md`                                               |
 | NUT-17 subscriptions      | Mint WebSocket subscriptions used by Coco/NPC-style quote watching where supported.                                                                                            | `../../nuts/17.md`                                               |
 | NUT-18 payment request    | Receiver-authored Cashu payment request, encoded as `creqA...` or `creqB...`.                                                                                                  | `../../nuts/18.md`, `../../cashu-ts/src/model/PaymentRequest.ts` |
-| BOLT-11                   | Lightning invoice format used for mint quotes and melt quotes.                                                                                                                 | `@gandlaf21/bolt11-decode`, Lightning BOLTs                      |
+| BOLT-11                   | Lightning invoice format used for mint quotes and melt quotes.                                                                                                                 | `wallet/src/bolt11.ts`, Lightning BOLTs                            |
 | LNURL-pay                 | Static pay endpoint flow that returns a BOLT-11 invoice after amount selection.                                                                                                | `../../luds/06.md`                                               |
 | Lightning address         | `name@domain` identifier that resolves to an LNURL-pay endpoint.                                                                                                               | `../../luds/16.md`                                               |
 | NIP-05                    | DNS-based mapping from an internet identifier to a Nostr pubkey.                                                                                                               | `../../nips/05.md`                                               |
@@ -79,7 +79,7 @@ _Reference — every capability Sovran ships today, organized by concern. Each i
 - [x] **Coco wallet engine** — `@cashu/coco-core` + `@cashu/coco-expo-sqlite` + `@cashu/coco-react` for proof storage, swaps, and reactive state
 - [x] **`colada`** — our own send/receive/mint-select state-machine library that sits on top of Coco
 - [x] **Lightning**
-  - [x] **BOLT-11** — invoice decoding via `@gandlaf21/bolt11-decode`, pay-to-invoice through mint melt quotes
+  - [x] **BOLT-11** — invoice decoding in `wallet/src/bolt11.ts`, pay-to-invoice through mint melt quotes
   - [x] **Lightning address (LUD-16)** — pay any `name@domain.com` static internet identifier
   - [x] **LNURL-pay (LUD-06)** — `payRequest` flow over bech32 `lnurl1...` or `lightning:` URIs
 - [x] **BIP-321** — the new `bitcoin:` URI scheme (supersedes BIP-21) for onchain + Lightning, extended in practice with a `cashu` parameter so a single URI can advertise all three rails; fallback rail UI when the chosen rail fails (the onchain rail is parsed and ranked but not yet sendable)

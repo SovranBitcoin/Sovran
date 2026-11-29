@@ -29,7 +29,6 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
       clipboardAdapter={clipboardAdapter}
       shareAdapter={shareAdapter}
       nfcAdapter={nfcAdapter}
-      chainAdapter={chainAdapter}
       navigation={navigation}
       deepLinks={deepLinks}
     >

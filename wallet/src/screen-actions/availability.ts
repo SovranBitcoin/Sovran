@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// Screen Actions — availability logic (pure, UI-agnostic)
-// ---------------------------------------------------------------------------
-
 import type { ActionAvailability, ScreenActionName, ScreenType } from "./types";
 import {
   accountMintUrls,
@@ -75,23 +71,11 @@ function getSelectedMintUrl(
     typeof entry.selectedMintUrl === "string" &&
     entry.selectedMintUrl.length > 0
   ) {
-    logger.debug("screenActions.availability.selectedMintUrl", {
-      source: "selectedMintUrl",
-      hasMintUrl: true,
-    });
     return entry.selectedMintUrl;
   }
   if (typeof entry.mintUrl === "string" && entry.mintUrl.length > 0) {
-    logger.debug("screenActions.availability.selectedMintUrl", {
-      source: "mintUrl",
-      hasMintUrl: true,
-    });
     return entry.mintUrl;
   }
-  logger.debug("screenActions.availability.selectedMintUrl", {
-    source: "none",
-    hasMintUrl: false,
-  });
   return undefined;
 }
 
@@ -103,19 +87,9 @@ function getAmountAvailability(
   options: { requireBalance?: boolean } = {},
 ): MintMethodAmountAvailability | null {
   if (!methodContext) {
-    logger.debug("screenActions.availability.methodAmount", {
-      reason: "missing-method-context",
-      operation: requirement.operation,
-      method: requirement.method,
-      unit: requirement.unit,
-      amount,
-      selectedMintUrl: selectedMintUrl ?? null,
-      requireBalance: options.requireBalance ?? null,
-      availableCandidateCount: null,
-    });
     return null;
   }
-  const availability = evaluateMintMethodAmountAvailability(
+  return evaluateMintMethodAmountAvailability(
     methodContext,
     requirement,
     {
@@ -126,38 +100,15 @@ function getAmountAvailability(
         : {}),
     },
   );
-  logger.debug("screenActions.availability.methodAmount", {
-    reason: "evaluated",
-    operation: requirement.operation,
-    method: requirement.method,
-    unit: requirement.unit,
-    amount,
-    selectedMintUrl: selectedMintUrl ?? null,
-    requireBalance: options.requireBalance ?? null,
-    availableCandidateCount: availability.availableCandidates.length,
-    hasSelectedCandidate: !!availability.selectedCandidate,
-    selectedUnavailableReason:
-      availability.selectedUnavailableReason?.message ?? null,
-    firstUnavailableReason:
-      availability.firstUnavailableReason?.message ?? null,
-  });
-  return availability;
 }
 
 function hasCompatibleCandidate(
   availability: MintMethodAmountAvailability | null,
   fallbackWhenContextMissing: boolean,
 ): boolean {
-  const result = availability
+  return availability
     ? availability.availableCandidates.length > 0
     : fallbackWhenContextMissing;
-  logger.debug("screenActions.availability.compatibleCandidate", {
-    hasAvailability: !!availability,
-    fallbackWhenContextMissing,
-    availableCandidateCount: availability?.availableCandidates.length ?? null,
-    result,
-  });
-  return result;
 }
 
 function methodAmountReason(
@@ -169,11 +120,6 @@ function methodAmountReason(
   // strict bound — e.g. "Minimum 1,000 sat" — instead of the generic
   // no-supporting-mint fallback.
   const boundsMessage = availability?.amountBoundsReason?.message;
-  logger.debug("screenActions.availability.methodAmountReason", {
-    hasAvailability: !!availability,
-    amountBoundsReasonCode: availability?.amountBoundsReason?.code ?? null,
-    fallback,
-  });
   return boundsMessage ?? fallback;
 }
 
@@ -204,27 +150,6 @@ function describeMints(availability: MintMethodAmountAvailability | null) {
       ]),
   );
 }
-
-function summarizeAvailabilityMap(
-  availability: Record<string, ActionAvailability>,
-) {
-  return Object.fromEntries(
-    Object.entries(availability).map(([name, item]) => [
-      name,
-      {
-        available: item.available,
-        reason: item.reason ?? null,
-        variantCount: item.variants?.length ?? 0,
-        availableVariantCount:
-          item.variants?.filter((variant) => variant.available).length ?? 0,
-      },
-    ]),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Per-screen rules
-// ---------------------------------------------------------------------------
 
 /**
  * Whether this send can be taken back, and what to say when it cannot.
@@ -292,13 +217,6 @@ function sendTokenAvailability(
   const isPaid = !canHandOverSendToken({ state });
   const hasToken = token != null;
   const canAct = !isPaid && hasToken;
-  logger.debug("screenActions.availability.sendToken.context", {
-    state: state ?? null,
-    hasToken,
-    hasOperationId: operationId != null,
-    isPaid,
-    canAct,
-  });
 
   return {
     copy: {
@@ -352,14 +270,6 @@ function receiveTokenAvailability(
   const isScanPlaceholder = id?.startsWith("receive-") ?? false;
   const isRedeemed = !isScanPlaceholder;
   const isPending = entry.state === "executing";
-  logger.debug("screenActions.availability.receiveToken.context", {
-    state: String(entry.state ?? ""),
-    hasToken,
-    hasId: !!id,
-    isScanPlaceholder,
-    isRedeemed,
-    isPending,
-  });
 
   return {
     redeem: { available: !isRedeemed && !isPending && hasToken },
@@ -372,10 +282,6 @@ function mintQuoteAvailability(
 ): AvailabilityMap<"mintQuote"> {
   const state = entry.state as string | undefined;
   const isPaid = state === "ISSUED" || state === "PAID";
-  logger.debug("screenActions.availability.mintQuote.context", {
-    state: state ?? null,
-    isPaid,
-  });
 
   return {
     copy: { available: !isPaid },
@@ -389,7 +295,6 @@ function meltQuoteAvailability(
 ): AvailabilityMap<"meltQuote"> {
   const unpaid = entry.state === "UNPAID";
   const hasQuoteId = !!entry.quoteId;
-  logger.debug("screenActions.availability.meltQuote.context", { state: entry.state, hasQuoteId });
   return {
     pay: { available: unpaid },
     // coco cancels only what it has not sent.
@@ -451,9 +356,6 @@ function paymentRequestAvailability(
   entry: Record<string, unknown>,
 ): AvailabilityMap<"paymentRequest"> {
   const phase = decodePaymentRequestEntryPhase(entry);
-  logger.debug("screenActions.availability.paymentRequest.context", {
-    phase: phase.kind,
-  });
   const actions = (confirm: boolean, cancel: boolean) => ({
     confirm: { available: confirm },
     cancel: { available: cancel },
@@ -526,16 +428,6 @@ function amountEntryAvailability(
     entry.fiatCurrency.length > 0 &&
     typeof entry.btcPrice === "number" &&
     entry.btcPrice > 0;
-  logger.debug("screenActions.availability.amountEntry.context", {
-    effectiveAmount,
-    destination: destination ?? null,
-    hasMeltTarget,
-    hasFiatToggle,
-    isSendEcash,
-    isMeltQuote,
-    isMintQuote,
-    isPaymentRequest,
-  });
 
   // The Next menu surfaces applicable rails and disables the ones that do not
   // apply to the current flow. Onchain is only listed when at least one trusted
@@ -1039,22 +931,6 @@ function amountEntryAvailability(
         ? describeMints(receiveOnchainAvailability)
         : null,
   });
-  logger.info("screenActions.availability.amountEntry.result", {
-    destination: destination ?? null,
-    effectiveAmount,
-    nextCanFire,
-    hasAvailableNextVariant,
-    spendableAmount,
-    exceedsBalance,
-    nextUnavailableReason: nextUnavailableReason ?? null,
-    variantSummary: nextVariants.map((variant) => ({
-      id: variant.id,
-      available: variant.available,
-      reason: variant.reason ?? null,
-    })),
-    showOnchainReceive,
-    showOnchainSend,
-  });
 
   return {
     setInput: { available: true },
@@ -1085,10 +961,6 @@ function mintInfoAvailability(
   const isTrusted = entry.isTrusted === true;
   const hasMintUrl =
     typeof entry.mintUrl === "string" && entry.mintUrl.length > 0;
-  logger.debug("screenActions.availability.mintInfo.context", {
-    isTrusted,
-    hasMintUrl,
-  });
   return {
     trust: { available: !isTrusted },
     copy: { available: hasMintUrl },
@@ -1103,13 +975,6 @@ function mintSelectorAvailability(
   const items = entry.items;
   const hasItems = Array.isArray(items) && items.length > 0;
   const isManagement = !entry.destination;
-  logger.debug("screenActions.availability.mintSelector.context", {
-    hasItems,
-    itemCount: Array.isArray(items) ? items.length : 0,
-    isManagement,
-    destination:
-      typeof entry.destination === "string" ? entry.destination : null,
-  });
 
   return {
     select: { available: hasItems },
@@ -1138,12 +1003,6 @@ function receiveHubAvailability(
   // request names `sat`), so the row explains itself on a fiat account rather
   // than opening a surface that could never be paid.
   const isBitcoinAccount = (unit ?? "sat") === "sat";
-  logger.debug("screenActions.availability.receiveHub.context", {
-    isReceiveHub,
-    unit: unit ?? null,
-    canReceiveLightning,
-    isBitcoinAccount,
-  });
 
   return {
     qrDisplay: { available: isReceiveHub },
@@ -1190,14 +1049,6 @@ function receiveAvailability(
     method: "onchain",
     unit: unit ?? "sat",
   });
-  logger.debug("screenActions.availability.receive.context", {
-    hasNpc,
-    hasP2pk,
-    isReceiveHub,
-    unit: unit ?? null,
-    canReceiveBolt12,
-    canReceiveOnchain,
-  });
 
   return {
     copy: { available: hasNpc || hasP2pk },
@@ -1208,10 +1059,6 @@ function receiveAvailability(
     back: { available: true },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 const AVAILABILITY_FNS: {
   [S in ScreenType]: (
@@ -1246,12 +1093,5 @@ export function getAvailableActions<S extends ScreenType>(
     e: Record<string, unknown>,
     n?: number,
   ) => Record<ScreenActionName[S], ActionAvailability>;
-  const availability = fn(entry, now);
-  logger.info("screenActions.availability.result", {
-    screenType,
-    entryType: typeof entry.type === "string" ? entry.type : null,
-    entryState: typeof entry.state === "string" ? entry.state : null,
-    actionSummary: summarizeAvailabilityMap(availability),
-  });
-  return availability;
+  return fn(entry, now);
 }

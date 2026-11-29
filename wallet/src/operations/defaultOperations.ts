@@ -13,9 +13,7 @@
 //   Mint catalog data     — bulk fetch (audit / KYM / operator profile),
 //                           injected via fetchMintCatalog
 //   Mint review detail    — local per-mint trust metrics injected via
-//                           enrichMintReviewInfo; Nostr profile/review event
-//                           enrichment can default to the nagg REST app-view via
-//                           createColada({ nostrAppViewBaseUrl })
+//                           enrichMintReviewInfo
 // ---------------------------------------------------------------------------
 
 import {
@@ -130,17 +128,10 @@ function extractMintNostrContactPubkey(
   return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// History lookup helpers
-// ---------------------------------------------------------------------------
-
 async function findSendHistoryEntryByOperationId(
   mgr: Manager,
   operationId: string,
 ): Promise<string | null> {
-  logger.debug("operations.history.send.lookup.start", {
-    operationId,
-  });
   // Coco derives modern history directly from its operation projection.
   // Read this operation by its canonical history ID instead of scanning a page.
   const found = await mgr.history.getHistoryEntryById(
@@ -148,11 +139,6 @@ async function findSendHistoryEntryByOperationId(
   );
   const entry =
     found?.type === "send" && found.operationId === operationId ? found : null;
-  logger.debug("operations.history.send.lookup.done", {
-    operationId,
-    found: !!entry,
-    entryState: entry?.state ?? null,
-  });
   return entry ? JSON.stringify(entry) : null;
 }
 
@@ -379,12 +365,6 @@ async function executeOnchainMelt(
   input: ExecuteOnchainMeltInput,
 ): Promise<{ historyEntry: string }> {
   const { mintUrl, address, amount, unit } = input;
-  logger.info("operations.executeMeltOnchain.start", {
-    ...mintUrlFields(mintUrl),
-    amount,
-    unit,
-    addressLength: address.length,
-  });
 
   const quote = await mgr.quotes.melt.create({
     mintUrl,
@@ -443,10 +423,6 @@ async function executeOnchainMelt(
   });
 
   const operation = await mgr.ops.melt.prepare({ quote, feeIndex });
-  logger.info("operations.executeMeltOnchain.execute", {
-    operationId: operation.id,
-    quoteId: operation.quoteId,
-  });
 
   const result = await executeMeltWithRescue(mgr, operation, {
     mockFail: input.mockFail,
@@ -601,10 +577,6 @@ async function sendEntryWithToken(
     historyEntry: JSON.stringify(buildSyntheticSendEntry(operation, token)),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Payment request rollback helpers
-// ---------------------------------------------------------------------------
 
 async function attemptRollback(
   mgr: Manager,
@@ -761,10 +733,6 @@ function buildRolledBackResult(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export interface DefaultOperationsConfig {
   /** Capture recipient intent synchronously; persist its operation binding before execution. */
   captureSendDelivery?: (input: {
@@ -866,10 +834,6 @@ export interface DefaultOperationsConfig {
   getLnurlPayExtras?: LnurlPayExtrasProvider;
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
 export function createDefaultOperations(
   config: DefaultOperationsConfig,
 ): Partial<MachineOperations> {
@@ -958,14 +922,6 @@ export function createDefaultOperations(
         mintUrl,
         lockPubkey: lock?.pubkey,
       });
-      logger.info("operations.executeSend.prepare", {
-        ...mintUrlFields(mintUrl),
-        amount,
-        unit,
-        p2pkLocked: !!lock,
-        hasLocktime: !!lock?.locktimeSec,
-        refundKeyCount: lock?.refundKeys?.length ?? 0,
-      });
       const prepared = await mgr.ops.send.prepare({
         mintUrl,
         amount,
@@ -1019,9 +975,6 @@ export function createDefaultOperations(
         amount,
         needsSwap: !!prepared.needsSwap,
       });
-      logger.info("operations.executeSend.execute", {
-        operationId: prepared.id,
-      });
       // v2 persists the memo on the executed token (whitespace-only ignored);
       // applyTokenMemo keeps the local copy consistent for synthetic entries.
       // The rescue cancels the prepared op when execute fails, so the mock
@@ -1054,12 +1007,6 @@ export function createDefaultOperations(
     executeOfflineSend: async ({ mintUrl, amount, unit: requestedUnit, memo }) => {
       const mgr = requireManager();
       const unit = requireUnit(requestedUnit);
-      logger.info("operations.executeOfflineSend.prepare", {
-        ...mintUrlFields(mintUrl),
-        amount,
-        unit,
-        hadMemo: !!normalizeMemo(memo),
-      });
       // Prepared from stored proofs with nothing from the mint (coco patch,
       // cashubtc/coco#533), and the token is then made the same way. Coco
       // refuses with `OfflineSendError`, before reserving anything, when no
@@ -1102,11 +1049,6 @@ export function createDefaultOperations(
     ): Promise<MintListItem[]> => {
       const mgr = requireManager();
       const t0 = performance.now();
-      logger.info("operations.buildMintListItems.start", {
-        unit: data.unit,
-        scope: data.scope,
-        destination: data.destination,
-      });
       const [allTrustedMints, balancesByMintAndUnit] = await Promise.all([
         mgr.mint.getAllTrustedMints(),
         mgr.wallet.balances.byMintAndUnit(),
@@ -1121,14 +1063,6 @@ export function createDefaultOperations(
           byUnit[data.unit] ? amountToNumber(byUnit[data.unit].total) : 0,
         ]),
       );
-      logger.info("operations.buildMintListItems.context.loaded", {
-        trustedMintCount: allTrustedMints.length,
-        balanceMintCount: Object.keys(balances).length,
-        totalBalance: Object.values(balances).reduce(
-          (sum, balance) => sum + balance,
-          0,
-        ),
-      });
 
       // Seed from coco's local trusted-mint records first, then refresh via
       // getMintInfo. Offline or timed-out refreshes must not erase the
@@ -1150,11 +1084,6 @@ export function createDefaultOperations(
             const info = await fetchInfo(mint.mintUrl);
             if (info) {
               mintInfoMap.set(mint.mintUrl, info);
-              logger.info("operations.buildMintListItems.getMintInfo.ok", {
-                ...mintUrlFields(mint.mintUrl),
-                name: info.name,
-                hasIcon: !!info.icon_url,
-              });
             } else {
               logger.warn("operations.buildMintListItems.getMintInfo.null", {
                 ...mintUrlFields(mint.mintUrl),
@@ -1168,11 +1097,6 @@ export function createDefaultOperations(
           }
         }),
       );
-      logger.info("operations.buildMintListItems.info.resolved", {
-        resolved: mintInfoMap.size,
-        total: allTrustedMints.length,
-        durationMs: Math.round(performance.now() - t0),
-      });
 
       // One bulk fetch — the wallet returns audit / KYM / operator-profile
       // data for every trusted mint in a single round-trip. Awaited so items
@@ -1181,14 +1105,7 @@ export function createDefaultOperations(
       let catalog: Record<string, MintCatalogEntry> = {};
       if (config.fetchMintCatalog) {
         try {
-          logger.info("operations.buildMintListItems.fetchMintCatalog.start", {
-            mintCount: mintUrls.length,
-          });
           catalog = await config.fetchMintCatalog(mintUrls);
-          logger.info("operations.buildMintListItems.fetchMintCatalog.done", {
-            mintCount: mintUrls.length,
-            returnedCount: Object.keys(catalog).length,
-          });
         } catch (e) {
           logger.warn("operations.buildMintListItems.fetchMintCatalog.failed", {
             error: errField(e),
@@ -1291,40 +1208,6 @@ export function createDefaultOperations(
         },
         {},
       );
-      // What this picker was asked for, which trusted mints sit across the
-      // testnut split, and each row it returns. Keyed by mint with one short string each:
-      // the app logger keeps only the first few items of an array.
-      logger.info("operations.buildMintListItems.scope", {
-        scope: data.scope ?? null,
-        destination: data.destination ?? null,
-        unit: data.unit,
-        amount: data.amount ?? null,
-        method: data.methodRequirement
-          ? `${data.methodRequirement.operation}:${data.methodRequirement.method}:${data.methodRequirement.unit}`
-          : null,
-        testnutAccount,
-        trustedCount: allTrustedMints.length,
-        // Listed under their own unit tab; pickable only when scope is "selected".
-        otherAccount: Object.fromEntries(
-          allTrustedMints
-            .filter((mint) => crossesAccounts(mint.mintUrl))
-            .map((mint) => [
-              mint.mintUrl,
-              isTestnut(mint.mintUrl)
-                ? "testnut mint, real account active"
-                : "real mint, testnut account active",
-            ]),
-        ),
-      });
-      logger.info("operations.buildMintListItems.rows", {
-        scope: data.scope ?? null,
-        rows: Object.fromEntries(
-          items.map((item) => [
-            item.mintUrl,
-            `${item.status}${item.reason ? `(${item.reason.code})` : ""} balance=${item.balance} units=${item.supportedUnits?.join(",") ?? "unknown"}`,
-          ]),
-        ),
-      });
       logger.info("operations.buildMintListItems.done", {
         total: items.length,
         available: items.filter((item) => item.status === "available").length,
@@ -1354,11 +1237,6 @@ export function createDefaultOperations(
             (config.isTestnutMint?.(mintUrl) ?? false) === testnutAccount,
         )
         .slice(0, 5);
-      logger.info("operations.createPaymentRequestReceive.start", {
-        amount,
-        unit,
-        mintCount: mints.length,
-      });
       const operation = await mgr.paymentRequests.incoming.create({
         amount,
         unit,
@@ -1427,10 +1305,6 @@ export function createDefaultOperations(
       const mgr = requireManager();
       const unit = requireUnit(requestedUnit);
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
-      logger.info("operations.executeNfcSend.prepare", {
-        ...mintUrlFields(mintUrl),
-        amount,
-      });
       const requestInfo = paymentRequest
         ? defaultDetectors.getPaymentRequestInfo(paymentRequest)
         : null;
@@ -1504,7 +1378,6 @@ export function createDefaultOperations(
         logger.warn("operations.rollbackSend.noManager", { operationId });
         return { kind: "unknown", reason: "noManager" };
       }
-      logger.info("operations.rollbackSend.start", { operationId });
       const lookup = await mgr.ops.send.get(operationId).then(
         (operation) => ({ ok: true as const, operation }),
         (e: unknown) => {
@@ -1655,7 +1528,6 @@ export function createDefaultOperations(
 
     checkSendStatus: async (operationId) => {
       const mgr = requireManager();
-      logger.info("operations.checkSendStatus.start", { operationId });
       const operation = await mgr.ops.send.get(operationId);
       if (!operation) {
         logger.info("operations.checkSendStatus.notFound", { operationId });
@@ -1681,12 +1553,7 @@ export function createDefaultOperations(
 
     isMintTrusted: async (mintUrl) => {
       const mgr = requireManager();
-      const trusted = await mgr.mint.isTrustedMint(mintUrl);
-      logger.info("operations.isMintTrusted.result", {
-        ...mintUrlFields(mintUrl),
-        trusted,
-      });
-      return trusted;
+      return await mgr.mint.isTrustedMint(mintUrl);
     },
 
     quoteMelt: async ({ mintUrl, meltTarget, amount, unit: _unit }) => {
@@ -1807,13 +1674,6 @@ export function createDefaultOperations(
       // fixed offer's amount is validated by the mint against it.
       const bolt12Offer = extractBolt12Offer(meltTarget);
       if (bolt12Offer) {
-        logger.info("operations.executeMelt.bolt12.start", {
-          ...mintUrlFields(mintUrl),
-          amount,
-          unit,
-          offerLength: bolt12Offer.length,
-          precreated: !!precreated,
-        });
         const stashedBolt12 = precreated?.quote;
         const quote =
           stashedBolt12 && stashedBolt12.method === "bolt12"
@@ -1845,14 +1705,6 @@ export function createDefaultOperations(
       const targetKind = isLightningInvoiceBolt11(meltTarget)
         ? "bolt11"
         : "lnurl";
-      logger.info("operations.executeMelt.start", {
-        ...mintUrlFields(mintUrl),
-        amount,
-        unit,
-        targetKind,
-        targetLength: meltTarget.length,
-        precreated: !!precreated,
-      });
 
       const bolt11 =
         precreated?.bolt11 ??
@@ -1890,10 +1742,6 @@ export function createDefaultOperations(
         precreated: !!precreated,
       });
       const operation = await mgr.ops.melt.prepare({ quote });
-      logger.info("operations.executeMelt.execute", {
-        operationId: operation.id,
-        quoteId: operation.quoteId,
-      });
       const result = await executeMeltWithRescue(mgr, operation, {
         mockFail: mockFailEnabled("melt"),
         onPrepared,
@@ -1904,7 +1752,6 @@ export function createDefaultOperations(
 
     rollbackMelt: async (operationId) => {
       const mgr = requireManager();
-      logger.info("operations.rollbackMelt.start", { operationId });
       await mgr.ops.melt.cancel(operationId, "User cancelled");
       logger.info("operations.rollbackMelt.done", { operationId });
     },
@@ -1912,10 +1759,6 @@ export function createDefaultOperations(
     buildMintReviewInfo: async (mintUrl, item): Promise<MintReviewInfo> => {
       const mgr = requireManager();
       const t0 = performance.now();
-      logger.info("operations.buildMintReviewInfo.start", {
-        ...mintUrlFields(mintUrl),
-        hasItem: !!item,
-      });
       // Same injected NUT-06 reader as the mint list (the wallet's 24h SWR
       // cache + per-mint deadline) so a warm cache opens the screen without a
       // mint round-trip; the raw manager call is the fallback.
@@ -1942,13 +1785,6 @@ export function createDefaultOperations(
 
       const preferredMintUrl = config.getPreferredMintUrl?.();
       const enrichment = config.enrichMintReviewInfo?.(mintUrl) ?? {};
-      logger.info("operations.buildMintReviewInfo.base.resolved", {
-        ...mintUrlFields(mintUrl),
-        hasMintInfo: !!mintInfo,
-        isTrusted,
-        hasPreferredMint: !!preferredMintUrl,
-        enrichmentKeys: Object.keys(enrichment).length,
-      });
 
       // The Select Mint row already carries fresh catalog data from
       // `fetchMintCatalog`; prefer it over `enrichMintReviewInfo`'s cache
@@ -2074,12 +1910,6 @@ export function createDefaultOperations(
 
     executePaymentRequest: async ({ mintUrl, paymentRequest, amount, unit }) => {
       const mgr = requireManager();
-      logger.info("operations.executePaymentRequest.start", {
-        ...mintUrlFields(mintUrl),
-        amount,
-        unit,
-        paymentRequestLength: paymentRequest.length,
-      });
 
       const info = defaultDetectors.getPaymentRequestInfo(paymentRequest);
       if (!info) {
@@ -2088,11 +1918,6 @@ export function createDefaultOperations(
         });
         throw new AuthoredError("Invalid payment request");
       }
-      logger.info("operations.executePaymentRequest.parseDone", {
-        ...mintUrlFields(mintUrl),
-        requestedAmount: info.amount ?? null,
-        transportCount: info.transports?.length ?? 0,
-      });
 
       // The machine enforces request-unit === active unit at scan time
       // (BTC-04); assert it again at the money seam so a future caller that
@@ -2440,10 +2265,6 @@ export function createDefaultOperations(
     },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Payment-request fallback entry and receive history lookup
-// ---------------------------------------------------------------------------
 
 function buildSyntheticPaymentRequestEntry(
   operationId: string,

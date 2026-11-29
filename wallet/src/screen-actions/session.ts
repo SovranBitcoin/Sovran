@@ -160,37 +160,6 @@ function getSuggestions(
     : [];
 }
 
-function summarizeEntry(
-  entry: Record<string, unknown> | null,
-): Record<string, unknown> {
-  return {
-    hasEntry: !!entry,
-    id: typeof entry?.id === 'string' ? entry.id : null,
-    type: typeof entry?.type === 'string' ? entry.type : null,
-    state: typeof entry?.state === 'string' ? entry.state : null,
-    mintUrl: typeof entry?.mintUrl === 'string' ? entry.mintUrl : null,
-    keyCount: entry ? Object.keys(entry).length : 0,
-  };
-}
-
-function summarizeEntrySeed(
-  entrySeed: ScreenActionEntrySeed,
-): Record<string, unknown> {
-  return {
-    seedType:
-      typeof entrySeed === 'string'
-        ? 'string'
-        : entrySeed == null
-          ? 'empty'
-          : 'object',
-    seedLength: typeof entrySeed === 'string' ? entrySeed.length : 0,
-    keyCount:
-      entrySeed && typeof entrySeed === 'object'
-        ? Object.keys(entrySeed).length
-        : 0,
-  };
-}
-
 export function createScreenActionSession<S extends ScreenType>(
   config: CreateScreenActionSessionConfig<S>,
 ): ScreenActionSession<S> {
@@ -218,19 +187,6 @@ export function createScreenActionSession<S extends ScreenType>(
   const listeners = new Set<() => void>();
 
   let manager = null as unknown as ScreenActionManager<S>;
-
-  logger.info('screenActionSession.create', {
-    screenType,
-    hasDefaultHandlers: !!defaultHandlers,
-    hasExtraContextGetter: !!getExtraContext,
-    hasSubscribeEntryUpdates: !!subscribeEntryUpdates,
-    hasAmountConfig: !!amountConfig,
-    hasSubscriptionBus: !!subscriptionBus,
-    hasBridge: !!bridge,
-    hasLocaleGetter: !!getLocale,
-    hasDecorateEntry: !!decorateEntry,
-    ...summarizeEntrySeed(config.entrySeed),
-  });
 
   manager = createScreenActionManager<S>({
     screenType,
@@ -265,10 +221,6 @@ export function createScreenActionSession<S extends ScreenType>(
         if (!disposed && entry) manager.setEntry({ ...entry });
       }, Math.min(Math.min(...boundaries) - now, 0x7fffffff));
     }
-    logger.debug('screenActionSession.notify', {
-      screenType,
-      listenerCount: listeners.size,
-    });
     for (const listener of listeners) {
       listener();
     }
@@ -284,10 +236,6 @@ export function createScreenActionSession<S extends ScreenType>(
 
   function subscribeToEntryUpdates(): void {
     if (entryUpdateUnsubscribe || screenType === 'amountEntry') {
-      logger.debug('screenActionSession.entryUpdates.skipped', {
-        screenType,
-        reason: entryUpdateUnsubscribe ? 'already_subscribed' : 'amount_entry',
-      });
       return;
     }
 
@@ -299,14 +247,9 @@ export function createScreenActionSession<S extends ScreenType>(
         : undefined);
 
     if (!subscriber) {
-      logger.debug('screenActionSession.entryUpdates.skipped', {
-        screenType,
-        reason: 'no_subscriber',
-      });
       return;
     }
 
-    logger.info('screenActionSession.entryUpdates.subscribe', { screenType });
     entryUpdateUnsubscribe = subscriber((updated) => {
       const currentEntry = manager.getEntry();
       const shouldApply =
@@ -314,22 +257,11 @@ export function createScreenActionSession<S extends ScreenType>(
         bridge?.shouldApplyEntryUpdate ??
         defaultShouldApplyEntryUpdate;
       if (!shouldApply(currentEntry, updated)) {
-        logger.debug('screenActionSession.entryUpdates.skipped', {
-          screenType,
-          reason: 'should_apply_false',
-          current: summarizeEntry(currentEntry),
-          updated: summarizeEntry(updated),
-        });
         return;
       }
 
       const merge =
         mergeEntryUpdate ?? bridge?.mergeEntryUpdate ?? defaultMergeEntryUpdate;
-      logger.info('screenActionSession.entryUpdates.apply', {
-        screenType,
-        current: summarizeEntry(currentEntry),
-        updated: summarizeEntry(updated),
-      });
       manager.setEntry(merge(currentEntry, updated));
     });
   }
@@ -337,12 +269,6 @@ export function createScreenActionSession<S extends ScreenType>(
   function setEntrySeed(entrySeed: ScreenActionEntrySeed): void {
     const { parsed, error } = parseEntrySeed(screenType, entrySeed);
     parseError = error;
-    logger.info('screenActionSession.setEntrySeed', {
-      screenType,
-      ...summarizeEntrySeed(entrySeed),
-      parsed: summarizeEntry(parsed),
-      error,
-    });
     if (parsed != null) {
       manager.setEntry(
         screenType === 'meltQuote' ? withPreparedMelt(subscriptionBus, parsed) : parsed,
@@ -378,34 +304,13 @@ export function createScreenActionSession<S extends ScreenType>(
       source: source as ScreenActionSessionSnapshot<S>['source'],
       suggestions: getSuggestions(rawEntry),
     };
-    logger.debug('screenActionSession.inspect', {
-      screenType,
-      raw: summarizeEntry(rawEntry),
-      decorated: summarizeEntry(decoratedEntry),
-      error: parseError,
-      actionCount: Object.keys(snapshot.actions).length,
-      availableActionCount: (
-        Object.values(snapshot.actions) as ActionState[]
-      ).filter((action) => action.available).length,
-      suggestionCount: snapshot.suggestions.length,
-      hasSource: !!snapshot.source,
-      skipDecoration,
-    });
     return snapshot;
   }
 
   function subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    logger.debug('screenActionSession.subscribe', {
-      screenType,
-      listenerCount: listeners.size,
-    });
     return () => {
       listeners.delete(listener);
-      logger.debug('screenActionSession.unsubscribe', {
-        screenType,
-        listenerCount: listeners.size,
-      });
     };
   }
 
@@ -415,19 +320,8 @@ export function createScreenActionSession<S extends ScreenType>(
     inspect,
     subscribe,
     execute: async (action, params) => {
-      logger.info('screenActionSession.execute.start', {
-        screenType,
-        action,
-        paramKeys: Object.keys(params ?? {}),
-        entry: summarizeEntry(manager.getEntry()),
-      });
       try {
         await manager.execute(action, params);
-        logger.info('screenActionSession.execute.done', {
-          screenType,
-          action,
-          entry: summarizeEntry(manager.getEntry()),
-        });
       } catch (error) {
         logger.warn('screenActionSession.execute.failed', {
           screenType,
@@ -438,10 +332,6 @@ export function createScreenActionSession<S extends ScreenType>(
       }
     },
     setEntry: (entry) => {
-      logger.info('screenActionSession.setEntry', {
-        screenType,
-        entry: summarizeEntry(entry),
-      });
       manager.setEntry(entry);
     },
     setEntrySeed,
@@ -452,11 +342,6 @@ export function createScreenActionSession<S extends ScreenType>(
       if (disposed) return;
       disposed = true;
       clearTimeout(lockBoundaryTimer);
-      logger.info('screenActionSession.dispose', {
-        screenType,
-        listenerCount: listeners.size,
-        hadEntryUpdateSubscription: !!entryUpdateUnsubscribe,
-      });
       listeners.clear();
       entryUpdateUnsubscribe?.();
       unsubscribeManager();

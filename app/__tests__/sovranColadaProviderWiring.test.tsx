@@ -152,7 +152,6 @@ function props() {
       share: (content: { message: string; url?: string; title?: string }) => Promise<void>;
     };
     nfcAdapter: unknown;
-    chainAdapter: unknown;
     scanSources: unknown;
     qrDecoderAdapter: {
       decode: (input: unknown) => Promise<unknown>;
@@ -211,9 +210,6 @@ describe('ports handed to the wallet provider', () => {
       expect.objectContaining({ manager: mockManagerHolder.current })
     );
     expect(p.instance.config.manager).toBe(mockManagerHolder.current);
-    expect(p.chainAdapter).toEqual(
-      expect.objectContaining({ getAddressTransactions: expect.any(Function) })
-    );
     const notificationsConfig = jest.mocked(createSovranNotifications).mock
       .calls[0]![0] as unknown as {
       getManager: () => unknown;

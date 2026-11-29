@@ -3,19 +3,12 @@ import { selectMint } from "../../mint-selection";
 import type { WalletContext } from "../../types";
 import type {
   FlowContext,
-  FlowStep,
+  FlowTransitionResult,
   RecipientProfile,
   SendEntrySource,
-  StepDataMap,
 } from "../types";
-import { logger, mintUrlFields } from "../../logger";
+import { logger } from "../../logger";
 import { normalizeP2pkLock, type P2pkLockSpec } from "../../p2pk";
-
-interface SendFlowTransitionResult<S extends FlowStep = FlowStep> {
-  step: S;
-  context: FlowContext;
-  data: StepDataMap[S];
-}
 
 interface StartSendEcashOptions {
   offline?: boolean;
@@ -47,8 +40,7 @@ interface StartSendEcashOptions {
  */
 export function startSendFlow(
   unit: string,
-): SendFlowTransitionResult<"selectDestination"> {
-  logger.info("flow.send.chooseDestination", { unit });
+): FlowTransitionResult<"selectDestination"> {
   return {
     step: "selectDestination",
     context: { unit },
@@ -60,26 +52,11 @@ export function startSendEcashFlow(
   walletCtx: WalletContext,
   unit: string,
   opts: StartSendEcashOptions = {},
-): SendFlowTransitionResult {
+): FlowTransitionResult {
   // The spec wins when both are given; the bare key is what the Nut Drop
   // callers still pass.
   const requestedLock = opts.p2pkLock ?? opts.p2pkLockPubkey;
   const lock = normalizeP2pkLock(requestedLock);
-  logger.info("flow.sendEcash.start", {
-    unit,
-    offline: opts.offline === true,
-    hasMeltTarget: !!opts.meltTarget,
-    meltTargetLength: opts.meltTarget?.length ?? 0,
-    hasRecipientPubkey: !!opts.recipientPubkey,
-    recipientPubkeyLength: opts.recipientPubkey?.length ?? 0,
-    hasRecipientProfile: !!opts.recipientProfile,
-    p2pkLocked: !!lock,
-    hasLocktime: !!lock?.locktimeSec,
-    refundKeyCount: lock?.refundKeys?.length ?? 0,
-    allowedMintCount: opts.allowedMints?.length ?? 0,
-    trustedMintCount: walletCtx.trustedMintUrls.length,
-    balanceMintCount: Object.keys(walletCtx.mintBalances).length,
-  });
   const context: FlowContext = {
     unit,
     destination: "sendEcash",
@@ -129,13 +106,6 @@ export function startSendEcashFlow(
   switch (selection.type) {
     case "selected":
       context.mintUrl = selection.mintUrl;
-      logger.info("flow.sendEcash.selectedMint", {
-        unit,
-        ...mintUrlFields(selection.mintUrl),
-        offline: opts.offline === true,
-        p2pkLocked: !!lock,
-        allowedMintCount: opts.allowedMints?.length ?? 0,
-      });
       return {
         step: "enterAmount",
         context,
@@ -166,13 +136,6 @@ export function startSendEcashFlow(
         },
       };
     case "selectionNeeded":
-      logger.info("flow.sendEcash.selectionNeeded", {
-        unit,
-        candidateCount: selection.validMints.length,
-        offline: opts.offline === true,
-        p2pkLocked: !!lock,
-        allowedMintCount: opts.allowedMints?.length ?? 0,
-      });
       return {
         step: "selectMint",
         context,

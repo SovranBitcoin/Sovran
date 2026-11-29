@@ -21,10 +21,6 @@ import type {
   FiatCompositionResult,
 } from './types';
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
 function isPositiveInteger(value: number): boolean {
   return Number.isInteger(value) && value > 0;
 }
@@ -32,10 +28,6 @@ function isPositiveInteger(value: number): boolean {
 function roundFiat(value: number): number {
   return Math.round(value * 100) / 100;
 }
-
-// ---------------------------------------------------------------------------
-// Composition result constructor
-// ---------------------------------------------------------------------------
 
 function compositionResult(
   exactMatch: boolean,
@@ -52,10 +44,6 @@ function compositionResult(
     elapsedMs: performance.now() - startedAt,
   };
 }
-
-// ---------------------------------------------------------------------------
-// The largest-first walk
-// ---------------------------------------------------------------------------
 
 /**
  * The amounts on either side of `target` that the largest-first walk lands on.
@@ -156,10 +144,6 @@ function maxRedemptionFee(coins: HeldNotes): number {
 /** Refused amounts stepped over while looking for a nearest one among withheld notes. */
 const MAX_WITHHELD_STEPS = 64;
 
-// ---------------------------------------------------------------------------
-// Public: Satoshi composition
-// ---------------------------------------------------------------------------
-
 /**
  * Whether Coco can send `target` from these proofs as they are, and the
  * nearest amounts below and above it that it can.
@@ -226,10 +210,6 @@ export function composeSatoshis(
   }
   return done(lower === target, lower || null, upper);
 }
-
-// ---------------------------------------------------------------------------
-// Public: Fiat composition
-// ---------------------------------------------------------------------------
 
 /**
  * Analyze whether a fiat amount maps to an exact satoshi composition,
@@ -332,10 +312,6 @@ export function composeFiat(
   };
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// Public: Index & ranges
-// ---------------------------------------------------------------------------
 
 /**
  * Every amount Coco can send from these proofs as they are: the sums the

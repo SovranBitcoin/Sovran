@@ -118,21 +118,8 @@ export function safeFetch(
   const { signal: callerSignal, timeoutMs = DEFAULT_TIMEOUT_MS } = controls;
   const signal = combineSignals(callerSignal, timeoutSignal(timeoutMs));
   const startedAt = Date.now();
-  logger.debug("safeFetch.start", {
-    ...summarizeUrl(url),
-    timeoutMs,
-    hasCallerSignal: !!callerSignal,
-    method: init?.method ?? "GET",
-  });
   return fetch(url, { ...init, signal }).then(
     (response) => {
-      logger.debug("safeFetch.response", {
-        ...summarizeUrl(url),
-        timeoutMs,
-        status: response.status,
-        ok: response.ok,
-        durationMs: Date.now() - startedAt,
-      });
       return response;
     },
     (error) => {
@@ -161,7 +148,6 @@ export function withTimeout<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const startedAt = Date.now();
-    logger.debug("safeFetch.withTimeout.start", { label, timeoutMs });
     const timer = setTimeout(() => {
       const error = new Error(`${label} timed out after ${timeoutMs}ms`);
       error.name = "TimeoutError";
@@ -175,11 +161,6 @@ export function withTimeout<T>(
     promise.then(
       (value) => {
         clearTimeout(timer);
-        logger.debug("safeFetch.withTimeout.done", {
-          label,
-          timeoutMs,
-          durationMs: Date.now() - startedAt,
-        });
         resolve(value);
       },
       (error) => {

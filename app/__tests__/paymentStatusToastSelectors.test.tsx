@@ -30,11 +30,6 @@ function show(phase: string, content: Record<string, unknown> = {}): void {
   ];
 }
 
-jest.mock('@/shared/hooks/usePaymentCopyResolver', () => {
-  const { createPaymentCopyResolver } = jest.requireActual('wallet');
-  const resolver = createPaymentCopyResolver();
-  return { usePaymentCopyResolver: () => resolver };
-});
 jest.mock('@/shared/ui/primitives/View/View', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {

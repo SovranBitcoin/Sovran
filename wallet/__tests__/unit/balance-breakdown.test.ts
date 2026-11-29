@@ -1,17 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { HistoryEntry } from '@cashu/coco-core';
 
-import { sumAmounts, sumReservedSends } from '../../src/balance';
+import { sumReservedSends } from '../../src/balance';
 
 function entry(partial: Record<string, unknown>): HistoryEntry {
   return partial as unknown as HistoryEntry;
 }
-
-describe('sumAmounts', () => {
-  it('sums mixed amount representations', () => {
-    expect(sumAmounts([10, '5', 2n, { toNumber: () => 3 }])).toBe(20);
-  });
-});
 
 describe('sumReservedSends', () => {
   it('sums only cancellable pending/prepared sends', () => {

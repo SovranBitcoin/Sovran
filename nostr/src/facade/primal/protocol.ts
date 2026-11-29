@@ -8,6 +8,7 @@ import { parseWireFrame } from '../wire-frame';
 import { ok, err, type Result } from 'neverthrow';
 import { DEFAULT_TIMEOUT_MS, type RequestControls } from '../../timeout';
 import type { NaggError } from '../../errors';
+import type { RawWireEvent } from '../event';
 import { nostrLog } from '../../log';
 
 // ---------------------------------------------------------------------------
@@ -49,14 +50,7 @@ export type PrimalCacheRequest = {
 };
 
 /** A raw event off the wire — shape NOT yet trusted; validated at demux. */
-export type RawPrimalEvent = {
-  id?: string;
-  pubkey?: string;
-  kind: number;
-  content?: string;
-  tags?: unknown;
-  created_at?: number;
-};
+export type RawPrimalEvent = RawWireEvent;
 
 /**
  * One cache read: send the request, collect events until EOSE, resolve with the

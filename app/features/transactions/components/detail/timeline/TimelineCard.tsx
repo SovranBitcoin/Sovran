@@ -33,7 +33,6 @@ import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { usePaymentCopyResolver } from '@/shared/hooks/usePaymentCopyResolver';
 import { Log, paymentLog } from '@/shared/lib/logger';
 
 import { ExpiryCountdown, getExpiryBadgeText } from './ExpiryCountdown';
@@ -101,7 +100,6 @@ export function ResolvedTimelineCard({ timeline: resolved }: { timeline: Resolve
       onchainSettledInternally,
     },
   } = resolved;
-  const paymentCopy = usePaymentCopyResolver();
   // False for the very first render: first-paint rows get the uniform
   // staggered entrance fade (regardless of data readiness — late-resolving
   // labels correct under the fade); rows/labels added by LATER timeline
@@ -140,7 +138,7 @@ export function ResolvedTimelineCard({ timeline: resolved }: { timeline: Resolve
 
   const timeline = model.steps;
 
-  const cardLabel = getCardLabel(historyEntry, timeline, tokenCreated, nostrSent, paymentCopy);
+  const cardLabel = getCardLabel(historyEntry, timeline, tokenCreated, nostrSent);
   const statusHeader = getStatusHeader(timeline);
   const statusColorType = getStatusColorType(timeline);
   // Change signature for the render log's effect gate (fires on real timeline

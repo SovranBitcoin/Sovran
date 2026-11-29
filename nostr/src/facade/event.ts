@@ -24,9 +24,7 @@ const isHexId = (value: unknown): value is string => NostrHexId.safeParse(value)
 /**
  * Coerce an untrusted wire event into a `NaggFeedEvent`, or null if its id or
  * pubkey is not 64 lowercase hex, its kind is not a number, or its content is
- * over the event ceiling: the same refusals the nagg envelope makes
- * (`NaggFeedEventSchema`), so a relay or a cache cannot hand over what the
- * backend could not.
+ * over the event ceiling (`NOSTR_EVENT_LIMITS`).
  */
 export function toFeedEvent(raw: RawWireEvent): NaggFeedEvent | null {
   if (!isHexId(raw.id) || !isHexId(raw.pubkey)) return null;
