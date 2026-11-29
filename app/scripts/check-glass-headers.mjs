@@ -34,8 +34,7 @@ const ALLOWLIST = new Set([
 // Still checked for `withGlassHeaderItems` wrapping below.
 const OPAQUE_HEADER_ALLOWLIST = new Set(['shared/ui/composed/SearchLayout.tsx']);
 
-const GLASS_COMPONENTS =
-  /\b(ScreenHeaderAction|HeaderProfileButton|HeaderGlassCircle)\b/;
+const GLASS_COMPONENTS = /\b(ScreenHeaderAction|HeaderProfileButton|HeaderGlassCircle)\b/;
 const HEADER_OPTION = /header(Left|Right)\s*:/;
 const WRAPPED =
   /\b(withGlassHeaderItems|buildExpoRouterHeaderOptions|createFlowLayoutScreenOptions)\b/;
