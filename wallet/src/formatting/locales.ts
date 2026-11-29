@@ -22,10 +22,6 @@ export interface LocalizedReason {
 
 type TranslationMap = Record<string, string>;
 
-// ---------------------------------------------------------------------------
-// Translation dictionaries
-// ---------------------------------------------------------------------------
-
 const en: TranslationMap = {
   NFC_UNIT_SWITCH_FAILED: paymentCopyDefaults["nfc.unitSwitchFailed"],
   UNIT_NOT_FUNDED: paymentCopyDefaults["nfc.unitNotFunded"],
@@ -129,15 +125,7 @@ const de: TranslationMap = {
   NO_MINT_SUFFICIENT_BALANCE: 'Kein Mint mit ausreichendem Guthaben',
 };
 
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
-
 const locales: Record<string, TranslationMap> = { en, ar, de };
-
-// ---------------------------------------------------------------------------
-// Lookup
-// ---------------------------------------------------------------------------
 
 function resolveLocale(locale: string): TranslationMap {
   const exact = locales[locale];

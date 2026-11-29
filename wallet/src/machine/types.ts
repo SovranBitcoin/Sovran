@@ -13,10 +13,6 @@ import type {
   Detectors,
   MintMethodRequirement,
 } from "../types";
-// ---------------------------------------------------------------------------
-// Flow Steps — every state the machine can be in
-// ---------------------------------------------------------------------------
-
 export type FlowStep =
   | "idle"
   | "selectDestination"
@@ -150,10 +146,6 @@ export interface AmountEntryDisplayMetadata {
   unit: string;
   autoOptimized: boolean;
 }
-
-// ---------------------------------------------------------------------------
-// Step Data — typed payload delivered to each handler
-// ---------------------------------------------------------------------------
 
 /**
  * Where a melt preview is. A successful melt keeps the step (the person is
@@ -385,10 +377,6 @@ export interface SendFallbackAlternative {
   isCaution?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Error codes
-// ---------------------------------------------------------------------------
-
 export type ErrorCode =
   | "NO_AMOUNT"
   | "NO_VALID_MINT"
@@ -407,10 +395,6 @@ export type ErrorCode =
   | "NFC_SESSION_LOST"
   | "NFC_READ_FAILED"
   | "UNIT_NOT_FUNDED";
-
-// ---------------------------------------------------------------------------
-// Flow Context — accumulated data through the flow
-// ---------------------------------------------------------------------------
 
 export interface FlowContext {
   parsed?: ParsedPaymentInput;
@@ -542,10 +526,6 @@ export interface FlowContext {
 }
 
 // ---------------------------------------------------------------------------
-// Machine Snapshot — full state at a point in time
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Execution State — derived from snapshot for UI consumption
 // ---------------------------------------------------------------------------
 
@@ -559,10 +539,6 @@ export interface ExecutionState {
    */
   details?: Record<string, unknown>;
 }
-
-// ---------------------------------------------------------------------------
-// Flow Events — user actions that drive the machine
-// ---------------------------------------------------------------------------
 
 export type FlowEvent =
   | {
@@ -667,10 +643,6 @@ export type FlowEvent =
     }
   | { type: "CONFIRM_PAYMENT_REQUEST" };
 
-// ---------------------------------------------------------------------------
-// Step Handler Map — wallet provides one handler per step
-// ---------------------------------------------------------------------------
-
 type MaybeAsync = void | Promise<void>;
 
 export type StepHandlerMap = {
@@ -678,10 +650,6 @@ export type StepHandlerMap = {
     data: StepDataMap[K],
   ) => MaybeAsync;
 };
-
-// ---------------------------------------------------------------------------
-// Notification Handler Map — wallet provides handlers for informational popups
-// ---------------------------------------------------------------------------
 
 /**
  * Notification handlers for informational UI feedback (errors, warnings,
@@ -1060,10 +1028,6 @@ export type NotificationHandlerMap = {
   }) => MaybeAsync;
 };
 
-// ---------------------------------------------------------------------------
-// Machine operations — async side effects the machine runs internally
-// ---------------------------------------------------------------------------
-
 /**
  * What taking back a send did. `reclaimed`: its ecash is back in the wallet,
  * taken back now or before. `neverExecuted`: no token left the wallet (a
@@ -1368,10 +1332,6 @@ export interface MachineOperations {
   ) => Promise<RecipientProfile | null>;
 }
 
-// ---------------------------------------------------------------------------
-// Scan types (UR assembly + execute)
-// ---------------------------------------------------------------------------
-
 export interface URDecoderLike {
   receivePart(part: string): void;
   getProgress(): number;
@@ -1399,10 +1359,6 @@ export interface ProcessResult {
   lockedPending?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Scan sources — platform-injected modules for clipboard/gallery
-// ---------------------------------------------------------------------------
-
 export type ScanSourceResult =
   { data: string } | { canceled: true } | { empty: true } | { error: Error };
 
@@ -1411,10 +1367,6 @@ export interface ScanSources {
   gallery?: () => Promise<ScanSourceResult>;
   nfc?: () => Promise<ScanSourceResult>;
 }
-
-// ---------------------------------------------------------------------------
-// NFC I/O Adapter — platform-injected NFC transport
-// ---------------------------------------------------------------------------
 
 export interface NfcIOAdapter {
   /** Start IsoDep session and read the NDEF text payload from the tag. */
@@ -1426,10 +1378,6 @@ export interface NfcIOAdapter {
   /** Whether NFC hardware is available and enabled. */
   isAvailable: () => Promise<boolean>;
 }
-
-// ---------------------------------------------------------------------------
-// Machine configuration
-// ---------------------------------------------------------------------------
 
 export interface CreateMachineConfig {
   handlers: StepHandlerMap;
@@ -1499,10 +1447,6 @@ export interface CreateMachineConfig {
     operation: MeltOperationLike,
   ) => void;
 }
-
-// ---------------------------------------------------------------------------
-// Machine interface
-// ---------------------------------------------------------------------------
 
 /**
  * How one `confirmPaymentRequest()` call ended.

@@ -79,10 +79,6 @@ const endedAt = (ctx: TimelineContext): { timestamp?: number } => {
     : {};
 };
 
-// ---------------------------------------------------------------------------
-// Mint (lightning + onchain deposit)
-// ---------------------------------------------------------------------------
-
 const mintPaid = (ctx: TimelineContext) =>
   ctx.mintState === MintQuoteState.PAID ||
   ctx.mintState === MintQuoteState.ISSUED;
@@ -338,10 +334,6 @@ const onchainMintFlow: FlowDef = {
     },
   ],
 };
-
-// ---------------------------------------------------------------------------
-// Melt (lightning send + onchain send)
-// ---------------------------------------------------------------------------
 
 const meltSubmitted = (ctx: TimelineContext) =>
   ctx.meltState === MeltQuoteState.PENDING ||
@@ -642,10 +634,6 @@ const onchainMeltFlow: FlowDef = {
   ],
 };
 
-// ---------------------------------------------------------------------------
-// Send (bearer ecash)
-// ---------------------------------------------------------------------------
-
 const SEND_STATES = new Set([
   "prepared",
   "executing",
@@ -853,10 +841,6 @@ const lockedSendFlow: FlowDef = {
   ],
 };
 
-// ---------------------------------------------------------------------------
-// Payment-request send (outgoing "pay this request" ecash)
-// ---------------------------------------------------------------------------
-
 const prSendCreated = (ctx: TimelineContext) =>
   !!ctx.tokenCreated || sendTokenCreated(ctx);
 const prSendDelivered = (ctx: TimelineContext) =>
@@ -932,10 +916,6 @@ const paymentRequestSendFlow: FlowDef = {
     },
   ],
 };
-
-// ---------------------------------------------------------------------------
-// Receive (token redemption)
-// ---------------------------------------------------------------------------
 
 /**
  * What a rolled-back receive may claim. "Already spent" is a statement about
@@ -1064,10 +1044,6 @@ const paymentRequestReceiveFlow: FlowDef = {
     },
   ],
 };
-
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
 
 export const TIMELINE_FLOWS: Partial<Record<TimelineFlowVariant, FlowDef>> = {
   "lightning-mint": lightningMintFlow,

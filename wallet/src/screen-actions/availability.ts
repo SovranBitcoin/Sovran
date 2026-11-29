@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// Screen Actions — availability logic (pure, UI-agnostic)
-// ---------------------------------------------------------------------------
-
 import type { ActionAvailability, ScreenActionName, ScreenType } from "./types";
 import {
   accountMintUrls,
@@ -154,10 +150,6 @@ function describeMints(availability: MintMethodAmountAvailability | null) {
       ]),
   );
 }
-
-// ---------------------------------------------------------------------------
-// Per-screen rules
-// ---------------------------------------------------------------------------
 
 /**
  * Whether this send can be taken back, and what to say when it cannot.
@@ -1067,10 +1059,6 @@ function receiveAvailability(
     back: { available: true },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 const AVAILABILITY_FNS: {
   [S in ScreenType]: (

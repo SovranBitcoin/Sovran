@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// FormattedString — extends String with smart truncation
-// ---------------------------------------------------------------------------
-
 type TruncateMode = 'start' | 'middle' | 'end' | 'beforeAt';
 
 const RTL_LANGS = new Set(['ar', 'he', 'fa', 'ur', 'ps', 'sd', 'yi']);

@@ -89,10 +89,6 @@ export function resolveAmount(input: ResolveAmountInput): CoreAmountResolution {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Unit mode — sat account (integer sats)
-// ---------------------------------------------------------------------------
-
 function resolveSatUnitMode(
   rawInput: string,
   sats: number,
@@ -121,10 +117,6 @@ function resolveSatUnitMode(
   };
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// Unit mode — fiat account (major-denomination entry → integer minor units)
-// ---------------------------------------------------------------------------
 
 function resolveFiatUnitMode(
   rawInput: string,
@@ -155,10 +147,6 @@ function resolveFiatUnitMode(
   };
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// Fiat display mode — sat account typing a display-currency amount
-// ---------------------------------------------------------------------------
 
 function resolveFiatDisplayMode(
   rawInput: string,
@@ -239,10 +227,6 @@ function resolveFiatDisplayMode(
   };
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function roundFiat(value: number): number {
   return Math.round(value * 100) / 100;

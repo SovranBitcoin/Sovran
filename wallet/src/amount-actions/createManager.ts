@@ -408,10 +408,6 @@ export function createAmountActionManager(
     return result;
   }
 
-  // ---------------------------------------------------------------------------
-  // Public API
-  // ---------------------------------------------------------------------------
-
   const inspect = (): AmountResolution => {
     const next = compute();
     if (prevResolution && resolutionEqual(prevResolution, next)) {

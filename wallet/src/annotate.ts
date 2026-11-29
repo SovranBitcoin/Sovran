@@ -24,10 +24,6 @@ import type {
   MintMethodRequirement,
 } from "./types";
 
-// ---------------------------------------------------------------------------
-// Rule predicates
-// ---------------------------------------------------------------------------
-
 function hasMatchingMintWithBalance(
   _option: PaymentOption,
   ctx: WalletContext,
@@ -139,10 +135,6 @@ function paymentRequestShouldPreferLightning(
     hasLightningOption(options)
   );
 }
-
-// ---------------------------------------------------------------------------
-// Rules tables
-// ---------------------------------------------------------------------------
 
 const PAYMENT_REQUEST_RULES: RecommendationRule[] = [
   {
@@ -277,10 +269,6 @@ const RULES_BY_KIND: Partial<
   onchainAddress: ONCHAIN_RULES,
 };
 
-// ---------------------------------------------------------------------------
-// Sort order
-// ---------------------------------------------------------------------------
-
 const STATUS_SORT: Record<OptionStatus, number> = {
   recommended: 0,
   available: 1,
@@ -295,10 +283,6 @@ const PROMOTION_SORT: Partial<Record<PaymentOption["kind"], number>> = {
   ecashToken: 1,
   paymentRequest: 2,
 };
-
-// ---------------------------------------------------------------------------
-// Annotate a single option
-// ---------------------------------------------------------------------------
 
 function annotateOption(
   option: PaymentOption,
@@ -337,10 +321,6 @@ function annotateOption(
 
   return { option, status: "available", reason: null };
 }
-
-// ---------------------------------------------------------------------------
-// Annotate all options
-// ---------------------------------------------------------------------------
 
 export function annotateOptions(
   options: PaymentOption[],

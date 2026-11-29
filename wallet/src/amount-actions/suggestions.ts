@@ -20,10 +20,6 @@ import {
 } from "../formatting/units";
 import type { QuickSendConfig, QuickSendSuggestion } from "./types";
 
-// ---------------------------------------------------------------------------
-// Defaults
-// ---------------------------------------------------------------------------
-
 const SATS_PER_BTC = 100_000_000;
 
 const DEFAULT_FIAT_TARGETS = [
@@ -63,10 +59,6 @@ const satFormatter = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 0,
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function formatFiatLabel(amount: number, symbol: string): string {
   if (amount >= 1 && amount === Math.floor(amount)) return `${symbol}${amount}`;
   return `${symbol}${amount.toFixed(2)}`;
@@ -94,10 +86,6 @@ function pickDistributed<T>(items: T[], limit: number): T[] {
   }
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// Fiat account — cent-exact targets in the account's own unit
-// ---------------------------------------------------------------------------
 
 function computeFiatUnitSuggestions(
   proofAmounts: number[],
@@ -158,10 +146,6 @@ function computeFiatUnitSuggestions(
 
   return picked;
 }
-
-// ---------------------------------------------------------------------------
-// Core
-// ---------------------------------------------------------------------------
 
 export function computeQuickSendSuggestions(
   proofAmounts: number[],

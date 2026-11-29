@@ -193,10 +193,6 @@ export interface AmountEntryMethodContext {
   mintMethodCapabilities?: MintMethodCapabilityMap;
 }
 
-// ---------------------------------------------------------------------------
-// Parsed Payment Input
-// ---------------------------------------------------------------------------
-
 export type PaymentOptionKind =
   | 'ecashToken'
   | 'paymentRequest'
@@ -244,10 +240,6 @@ export interface ParsedPaymentInput {
   errors: string[];
 }
 
-// ---------------------------------------------------------------------------
-// Option Annotation
-// ---------------------------------------------------------------------------
-
 export type OptionStatus = 'recommended' | 'available' | 'disabled';
 
 export interface AnnotatedOption {
@@ -255,10 +247,6 @@ export interface AnnotatedOption {
   status: OptionStatus;
   reason: import('./formatting/locales').LocalizedReason | null;
 }
-
-// ---------------------------------------------------------------------------
-// Resolved Intent — what the wallet should do based on the parsed input.
-// ---------------------------------------------------------------------------
 
 export type ResolvedIntent =
   | { type: 'receiveToken'; option: PaymentOption }
@@ -415,10 +403,6 @@ export interface AmountEntryConstraints {
    */
   entrySource?: import('./machine/types').SendEntrySource;
 }
-
-// ---------------------------------------------------------------------------
-// Mint Selection
-// ---------------------------------------------------------------------------
 
 /**
  * Bulk catalog entry returned by `fetchMintCatalog`. One round-trip for every
@@ -633,10 +617,6 @@ export interface FiatCompositionResult {
   nearestUpperFiat: { fiat: number; satoshis: number } | null;
   elapsedMs: number;
 }
-
-// ---------------------------------------------------------------------------
-// Recommendation Rules — used internally by annotate module
-// ---------------------------------------------------------------------------
 
 export type RecommendationRule = {
   applies: (option: PaymentOption, ctx: WalletContext, info?: PaymentRequestInfo | null) => boolean;

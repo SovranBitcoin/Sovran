@@ -38,20 +38,12 @@ import type {
   StepDataMap,
 } from "./types";
 
-// ---------------------------------------------------------------------------
-// Result type
-// ---------------------------------------------------------------------------
-
 export interface StepResult<S extends FlowStep = FlowStep> {
   step: S;
   data: StepDataMap[S];
   /** Updated context fields to merge (e.g. auto-selected mintUrl). */
   contextPatch?: Partial<FlowContext>;
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function errorResult(code: ErrorCode, message: string): StepResult<"error"> {
   return { step: "error", data: { code, message } };
@@ -171,10 +163,6 @@ function isMintValidForFlow(
   return balance > 0;
 }
 
-// ---------------------------------------------------------------------------
-// Proof composition check
-// ---------------------------------------------------------------------------
-
 function checkProofComposition(
   walletCtx: WalletContext,
   mintUrl: string,
@@ -223,10 +211,6 @@ function checkProofComposition(
     }),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Terminal step builders
-// ---------------------------------------------------------------------------
 
 /**
  * The preview a melt or a payment request opens on, awaiting Pay. Its target
@@ -318,10 +302,6 @@ function terminalStep(
       };
   }
 }
-
-// ---------------------------------------------------------------------------
-// resolveNext — the single routing function
-// ---------------------------------------------------------------------------
 
 /**
  * Given a resolved intent and accumulated context, determines the next step.

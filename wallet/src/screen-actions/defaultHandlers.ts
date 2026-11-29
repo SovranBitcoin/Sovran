@@ -34,10 +34,6 @@ import { getAvailableActions } from "./availability";
 import { withPaymentRequestSendOutcome } from "./paymentRequestPhase";
 import type { ScreenActionContext, ScreenActionHandlerMap } from "./types";
 
-// ---------------------------------------------------------------------------
-// Config
-// ---------------------------------------------------------------------------
-
 export interface NavigationCallbacks {
   scanQr?: (params: { unit: string; context: "receive" | "amount" }) => void;
   /** Nut Drop — the nearby-peer radar, shared by both payment hubs. */
@@ -95,10 +91,6 @@ export async function startNewEcashSendIfFinished(
     ...(finished.entrySource ? { entrySource: finished.entrySource } : {}),
   });
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 type EntryLike = Record<string, unknown>;
 
@@ -182,10 +174,6 @@ function encodeToken(entry: EntryLike): string | null {
   // buildReceiveHistoryEntry carry the token in metadata.rawToken, not entry.token.
   return getString(getMetadata(entry), "rawToken") ?? null;
 }
-
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
 
 export function createDefaultScreenActionHandlers(
   config: DefaultScreenActionHandlersConfig,

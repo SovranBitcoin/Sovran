@@ -278,10 +278,6 @@ export function timelineFrameAppearance(frame: Pick<TimelineFrame, 'model'>): st
   ].join('|');
 }
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 const base = { mintUrl: 'https://mint.example.com', unit: 'sat', createdAt: CREATED_AT };
 const entry = (fields: Record<string, unknown>) => ({ ...base, updatedAt: CREATED_AT, ...fields }) as never;
 
@@ -351,10 +347,6 @@ function stateEdge(from: StateValue, to: StateValue, opts: { backwards?: boolean
   if (to.reversing) return true;
   return opts.backwards ? true : to.rank >= from.rank;
 }
-
-// ---------------------------------------------------------------------------
-// Mint
-// ---------------------------------------------------------------------------
 
 const MINT_STATES: StateValue[] = [
   { state: 'UNPAID', rank: 0 },
@@ -426,10 +418,6 @@ const mintSpace = (onchain: boolean): TimelineSpace => ({
     }) &&
     (onchain || !from.at.expired || !!to.at.expired),
 });
-
-// ---------------------------------------------------------------------------
-// Melt
-// ---------------------------------------------------------------------------
 
 const MELT_STATES: StateValue[] = [
   { state: 'UNPAID', rank: 0 },
@@ -543,10 +531,6 @@ const meltSpace = (onchain: boolean): TimelineSpace => ({
     // the mint's PAID standing in for it). It is never withdrawn into nothing.
     (!from.at.offchain || !!to.at.offchain || !!PROGRESS[to.at.progress as string]?.hasPayment),
 });
-
-// ---------------------------------------------------------------------------
-// Send (plain, locked, payment request)
-// ---------------------------------------------------------------------------
 
 const SEND_STATES: StateValue[] = [
   { state: 'prepared', rank: 0 },
@@ -676,10 +660,6 @@ const paymentRequestSendSpace: TimelineSpace = {
     (!from.at.tokenCreated || !!to.at.tokenCreated) &&
     (to.at.nostr as number) >= (from.at.nostr as number),
 };
-
-// ---------------------------------------------------------------------------
-// Receive (token, payment request)
-// ---------------------------------------------------------------------------
 
 const RECEIVE_STATES: StateValue[] = [
   { state: 'prepared', rank: 0 },

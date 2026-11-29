@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// Chain steps — a transfer routed through middleman mints, as one step per hop
-// ---------------------------------------------------------------------------
-
 import { logger } from '../logger';
 import type { RebalanceTransfer } from './types';
 

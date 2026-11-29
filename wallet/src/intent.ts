@@ -19,10 +19,6 @@ import type {
   AnnotatedOption,
 } from "./types";
 
-// ---------------------------------------------------------------------------
-// Single-option intent mapping
-// ---------------------------------------------------------------------------
-
 function summarizeOption(option: PaymentOption): {
   kind: PaymentOptionKind;
   source: PaymentOption["source"];
@@ -106,10 +102,6 @@ function resolveForSingleOption(
       return { type: "meltOnchainAddress", option };
   }
 }
-
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
 
 export function resolveIntent(
   parsed: ParsedPaymentInput,

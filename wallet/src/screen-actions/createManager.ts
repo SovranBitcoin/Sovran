@@ -10,7 +10,6 @@
 // melt-operation mapping) used as built-in defaults by useScreenActions.
 // ---------------------------------------------------------------------------
 
-
 import { amountToNumberOrUndefined, type AmountLike } from "../amount";
 import { createAmountActionManager } from "../amount-actions/createManager";
 import type {
@@ -331,10 +330,6 @@ export function createScreenActionManager<S extends ScreenType>(
 
   return { execute, getEntry, setEntry, inspect, subscribe, refresh: notify };
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 const ACTION_NAMES: Record<ScreenType, string[]> = {
   sendToken: ["copy", "share", "nfc", "checkStatus", "cancel", "back"],
@@ -709,10 +704,6 @@ export function shouldApplyEntryUpdate(
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Entry merging — deep-merges metadata on update
-// ---------------------------------------------------------------------------
-
 const isLocalPreviewId = (id: string): boolean =>
   isMeltPreviewId(id) || isPaymentRequestPreviewId(id);
 
@@ -899,10 +890,6 @@ export function decorateEntry(
     transportLabel,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Melt operation → screen entry mapping
-// ---------------------------------------------------------------------------
 
 export interface MeltOperationLike {
   id: string;

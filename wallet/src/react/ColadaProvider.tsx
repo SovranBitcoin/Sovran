@@ -63,10 +63,6 @@ export type { ScreenActionsBridge } from "../screen-actions/types";
  */
 const DEEP_LINK_HOST_MAX_LENGTH = 16384;
 
-// ---------------------------------------------------------------------------
-// DeepLinkConfig — automatic deep link processing
-// ---------------------------------------------------------------------------
-
 export interface DeepLinkConfig {
   /** Current deep link URL (reactive). E.g. from expo-linking's useURL(). */
   url: string | null | undefined;
@@ -140,10 +136,6 @@ export interface ColadaProviderProps {
   navigation?: NavigationCallbacks;
 }
 
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
-
 /**
  * The provider's writers for the three pieces of flow state a screen binder
  * owns. Handing out the raw refs is what made `usePaymentFlowMachine`
@@ -199,10 +191,6 @@ interface ColadaContextValue {
 const ColadaContext = createContext<ColadaContextValue | null>(null);
 
 const EMPTY_SCREEN_ACTIONS = {} as ScreenActionHandlerMap;
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 
 /**
  * Builds the provider's one PaymentMachine and seeds its handler map.
@@ -638,10 +626,6 @@ export function ColadaProvider({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Context accessor
-// ---------------------------------------------------------------------------
-
 export function useColadaContext(): ColadaContextValue {
   const ctx = useContext(ColadaContext);
   if (!ctx) {
@@ -711,10 +695,6 @@ export function useAnnotationStore(): AnnotationStoreAdapter {
 function usePaymentFlowContext(): ColadaContextValue {
   return useColadaContext();
 }
-
-// ---------------------------------------------------------------------------
-// Hooks
-// ---------------------------------------------------------------------------
 
 interface UsePaymentFlowMachineConfig {
   walletContext: WalletContext;

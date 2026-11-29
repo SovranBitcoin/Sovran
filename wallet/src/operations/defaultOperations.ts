@@ -128,10 +128,6 @@ function extractMintNostrContactPubkey(
   return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// History lookup helpers
-// ---------------------------------------------------------------------------
-
 async function findSendHistoryEntryByOperationId(
   mgr: Manager,
   operationId: string,
@@ -582,10 +578,6 @@ async function sendEntryWithToken(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Payment request rollback helpers
-// ---------------------------------------------------------------------------
-
 async function attemptRollback(
   mgr: Manager,
   operationId: string,
@@ -741,10 +733,6 @@ function buildRolledBackResult(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export interface DefaultOperationsConfig {
   /** Capture recipient intent synchronously; persist its operation binding before execution. */
   captureSendDelivery?: (input: {
@@ -845,10 +833,6 @@ export interface DefaultOperationsConfig {
    */
   getLnurlPayExtras?: LnurlPayExtrasProvider;
 }
-
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
 
 export function createDefaultOperations(
   config: DefaultOperationsConfig,
@@ -2281,10 +2265,6 @@ export function createDefaultOperations(
     },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Payment-request fallback entry and receive history lookup
-// ---------------------------------------------------------------------------
 
 function buildSyntheticPaymentRequestEntry(
   operationId: string,

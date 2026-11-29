@@ -235,10 +235,6 @@ type NfcTapEnd =
   | { kind: "stopped"; error?: StepDataMap["error"] }
   | { kind: "threw"; error: unknown };
 
-// ---------------------------------------------------------------------------
-// createPaymentMachine
-// ---------------------------------------------------------------------------
-
 export function createPaymentMachine(
   config: CreateMachineConfig,
 ): PaymentMachine {

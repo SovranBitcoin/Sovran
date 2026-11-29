@@ -19,10 +19,6 @@ import {
 } from "./flows/receive";
 import { requestMintSelector, resolveFromContext } from "./contextResolution";
 
-// ---------------------------------------------------------------------------
-// Transition result — new step + merged context
-// ---------------------------------------------------------------------------
-
 export interface TransitionResult {
   step: FlowStep;
   context: FlowContext;
@@ -44,10 +40,6 @@ function apply(result: StepResult, ctx: FlowContext): TransitionResult {
   const merged = result.contextPatch ? { ...ctx, ...result.contextPatch } : ctx;
   return { step: result.step, context: merged, data: result.data };
 }
-
-// ---------------------------------------------------------------------------
-// Per-event transition handlers
-// ---------------------------------------------------------------------------
 
 /**
  * The flow-context amount for a scanned fixed amount. Scanned amounts are
@@ -678,10 +670,6 @@ function handleSendMemoSubmitted(
     },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Main transition dispatcher
-// ---------------------------------------------------------------------------
 
 export function transition(
   currentStep: FlowStep,

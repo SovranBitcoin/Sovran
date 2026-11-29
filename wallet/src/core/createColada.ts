@@ -32,10 +32,6 @@ import {
 // actually resolves to.
 type MintInfo = Awaited<ReturnType<Manager["mint"]["getMintInfo"]>>;
 
-// ---------------------------------------------------------------------------
-// Config
-// ---------------------------------------------------------------------------
-
 export interface ColadaConfig {
   manager: Manager;
 
@@ -126,10 +122,6 @@ export interface ColadaConfig {
   logger?: CocoLogger;
 }
 
-// ---------------------------------------------------------------------------
-// Instance
-// ---------------------------------------------------------------------------
-
 export interface ColadaInstance {
   config: ColadaConfig;
   tracker: WalletContextTracker;
@@ -138,10 +130,6 @@ export interface ColadaInstance {
   operations: Partial<MachineOperations>;
   dispose: () => void;
 }
-
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
 
 export function createColada(config: ColadaConfig): ColadaInstance {
   const { manager, sendNostrDM, enrichMintReviewInfo } = config;

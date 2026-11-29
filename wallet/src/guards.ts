@@ -45,10 +45,6 @@ function summarizeGuards(results: GuardResult[]): {
   }));
 }
 
-// ---------------------------------------------------------------------------
-// Intent validation
-// ---------------------------------------------------------------------------
-
 export function validateIntent(
   intent: ResolvedIntent,
   ctx: WalletContext,

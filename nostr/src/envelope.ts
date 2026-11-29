@@ -112,10 +112,6 @@ export type NaggProfilesEnvelope = {
   vertexFresh?: boolean | null;
 };
 
-// ---------------------------------------------------------------------------
-// Aggregate rules — server rule names → the friendly fields the facade exposes
-// ---------------------------------------------------------------------------
-
 export const AGGREGATE_RULES = {
   /** Followers: distinct authors whose latest kind-3 p-tags the pubkey. */
   followers: { rule: "k3_p_latest", metric: "actors" },
@@ -137,10 +133,6 @@ export function aggregateValue(
   const { rule, metric } = AGGREGATE_RULES[name];
   return aggregates[targetId]?.[rule]?.[metric];
 }
-
-// ---------------------------------------------------------------------------
-// Profiles — kind-0 extraction
-// ---------------------------------------------------------------------------
 
 export type ProfileMetadata = {
   name?: string;

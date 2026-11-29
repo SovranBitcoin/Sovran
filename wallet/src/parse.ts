@@ -25,10 +25,6 @@ import type {
   ParsedPaymentInput,
 } from "./types";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 const KNOWN_BIP321_KEYS = new Set([
   "amount",
   "label",
@@ -64,10 +60,6 @@ const OPTION_PRIORITY: Record<PaymentOptionKind, number> = {
   lnurlp: 5,
   onchainAddress: 6,
 };
-
-// ---------------------------------------------------------------------------
-// Dedup helpers
-// ---------------------------------------------------------------------------
 
 function dedupeKey(option: PaymentOption): string {
   if (option.kind === "ecashToken") return `${option.kind}:${option.value}`;
@@ -163,10 +155,6 @@ function parseBtcAmountToSats(amountBtc: string | null): number | null {
   if (!Number.isSafeInteger(sats)) return null;
   return sats;
 }
-
-// ---------------------------------------------------------------------------
-// Extract supported options from a single value
-// ---------------------------------------------------------------------------
 
 function extractOptions(
   input: string,
@@ -272,10 +260,6 @@ function extractOptions(
   return sortOptions(options);
 }
 
-// ---------------------------------------------------------------------------
-// BIP-321 container parser
-// ---------------------------------------------------------------------------
-
 function parseBip321Container(input: string): Bip321Container | null {
   const trimmed = sanitizeInput(input);
   if (!trimmed.toLowerCase().startsWith("bitcoin:")) return null;
@@ -356,10 +340,6 @@ function parseBip321Container(input: string): Bip321Container | null {
     unsupportedRequiredParamKeys,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Main entry point
-// ---------------------------------------------------------------------------
 
 export function parsePaymentInput(
   rawInput: string,

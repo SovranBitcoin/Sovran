@@ -62,10 +62,6 @@ interface MintQuoteDeps {
   ) => Promise<PreparedMintQuote>;
 }
 
-// ---------------------------------------------------------------------------
-// executeReceive
-// ---------------------------------------------------------------------------
-
 type ReceiveOperationLike = {
   id: string;
   mintUrl: string;
@@ -328,10 +324,6 @@ export function createExecuteReceive(
     }
   };
 }
-
-// ---------------------------------------------------------------------------
-// executeMintQuote
-// ---------------------------------------------------------------------------
 
 const MINT_QUOTE_PREPARE_TIMEOUT_MS = 10_000;
 

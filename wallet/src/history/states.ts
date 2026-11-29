@@ -32,10 +32,6 @@ export function isTerminalFailureState(
   return typeof state === "string" && TERMINAL_FAILURE_STATES.has(state);
 }
 
-// ---------------------------------------------------------------------------
-// Contract (list / live-bridge) normalization — the legacy vocabulary
-// ---------------------------------------------------------------------------
-
 const MINT_OP_STATE_TO_LEGACY: Record<string, string> = {
   // pending = quote created, payment not yet observed.
   pending: "UNPAID",
@@ -72,10 +68,6 @@ export function normalizeContractState(flow: TimelineFlow, raw: string): string 
   if (flow === "melt") return own(MELT_OP_STATE_TO_LEGACY, raw) ?? raw;
   return raw;
 }
-
-// ---------------------------------------------------------------------------
-// Timeline normalization — keeps failure states renderable
-// ---------------------------------------------------------------------------
 
 /** Sentinel the timeline uses for a terminally-failed mint. */
 const MINT_FAILED_STATE = "failed";
@@ -122,10 +114,6 @@ export function normalizeTimelineMeltState(
   }
   return "UNPAID";
 }
-
-// ---------------------------------------------------------------------------
-// Progression ranks + the out-of-order reconciler
-// ---------------------------------------------------------------------------
 
 /**
  * Rank along each flow's progression, keyed lowercase so BOTH vocabularies

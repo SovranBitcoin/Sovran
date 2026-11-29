@@ -52,10 +52,6 @@ import type {
 
 import { useColadaContext } from './ColadaProvider';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export type BoundAction = ActionState & {
   execute: (params?: Record<string, unknown>) => Promise<void>;
 };
@@ -121,10 +117,6 @@ function summarizeActionStates(
     actionNames: entries.map(([name]) => name).sort(),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Public API — handlers + bridge from ColadaProvider
-// ---------------------------------------------------------------------------
 
 /**
  * The provider context, as a type. Everything below takes the ref OBJECTS off
