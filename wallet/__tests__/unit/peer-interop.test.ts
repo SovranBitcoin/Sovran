@@ -724,6 +724,9 @@ describe("fields of the wrong type", () => {
       ["creqA, Nostr with no target", creqA(map(["t", "nostr"]))],
       ["creqB, POST to something that is no URL", creqB({ kind: 1, target: bytesOf("pay.example.com") })],
       ["creqB, POST to a non-http URL", creqB({ kind: 1, target: bytesOf("ftp://pay.example.com/x") })],
+      ["creqA, POST over plain http", creqA(map(["t", "post"], ["a", "http://pay.example.com/x"]))],
+      ["creqA, POST over plain http to a private address", creqA(map(["t", "post"], ["a", "http://192.168.1.2/x"]))],
+      ["creqB, POST over plain http", creqB({ kind: 1, target: bytesOf("HTTP://pay.example.com/x") })],
       ["creqB, Nostr with 32 bytes that are no key", creqB({ kind: 0, target: OFF_CURVE })],
     ])("%s: cannot be paid, and is not read as a hand-over", (_name, encoded) => {
       expect(delivered(encoded).via).toBe("none");
@@ -745,6 +748,7 @@ describe("fields of the wrong type", () => {
     it.each([
       ["creqA", creqA(map(["t", "post"], ["a", ""]), map(["t", "nostr"], ["a", MINIBITS_TARGET]))],
       ["creqB", creqB({ kind: 1, target: bytesOf("pay.example.com") }, { kind: 0, target: KEY })],
+      ["creqA over plain http", creqA(map(["t", "post"], ["a", "http://pay.example.com/x"]), map(["t", "nostr"], ["a", MINIBITS_TARGET]))],
     ])("%s: a POST without a usable target is passed over for the Nostr transport after it", (_name, encoded) => {
       expect(delivered(encoded).via).toBe("nostr");
     });
@@ -752,6 +756,7 @@ describe("fields of the wrong type", () => {
     it.each([
       ["creqA", creqA(map(["t", "nostr"]), map(["t", "post"], ["a", POST_URL]))],
       ["creqB", creqB({ kind: 0, target: OFF_CURVE }, { kind: 1, target: bytesOf(POST_URL) })],
+      ["creqA with an upper-case scheme", creqA(map(["t", "post"], ["a", "HTTPS://pay.example.com/tokens"]))],
     ])("%s: a usable POST is still where it goes", (_name, encoded) => {
       expect(delivered(encoded)).toEqual({ via: "post", host: "pay.example.com" });
     });

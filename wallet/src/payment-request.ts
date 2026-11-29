@@ -250,10 +250,10 @@ export function paymentRequestDelivery(
   const transports = info.transports ?? [];
   if (transports.length === 0) return { via: "handOver" };
   // The first POST transport is the one Coco posts to; it is usable only
-  // when its target is an http(s) URL. One that is not is passed over.
+  // when its target is an https URL. One that is not is passed over.
   const post = transports.find((transport) => transport.type === "post");
   const url = post && tryDecode(() => new URL(post.target));
-  if (url && /^https?:$/.test(url.protocol) && url.host) {
+  if (url?.protocol === "https:" && url.host) {
     return { via: "post", host: url.host };
   }
   // Usable: takes NIP-17, and its target names someone a message can go to.
