@@ -26,6 +26,8 @@ type SettingsListActionItemProps = {
   onPress: () => void;
   isDanger?: boolean;
   testID?: string;
+  /** Read in place of "title, description". */
+  accessibilityLabel?: string;
 };
 
 export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
@@ -34,6 +36,7 @@ export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
   onPress,
   isDanger,
   testID,
+  accessibilityLabel,
 }) => {
   const danger = useThemeColor('danger');
   return (
@@ -47,7 +50,10 @@ export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
       // Keep semantics independent of instrumentation. When the explicit label
       // is absent, RN synthesizes the same "title, description" string.
       accessibilityRole="button"
-      accessibilityLabel={testID ? `${title}${description ? `, ${description}` : ''}` : undefined}
+      accessibilityLabel={
+        accessibilityLabel ??
+        (testID ? `${title}${description ? `, ${description}` : ''}` : undefined)
+      }
       onPress={onPress}>
       <PressableFeedback.Scale>
         <ListGroup.Item disabled>

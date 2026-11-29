@@ -167,8 +167,9 @@ describe('wallet surface e2e selectors', () => {
 
     const catalog = read('features/settings/screens/SettingsDesignSystemScreen.tsx');
     expect(catalog).toContain('testID={`design-system-family-${id}`}');
-    expect(catalog).toContain('accessibilityLabel={`${title}, ${description}`}');
-    expect(catalog).toContain('accessibilityRole="button"');
+    const rows = read('shared/ui/composed/SettingsRows.tsx');
+    expect(rows).toContain("(testID ? `${title}${description ? `, ${description}` : ''}`");
+    expect(rows).toContain('accessibilityRole="button"');
   });
 
   it('pins the seed reveal toggles on SettingsProfileScreen', () => {

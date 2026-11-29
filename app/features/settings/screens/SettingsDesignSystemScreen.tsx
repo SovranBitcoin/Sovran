@@ -1,9 +1,9 @@
 import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
-import React, { useCallback } from 'react';
+import React from 'react';
 
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
-import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
+import { SettingsListActionItem, SettingsListLinkItem } from '@/shared/ui/composed/SettingsRows';
 
 import { DESIGN_SYSTEM_CATALOG } from '@/features/settings/design-system/catalog';
 import type { DesignSystemFamily } from '@/features/settings/design-system/types';
@@ -14,30 +14,14 @@ import { usePaymentFlowMachine } from 'wallet/react';
 import { useWalletContext } from '@/runtime/WalletProjection';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 
-const DesignSystemLinkItem: React.FC<DesignSystemFamily> = ({ id, href, title, description }) => {
-  const handlePress = useCallback(() => router.navigate(href), [href]);
-
-  return (
-    <PressableFeedback
-      testID={`design-system-family-${id}`}
-      accessible
-      accessibilityLabel={`${title}, ${description}`}
-      accessibilityRole="button"
-      animation={false}
-      onPress={handlePress}>
-      <PressableFeedback.Scale>
-        <ListGroup.Item disabled>
-          <ListGroup.ItemContent>
-            <ListGroup.ItemTitle>{title}</ListGroup.ItemTitle>
-            <ListGroup.ItemDescription>{description}</ListGroup.ItemDescription>
-          </ListGroup.ItemContent>
-          <ListGroup.ItemSuffix />
-        </ListGroup.Item>
-      </PressableFeedback.Scale>
-      <PressableFeedback.Ripple />
-    </PressableFeedback>
-  );
-};
+const DesignSystemLinkItem: React.FC<DesignSystemFamily> = ({ id, href, title, description }) => (
+  <SettingsListLinkItem
+    testID={`design-system-family-${id}`}
+    title={title}
+    description={description}
+    href={href}
+  />
+);
 
 /** Families opened first, above the rest: every state held still, and every frame. */
 const INSPECT_FAMILY_IDS: readonly string[] = ['ui-kit', 'scrubber'];
@@ -60,29 +44,6 @@ interface FlowLink {
 }
 
 /** One row that opens a real flow, for walking a style through the app. */
-function FlowLinkItem({ id, title, description, open }: FlowLink) {
-  return (
-    <PressableFeedback
-      testID={`design-system-flow-${id}`}
-      accessible
-      accessibilityLabel={`${title}, ${description}`}
-      accessibilityRole="button"
-      animation={false}
-      onPress={open}>
-      <PressableFeedback.Scale>
-        <ListGroup.Item disabled>
-          <ListGroup.ItemContent>
-            <ListGroup.ItemTitle>{title}</ListGroup.ItemTitle>
-            <ListGroup.ItemDescription>{description}</ListGroup.ItemDescription>
-          </ListGroup.ItemContent>
-          <ListGroup.ItemSuffix />
-        </ListGroup.Item>
-      </PressableFeedback.Scale>
-      <PressableFeedback.Ripple />
-    </PressableFeedback>
-  );
-}
-
 /**
  * The flows worth walking after changing a style, each opened the way the
  * wallet opens it (Send and Receive go through the payment machine, so they
@@ -159,69 +120,29 @@ export function SettingsDesignSystemScreen() {
         </Section>
         <Section title="Explore">
           <ListGroup variant="secondary">
-            <PressableFeedback
+            <SettingsListActionItem
               testID="design-system-screens-row"
-              accessible
+              title="Screens"
+              description="Every transaction state, profile and mint screen, opened on made-up data."
               accessibilityLabel="Screens, every transaction state, profile and mint screen on made-up data"
-              accessibilityRole="button"
-              animation={false}
-              onPress={openScreens}>
-              <PressableFeedback.Scale>
-                <ListGroup.Item disabled>
-                  <ListGroup.ItemContent>
-                    <ListGroup.ItemTitle>Screens</ListGroup.ItemTitle>
-                    <ListGroup.ItemDescription>
-                      Every transaction state, profile and mint screen, opened on made-up data.
-                    </ListGroup.ItemDescription>
-                  </ListGroup.ItemContent>
-                  <ListGroup.ItemSuffix />
-                </ListGroup.Item>
-              </PressableFeedback.Scale>
-              <PressableFeedback.Ripple />
-            </PressableFeedback>
+              onPress={openScreens}
+            />
             <Separator />
-            <PressableFeedback
+            <SettingsListActionItem
               testID="design-system-variations-row"
-              accessible
+              title="Variations"
+              description="Candidate redesigns of one component at a time, a tab each, on every case."
               accessibilityLabel="Variations, candidate redesigns of one component, a tab each"
-              accessibilityRole="button"
-              animation={false}
-              onPress={openVariations}>
-              <PressableFeedback.Scale>
-                <ListGroup.Item disabled>
-                  <ListGroup.ItemContent>
-                    <ListGroup.ItemTitle>Variations</ListGroup.ItemTitle>
-                    <ListGroup.ItemDescription>
-                      Candidate redesigns of one component at a time, a tab each, on every case.
-                    </ListGroup.ItemDescription>
-                  </ListGroup.ItemContent>
-                  <ListGroup.ItemSuffix />
-                </ListGroup.Item>
-              </PressableFeedback.Scale>
-              <PressableFeedback.Ripple />
-            </PressableFeedback>
+              onPress={openVariations}
+            />
             <Separator />
-            <PressableFeedback
+            <SettingsListActionItem
               testID="design-system-prompts-row"
-              accessible
+              title="Prompts"
+              description="Every prompt, blocking screen, onboarding step and confirmation, opened on made-up data."
               accessibilityLabel="Prompts, every prompt, blocking screen and confirmation on made-up data"
-              accessibilityRole="button"
-              animation={false}
-              onPress={openPrompts}>
-              <PressableFeedback.Scale>
-                <ListGroup.Item disabled>
-                  <ListGroup.ItemContent>
-                    <ListGroup.ItemTitle>Prompts</ListGroup.ItemTitle>
-                    <ListGroup.ItemDescription>
-                      Every prompt, blocking screen, onboarding step and confirmation, opened on
-                      made-up data.
-                    </ListGroup.ItemDescription>
-                  </ListGroup.ItemContent>
-                  <ListGroup.ItemSuffix />
-                </ListGroup.Item>
-              </PressableFeedback.Scale>
-              <PressableFeedback.Ripple />
-            </PressableFeedback>
+              onPress={openPrompts}
+            />
           </ListGroup>
         </Section>
         <Section title="Flows">
@@ -229,7 +150,12 @@ export function SettingsDesignSystemScreen() {
             {flows.map((flow, index) => (
               <React.Fragment key={flow.id}>
                 {index > 0 ? <Separator className="mx-4" /> : null}
-                <FlowLinkItem {...flow} />
+                <SettingsListActionItem
+                  testID={`design-system-flow-${flow.id}`}
+                  title={flow.title}
+                  description={flow.description}
+                  onPress={flow.open}
+                />
               </React.Fragment>
             ))}
           </ListGroup>
