@@ -35,7 +35,6 @@ import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { Switch } from '@/shared/ui/primitives/Switch';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
-import { spacing } from '@/shared/styles/tokens';
 import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
 
 /**
@@ -516,37 +515,25 @@ export const SettingsKeyringScreen: React.FC = () => {
     router.back();
   };
   const renderHeaderLeft = () => (
-    <HStack gap={spacing.xs}>
-      <ScreenHeaderAction
-        testID="keyring-close"
-        icon={
-          isFirstScreen ? 'material-symbols:close-rounded' : 'material-symbols:arrow-back-rounded'
-        }
-        onPress={handleHeaderBack}
-        accessibilityLabel={isFirstScreen ? 'Close settings' : 'Go back'}
-      />
-    </HStack>
+    <ScreenHeaderAction
+      testID="keyring-close"
+      icon={
+        isFirstScreen ? 'material-symbols:close-rounded' : 'material-symbols:arrow-back-rounded'
+      }
+      onPress={handleHeaderBack}
+      accessibilityLabel={isFirstScreen ? 'Close settings' : 'Go back'}
+    />
   );
+  // One button on each side, so the title stays centred.
   const renderHeaderRight = () => (
-    <HStack gap={spacing.xs}>
-      <ScreenHeaderAction
-        icon="mdi:key-arrow-right"
-        onPress={handleImportNsec}
-        disabled={isKeyringActionPending}
-        testID="keyring-import-trigger"
-        accessibilityLabel="Import P2PK key"
-      />
-      <ScreenHeaderAction
-        icon="mdi:key-plus"
-        onPress={isGenerating ? undefined : handleGenerateKey}
-        disabled={isKeyringActionPending && !isGenerating}
-        testID="keyring-generate"
-        accessibilityLabel={isGenerating ? 'Generating P2PK key' : 'Generate P2PK key'}>
-        {isGenerating ? (
-          <LoadingIndicator size={22} phase="loading" color={foreground} />
-        ) : undefined}
-      </ScreenHeaderAction>
-    </HStack>
+    <ScreenHeaderAction
+      icon="mdi:key-plus"
+      onPress={isGenerating ? undefined : handleGenerateKey}
+      disabled={isKeyringActionPending && !isGenerating}
+      testID="keyring-generate"
+      accessibilityLabel={isGenerating ? 'Generating P2PK key' : 'Generate P2PK key'}>
+      {isGenerating ? <LoadingIndicator size={22} phase="loading" color={foreground} /> : undefined}
+    </ScreenHeaderAction>
   );
   const stackOptions = withGlassHeaderItems({
     title: 'P2PK Keys',
@@ -609,6 +596,27 @@ export const SettingsKeyringScreen: React.FC = () => {
                   <Icon name="mdi:key-chain" size={16} color={foreground} />
                 )}
                 <PillButton.Label>Add</PillButton.Label>
+              </PillButton>
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
+          <Separator className="mx-4" />
+          <ListGroup.Item>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle>Import Private Key</ListGroup.ItemTitle>
+              <ListGroup.ItemDescription>
+                Paste an nsec or 64-character hex key
+              </ListGroup.ItemDescription>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <PillButton
+                variant="secondary"
+                size="sm"
+                isDisabled={isKeyringActionPending}
+                onPress={handleImportNsec}
+                accessibilityLabel="Import P2PK key"
+                testID="keyring-import-trigger">
+                <Icon name="mdi:key-arrow-right" size={16} color={foreground} />
+                <PillButton.Label>Import</PillButton.Label>
               </PillButton>
             </ListGroup.ItemSuffix>
           </ListGroup.Item>
