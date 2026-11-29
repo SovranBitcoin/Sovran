@@ -168,11 +168,6 @@ jest.mock('@/shared/ui/primitives/PillButton', () => {
   );
   return { PillButton };
 });
-jest.mock('@/shared/hooks/usePaymentCopyResolver', () => {
-  const { createPaymentCopyResolver } = jest.requireActual('wallet');
-  const resolver = createPaymentCopyResolver();
-  return { usePaymentCopyResolver: () => resolver };
-});
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { navigate: jest.fn(), push: jest.fn() },
 }));

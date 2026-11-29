@@ -54,13 +54,6 @@ export interface WalletContextTracker {
 // gone DB — no longer spins the JS thread or floods logs.
 const MAX_CONSECUTIVE_REFRESH_FAILURES = 5;
 
-function countReadyProofs(proofAmounts: Record<string, number[]>): number {
-  return Object.values(proofAmounts).reduce(
-    (sum, proofs) => sum + proofs.length,
-    0,
-  );
-}
-
 export function createWalletContextTracker(
   manager: Manager,
   config?: WalletContextTrackerConfig,
@@ -140,12 +133,6 @@ export function createWalletContextTracker(
         unit,
       ),
     };
-    logger.debug('walletContextTracker.unitView.derived', {
-      unit,
-      revision,
-      trustedMintCount: unitView.trustedMintUrls.length,
-      readyProofCount: countReadyProofs(unitView.proofAmounts),
-    });
     return unitView;
   }
 
@@ -156,42 +143,20 @@ export function createWalletContextTracker(
   let disposed = false;
   let refreshSequence = 0;
 
-  logger.info('walletContextTracker.create', {
-    hasPreferredMintGetter: !!config?.getPreferredMintUrl,
-    maxConsecutiveRefreshFailures: MAX_CONSECUTIVE_REFRESH_FAILURES,
-  });
-
   function emit() {
-    logger.debug('walletContextTracker.emit', {
-      listenerCount: listeners.size,
-      trustedMintCount: trustedMints.length,
-      balanceMintCount: Object.keys(balancesByMintAndUnit).length,
-      proofMintCount: noteMints.length,
-    });
     listeners.forEach((fn) => fn());
   }
 
   async function refresh() {
     if (disposed) {
-      logger.debug('walletContextTracker.refresh.skipped', {
-        reason: 'disposed',
-      });
       return;
     }
     if (refreshing) {
       pendingRefresh = true;
-      logger.debug('walletContextTracker.refresh.coalesced', {
-        pendingRefresh,
-        consecutiveFailures,
-      });
       return;
     }
     refreshing = true;
     const refreshId = ++refreshSequence;
-    logger.debug('walletContextTracker.refresh.start', {
-      refreshId,
-      consecutiveFailures,
-    });
 
     try {
       const [mints, balances] = await Promise.all([
@@ -302,10 +267,6 @@ export function createWalletContextTracker(
         !disposed
       ) {
         pendingRefresh = false;
-        logger.debug('walletContextTracker.refresh.pendingReplay', {
-          refreshId,
-          consecutiveFailures,
-        });
         void refresh();
       }
     }
@@ -354,31 +315,16 @@ export function createWalletContextTracker(
     },
     subscribe: (listener) => {
       listeners.add(listener);
-      logger.debug('walletContextTracker.subscribe', {
-        listenerCount: listeners.size,
-      });
       return () => {
         listeners.delete(listener);
-        logger.debug('walletContextTracker.unsubscribe', {
-          listenerCount: listeners.size,
-        });
       };
     },
     refresh,
     dispose: () => {
       if (disposed) {
-        logger.debug('walletContextTracker.dispose.skipped', {
-          reason: 'already_disposed',
-        });
         return;
       }
       disposed = true;
-      logger.info('walletContextTracker.dispose', {
-        listenerCount: listeners.size,
-        trustedMintCount: trustedMints.length,
-        balanceMintCount: Object.keys(balancesByMintAndUnit).length,
-        proofMintCount: noteMints.length,
-      });
       unsubscribes.forEach((unsub) => unsub());
       listeners.clear();
     },

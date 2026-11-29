@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// colada — public API
-// ---------------------------------------------------------------------------
-
 // Core factory (framework-agnostic entry point)
 export { createColada } from "./core";
 
@@ -30,7 +26,6 @@ export {
   buildOnchainConfirmationProgressFromTx,
   accelerationTotalSats,
   createAccelerationInvoice,
-  createMempoolSpaceChainAdapter,
   defaultAccelerationBidSats,
   defaultChainAdapter,
   fetchAccelerationEstimate,
@@ -55,8 +50,7 @@ export type {
 } from "./chain";
 
 // Copy / i18n
-export { createPaymentCopyGroups, createPaymentCopyResolver } from "./copy";
-export type { PaymentCopyResolver } from "./copy";
+export { getPaymentCopy, paymentToastCopy } from "./copy";
 
 // History / payment-state timeline
 export {
@@ -198,7 +192,7 @@ export {
   isValidEcashToken,
   isWellFormedEcashToken,
 } from "./ecash";
-export { isEvenHex, isFixedHex } from "./hex";
+export { isEvenHex } from "./hex";
 export {
   decodePaymentRequestInfo,
   lockableMintsFromRequest,

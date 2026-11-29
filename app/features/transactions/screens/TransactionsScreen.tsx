@@ -17,7 +17,7 @@ import { E2EAccessibilityProbe } from '@/shared/lib/e2e/E2EAccessibilityProbe';
  *   reclaims every visible row, plus per-row swipe-to-cancel.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { View } from '@/shared/ui/primitives/View/View';
 import {
   Transactions,
@@ -44,33 +44,18 @@ import type { TransactionFilters } from '../components/TransactionsFilterContext
 
 const MONTH_SELECTOR_HEIGHT = 48;
 
-// Small pages, coco-style: getPaginatedHistory is a cheap offset/limit read
-// over an indexed SQLite projection, so the first paint needs only a
-// screenful — onEndReached chains further pages as the user scrolls (and
-// FlashList fires it immediately while content is shorter than the
-// viewport, so the first screen self-fills).
-const HISTORY_PAGE_SIZE = 10;
+// Most wallets fit in one read. The rest is read right after it, so every month
+// is offered and the list stops changing before anyone can tap a date.
+const HISTORY_PAGE_SIZE = 500;
 
 interface TransactionsScreenProps {
   /** The filters chosen in the filter flow; `status` picks the tab. */
   filters: TransactionFilters;
   /** Called when a transaction is tapped - used for flow-aware navigation */
   onTransactionPress?: (historyEntry: HistoryEntry) => void;
-  /**
-   * External month key (format: "YYYY-MM"). No longer a filter — it names the
-   * month the viewport is on / should jump to.
-   */
-  filterMonth?: string | null;
-  /** Callback when the active month changes (pill tap or scroll). */
-  onMonthChange?: (month: string | null) => void;
 }
 
-export function TransactionsScreen({
-  filters,
-  onTransactionPress,
-  filterMonth,
-  onMonthChange,
-}: TransactionsScreenProps) {
+export function TransactionsScreen({ filters, onTransactionPress }: TransactionsScreenProps) {
   useLifecycleLogger('TransactionsScreen');
   const manager = useManager();
   const { isOffline } = useOfflineStatus();
@@ -78,9 +63,8 @@ export function TransactionsScreen({
   const { currency: selectedCurrency, paymentType, direction, status: tab, mintUrl } = filters;
   const isTestnutMint = useIsTestnutMint();
 
-  const [internalMonth, setInternalMonth] = useState<string | null>(null);
-  const selectedMonth = filterMonth !== undefined ? filterMonth : internalMonth;
-  const handleMonthChange = onMonthChange || setInternalMonth;
+  /** The month tapped, or the one the reader scrolled to. Not a filter. */
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
 
   const [totalHeaderHeight, setTotalHeaderHeight] = useState(0);
   const transactionsRef = useRef<TransactionsHandle>(null);
@@ -139,33 +123,13 @@ export function TransactionsScreen({
 
   const { history, isFetching, loadMore, hasMore } = useHistoryWithMelts(HISTORY_PAGE_SIZE);
 
-  // One list over all months means the whole history must be reachable by
-  // scrolling: page in the next coco history batch as the end approaches.
-  // Month pills grow as older pages land (they derive from rendered sections).
-  //
-  // FlashList fires onEndReached ONCE on entering the near-end zone and only
-  // re-arms when `data` changes — so a request that lands mid-fetch must be
-  // QUEUED, not dropped. Dropping it deadlocks the list: no load → no data
-  // change → the trigger never fires again no matter how far the user
-  // scrolls. With small pages the very first shot fires while the initial
-  // fetch is still in flight, so this is the common path, not an edge case.
-  const pendingLoadMoreRef = useRef(false);
-  const handleEndReached = () => {
-    if (!hasMore) return;
-    if (isFetching) {
-      pendingLoadMoreRef.current = true;
-      return;
-    }
-    log.info('transactions.history.load_more', { loaded: history.length });
-    void loadMore();
-  };
-
-  // Drain a queued load once the in-flight fetch settles.
+  // Read on until it is all here. A page that brought nothing (a failed read)
+  // is not asked for again from here; reaching the end of the list retries it.
+  const requestedAtRef = useRef(0);
   useEffect(() => {
-    if (isFetching || !pendingLoadMoreRef.current) return;
-    pendingLoadMoreRef.current = false;
-    if (!hasMore) return;
-    log.info('transactions.history.load_more', { loaded: history.length, queued: true });
+    if (isFetching || !hasMore || history.length <= requestedAtRef.current) return;
+    requestedAtRef.current = history.length;
+    log.info('transactions.history.load_more', { loaded: history.length });
     void loadMore();
   }, [isFetching, hasMore, loadMore, history.length]);
 
@@ -191,31 +155,24 @@ export function TransactionsScreen({
   useEffect(() => {
     if (months.length === 0) return;
     if (!selectedMonth || !months.some((m) => m.key === selectedMonth)) {
-      handleMonthChange(months[0].key);
+      setSelectedMonth(months[0].key);
     }
-  }, [months, selectedMonth, handleMonthChange]);
+  }, [months, selectedMonth]);
 
-  const handlePillSelect = (key: string | null) => {
-    handleMonthChange(key);
-    if (key) transactionsRef.current?.scrollToMonth(key);
+  const handlePillSelect = (key: string) => {
+    setSelectedMonth(key);
+    transactionsRef.current?.scrollToMonth(key);
   };
 
   // A filter/tab change remounts the FlashList (new `listKey`) at the top;
   // jump back to the already-selected month so the viewport lands where the
-  // pill says it is. Mirrors the old pager's `initialPage` behavior — the
-  // sentinel start value also covers re-entering the screen with a month
-  // still selected in the flow context.
+  // pill says it is, before the new list is drawn.
   const lastListKeyRef = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastListKeyRef.current === listKey) return;
     lastListKeyRef.current = listKey;
     if (selectedMonth) transactionsRef.current?.scrollToMonth(selectedMonth);
   }, [listKey, selectedMonth]);
-
-  // Manual scrolling drives the pill highlight via the topmost visible section.
-  const handleVisibleMonthChange = (monthKey: string) => {
-    handleMonthChange(monthKey);
-  };
 
   const monthSelectorContent = (
     <MonthSelector months={months} selectedMonth={selectedMonth} onMonthChange={handlePillSelect} />
@@ -271,6 +228,7 @@ export function TransactionsScreen({
         showMore={false}
         history={filteredByTypeHistory}
         isFetching={isFetching}
+        hasMore={hasMore}
         filter={direction}
         type={paymentType}
         mintUrlFilter={mintUrl}
@@ -284,8 +242,8 @@ export function TransactionsScreen({
         onCancelPendingEcash={handleCancelOne}
         onVisiblePendingEcashChange={setVisiblePendingEcash}
         onMonthsChange={setMonths}
-        onVisibleMonthChange={handleVisibleMonthChange}
-        onEndReached={handleEndReached}
+        onVisibleMonthChange={setSelectedMonth}
+        onEndReached={hasMore ? loadMore : undefined}
         header={listHeader}
         disableContentInsetAdjustment
       />

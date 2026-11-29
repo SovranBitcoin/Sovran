@@ -30,16 +30,14 @@ import {
 import { errField, logger } from "../logger";
 import { createPaymentMachine } from "../machine/createMachine";
 import type {
-  ChainAdapter,
   ClipboardAdapter,
-  NfcAdapter,
   QrDecoderAdapter,
   ShareAdapter,
-  ColadaAdapters,
 } from "../adapters/types";
 import type { Manager } from "@cashu/coco-core";
 import type {
   MachineOperations,
+  NfcIOAdapter,
   NotificationHandlerMap,
   PaymentMachine,
   ScanSources,
@@ -64,10 +62,6 @@ export type { ScreenActionsBridge } from "../screen-actions/types";
  * unbounded scan-pipeline work via a prepared intent.
  */
 const DEEP_LINK_HOST_MAX_LENGTH = 16384;
-
-// ---------------------------------------------------------------------------
-// DeepLinkConfig — automatic deep link processing
-// ---------------------------------------------------------------------------
 
 export interface DeepLinkConfig {
   /** Current deep link URL (reactive). E.g. from expo-linking's useURL(). */
@@ -132,8 +126,7 @@ export interface ColadaProviderProps {
   getUnit?: () => string;
   clipboardAdapter?: ClipboardAdapter;
   shareAdapter?: ShareAdapter;
-  nfcAdapter?: NfcAdapter;
-  chainAdapter?: ChainAdapter;
+  nfcAdapter?: NfcIOAdapter;
   qrDecoderAdapter?: QrDecoderAdapter;
   /** Where `machine.scan()` reads clipboard, gallery and NFC input from. */
   scanSources?: ScanSources;
@@ -142,10 +135,6 @@ export interface ColadaProviderProps {
   /** Default screen-action navigation callbacks. */
   navigation?: NavigationCallbacks;
 }
-
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
 
 /**
  * The provider's writers for the three pieces of flow state a screen binder
@@ -185,7 +174,6 @@ interface ColadaContextValue {
   getDisplayCurrencyRef: React.MutableRefObject<
     (() => { code: string; symbol: string } | null) | undefined
   >;
-  adaptersRef: React.MutableRefObject<ColadaAdapters>;
   getManagerRef: React.MutableRefObject<() => Manager | null>;
   annotationStoreRef: React.MutableRefObject<AnnotationStoreAdapter>;
   subscriptionBusRef: React.MutableRefObject<ColadaSubscriptionBus>;
@@ -203,25 +191,6 @@ interface ColadaContextValue {
 const ColadaContext = createContext<ColadaContextValue | null>(null);
 
 const EMPTY_SCREEN_ACTIONS = {} as ScreenActionHandlerMap;
-
-function summarizeWalletContext(
-  context: WalletContext,
-): Record<string, unknown> {
-  return {
-    trustedMintCount: context.trustedMintUrls.length,
-    balanceMintCount: Object.keys(context.mintBalances).length,
-    proofMintCount: Object.keys(context.proofAmounts).length,
-    readyProofCount: Object.values(context.proofAmounts).reduce(
-      (sum, proofs) => sum + proofs.length,
-      0,
-    ),
-    hasPreferredMint: !!context.preferredMintUrl,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 
 /**
  * Builds the provider's one PaymentMachine and seeds its handler map.
@@ -244,7 +213,7 @@ function buildProviderMachine(
       typeof createPaymentMachine
     >[0]["createURDecoder"];
     scanSources: ScanSources | undefined;
-    nfcAdapter: NfcAdapter | undefined;
+    nfcAdapter: NfcIOAdapter | undefined;
     handlersFactory: ColadaProviderProps["handlers"];
     subscriptionBus: ColadaSubscriptionBus;
   },
@@ -281,15 +250,6 @@ function buildProviderMachine(
     getLocaleRef,
     optionDismissRef,
   } = refs;
-
-  logger.info("react.provider.machine.create", {
-    detectorOverride: !!detectors,
-    operationCount: Object.keys(operations ?? {}).length,
-    notificationCount: Object.keys(notifications ?? {}).length,
-    hasNfcAdapter: !!nfcAdapter,
-    scanSourceCount: Object.keys(scanSources ?? {}).length,
-    enableEcashSendMemo,
-  });
 
   const machine = createPaymentMachine({
     handlers: new Proxy(
@@ -372,23 +332,11 @@ export function ColadaProvider({
   clipboardAdapter,
   shareAdapter,
   nfcAdapter,
-  chainAdapter,
   qrDecoderAdapter,
   scanSources,
   deepLinks,
   navigation,
 }: ColadaProviderProps) {
-  const adapters = useMemo<ColadaAdapters>(
-    () => ({
-      clipboardAdapter,
-      shareAdapter,
-      nfcAdapter,
-      chainAdapter,
-      qrDecoderAdapter,
-    }),
-    [clipboardAdapter, shareAdapter, nfcAdapter, chainAdapter, qrDecoderAdapter],
-  );
-
   const { config } = instance;
   const writeClipboard = clipboardAdapter?.writeText;
   const shareContent = shareAdapter
@@ -400,7 +348,6 @@ export function ColadaProvider({
   const operations = operationsProp ?? instance.operations;
 
   const getLocaleRef = useLatestRef(config.getLocale);
-  const adaptersRef = useLatestRef(adapters);
   const getManagerRef = useLatestRef<() => Manager | null>(
     () => config.manager ?? null,
   );
@@ -557,9 +504,6 @@ export function ColadaProvider({
       getOptionDismiss: () => optionDismissRef.current,
     });
     setHandlers(bound);
-    logger.debug("react.provider.handlers.bound", {
-      handlerCount: Object.keys(bound).length,
-    });
   }, [handlersFactory, machine, optionDismissRef, setHandlers]);
 
   // The effect below intentionally re-runs on the URL alone: `deepLinks` is a
@@ -593,21 +537,11 @@ export function ColadaProvider({
       ...(deepLinks.customSchemes ?? []).map((s) => s.toLowerCase()),
     ]);
     if (!accepted.has(scheme)) {
-      logger.debug("deepLink.ignored", {
-        reason: "scheme_not_accepted",
-        scheme,
-        hostLength: host.length,
-      });
       return;
     }
 
     const ignored = new Set(deepLinks.ignoredHosts ?? []);
     if (ignored.has(host)) {
-      logger.debug("deepLink.ignored", {
-        reason: "host_ignored",
-        scheme,
-        hostLength: host.length,
-      });
       return;
     }
 
@@ -649,7 +583,6 @@ export function ColadaProvider({
       getOfflineRef,
       getBtcPriceRef,
       getDisplayCurrencyRef,
-      adaptersRef,
       getManagerRef,
       annotationStoreRef,
       subscriptionBusRef,
@@ -665,7 +598,6 @@ export function ColadaProvider({
     // does not name is one the compiler cannot preserve, and that alone kept
     // the whole provider uncompiled.
     [
-      adaptersRef,
       annotationStoreRef,
       bindings,
       getBtcPriceRef,
@@ -693,10 +625,6 @@ export function ColadaProvider({
     <ColadaContext.Provider value={value}>{children}</ColadaContext.Provider>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Context accessor
-// ---------------------------------------------------------------------------
 
 export function useColadaContext(): ColadaContextValue {
   const ctx = useContext(ColadaContext);
@@ -768,10 +696,6 @@ function usePaymentFlowContext(): ColadaContextValue {
   return useColadaContext();
 }
 
-// ---------------------------------------------------------------------------
-// Hooks
-// ---------------------------------------------------------------------------
-
 interface UsePaymentFlowMachineConfig {
   walletContext: WalletContext;
   /**
@@ -801,10 +725,6 @@ export function usePaymentFlowMachine({
   // shared provider state with values that were never committed.
   useEffect(() => {
     ctx.bindings.setWalletContext(walletContext);
-    logger.debug("react.paymentFlowMachine.bindContext", {
-      unit: unit ?? null,
-      ...summarizeWalletContext(walletContext),
-    });
     if (unit === undefined) return;
     // Released when this binder unmounts (or changes unit), so a stale
     // explicit unit can't leak into a later flow's reset. The release is this
@@ -814,13 +734,8 @@ export function usePaymentFlowMachine({
 
   useEffect(() => {
     ctx.bindings.setOptionDismiss(onOptionDismiss);
-    logger.debug("react.paymentFlowMachine.bindOptionDismiss", {
-      hasOptionDismiss: !!onOptionDismiss,
-    });
     return () => {
-      if (ctx.bindings.clearOptionDismiss(onOptionDismiss)) {
-        logger.debug("react.paymentFlowMachine.clearOptionDismiss");
-      }
+      ctx.bindings.clearOptionDismiss(onOptionDismiss);
     };
   }, [ctx, onOptionDismiss]);
 

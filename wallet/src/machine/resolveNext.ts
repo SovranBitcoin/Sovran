@@ -1,5 +1,4 @@
 import type { LocalizedReason } from "../formatting/locales";
-import { logger } from "../logger";
 import { isLockedSend } from "../p2pk";
 import {
   accountMintCandidates,
@@ -39,10 +38,6 @@ import type {
   StepDataMap,
 } from "./types";
 
-// ---------------------------------------------------------------------------
-// Result type
-// ---------------------------------------------------------------------------
-
 export interface StepResult<S extends FlowStep = FlowStep> {
   step: S;
   data: StepDataMap[S];
@@ -50,108 +45,8 @@ export interface StepResult<S extends FlowStep = FlowStep> {
   contextPatch?: Partial<FlowContext>;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function errorResult(code: ErrorCode, message: string): StepResult<"error"> {
   return { step: "error", data: { code, message } };
-}
-
-function summarizeContext(ctx: FlowContext): Record<string, unknown> {
-  return {
-    amount: ctx.amount ?? null,
-    unit: ctx.unit,
-    destination: ctx.destination ?? null,
-    hasMintUrl: !!ctx.mintUrl,
-    mintUrlLength: ctx.mintUrl?.length ?? 0,
-    hasPaymentRequest: !!ctx.paymentRequest,
-    paymentRequestLength: ctx.paymentRequest?.length ?? 0,
-    hasMeltTarget: !!ctx.meltTarget,
-    meltTargetLength: ctx.meltTarget?.length ?? 0,
-    hasRecipientPubkey: !!ctx.recipientPubkey,
-    recipientPubkeyLength: ctx.recipientPubkey?.length ?? 0,
-    hasRecipientProfile: !!ctx.recipientProfile,
-    hasP2pkLockPubkey: isLockedSend(ctx),
-    hasLocktime: !!ctx.p2pkLock?.locktimeSec,
-    localProofSend: !!ctx.localProofSend,
-    sendMemoHandled: !!ctx.sendMemoHandled,
-    mintUnreachableConfirmed: !!ctx.mintUnreachableConfirmed,
-    offline: !!ctx.offline,
-    supportedMintCount: ctx.supportedMintUrls?.length ?? 0,
-    failedOptionCount: ctx.failedOptionValues?.length ?? 0,
-    hasRawInput: !!ctx.rawInput,
-    rawInputLength: ctx.rawInput?.length ?? 0,
-    hasSource: !!ctx.source,
-    sourceLength: ctx.source?.length ?? 0,
-    originalOptionCount: ctx.originalOptions?.length ?? 0,
-  };
-}
-
-function summarizeWallet(walletCtx: WalletContext): Record<string, unknown> {
-  const balances = Object.values(walletCtx.mintBalances);
-  const proofEntries = Object.values(walletCtx.proofAmounts);
-  return {
-    trustedMintCount: walletCtx.trustedMintUrls.length,
-    hasPreferredMint: !!walletCtx.preferredMintUrl,
-    preferredMintUrlLength: walletCtx.preferredMintUrl?.length ?? 0,
-    balanceMintCount: Object.keys(walletCtx.mintBalances).length,
-    totalBalance: balances.reduce((total, balance) => total + balance, 0),
-    proofMintCount: Object.keys(walletCtx.proofAmounts).length,
-    proofCount: proofEntries.reduce(
-      (total, proofs) => total + proofs.length,
-      0,
-    ),
-    proofTotal: proofEntries.reduce(
-      (total, proofs) => total + proofs.reduce((sum, proof) => sum + proof, 0),
-      0,
-    ),
-    hasMintMethodCapabilities: !!walletCtx.mintMethodCapabilities,
-  };
-}
-
-function summarizeCandidates(
-  candidates: MintCandidate[],
-): Record<string, unknown> {
-  return {
-    candidateCount: candidates.length,
-    enabledCandidateCount: candidates.filter(
-      (candidate) => candidate.status !== "disabled",
-    ).length,
-    disabledCandidateCount: candidates.filter(
-      (candidate) => candidate.status === "disabled",
-    ).length,
-    reasonCodes: candidates
-      .map((candidate) => candidate.reason?.code)
-      .filter((code): code is string => !!code),
-  };
-}
-
-function countProofSuggestions(
-  suggestions: StepDataMap["chooseProofs"]["suggestions"],
-): number {
-  if (!suggestions) return 0;
-  return (suggestions.roundDown ? 1 : 0) + (suggestions.roundUp ? 1 : 0);
-}
-
-function logStepResult<S extends FlowStep>(
-  event: string,
-  result: StepResult<S>,
-  fields: Record<string, unknown> = {},
-): StepResult<S> {
-  const errorData =
-    result.step === "error" ? (result.data as StepDataMap["error"]) : null;
-  logger.info(event, {
-    step: result.step,
-    hasContextPatch: !!result.contextPatch,
-    contextPatchKeys: result.contextPatch
-      ? Object.keys(result.contextPatch)
-      : [],
-    errorCode: errorData?.code ?? null,
-    errorMessageLength: errorData?.message.length ?? 0,
-    ...fields,
-  });
-  return result;
 }
 
 export function toMintError(reason: LocalizedReason): StepResult<"error"> {
@@ -217,7 +112,7 @@ function firstMethodError(
   return errorResult("NO_VALID_MINT", reason?.message ?? fallbackMessage);
 }
 
-function buildMethodCandidates(
+export function buildMethodCandidates(
   walletCtx: WalletContext,
   requirement: MintMethodRequirement,
   amount: number | undefined,
@@ -231,7 +126,7 @@ function buildMethodCandidates(
   });
 }
 
-function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
+export function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
   return (
     candidates.length > 0 &&
     candidates.every((candidate) => {
@@ -241,7 +136,7 @@ function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
   );
 }
 
-function isMintValidForFlow(
+export function isMintValidForFlow(
   mintUrl: string,
   walletCtx: WalletContext,
   amount: number | undefined,
@@ -268,10 +163,6 @@ function isMintValidForFlow(
   return balance > 0;
 }
 
-// ---------------------------------------------------------------------------
-// Proof composition check
-// ---------------------------------------------------------------------------
-
 function checkProofComposition(
   walletCtx: WalletContext,
   mintUrl: string,
@@ -283,40 +174,16 @@ function checkProofComposition(
   // requests must always attempt the exact amount — the mint handles the
   // swap server-side, so showing a proof picker is incorrect.
   if (ctx.destination !== "sendEcash") {
-    logger.info("resolveNext.proofComposition.skipped", {
-      reason: "not-ecash-send",
-      destination: ctx.destination ?? null,
-      amount,
-      unit,
-      hasMintUrl: !!mintUrl,
-      mintUrlLength: mintUrl.length,
-    });
     return null;
   }
 
   // Locked sends never use local proofs — a P2PK lock requires a mint swap.
   if (isLockedSend(ctx)) {
-    logger.info("resolveNext.proofComposition.skipped", {
-      reason: "p2pk-lock-requires-mint-swap",
-      amount,
-      unit,
-      hasMintUrl: !!mintUrl,
-      mintUrlLength: mintUrl.length,
-      hasLocktime: !!ctx.p2pkLock?.locktimeSec,
-    });
     return null;
   }
 
   const proofAmounts = heldNotes(walletCtx, mintUrl, unit);
-  const proofTotal = proofAmounts.reduce((total, proof) => total + proof, 0);
   if (proofAmounts.length === 0) {
-    logger.info("resolveNext.proofComposition.skipped", {
-      reason: "no-proofs-for-mint",
-      amount,
-      unit,
-      hasMintUrl: !!mintUrl,
-      mintUrlLength: mintUrl.length,
-    });
     return null;
   }
 
@@ -324,65 +191,26 @@ function checkProofComposition(
   // server-side via executeSend. If executeSend fails, the catch block
   // in createMachine falls back to chooseProofs.
   if (!ctx.offline) {
-    logger.info("resolveNext.proofComposition.skipped", {
-      reason: "online-send-prefers-mint-swap",
-      amount,
-      unit,
-      hasMintUrl: !!mintUrl,
-      mintUrlLength: mintUrl.length,
-      proofCount: proofAmounts.length,
-      proofTotal,
-    });
     return null;
   }
 
   const built = buildProofSuggestions(proofAmounts, amount);
   if (built.exactMatch || !built.hasSuggestion) {
-    logger.info("resolveNext.proofComposition.skipped", {
-      reason: built.exactMatch
-        ? "exact-local-composition"
-        : "no-nearby-suggestion",
-      amount,
-      unit,
-      hasMintUrl: !!mintUrl,
-      mintUrlLength: mintUrl.length,
-      proofCount: proofAmounts.length,
-      proofTotal,
-      exactMatch: built.exactMatch,
-      hasSuggestion: built.hasSuggestion,
-      suggestionCount: countProofSuggestions(built.suggestions),
-    });
     return null;
   }
 
-  return logStepResult(
-    "resolveNext.proofComposition.chooseProofs",
-    {
-      step: "chooseProofs",
-      data: buildChooseProofsData({
-        mintUrl,
-        amount,
-        unit,
-        proofAmounts,
-        suggestions: built.suggestions,
-        ctx,
-      }),
-    },
-    {
+  return {
+    step: "chooseProofs",
+    data: buildChooseProofsData({
+      mintUrl,
       amount,
       unit,
-      hasMintUrl: !!mintUrl,
-      mintUrlLength: mintUrl.length,
-      proofCount: proofAmounts.length,
-      proofTotal,
-      suggestionCount: countProofSuggestions(built.suggestions),
-    },
-  );
+      proofAmounts,
+      suggestions: built.suggestions,
+      ctx,
+    }),
+  };
 }
-
-// ---------------------------------------------------------------------------
-// Terminal step builders
-// ---------------------------------------------------------------------------
 
 /**
  * The preview a melt or a payment request opens on, awaiting Pay. Its target
@@ -427,17 +255,6 @@ function terminalStep(
   ctx: FlowContext,
   enableEcashSendMemo: boolean,
 ): StepResult {
-  logger.info("resolveNext.terminal", {
-    destination,
-    amount: ctx.amount,
-    unit: ctx.unit,
-    hasMintUrl: !!ctx.mintUrl,
-    mintUrlLength: ctx.mintUrl?.length ?? 0,
-    enableEcashSendMemo,
-    sendMemoHandled: !!ctx.sendMemoHandled,
-    hasMemo: !!ctx.memo,
-    memoLength: ctx.memo?.length ?? 0,
-  });
   const { mintUrl, amount, unit } = ctx;
 
   switch (destination) {
@@ -486,10 +303,6 @@ function terminalStep(
   }
 }
 
-// ---------------------------------------------------------------------------
-// resolveNext — the single routing function
-// ---------------------------------------------------------------------------
-
 /**
  * Given a resolved intent and accumulated context, determines the next step.
  *
@@ -505,33 +318,12 @@ export function resolveNext(
   walletCtx: WalletContext,
   enableEcashSendMemo = false,
 ): StepResult {
-  logger.info("resolveNext.start", {
-    intentType: intent.type,
-    enableEcashSendMemo,
-    ...summarizeContext(ctx),
-    ...summarizeWallet(walletCtx),
-  });
-
   // --- Terminal intents ---
   if (intent.type === "receiveToken") {
-    return logStepResult(
-      "resolveNext.terminalIntent",
-      { step: "receiveToken", data: { token: intent.option.value } },
-      {
-        intentType: intent.type,
-        tokenLength: intent.option.value.length,
-      },
-    );
+    return { step: "receiveToken", data: { token: intent.option.value } };
   }
   if (intent.type === "openMint") {
-    return logStepResult(
-      "resolveNext.terminalIntent",
-      { step: "openMint", data: { url: intent.url } },
-      {
-        intentType: intent.type,
-        urlLength: intent.url.length,
-      },
-    );
+    return { step: "openMint", data: { url: intent.url } };
   }
   if (intent.type === "openProfile") {
     // A raw compressed key (02/03…) is a Cashu *wallet* key, not an advertised
@@ -547,48 +339,30 @@ export function resolveNext(
         p2pkLock: { pubkey: intent.p2pkPubkey },
         entrySource: "scan",
       });
-      return logStepResult(
-        "resolveNext.lockedSendFromRawKey",
-        {
-          step: flow.step,
-          data: flow.data,
-          // `apply` MERGES this over the live context, so every field a
-          // previous destination left behind is cleared by name. Chief among
-          // them `intent`: leaving the openProfile intent in place would send
-          // the next AMOUNT_ENTERED back through this branch instead of
-          // completing the send.
-          contextPatch: {
-            ...flow.context,
-            intent: undefined,
-            recipientPubkey: undefined,
-            recipientProfile: undefined,
-            meltTarget: undefined,
-            meltTargetIsNpcFallback: undefined,
-            meltQuoteMethod: undefined,
-            paymentRequest: undefined,
-          },
+      return {
+        step: flow.step,
+        data: flow.data,
+        // `apply` MERGES this over the live context, so every field a
+        // previous destination left behind is cleared by name. Chief among
+        // them `intent`: leaving the openProfile intent in place would send
+        // the next AMOUNT_ENTERED back through this branch instead of
+        // completing the send.
+        contextPatch: {
+          ...flow.context,
+          intent: undefined,
+          recipientPubkey: undefined,
+          recipientProfile: undefined,
+          meltTarget: undefined,
+          meltTargetIsNpcFallback: undefined,
+          meltQuoteMethod: undefined,
+          paymentRequest: undefined,
         },
-        { intentType: intent.type, lockedFromRawKey: true },
-      );
+      };
     }
-    return logStepResult(
-      "resolveNext.terminalIntent",
-      { step: "openProfile", data: { npub: intent.npub } },
-      {
-        intentType: intent.type,
-        npubLength: intent.npub.length,
-      },
-    );
+    return { step: "openProfile", data: { npub: intent.npub } };
   }
   if (intent.type === "ignore") {
-    return logStepResult(
-      "resolveNext.terminalIntent",
-      errorResult("UNSUPPORTED_INPUT", intent.reason.message),
-      {
-        intentType: intent.type,
-        reasonCode: intent.reason.code,
-      },
-    );
+    return errorResult("UNSUPPORTED_INPUT", intent.reason.message);
   }
   if (intent.type === "meltOnchainAddress") {
     const requirement: MintMethodRequirement = {
@@ -597,16 +371,9 @@ export function resolveNext(
       unit: ctx.unit,
     };
     if (!hasMintSupportingMethod(walletCtx, requirement)) {
-      return logStepResult(
-        "resolveNext.onchainUnsupported",
-        errorResult(
-          "NO_VALID_MINT",
-          "No trusted mint supports onchain sending",
-        ),
-        {
-          reason: "no-trusted-mint-support",
-          unit: ctx.unit,
-        },
+      return errorResult(
+        "NO_VALID_MINT",
+        "No trusted mint supports onchain sending",
       );
     }
   }
@@ -617,16 +384,9 @@ export function resolveNext(
       unit: ctx.unit,
     };
     if (!hasMintSupportingMethod(walletCtx, requirement)) {
-      return logStepResult(
-        "resolveNext.bolt12Unsupported",
-        errorResult(
-          "NO_VALID_MINT",
-          "No trusted mint supports BOLT 12 sending",
-        ),
-        {
-          reason: "no-trusted-mint-support",
-          unit: ctx.unit,
-        },
+      return errorResult(
+        "NO_VALID_MINT",
+        "No trusted mint supports BOLT 12 sending",
       );
     }
   }
@@ -635,28 +395,15 @@ export function resolveNext(
   if (intent.type === "chooseOption") {
     const hasViable = intent.options.some((o) => o.status !== "disabled");
     if (!hasViable) {
-      return logStepResult(
-        "resolveNext.chooseOption",
-        errorResult("ALL_OPTIONS_DISABLED", "All payment options are disabled"),
-        {
-          optionCount: intent.options.length,
-          viableOptionCount: 0,
-        },
+      return errorResult(
+        "ALL_OPTIONS_DISABLED",
+        "All payment options are disabled",
       );
     }
-    return logStepResult(
-      "resolveNext.chooseOption",
-      {
-        step: "chooseOption",
-        data: { parsed: ctx.parsed!, options: intent.options, unit: ctx.unit },
-      },
-      {
-        optionCount: intent.options.length,
-        viableOptionCount: intent.options.filter(
-          (option) => option.status !== "disabled",
-        ).length,
-      },
-    );
+    return {
+      step: "chooseOption",
+      data: { parsed: ctx.parsed!, options: intent.options, unit: ctx.unit },
+    };
   }
 
   // --- Gather phase ---
@@ -669,15 +416,6 @@ export function resolveNext(
         minAmount: ctx.amount,
       }).find((candidate) => ctx.preferredMintUrls?.includes(candidate.mintUrl))
     : undefined;
-  logger.info("resolveNext.routing", {
-    intentType: intent.type,
-    destination,
-    amount: ctx.amount,
-    hasMintUrl: !!ctx.mintUrl,
-    mintUrlLength: ctx.mintUrl?.length ?? 0,
-    supportedMintCount: supportedMintUrls?.length ?? 0,
-    unit,
-  });
 
   // 1. Need amount?
   if (needsAmount(ctx)) {
@@ -696,59 +434,35 @@ export function resolveNext(
         )
       : (ctx.mintUrl ?? walletCtx.preferredMintUrl);
 
-    logger.info("resolveNext.enterAmount.amountNeeded", {
-      intentType: intent.type,
-      destination,
-      unit,
-      hasPreselectedMint: !!preselectedMintUrl,
-      preselectedMintUrlLength: preselectedMintUrl?.length ?? 0,
-      supportedMintCount: supportedMintUrls?.length ?? 0,
-      hasPaymentRequest: !!ctx.paymentRequest,
-      paymentRequestLength: ctx.paymentRequest?.length ?? 0,
-      hasMeltTarget: !!ctx.meltTarget,
-      meltTargetLength: ctx.meltTarget?.length ?? 0,
-      hasRecipientPubkey: !!ctx.recipientPubkey,
-      hasRecipientProfile: !!ctx.recipientProfile,
-    });
-
-    return logStepResult(
-      "resolveNext.enterAmount",
-      {
-        step: "enterAmount",
-        data: {
-          unit,
-          preselectedMintUrl,
-          constraints: {
-            destination,
-            supportedMintUrls,
-            paymentRequest: ctx.paymentRequest,
-            meltTarget: ctx.meltTarget,
-            meltTargetIsNpcFallback: ctx.meltTargetIsNpcFallback,
-            methodContext: createAmountEntryMethodContext(walletCtx),
-            // Carry recipient identity onto the amount-entry constraints so the
-            // scan-LA flow (EXECUTE → resolveNext → enterAmount) reaches the
-            // amount screen with the same fields the chat-launched flow gets
-            // via handleStartSendEcash. Without this, the navigation handler's
-            // entry serialization loses pubkey/profile and AmountFlowScreen
-            // never shows the recipient header on first paint.
-            recipientPubkey: ctx.recipientPubkey,
-            recipientProfile: ctx.recipientProfile,
-            p2pkLockPubkey: ctx.p2pkLockPubkey,
-            ...(ctx.p2pkLock ? { p2pkLock: ctx.p2pkLock } : {}),
-            ...(ctx.paymentRequestLockPubkey
-              ? { paymentRequestLockPubkey: ctx.paymentRequestLockPubkey }
-              : {}),
-          },
-        },
-        contextPatch: { destination },
-      },
-      {
-        destination,
+    return {
+      step: "enterAmount",
+      data: {
         unit,
-        hasPreselectedMint: !!preselectedMintUrl,
-        preselectedMintUrlLength: preselectedMintUrl?.length ?? 0,
+        preselectedMintUrl,
+        constraints: {
+          destination,
+          supportedMintUrls,
+          paymentRequest: ctx.paymentRequest,
+          meltTarget: ctx.meltTarget,
+          meltTargetIsNpcFallback: ctx.meltTargetIsNpcFallback,
+          methodContext: createAmountEntryMethodContext(walletCtx),
+          // Carry recipient identity onto the amount-entry constraints so the
+          // scan-LA flow (EXECUTE → resolveNext → enterAmount) reaches the
+          // amount screen with the same fields the chat-launched flow gets
+          // via handleStartSendEcash. Without this, the navigation handler's
+          // entry serialization loses pubkey/profile and AmountFlowScreen
+          // never shows the recipient header on first paint.
+          recipientPubkey: ctx.recipientPubkey,
+          recipientProfile: ctx.recipientProfile,
+          p2pkLockPubkey: ctx.p2pkLockPubkey,
+          ...(ctx.p2pkLock ? { p2pkLock: ctx.p2pkLock } : {}),
+          ...(ctx.paymentRequestLockPubkey
+            ? { paymentRequestLockPubkey: ctx.paymentRequestLockPubkey }
+            : {}),
+        },
       },
-    );
+      contextPatch: { destination },
+    };
   }
 
   // 2. Need mint?
@@ -766,12 +480,6 @@ export function resolveNext(
     )
   ) {
     // Current mint is valid -- skip to proofs/terminal
-    logger.info("resolveNext.mint.currentValid", {
-      destination,
-      amount,
-      unit,
-      mintUrlLength: ctx.mintUrl.length,
-    });
   } else if (destination === "mintQuote") {
     const requirement = methodRequirementForDestination(destination, ctx, unit);
     const methodCandidates = requirement
@@ -801,13 +509,6 @@ export function resolveNext(
         ctx,
       )
     ) {
-      logger.info("resolveNext.mint.selected", {
-        reason: ctx.mintUrl ? "context-mint-valid" : "preferred-mint-valid",
-        destination,
-        amount,
-        unit,
-        mintUrlLength: mint.length,
-      });
       return resolveWithMint(
         mint,
         destination,
@@ -820,13 +521,6 @@ export function resolveNext(
     }
     const accountMints = accountMintUrls(walletCtx);
     if (!requirement && accountMints.length === 1) {
-      logger.info("resolveNext.mint.selected", {
-        reason: "single-trusted-mint",
-        destination,
-        amount,
-        unit,
-        mintUrlLength: accountMints[0].length,
-      });
       return resolveWithMint(
         accountMints[0],
         destination,
@@ -841,54 +535,31 @@ export function resolveNext(
       requirement &&
       (!availableMethodCandidates || availableMethodCandidates.length === 0)
     ) {
-      return logStepResult(
-        "resolveNext.mint.methodError",
-        firstMethodError(
-          methodCandidates ?? [],
-          `No trusted mint supports ${requirement.method} receive`,
-        ),
-        {
-          destination,
-          amount,
-          unit,
-          requirementOperation: requirement.operation,
-          requirementMethod: requirement.method,
-          ...summarizeCandidates(methodCandidates ?? []),
-        },
+      return firstMethodError(
+        methodCandidates ?? [],
+        `No trusted mint supports ${requirement.method} receive`,
       );
     }
     const candidates = accountMintUrls(walletCtx).map((mintUrl) => ({
       mintUrl,
       balance: walletCtx.mintBalances[mintUrl] ?? 0,
     }));
-    return logStepResult(
-      "resolveNext.mint.selectionNeeded",
-      {
-        step: "selectMint",
-        data: {
-          candidates: accountMintCandidates(
-            walletCtx,
-            methodCandidates ?? candidates,
-          ),
-          supportedMintUrls,
-          amount,
-          unit,
-          destination,
-          mintQuoteMethod: ctx.mintQuoteMethod,
-          methodRequirement: requirement ?? undefined,
-        },
-        contextPatch: { destination },
-      },
-      {
-        destination,
+    return {
+      step: "selectMint",
+      data: {
+        candidates: accountMintCandidates(
+          walletCtx,
+          methodCandidates ?? candidates,
+        ),
+        supportedMintUrls,
         amount,
         unit,
-        candidateCount: (methodCandidates ?? candidates).length,
-        supportedMintCount: supportedMintUrls?.length ?? 0,
-        hasRequirement: !!requirement,
-        requirementMethod: requirement?.method ?? null,
+        destination,
+        mintQuoteMethod: ctx.mintQuoteMethod,
+        methodRequirement: requirement ?? undefined,
       },
-    );
+      contextPatch: { destination },
+    };
   } else {
     // Send/melt: need mint with balance
     const requirement = methodRequirementForDestination(destination, ctx, unit);
@@ -912,20 +583,9 @@ export function resolveNext(
       (requirement.method !== "bolt11" ||
         !hasOnlyBalanceFailures(methodCandidates ?? []))
     ) {
-      return logStepResult(
-        "resolveNext.mint.methodError",
-        firstMethodError(
-          methodCandidates ?? [],
-          `No trusted mint supports ${requirement.method} ${requirement.operation}`,
-        ),
-        {
-          destination,
-          amount,
-          unit,
-          requirementOperation: requirement.operation,
-          requirementMethod: requirement.method,
-          ...summarizeCandidates(methodCandidates ?? []),
-        },
+      return firstMethodError(
+        methodCandidates ?? [],
+        `No trusted mint supports ${requirement.method} ${requirement.operation}`,
       );
     }
     const fullAmountCandidates = requirement
@@ -955,17 +615,6 @@ export function resolveNext(
           fullAmountCandidates,
           walletCtx.preferredMintUrl,
         );
-        logger.info("resolveNext.mint.meltAutoPick", {
-          destination,
-          amount,
-          unit,
-          candidateCount: fullAmountCandidates.length,
-          reason:
-            autoPick?.mintUrl === walletCtx.preferredMintUrl
-              ? "preferred"
-              : "highest_balance",
-          mintUrlLength: autoPick?.mintUrl.length ?? 0,
-        });
       } else if (fullAmountCandidates.length === 1) {
         autoPick = fullAmountCandidates[0];
       }
@@ -994,14 +643,6 @@ export function resolveNext(
 
     switch (selection.type) {
       case "selected":
-        logger.info("resolveNext.mint.selected", {
-          reason: "selection-selected",
-          destination,
-          amount,
-          unit,
-          mintUrlLength: selection.mintUrl.length,
-          balance: selection.balance,
-        });
         return resolveWithMint(
           selection.mintUrl,
           destination,
@@ -1012,40 +653,24 @@ export function resolveNext(
           enableEcashSendMemo,
         );
       case "selectionNeeded":
-        return logStepResult(
-          "resolveNext.mint.selectionNeeded",
-          {
-            step: "selectMint",
-            data: {
-              candidates: selection.validMints,
-              supportedMintUrls,
-              amount,
-              unit,
-              paymentRequest: ctx.paymentRequest,
-              meltTarget: ctx.meltTarget,
-              recipientPubkey: ctx.recipientPubkey,
-              recipientProfile: ctx.recipientProfile,
-              destination,
-              mintQuoteMethod: ctx.mintQuoteMethod,
-              meltQuoteMethod: ctx.meltQuoteMethod,
-              methodRequirement: requirement ?? undefined,
-            },
-            contextPatch: { destination },
-          },
-          {
-            destination,
+        return {
+          step: "selectMint",
+          data: {
+            candidates: selection.validMints,
+            supportedMintUrls,
             amount,
             unit,
-            candidateCount: selection.validMints.length,
-            supportedMintCount: supportedMintUrls?.length ?? 0,
-            hasPaymentRequest: !!ctx.paymentRequest,
-            paymentRequestLength: ctx.paymentRequest?.length ?? 0,
-            hasMeltTarget: !!ctx.meltTarget,
-            meltTargetLength: ctx.meltTarget?.length ?? 0,
-            hasRequirement: !!requirement,
-            requirementMethod: requirement?.method ?? null,
+            paymentRequest: ctx.paymentRequest,
+            meltTarget: ctx.meltTarget,
+            recipientPubkey: ctx.recipientPubkey,
+            recipientProfile: ctx.recipientProfile,
+            destination,
+            mintQuoteMethod: ctx.mintQuoteMethod,
+            meltQuoteMethod: ctx.meltQuoteMethod,
+            methodRequirement: requirement ?? undefined,
           },
-        );
+          contextPatch: { destination },
+        };
       case "noValidMint":
         if (needsSpendableBalance(destination)) {
           const fallback = buildChooseAmountFallback({
@@ -1056,45 +681,21 @@ export function resolveNext(
             preferredMintUrl: walletCtx.preferredMintUrl,
           });
           if (fallback) {
-            return logStepResult(
-              "resolveNext.mint.noValidMintProofFallback",
-              {
-                step: "chooseProofs",
-                data: buildChooseProofsData({
-                  mintUrl: fallback.mintUrl,
-                  amount,
-                  unit,
-                  proofAmounts: fallback.proofAmounts,
-                  suggestions: fallback.suggestions,
-                  ctx: { ...ctx, destination, mintUrl: fallback.mintUrl },
-                }),
-                contextPatch: { destination, mintUrl: fallback.mintUrl },
-              },
-              {
-                destination,
+            return {
+              step: "chooseProofs",
+              data: buildChooseProofsData({
+                mintUrl: fallback.mintUrl,
                 amount,
                 unit,
-                fallbackMintUrlLength: fallback.mintUrl.length,
-                proofCount: fallback.proofAmounts.length,
-                proofTotal: fallback.proofAmounts.reduce(
-                  (total, proof) => total + proof,
-                  0,
-                ),
-                suggestionCount: countProofSuggestions(fallback.suggestions),
-              },
-            );
+                proofAmounts: fallback.proofAmounts,
+                suggestions: fallback.suggestions,
+                ctx: { ...ctx, destination, mintUrl: fallback.mintUrl },
+              }),
+              contextPatch: { destination, mintUrl: fallback.mintUrl },
+            };
           }
         }
-        return logStepResult(
-          "resolveNext.mint.noValidMint",
-          toMintError(selection.reason),
-          {
-            destination,
-            amount,
-            unit,
-            reasonCode: selection.reason.code,
-          },
-        );
+        return toMintError(selection.reason);
     }
   }
 
@@ -1111,34 +712,15 @@ export function resolveNext(
       ctxWithDest,
     );
     if (proofResult) {
-      return logStepResult(
-        "resolveNext.proofComposition.result",
-        { ...proofResult, contextPatch: { destination } },
-        {
-          destination,
-          amount,
-          unit,
-          mintUrlLength: mintUrl.length,
-        },
-      );
+      return { ...proofResult, contextPatch: { destination } };
     }
   }
 
   // 4. Terminal step
-  return logStepResult(
-    "resolveNext.terminal.result",
-    {
-      ...terminalStep(destination, ctx, enableEcashSendMemo),
-      contextPatch: { destination },
-    },
-    {
-      destination,
-      amount,
-      unit,
-      hasMintUrl: !!ctx.mintUrl,
-      mintUrlLength: ctx.mintUrl?.length ?? 0,
-    },
-  );
+  return {
+    ...terminalStep(destination, ctx, enableEcashSendMemo),
+    contextPatch: { destination },
+  };
 }
 
 /** Internal helper: set mintUrl in context patch and continue to proofs/terminal. */
@@ -1162,30 +744,12 @@ function resolveWithMint(
       merged,
     );
     if (proofResult) {
-      return logStepResult(
-        "resolveNext.resolveWithMint.proofComposition",
-        { ...proofResult, contextPatch: { mintUrl, destination } },
-        {
-          destination,
-          amount,
-          unit,
-          mintUrlLength: mintUrl.length,
-        },
-      );
+      return { ...proofResult, contextPatch: { mintUrl, destination } };
     }
   }
 
-  return logStepResult(
-    "resolveNext.resolveWithMint.terminal",
-    {
-      ...terminalStep(destination, merged, enableEcashSendMemo),
-      contextPatch: { mintUrl, destination },
-    },
-    {
-      destination,
-      amount,
-      unit,
-      mintUrlLength: mintUrl.length,
-    },
-  );
+  return {
+    ...terminalStep(destination, merged, enableEcashSendMemo),
+    contextPatch: { mintUrl, destination },
+  };
 }

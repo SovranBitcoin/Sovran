@@ -16,64 +16,6 @@
 // Callers never touch the flat keys: they write/read the rich
 // `TransactionAnnotation` shape and `encode`/`decode` bridge the two.
 
-/** Canonical flat keys. The persisted unit is `Record<flatKey, string>`. */
-const ANNOTATION_KEYS = {
-  counterpartyPubkey: "counterpartyPubkey",
-  counterpartyDisplayName: "counterpartyDisplayName",
-  counterpartyAvatarUrl: "counterpartyAvatarUrl",
-  counterpartyNip05: "counterpartyNip05",
-  counterpartyDirection: "counterpartyDirection",
-  scanMethod: "scanMethod",
-  scanRaw: "scanRaw",
-  scanContainer: "scanContainer",
-  scanOptionKinds: "scanOptionKinds",
-  scanInputType: "scanInputType",
-  lockType: "lockType",
-  lockPubkey: "lockPubkey",
-  lockDirection: "lockDirection",
-  lockPubkeys: "lockPubkeys",
-  lockRequiredSigs: "lockRequiredSigs",
-  lockLocktime: "lockLocktime",
-  lockRefundKeys: "lockRefundKeys",
-  lockRefundRequiredSigs: "lockRefundRequiredSigs",
-  lockSigFlag: "lockSigFlag",
-  distributionSource: "distributionSource",
-  geoLat: "geoLat",
-  geoLng: "geoLng",
-  aiGroupId: "aiGroupId",
-  aiRole: "aiRole",
-  aiSessionId: "aiSessionId",
-  aiMessageId: "aiMessageId",
-  aiModel: "aiModel",
-  swapGroupId: "swapGroupId",
-  swapRole: "swapRole",
-  swapChainId: "swapChainId",
-  swapHopIndex: "swapHopIndex",
-  creqP2pkLock: "creqP2pkLock",
-  creqExcludedMints: "creqExcludedMints",
-  paymentRequestRole: "paymentRequestRole",
-  paymentRequestId: "paymentRequestId",
-  paymentRequestTransport: "paymentRequestTransport",
-  onchainOutpoint: "onchainOutpoint",
-  onchainOutpointSource: "onchainOutpointSource",
-  onchainFeeIndex: "onchainFeeIndex",
-  onchainFeeReserveSats: "onchainFeeReserveSats",
-  onchainEffectiveFeeSats: "onchainEffectiveFeeSats",
-  onchainSettledOffchain: "onchainSettledOffchain",
-  onchainAddress: "onchainAddress",
-  onchainAmountSats: "onchainAmountSats",
-  onchainAccelerated: "onchainAccelerated",
-  zapEventId: "zapEventId",
-  zapEventKind: "zapEventKind",
-  zapAuthorPubkey: "zapAuthorPubkey",
-  zapAuthorName: "zapAuthorName",
-  zapAuthorAvatarUrl: "zapAuthorAvatarUrl",
-  zapContentPreview: "zapContentPreview",
-  zapEmoji: "zapEmoji",
-  zapComment: "zapComment",
-  zapReceiptKind: "zapReceiptKind",
-} as const;
-
 /** The flat, persisted/merged form. coco-metadata-compatible. */
 export type AnnotationRecord = Record<string, string>;
 
@@ -265,24 +207,171 @@ export interface TransactionAnnotation {
   };
 }
 
-function setString(
-  record: AnnotationRecord,
-  key: string,
-  value: string | undefined | null,
-): void {
-  if (typeof value === "string" && value.length > 0) record[key] = value;
+/** How one field is written to its flat key, and read back. Absent is `undefined`. */
+interface Codec {
+  encode(value: unknown): string | undefined;
+  decode(raw: string | undefined): unknown;
+  /** Whether the raw value counts as the group being there; by default, when it decodes. */
+  present?(raw: string | undefined): boolean;
 }
 
-/** Numbers persist as strings, the same way the location fields do. */
-function setNumberString(
-  record: AnnotationRecord,
-  key: string,
-  value: number | undefined | null,
-): void {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    record[key] = String(value);
-  }
-}
+const text: Codec = {
+  encode: (value) =>
+    typeof value === "string" && value.length > 0 ? value : undefined,
+  decode: (raw) => raw || undefined,
+};
+
+/** A persisted value outside its literal set decodes as absent. */
+const oneOf = (allowed: readonly string[]): Codec => ({
+  encode: text.encode,
+  decode: (raw) => allowed.find((candidate) => candidate === raw),
+});
+
+/** Numbers persist as strings. */
+const numeric: Codec = {
+  encode: (value) =>
+    typeof value === "number" && Number.isFinite(value)
+      ? String(value)
+      : undefined,
+  decode: (raw) => {
+    if (raw == null || raw === "") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  },
+};
+
+/** A list of strings, written even when empty. */
+const listOrEmpty: Codec = {
+  encode: (value) => (value ? JSON.stringify(value) : undefined),
+  decode: (raw) => {
+    if (!raw) return undefined;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed) && parsed.every((v) => typeof v === "string")) {
+        return parsed;
+      }
+    } catch {
+      // malformed persisted value → treat as absent
+    }
+    return undefined;
+  },
+};
+
+const list: Codec = {
+  encode: (value) =>
+    (value as { length?: number } | undefined)?.length
+      ? JSON.stringify(value)
+      : undefined,
+  decode: listOrEmpty.decode,
+};
+
+/** A verdict that only ever flips one way: absence means unknown, so only `true` is written. */
+const flag: Codec = {
+  encode: (value) => (value === true ? "1" : undefined),
+  decode: (raw) => (raw === "1" ? true : undefined),
+};
+
+/** Written when false too, so a stored `false` overrides a default. */
+const bool: Codec = {
+  encode: (value) =>
+    typeof value === "boolean" ? (value ? "1" : "0") : undefined,
+  decode: (raw) => (raw == null ? undefined : raw === "1"),
+};
+
+type Fields<T> = { [F in keyof Required<T>]: readonly [key: string, codec: Codec] };
+
+/** Every field's flat key and codec. The keys are what is stored: never rename one. */
+const GROUPS: {
+  [G in keyof Required<TransactionAnnotation>]: Fields<
+    NonNullable<TransactionAnnotation[G]>
+  >;
+} = {
+  counterparty: {
+    pubkey: ["counterpartyPubkey", text],
+    displayName: ["counterpartyDisplayName", text],
+    avatarUrl: ["counterpartyAvatarUrl", text],
+    nip05: ["counterpartyNip05", text],
+    direction: ["counterpartyDirection", oneOf(COUNTERPARTY_DIRECTIONS)],
+  },
+  scan: {
+    method: ["scanMethod", oneOf(SCAN_METHODS)],
+    raw: ["scanRaw", text],
+    container: ["scanContainer", text],
+    optionKinds: ["scanOptionKinds", list],
+    inputType: ["scanInputType", text],
+  },
+  lock: {
+    // Any recorded type is a lock, though only "p2pk" is one this build knows.
+    type: ["lockType", { ...oneOf(["p2pk"]), present: (raw) => !!raw }],
+    pubkey: ["lockPubkey", text],
+    direction: ["lockDirection", oneOf(LOCK_DIRECTIONS)],
+    pubkeys: ["lockPubkeys", list],
+    // Written even when empty: "no refund tag" and "an empty refund tag"
+    // mean different things to whoever holds the token.
+    refundKeys: ["lockRefundKeys", listOrEmpty],
+    requiredSignatures: ["lockRequiredSigs", numeric],
+    locktime: ["lockLocktime", numeric],
+    refundRequiredSignatures: ["lockRefundRequiredSigs", numeric],
+    sigFlag: ["lockSigFlag", oneOf(LOCK_SIG_FLAGS)],
+  },
+  distribution: {
+    source: ["distributionSource", oneOf(DISTRIBUTION_SOURCES)],
+  },
+  location: {
+    lat: ["geoLat", numeric],
+    lng: ["geoLng", numeric],
+  },
+  ai: {
+    groupId: ["aiGroupId", text],
+    role: ["aiRole", oneOf(AI_PAYMENT_ROLES)],
+    sessionId: ["aiSessionId", text],
+    messageId: ["aiMessageId", text],
+    model: ["aiModel", text],
+  },
+  swap: {
+    groupId: ["swapGroupId", text],
+    role: ["swapRole", oneOf(SWAP_ROLES)],
+    chainId: ["swapChainId", text],
+    hopIndex: ["swapHopIndex", numeric],
+  },
+  creqCustomization: {
+    p2pkLock: ["creqP2pkLock", bool],
+    excludedMints: ["creqExcludedMints", listOrEmpty],
+  },
+  paymentRequest: {
+    role: ["paymentRequestRole", oneOf(["payer", "payee"])],
+    requestId: ["paymentRequestId", text],
+    transport: [
+      "paymentRequestTransport",
+      oneOf(["nostr", "http", "inband", "post"]),
+    ],
+  },
+  onchainMelt: {
+    outpoint: ["onchainOutpoint", text],
+    outpointSource: ["onchainOutpointSource", oneOf(["mint", "heuristic"])],
+    feeIndex: ["onchainFeeIndex", numeric],
+    feeReserveSats: ["onchainFeeReserveSats", numeric],
+    effectiveFeeSats: ["onchainEffectiveFeeSats", numeric],
+    settledOffchain: ["onchainSettledOffchain", flag],
+    address: ["onchainAddress", text],
+    amountSats: ["onchainAmountSats", numeric],
+    accelerated: ["onchainAccelerated", flag],
+  },
+  zap: {
+    eventId: ["zapEventId", text],
+    eventKind: ["zapEventKind", numeric],
+    authorPubkey: ["zapAuthorPubkey", text],
+    authorName: ["zapAuthorName", text],
+    authorAvatarUrl: ["zapAuthorAvatarUrl", text],
+    contentPreview: ["zapContentPreview", text],
+    emoji: ["zapEmoji", text],
+    comment: ["zapComment", text],
+    receiptKind: ["zapReceiptKind", oneOf(["nip57", "plain"])],
+  },
+};
+
+/** Groups that mean nothing without every field: half a coordinate is no place. */
+const WHOLE_GROUPS: ReadonlySet<string> = new Set(["location"]);
 
 /**
  * Flatten a rich annotation patch into the persisted `Record<string, string>`.
@@ -293,230 +382,20 @@ export function encodeAnnotation(
   patch: TransactionAnnotation,
 ): AnnotationRecord {
   const record: AnnotationRecord = {};
-
-  if (patch.counterparty) {
-    setString(
-      record,
-      ANNOTATION_KEYS.counterpartyPubkey,
-      patch.counterparty.pubkey,
-    );
-    setString(
-      record,
-      ANNOTATION_KEYS.counterpartyDisplayName,
-      patch.counterparty.displayName,
-    );
-    setString(
-      record,
-      ANNOTATION_KEYS.counterpartyAvatarUrl,
-      patch.counterparty.avatarUrl,
-    );
-    setString(
-      record,
-      ANNOTATION_KEYS.counterpartyNip05,
-      patch.counterparty.nip05,
-    );
-    setString(
-      record,
-      ANNOTATION_KEYS.counterpartyDirection,
-      patch.counterparty.direction,
-    );
-  }
-
-  if (patch.scan) {
-    setString(record, ANNOTATION_KEYS.scanMethod, patch.scan.method);
-    setString(record, ANNOTATION_KEYS.scanRaw, patch.scan.raw);
-    setString(record, ANNOTATION_KEYS.scanContainer, patch.scan.container);
-    if (patch.scan.optionKinds && patch.scan.optionKinds.length > 0) {
-      record[ANNOTATION_KEYS.scanOptionKinds] = JSON.stringify(
-        patch.scan.optionKinds,
-      );
+  for (const [group, fields] of Object.entries(GROUPS)) {
+    const values = patch[group as keyof TransactionAnnotation] as
+      Record<string, unknown> | undefined;
+    if (!values) continue;
+    const written = Object.entries(fields).flatMap(([field, [key, codec]]) => {
+      const raw = codec.encode(values[field]);
+      return raw === undefined ? [] : [[key, raw] as const];
+    });
+    if (WHOLE_GROUPS.has(group) && written.length < Object.keys(fields).length) {
+      continue;
     }
-    setString(record, ANNOTATION_KEYS.scanInputType, patch.scan.inputType);
+    for (const [key, raw] of written) record[key] = raw;
   }
-
-  if (patch.lock) {
-    setString(record, ANNOTATION_KEYS.lockType, patch.lock.type);
-    setString(record, ANNOTATION_KEYS.lockPubkey, patch.lock.pubkey);
-    setString(record, ANNOTATION_KEYS.lockDirection, patch.lock.direction);
-    if (patch.lock.pubkeys?.length) {
-      record[ANNOTATION_KEYS.lockPubkeys] = JSON.stringify(patch.lock.pubkeys);
-    }
-    if (patch.lock.refundKeys) {
-      // Written even when empty: "no refund tag" and "an empty refund tag"
-      // mean different things to whoever holds the token.
-      record[ANNOTATION_KEYS.lockRefundKeys] = JSON.stringify(
-        patch.lock.refundKeys,
-      );
-    }
-    setNumberString(
-      record,
-      ANNOTATION_KEYS.lockRequiredSigs,
-      patch.lock.requiredSignatures,
-    );
-    setNumberString(record, ANNOTATION_KEYS.lockLocktime, patch.lock.locktime);
-    setNumberString(
-      record,
-      ANNOTATION_KEYS.lockRefundRequiredSigs,
-      patch.lock.refundRequiredSignatures,
-    );
-    setString(record, ANNOTATION_KEYS.lockSigFlag, patch.lock.sigFlag);
-  }
-
-  if (patch.distribution) {
-    setString(
-      record,
-      ANNOTATION_KEYS.distributionSource,
-      patch.distribution.source,
-    );
-  }
-
-  if (
-    patch.location &&
-    Number.isFinite(patch.location.lat) &&
-    Number.isFinite(patch.location.lng)
-  ) {
-    record[ANNOTATION_KEYS.geoLat] = String(patch.location.lat);
-    record[ANNOTATION_KEYS.geoLng] = String(patch.location.lng);
-  }
-
-  if (patch.ai) {
-    setString(record, ANNOTATION_KEYS.aiGroupId, patch.ai.groupId);
-    setString(record, ANNOTATION_KEYS.aiRole, patch.ai.role);
-    setString(record, ANNOTATION_KEYS.aiSessionId, patch.ai.sessionId);
-    setString(record, ANNOTATION_KEYS.aiMessageId, patch.ai.messageId);
-    setString(record, ANNOTATION_KEYS.aiModel, patch.ai.model);
-  }
-
-  if (patch.swap) {
-    setString(record, ANNOTATION_KEYS.swapGroupId, patch.swap.groupId);
-    setString(record, ANNOTATION_KEYS.swapRole, patch.swap.role);
-    setString(record, ANNOTATION_KEYS.swapChainId, patch.swap.chainId);
-    if (
-      typeof patch.swap.hopIndex === "number" &&
-      Number.isFinite(patch.swap.hopIndex)
-    ) {
-      record[ANNOTATION_KEYS.swapHopIndex] = String(patch.swap.hopIndex);
-    }
-  }
-
-  if (patch.creqCustomization) {
-    // Persist booleans/empty-arrays explicitly (not via setString) so a
-    // per-request `false` / "advertise all" overrides the global default
-    // instead of falling back to it.
-    if (typeof patch.creqCustomization.p2pkLock === "boolean") {
-      record[ANNOTATION_KEYS.creqP2pkLock] = patch.creqCustomization.p2pkLock
-        ? "1"
-        : "0";
-    }
-    if (Array.isArray(patch.creqCustomization.excludedMints)) {
-      record[ANNOTATION_KEYS.creqExcludedMints] = JSON.stringify(
-        patch.creqCustomization.excludedMints,
-      );
-    }
-  }
-
-  if (patch.paymentRequest) {
-    setString(record, ANNOTATION_KEYS.paymentRequestRole, patch.paymentRequest.role);
-    setString(record, ANNOTATION_KEYS.paymentRequestId, patch.paymentRequest.requestId);
-    setString(
-      record,
-      ANNOTATION_KEYS.paymentRequestTransport,
-      patch.paymentRequest.transport,
-    );
-  }
-
-  if (patch.onchainMelt) {
-    setString(record, ANNOTATION_KEYS.onchainOutpoint, patch.onchainMelt.outpoint);
-    setString(
-      record,
-      ANNOTATION_KEYS.onchainOutpointSource,
-      patch.onchainMelt.outpointSource,
-    );
-    setFiniteNumber(record, ANNOTATION_KEYS.onchainFeeIndex, patch.onchainMelt.feeIndex);
-    setFiniteNumber(
-      record,
-      ANNOTATION_KEYS.onchainFeeReserveSats,
-      patch.onchainMelt.feeReserveSats,
-    );
-    setFiniteNumber(
-      record,
-      ANNOTATION_KEYS.onchainEffectiveFeeSats,
-      patch.onchainMelt.effectiveFeeSats,
-    );
-    // The verdict only ever flips one way (settled off-chain); absence means
-    // "unknown / on-chain", so only `true` is written.
-    if (patch.onchainMelt.settledOffchain === true) {
-      record[ANNOTATION_KEYS.onchainSettledOffchain] = "1";
-    }
-    setString(record, ANNOTATION_KEYS.onchainAddress, patch.onchainMelt.address);
-    setFiniteNumber(
-      record,
-      ANNOTATION_KEYS.onchainAmountSats,
-      patch.onchainMelt.amountSats,
-    );
-    if (patch.onchainMelt.accelerated === true) {
-      record[ANNOTATION_KEYS.onchainAccelerated] = "1";
-    }
-  }
-
-  if (patch.zap) {
-    setString(record, ANNOTATION_KEYS.zapEventId, patch.zap.eventId);
-    setFiniteNumber(record, ANNOTATION_KEYS.zapEventKind, patch.zap.eventKind);
-    setString(record, ANNOTATION_KEYS.zapAuthorPubkey, patch.zap.authorPubkey);
-    setString(record, ANNOTATION_KEYS.zapAuthorName, patch.zap.authorName);
-    setString(
-      record,
-      ANNOTATION_KEYS.zapAuthorAvatarUrl,
-      patch.zap.authorAvatarUrl,
-    );
-    setString(
-      record,
-      ANNOTATION_KEYS.zapContentPreview,
-      patch.zap.contentPreview,
-    );
-    setString(record, ANNOTATION_KEYS.zapEmoji, patch.zap.emoji);
-    setString(record, ANNOTATION_KEYS.zapComment, patch.zap.comment);
-    setString(record, ANNOTATION_KEYS.zapReceiptKind, patch.zap.receiptKind);
-  }
-
   return record;
-}
-
-function setFiniteNumber(
-  record: AnnotationRecord,
-  key: string,
-  value: number | undefined | null,
-): void {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    record[key] = String(value);
-  }
-}
-
-function parseStringArray(value: string | undefined): string[] | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (Array.isArray(parsed) && parsed.every((v) => typeof v === "string")) {
-      return parsed as string[];
-    }
-  } catch {
-    // malformed persisted value → treat as absent
-  }
-  return undefined;
-}
-
-function parseFiniteNumber(value: string | undefined): number | undefined {
-  if (value == null || value === "") return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : undefined;
-}
-
-/** A persisted value outside its literal set decodes as absent. */
-function oneOf<T extends string>(
-  value: string | undefined,
-  allowed: readonly T[],
-): T | undefined {
-  return allowed.find((candidate) => candidate === value);
 }
 
 /**
@@ -527,249 +406,17 @@ function oneOf<T extends string>(
 export function decodeAnnotation(
   record: AnnotationRecord,
 ): TransactionAnnotation {
-  const annotation: TransactionAnnotation = {};
-
-  const pubkey = record[ANNOTATION_KEYS.counterpartyPubkey];
-  const displayName = record[ANNOTATION_KEYS.counterpartyDisplayName];
-  const avatarUrl = record[ANNOTATION_KEYS.counterpartyAvatarUrl];
-  const nip05 = record[ANNOTATION_KEYS.counterpartyNip05];
-  const cpDirection = oneOf(
-    record[ANNOTATION_KEYS.counterpartyDirection],
-    COUNTERPARTY_DIRECTIONS,
-  );
-  if (pubkey || displayName || avatarUrl || nip05 || cpDirection) {
-    annotation.counterparty = {
-      ...(pubkey ? { pubkey } : {}),
-      ...(displayName ? { displayName } : {}),
-      ...(avatarUrl ? { avatarUrl } : {}),
-      ...(nip05 ? { nip05 } : {}),
-      ...(cpDirection ? { direction: cpDirection } : {}),
-    };
+  const annotation: Record<string, Record<string, unknown>> = {};
+  for (const [group, fields] of Object.entries(GROUPS)) {
+    const values: Record<string, unknown> = {};
+    let present = 0;
+    for (const [field, [key, codec]] of Object.entries(fields)) {
+      const value = codec.decode(record[key]);
+      if (value !== undefined) values[field] = value;
+      if (codec.present?.(record[key]) ?? value !== undefined) present += 1;
+    }
+    const needed = WHOLE_GROUPS.has(group) ? Object.keys(fields).length : 1;
+    if (present >= needed) annotation[group] = values;
   }
-
-  const scanMethod = oneOf(record[ANNOTATION_KEYS.scanMethod], SCAN_METHODS);
-  const scanRaw = record[ANNOTATION_KEYS.scanRaw];
-  const scanContainer = record[ANNOTATION_KEYS.scanContainer];
-  const optionKinds = parseStringArray(record[ANNOTATION_KEYS.scanOptionKinds]);
-  const scanInputType = record[ANNOTATION_KEYS.scanInputType];
-  if (scanMethod || scanRaw || scanContainer || optionKinds || scanInputType) {
-    annotation.scan = {
-      ...(scanMethod ? { method: scanMethod } : {}),
-      ...(scanRaw ? { raw: scanRaw } : {}),
-      ...(scanContainer ? { container: scanContainer } : {}),
-      ...(optionKinds ? { optionKinds } : {}),
-      ...(scanInputType ? { inputType: scanInputType } : {}),
-    };
-  }
-
-  const lockType = record[ANNOTATION_KEYS.lockType];
-  const lockPubkey = record[ANNOTATION_KEYS.lockPubkey];
-  const lockDirection = oneOf(
-    record[ANNOTATION_KEYS.lockDirection],
-    LOCK_DIRECTIONS,
-  );
-  const lockPubkeys = parseStringArray(record[ANNOTATION_KEYS.lockPubkeys]);
-  const lockRefundKeys = parseStringArray(
-    record[ANNOTATION_KEYS.lockRefundKeys],
-  );
-  const lockLocktime = parseFiniteNumber(record[ANNOTATION_KEYS.lockLocktime]);
-  const lockRequiredSigs = parseFiniteNumber(
-    record[ANNOTATION_KEYS.lockRequiredSigs],
-  );
-  const lockRefundRequiredSigs = parseFiniteNumber(
-    record[ANNOTATION_KEYS.lockRefundRequiredSigs],
-  );
-  const lockSigFlag = oneOf(
-    record[ANNOTATION_KEYS.lockSigFlag],
-    LOCK_SIG_FLAGS,
-  );
-  // Every lock field counts: a record holding only a locktime still describes
-  // a lock, and dropping it would report the token as unlocked.
-  if (
-    lockType ||
-    lockPubkey ||
-    lockDirection ||
-    lockPubkeys ||
-    lockRefundKeys ||
-    lockLocktime !== undefined ||
-    lockRequiredSigs !== undefined ||
-    lockRefundRequiredSigs !== undefined ||
-    lockSigFlag
-  ) {
-    annotation.lock = {
-      ...(lockType === "p2pk" ? { type: "p2pk" as const } : {}),
-      ...(lockPubkey ? { pubkey: lockPubkey } : {}),
-      ...(lockDirection ? { direction: lockDirection } : {}),
-      ...(lockPubkeys ? { pubkeys: lockPubkeys } : {}),
-      ...(lockRequiredSigs !== undefined
-        ? { requiredSignatures: lockRequiredSigs }
-        : {}),
-      ...(lockLocktime !== undefined ? { locktime: lockLocktime } : {}),
-      ...(lockRefundKeys ? { refundKeys: lockRefundKeys } : {}),
-      ...(lockRefundRequiredSigs !== undefined
-        ? { refundRequiredSignatures: lockRefundRequiredSigs }
-        : {}),
-      ...(lockSigFlag ? { sigFlag: lockSigFlag } : {}),
-    };
-  }
-
-  const distributionSource = oneOf(
-    record[ANNOTATION_KEYS.distributionSource],
-    DISTRIBUTION_SOURCES,
-  );
-  if (distributionSource) {
-    annotation.distribution = { source: distributionSource };
-  }
-
-  const lat = parseFiniteNumber(record[ANNOTATION_KEYS.geoLat]);
-  const lng = parseFiniteNumber(record[ANNOTATION_KEYS.geoLng]);
-  if (lat != null && lng != null) {
-    annotation.location = { lat, lng };
-  }
-
-  const aiGroupId = record[ANNOTATION_KEYS.aiGroupId];
-  const aiRole = oneOf(record[ANNOTATION_KEYS.aiRole], AI_PAYMENT_ROLES);
-  const aiSessionId = record[ANNOTATION_KEYS.aiSessionId];
-  const aiMessageId = record[ANNOTATION_KEYS.aiMessageId];
-  const aiModel = record[ANNOTATION_KEYS.aiModel];
-  if (aiGroupId || aiRole || aiSessionId || aiMessageId || aiModel) {
-    annotation.ai = {
-      ...(aiGroupId ? { groupId: aiGroupId } : {}),
-      ...(aiRole ? { role: aiRole } : {}),
-      ...(aiSessionId ? { sessionId: aiSessionId } : {}),
-      ...(aiMessageId ? { messageId: aiMessageId } : {}),
-      ...(aiModel ? { model: aiModel } : {}),
-    };
-  }
-
-  const swapGroupId = record[ANNOTATION_KEYS.swapGroupId];
-  const swapRole = oneOf(record[ANNOTATION_KEYS.swapRole], SWAP_ROLES);
-  const swapChainId = record[ANNOTATION_KEYS.swapChainId];
-  const swapHopIndex = parseFiniteNumber(record[ANNOTATION_KEYS.swapHopIndex]);
-  if (swapGroupId || swapRole || swapChainId || swapHopIndex != null) {
-    annotation.swap = {
-      ...(swapGroupId ? { groupId: swapGroupId } : {}),
-      ...(swapRole ? { role: swapRole } : {}),
-      ...(swapChainId ? { chainId: swapChainId } : {}),
-      ...(swapHopIndex != null ? { hopIndex: swapHopIndex } : {}),
-    };
-  }
-
-  const creqP2pkLockRaw = record[ANNOTATION_KEYS.creqP2pkLock];
-  const creqExcludedMints = parseStringArray(
-    record[ANNOTATION_KEYS.creqExcludedMints],
-  );
-  if (creqP2pkLockRaw != null || creqExcludedMints != null) {
-    annotation.creqCustomization = {
-      ...(creqP2pkLockRaw != null ? { p2pkLock: creqP2pkLockRaw === "1" } : {}),
-      ...(creqExcludedMints != null ? { excludedMints: creqExcludedMints } : {}),
-    };
-  }
-
-  const prRoleRaw = record[ANNOTATION_KEYS.paymentRequestRole];
-  const prRole =
-    prRoleRaw === "payer" || prRoleRaw === "payee"
-      ? (prRoleRaw as PaymentRequestRole)
-      : undefined;
-  const prRequestId = record[ANNOTATION_KEYS.paymentRequestId];
-  const prTransportRaw = record[ANNOTATION_KEYS.paymentRequestTransport];
-  const prTransport =
-    prTransportRaw === "nostr" ||
-    prTransportRaw === "http" ||
-    prTransportRaw === "inband" ||
-    prTransportRaw === "post"
-      ? (prTransportRaw as PaymentRequestAnnotationTransport)
-      : undefined;
-  if (prRole || prRequestId || prTransport) {
-    annotation.paymentRequest = {
-      ...(prRole ? { role: prRole } : {}),
-      ...(prRequestId ? { requestId: prRequestId } : {}),
-      ...(prTransport ? { transport: prTransport } : {}),
-    };
-  }
-
-  const onchainOutpoint = record[ANNOTATION_KEYS.onchainOutpoint];
-  const onchainOutpointSourceRaw = record[ANNOTATION_KEYS.onchainOutpointSource];
-  const onchainOutpointSource =
-    onchainOutpointSourceRaw === "mint" || onchainOutpointSourceRaw === "heuristic"
-      ? (onchainOutpointSourceRaw as OnchainOutpointSource)
-      : undefined;
-  const onchainFeeIndex = parseFiniteNumber(record[ANNOTATION_KEYS.onchainFeeIndex]);
-  const onchainFeeReserveSats = parseFiniteNumber(
-    record[ANNOTATION_KEYS.onchainFeeReserveSats],
-  );
-  const onchainEffectiveFeeSats = parseFiniteNumber(
-    record[ANNOTATION_KEYS.onchainEffectiveFeeSats],
-  );
-  const onchainSettledOffchain =
-    record[ANNOTATION_KEYS.onchainSettledOffchain] === "1";
-  const onchainAddress = record[ANNOTATION_KEYS.onchainAddress];
-  const onchainAmountSats = parseFiniteNumber(
-    record[ANNOTATION_KEYS.onchainAmountSats],
-  );
-  const onchainAccelerated = record[ANNOTATION_KEYS.onchainAccelerated] === "1";
-  if (
-    onchainOutpoint ||
-    onchainOutpointSource ||
-    onchainFeeIndex != null ||
-    onchainFeeReserveSats != null ||
-    onchainEffectiveFeeSats != null ||
-    onchainSettledOffchain ||
-    onchainAddress ||
-    onchainAmountSats != null ||
-    onchainAccelerated
-  ) {
-    annotation.onchainMelt = {
-      ...(onchainOutpoint ? { outpoint: onchainOutpoint } : {}),
-      ...(onchainOutpointSource ? { outpointSource: onchainOutpointSource } : {}),
-      ...(onchainFeeIndex != null ? { feeIndex: onchainFeeIndex } : {}),
-      ...(onchainFeeReserveSats != null ? { feeReserveSats: onchainFeeReserveSats } : {}),
-      ...(onchainEffectiveFeeSats != null
-        ? { effectiveFeeSats: onchainEffectiveFeeSats }
-        : {}),
-      ...(onchainSettledOffchain ? { settledOffchain: true } : {}),
-      ...(onchainAddress ? { address: onchainAddress } : {}),
-      ...(onchainAmountSats != null ? { amountSats: onchainAmountSats } : {}),
-      ...(onchainAccelerated ? { accelerated: true } : {}),
-    };
-  }
-
-  const zapEventId = record[ANNOTATION_KEYS.zapEventId];
-  const zapEventKind = parseFiniteNumber(record[ANNOTATION_KEYS.zapEventKind]);
-  const zapAuthorPubkey = record[ANNOTATION_KEYS.zapAuthorPubkey];
-  const zapAuthorName = record[ANNOTATION_KEYS.zapAuthorName];
-  const zapAuthorAvatarUrl = record[ANNOTATION_KEYS.zapAuthorAvatarUrl];
-  const zapContentPreview = record[ANNOTATION_KEYS.zapContentPreview];
-  const zapEmoji = record[ANNOTATION_KEYS.zapEmoji];
-  const zapComment = record[ANNOTATION_KEYS.zapComment];
-  const zapReceiptKindRaw = record[ANNOTATION_KEYS.zapReceiptKind];
-  const zapReceiptKind =
-    zapReceiptKindRaw === "nip57" || zapReceiptKindRaw === "plain"
-      ? (zapReceiptKindRaw as ZapReceiptKind)
-      : undefined;
-  if (
-    zapEventId ||
-    zapEventKind != null ||
-    zapAuthorPubkey ||
-    zapAuthorName ||
-    zapAuthorAvatarUrl ||
-    zapContentPreview ||
-    zapEmoji ||
-    zapComment ||
-    zapReceiptKind
-  ) {
-    annotation.zap = {
-      ...(zapEventId ? { eventId: zapEventId } : {}),
-      ...(zapEventKind != null ? { eventKind: zapEventKind } : {}),
-      ...(zapAuthorPubkey ? { authorPubkey: zapAuthorPubkey } : {}),
-      ...(zapAuthorName ? { authorName: zapAuthorName } : {}),
-      ...(zapAuthorAvatarUrl ? { authorAvatarUrl: zapAuthorAvatarUrl } : {}),
-      ...(zapContentPreview ? { contentPreview: zapContentPreview } : {}),
-      ...(zapEmoji ? { emoji: zapEmoji } : {}),
-      ...(zapComment ? { comment: zapComment } : {}),
-      ...(zapReceiptKind ? { receiptKind: zapReceiptKind } : {}),
-    };
-  }
-
-  return annotation;
+  return annotation as TransactionAnnotation;
 }

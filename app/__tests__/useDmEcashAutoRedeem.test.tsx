@@ -9,7 +9,8 @@ import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleS
 const mockFetch = jest.fn();
 const mockDrain = jest.fn(async () => undefined);
 const mockIntake = jest.fn();
-const mockStillCurrent: boolean[] = [];
+/** The check each intake was handed, to ask again later. */
+const mockStillCurrent: (() => boolean)[] = [];
 let mockQueueHasWork = false;
 let mockActiveProfile: string | undefined = 'a'.repeat(64);
 let mockHydrated = true;
@@ -38,7 +39,7 @@ jest.mock('@/features/payments/data/dmDecryptPipeline', () => ({
 }));
 jest.mock('@/features/payments/lib/dmEcashIntake', () => ({
   intakeDmEcash: (dm: { id: string }, deps: { stillCurrent: () => boolean }) => {
-    mockStillCurrent.push(deps.stillCurrent());
+    mockStillCurrent.push(deps.stillCurrent);
     return mockIntake(dm.id);
   },
 }));
@@ -134,6 +135,13 @@ async function returnToForeground() {
   await settle();
 }
 
+const realNow = performance.now;
+/** Another 10 ms gone each time, as opening a wrap takes. */
+function everyLookAtTheClockIsLater() {
+  let now = 0;
+  performance.now = () => (now += 10);
+}
+
 const requestedUntil = () =>
   mockFetch.mock.calls.map(([params]) => (params as { until?: number }).until);
 
@@ -145,6 +153,7 @@ beforeEach(() => {
   mockIntake.mockReset().mockResolvedValue('not-a-token');
   mockLive = undefined;
   mockSteps.length = 0;
+  mockStillCurrent.length = 0;
   mockQueueHasWork = false;
   mockActiveProfile = 'a'.repeat(64);
   mockHydrated = true;
@@ -159,6 +168,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => renderer?.unmount());
+  performance.now = realNow;
   jest.restoreAllMocks();
 });
 
@@ -171,6 +181,41 @@ describe('reading the message inbox for ecash', () => {
     mockSteps.length = 0;
     await returnToForeground();
     expect(mockSteps).toEqual([`nip17:${viewer}`, `nip04:${viewer}`, 'decrypt']);
+  });
+
+  it('hands the thread back between messages that take long to open', async () => {
+    everyLookAtTheClockIsLater();
+    const ids = Array.from({ length: 20 }, (_, i) => `wrap ${i}`);
+    mockFetch.mockResolvedValue(page(ids, 1000, false));
+    const openedPerTurn: number[] = [];
+    let counting = true;
+    let seen = 0;
+    const tick = () => {
+      openedPerTurn.push(mockIntake.mock.calls.length - seen);
+      seen = mockIntake.mock.calls.length;
+      if (counting) setTimeout(tick, 0);
+    };
+    setTimeout(tick, 0);
+
+    await mount();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    counting = false;
+
+    expect(mockIntake.mock.calls.flat()).toEqual(ids);
+    expect(Math.max(...openedPerTurn)).toBeLessThanOrEqual(2);
+  });
+
+  it('opens no more messages once the account has gone', async () => {
+    everyLookAtTheClockIsLater();
+    let examined = (_outcome: string) => {};
+    mockIntake.mockReturnValueOnce(new Promise((resolve) => (examined = resolve)));
+    mockFetch.mockResolvedValue(page(['a', 'b', 'c', 'd'], 1000, false));
+    await mount();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    act(() => renderer.unmount());
+    examined('not-a-token');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockIntake.mock.calls.flat()).toEqual(['a']);
   });
 
   it('walks back page by page until the inbox ends', async () => {
@@ -389,13 +434,83 @@ describe('reading the message inbox for ecash', () => {
     }
   });
 
-  it('stops writing once the profile has been deleted, even while still mounted', async () => {
+  describe('once the profile has been deleted, even while still mounted', () => {
     // Delete All clears the profiles before the runtime restarts. A token
-    // filed then would land in unscoped storage and undo the wipe.
-    mockStillCurrent.length = 0;
-    mockActiveProfile = undefined;
-    mockFetch.mockResolvedValue(page(['a'], 1000, false));
-    await mount();
-    expect(mockStillCurrent).toEqual([false]);
+    // filed then would land in unscoped storage and undo the wipe, and a
+    // message opened then would be written to the wiped account's cache.
+    const opened = () => mockSteps.filter((step) => step === 'decrypt').length;
+
+    it('opens nothing, warms no cache and redeems nothing', async () => {
+      mockActiveProfile = undefined;
+      mockQueueHasWork = true;
+      mockFetch.mockResolvedValue(page(['a'], 1000, false));
+      await mount();
+      expect(mockSteps).toEqual([]);
+      expect(mockIntake).not.toHaveBeenCalled();
+      expect(mockDrain).not.toHaveBeenCalled();
+    });
+
+    it('stops at the message in hand and redeems nothing after it', async () => {
+      everyLookAtTheClockIsLater();
+      mockIntake.mockImplementationOnce(async () => {
+        mockActiveProfile = undefined;
+        mockQueueHasWork = true;
+        return 'queued';
+      });
+      mockFetch.mockResolvedValue(page(['a', 'b', 'c'], 1000, true));
+      await mount();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+      expect(opened()).toBe(1);
+      // The message in hand is told, so it files nothing either.
+      expect(mockStillCurrent.map((current) => current())).toEqual([false]);
+      expect(mockDrain).not.toHaveBeenCalled();
+      // Nor is the next page asked for.
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens nothing more when it happens while the thread is handed back', async () => {
+      everyLookAtTheClockIsLater();
+      let examined = (_outcome: string) => {};
+      mockIntake.mockReturnValueOnce(new Promise((resolve) => (examined = resolve)));
+      mockFetch.mockResolvedValue(page(['a', 'b'], 1000, false));
+      await mount();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      examined('not-a-token');
+      await act(async () => {
+        await Promise.resolve();
+        mockActiveProfile = undefined;
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(opened()).toBe(1);
+    });
+
+    it('reads the whole inbox again if the profile comes back', async () => {
+      // The walk that stopped examined nothing past the message in hand.
+      mockIntake.mockImplementationOnce(async () => {
+        mockActiveProfile = undefined;
+        return 'not-a-token';
+      });
+      mockFetch.mockResolvedValueOnce(page(['a', 'b'], 1000, false));
+      await mount();
+      mockActiveProfile = 'a'.repeat(64);
+      mockIntake.mockClear();
+      mockFetch
+        .mockResolvedValueOnce(page(['a', 'b'], 1000, true))
+        .mockResolvedValueOnce(page(['c'], 900, false));
+      await returnToForeground();
+      expect(mockIntake.mock.calls.flat()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('opens nothing that arrives live', async () => {
+      mockFetch.mockResolvedValue(page([], 1000, false));
+      await mount();
+      mockActiveProfile = undefined;
+      mockQueueHasWork = true;
+      mockDrain.mockClear();
+      act(() => mockLive?.(page(['live'], 1000, false)));
+      await settle();
+      expect(opened()).toBe(0);
+      expect(mockDrain).not.toHaveBeenCalled();
+    });
   });
 });

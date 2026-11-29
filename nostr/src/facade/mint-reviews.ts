@@ -1,4 +1,3 @@
-import type { NaggIdentity } from '../envelope';
 import type { NostrTier } from '@sovranbitcoin/schemas';
 import type { NaggFeedEvent } from '../map/feed';
 import type { RequestControls } from '../timeout';
@@ -39,8 +38,6 @@ export type MintReviewsSummary = {
   averageScore: number | null;
   reviewCount: number;
   reviews: MintReview[];
-  /** Reviewer + operator identity groups, bundled by nagg (nagg tier only). */
-  identities?: Record<string, NaggIdentity>;
 };
 
 /**

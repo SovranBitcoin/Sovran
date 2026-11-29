@@ -15,7 +15,6 @@ import {
   getExpiryBadgeText,
   useStatusHeaderColor,
 } from '@/features/transactions';
-import { usePaymentCopyResolver } from '@/shared/hooks/usePaymentCopyResolver';
 import { getOnchainMintAddress } from '@/shared/lib/cashu/onchainMint';
 import { PillTabs } from '@/shared/ui/composed/PillTabs';
 import { Screen as ScreenWrapper } from '@/shared/ui/composed/Screen';
@@ -62,14 +61,12 @@ function collectCells(flow: string, everyFrame: boolean): MatrixCell[] {
 }
 
 function MatrixCard({ cell, index }: { cell: MatrixCell; index: number }) {
-  const paymentCopy = usePaymentCopyResolver();
   const { node, drawn } = cell.frame;
   const { historyEntry, meltQuote, currentTime, ourPubkeys, onchainConfirmationProgress } =
     node.input;
-  // Rebuilt with the app's wording; the fixture's clock, keys and drawn rows
-  // stand in for the device's.
-  const model = buildTimelineModel({ ...node.input, paymentCopy, doneRowKeys: drawn });
-  const surfaces = describeTimelineSurfaces({ node, model }, paymentCopy);
+  // Rebuilt with the drawn rows; the fixture's clock and keys stand in for the device's.
+  const model = buildTimelineModel({ ...node.input, doneRowKeys: drawn });
+  const surfaces = describeTimelineSurfaces({ node, model });
   const disagreement = frameDisagreement(cell.frame);
   const badgeColor = useStatusHeaderColor(surfaces.statusColor);
   const now = currentTime ?? 0;

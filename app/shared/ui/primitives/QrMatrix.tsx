@@ -10,6 +10,8 @@ interface QrMatrixProps {
   size: number;
   color: string;
   backgroundColor: string;
+  /** How to encode, when one code is drawn again and again (an animated one). */
+  encode?: typeof encodeQrPath;
 }
 
 /**
@@ -18,15 +20,21 @@ interface QrMatrixProps {
  * loading placeholder (`qrPlaceholderFrames`) draws. Input `qrcode` cannot
  * encode (empty or over capacity) renders nothing.
  */
-export function QrMatrix({ value, size, color, backgroundColor }: QrMatrixProps) {
+export function QrMatrix({
+  value,
+  size,
+  color,
+  backgroundColor,
+  encode = encodeQrPath,
+}: QrMatrixProps) {
   const frame = useMemo(() => {
     try {
-      return encodeQrPath(value, size);
+      return encode(value, size);
     } catch (error) {
       log.warn('ui.qrcode.encode_failed', { length: value.length, error });
       return null;
     }
-  }, [value, size]);
+  }, [encode, value, size]);
 
   if (!frame) return null;
 

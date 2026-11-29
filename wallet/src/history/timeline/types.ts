@@ -10,32 +10,8 @@
 import type { MeltQuoteBolt11Response } from "@cashu/cashu-ts";
 import type { HistoryEntry } from "@cashu/coco-core";
 
-import type {
-  createPaymentCopyGroups,
-  PaymentCopyResolver,
-} from "../../copy";
+import type { OnchainConfirmationProgress } from "../../chain/onchain";
 import type { SpendingConditions } from "../../p2pk";
-
-export interface OnchainConfirmationProgress {
-  hasPayment: boolean;
-  hasUnconfirmedPayment: boolean;
-  receivedSats: number;
-  currentConfirmations: number | null;
-  requiredConfirmations: number;
-  isSatisfied: boolean;
-  /**
-   * How deep our explorer actually sees the transaction, NOT capped at the
-   * required count. Only a hint: the mint credits from its own node, and how
-   * far past the requirement our count has run is how we notice it has not.
-   */
-  observedConfirmations?: number | null;
-  /**
-   * `requiredConfirmations` is the depth the mint itself published, not the
-   * wallet's fallback. Nothing may be concluded about the mint's behaviour
-   * from a depth we guessed.
-   */
-  requirementFromMint?: boolean;
-}
 
 export type TimelineStepType =
   | "complete"
@@ -80,7 +56,6 @@ export interface BuildTimelineInput {
    * outpoint-lagging-state race).
    */
   onchainSettledInternally?: boolean;
-  paymentCopy?: PaymentCopyResolver;
   /**
    * Public keys this wallet can sign for. Only affects whether an expired
    * lock reads as "you can take this back" or "anyone can", so a caller that
@@ -164,8 +139,6 @@ export type TimelineFlowVariant =
   | "payment-request-receive"
   | "unknown";
 
-export type PaymentCopyGroups = ReturnType<typeof createPaymentCopyGroups>;
-
 /** Everything a flow definition may read. Resolved once per build. */
 export interface TimelineContext {
   entry: HistoryEntry;
@@ -180,8 +153,6 @@ export interface TimelineContext {
   nostrSent?: boolean;
   progress?: OnchainConfirmationProgress | null;
   onchainSettledInternally?: boolean;
-  paymentCopy: PaymentCopyResolver;
-  copy: PaymentCopyGroups;
   variant: TimelineFlowVariant;
   cancelling: boolean;
   doneRowKeys: readonly string[];

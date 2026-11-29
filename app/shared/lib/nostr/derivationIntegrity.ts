@@ -127,6 +127,8 @@ export interface AccountIntegrityInput {
    * stretching it is slow. Without it the wallet seed cache is not checked.
    */
   expectedWalletSeed?: Uint8Array | null;
+  /** The `expectedWalletPhrase(...)` that seed was made from, so it is not derived twice. */
+  expectedWalletPhrase?: string | null;
   /** What secure storage holds for this account. Undefined means not read. */
   stored: {
     importedNsec?: string | null;
@@ -190,15 +192,16 @@ const UNREADABLE = 'unreadable';
 
 // ── Independent derivation ──────────────────────────────────────
 
-function childKey(rootSeed: Uint8Array, path: string): Uint8Array {
-  const key = HDKey.fromMasterSeed(rootSeed).derive(path).privateKey;
-  if (!key) throw new Error('No private key at derivation path');
-  return key;
+function childKey(rootSeed: Uint8Array, path: string) {
+  const { privateKey, publicKey } = HDKey.fromMasterSeed(rootSeed).derive(path);
+  if (!privateKey || !publicKey) throw new Error('No private key at derivation path');
+  return { privateKey, publicKey };
 }
 
 /** NIP-06: the public key of account `accountIndex` under this root seed. */
 export function expectedDerivedPubkey(rootSeed: Uint8Array, accountIndex: number): string {
-  return getPublicKey(childKey(rootSeed, nostrPath(accountIndex)));
+  // BIP-340: the x coordinate, which is all but the first byte of the BIP-32 key.
+  return bytesToHex(childKey(rootSeed, nostrPath(accountIndex)).publicKey.subarray(1));
 }
 
 /** The number an imported account's wallet is filed under: its public key modulo 2^31. */
@@ -212,7 +215,7 @@ export function expectedWalletPhrase(rootSeed: Uint8Array, row: IntegrityRow): s
     row.source === 'imported'
       ? walletPath(expectedImportedAccountNumber(row.pubkey), 1)
       : walletPath(row.accountIndex, 0);
-  return entropyToMnemonic(childKey(rootSeed, path), wordlist);
+  return entropyToMnemonic(childKey(rootSeed, path).privateKey, wordlist);
 }
 
 function pubkeyOfSecretKey(secretKey: Uint8Array): string | null {
@@ -223,10 +226,26 @@ function pubkeyOfSecretKey(secretKey: Uint8Array): string | null {
   }
 }
 
-function pubkeyOfNsec(nsec: string): string | null {
+type PubkeyOf = typeof pubkeyOfSecretKey;
+
+/**
+ * `pubkeyOfSecretKey`, once per key: an account's one key is stored and used in
+ * several forms, and each multiplication is milliseconds on a phone.
+ */
+function oncePerKey(): PubkeyOf {
+  const known = new Map<string, string | null>();
+  return (secretKey) => {
+    const id = bytesToHex(secretKey);
+    let pubkey = known.get(id);
+    if (pubkey === undefined) known.set(id, (pubkey = pubkeyOfSecretKey(secretKey)));
+    return pubkey;
+  };
+}
+
+function pubkeyOfNsec(nsec: string, pubkeyOf: PubkeyOf): string | null {
   try {
     const decoded = nip19.decode(nsec);
-    return decoded.type === 'nsec' ? pubkeyOfSecretKey(decoded.data) : null;
+    return decoded.type === 'nsec' ? pubkeyOf(decoded.data) : null;
   } catch {
     return null;
   }
@@ -238,15 +257,14 @@ function pubkeyOfNsec(nsec: string): string | null {
  * identity: it counts as absent. Whether its fields agree is a separate
  * question, and a well-formed cache that disagrees is a mismatch.
  */
-export function derivedKeysAreWellFormed(cache: {
-  npub: string;
-  nsec: string;
-  privateKeyHex: string;
-}): boolean {
+export function derivedKeysAreWellFormed(
+  cache: { npub: string; nsec: string; privateKeyHex: string },
+  pubkeyOf: PubkeyOf = pubkeyOfSecretKey
+): boolean {
   try {
     return (
-      pubkeyOfSecretKey(hexToBytes(cache.privateKeyHex)) !== null &&
-      pubkeyOfNsec(cache.nsec) !== null &&
+      pubkeyOf(hexToBytes(cache.privateKeyHex)) !== null &&
+      pubkeyOfNsec(cache.nsec, pubkeyOf) !== null &&
       nip19.decode(cache.npub).type === 'npub'
     );
   } catch {
@@ -288,6 +306,7 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
   const imported = row.source === 'imported';
   const rowPubkey = row.pubkey.toLowerCase();
   const checks: IntegrityCheck[] = [];
+  const pubkeyOf = oncePerKey();
 
   /**
    * Whole values decide; the prints are only what gets reported. Comparing the
@@ -330,7 +349,12 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
       skip('row.imported-key', 'absent');
       skip('row.imported-index', 'absent');
     } else {
-      compare('row.imported-key', rowPubkey, pubkeyOfNsec(stored.importedNsec), pubkeyPrint);
+      compare(
+        'row.imported-key',
+        rowPubkey,
+        pubkeyOfNsec(stored.importedNsec, pubkeyOf),
+        pubkeyPrint
+      );
       compare(
         'row.imported-index',
         HEX_64.test(rowPubkey) ? `n:${expectedImportedAccountNumber(rowPubkey)}` : null,
@@ -364,7 +388,9 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
   const keysSkip = imported
     ? 'not-applicable'
     : (cacheSkip(stored.derivedKeys) ??
-      (stored.derivedKeys && !derivedKeysAreWellFormed(stored.derivedKeys) ? 'absent' : null));
+      (stored.derivedKeys && !derivedKeysAreWellFormed(stored.derivedKeys, pubkeyOf)
+        ? 'absent'
+        : null));
   if (keysSkip || !stored.derivedKeys) {
     const reason = keysSkip ?? 'absent';
     skip('cache.derived-keys-consistent', reason);
@@ -375,7 +401,7 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
     const cachePubkey = cache.pubkey.toLowerCase();
     let fromPrivateKey: string | null = null;
     try {
-      fromPrivateKey = pubkeyOfSecretKey(hexToBytes(cache.privateKeyHex));
+      fromPrivateKey = pubkeyOf(hexToBytes(cache.privateKeyHex));
     } catch {
       fromPrivateKey = null;
     }
@@ -386,7 +412,7 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
     } catch {
       npubPubkey = null;
     }
-    const parts = [fromPrivateKey, pubkeyOfNsec(cache.nsec), npubPubkey];
+    const parts = [fromPrivateKey, pubkeyOfNsec(cache.nsec, pubkeyOf), npubPubkey];
     const odd = parts.find((part) => part !== cachePubkey);
     compare(
       'cache.derived-keys-consistent',
@@ -408,7 +434,10 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
   // The same goes for an imported row whose key is missing: it cannot load
   // until it is re-imported or shown to be derived, so its caches are not judged.
   const walletUnknown = imported && (!stored.importedNsec || !HEX_64.test(rowPubkey));
-  const walletPhrase = rootSeed && !walletUnknown ? expectedWalletPhrase(rootSeed, row) : null;
+  const walletPhrase =
+    rootSeed && !walletUnknown
+      ? (input.expectedWalletPhrase ?? expectedWalletPhrase(rootSeed, row))
+      : null;
   const walletSkip: NotCheckedReason = walletUnknown ? 'absent' : 'no-root-seed';
 
   const phraseSkip = cacheSkip(stored.walletPhrase);
@@ -445,7 +474,7 @@ export function checkAccountIntegrity(input: AccountIntegrityInput): AccountInte
 
   if (!session?.signerKey) skip('session.signer-row', 'absent');
   else {
-    compare('session.signer-row', rowPubkey, pubkeyOfSecretKey(session.signerKey), pubkeyPrint);
+    compare('session.signer-row', rowPubkey, pubkeyOf(session.signerKey), pubkeyPrint);
   }
 
   if (!session?.walletPhrase) skip('session.wallet-phrase', 'absent');

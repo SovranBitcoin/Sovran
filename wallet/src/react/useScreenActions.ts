@@ -24,7 +24,7 @@ import type {
   CreateAmountActionManagerConfig,
   QuickSendSuggestion,
 } from '../amount-actions/types';
-import { logger, notifyQuietly } from '../logger';
+import { notifyQuietly } from '../logger';
 import {
   createAmountEntryMethodContext,
   getUnitAmountEnvelope,
@@ -51,10 +51,6 @@ import type {
 } from '../screen-actions/types';
 
 import { useColadaContext } from './ColadaProvider';
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export type BoundAction = ActionState & {
   execute: (params?: Record<string, unknown>) => Promise<void>;
@@ -96,16 +92,6 @@ function summarizeEntryParam(
   };
 }
 
-function summarizeHandlerMap(
-  handlers: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const names = Object.keys(handlers ?? {}).sort();
-  return {
-    handlerCount: names.length,
-    handlerNames: names,
-  };
-}
-
 function summarizeActionStates(
   actions: Record<string, ActionState>,
 ): Record<string, unknown> {
@@ -131,10 +117,6 @@ function summarizeActionStates(
     actionNames: entries.map(([name]) => name).sort(),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Public API — handlers + bridge from ColadaProvider
-// ---------------------------------------------------------------------------
 
 /**
  * The provider context, as a type. Everything below takes the ref OBJECTS off
@@ -167,7 +149,6 @@ function buildExtraContextGetter(refs: {
   machineRef: MutableRefObject<ColadaRefs['machine']>;
   writeClipboardRef: ColadaRefs['writeClipboardRef'];
   shareContentRef: ColadaRefs['shareContentRef'];
-  adaptersRef: ColadaRefs['adaptersRef'];
   notificationsRef: ColadaRefs['notificationsRef'];
 }): () => Record<string, unknown> {
   const notify = notifyThrough(refs.notificationsRef);
@@ -175,7 +156,6 @@ function buildExtraContextGetter(refs: {
     paymentMachine: refs.machineRef.current,
     writeClipboard: refs.writeClipboardRef.current,
     shareContent: refs.shareContentRef.current,
-    adapters: refs.adaptersRef.current,
     notify,
   });
 }
@@ -359,18 +339,6 @@ function buildScreenSession(
   subscriptionBusRef: ColadaRefs['subscriptionBusRef'],
 ): ScreenActionSession<ScreenType> {
   const subscriptionBus = subscriptionBusRef.current;
-  logger.info('react.useScreenActions.session.create', {
-    screenType: args.screenType,
-    isAmountEntry: args.isAmountEntry,
-    ...summarizeEntryParam(args.entryParam),
-    ...summarizeHandlerMap(
-      args.handlers as Record<string, unknown> | undefined,
-    ),
-    defaultHandlerCount: Object.keys(args.defaultHandlers ?? {}).length,
-    hasBridge: !!args.screenActionsBridge,
-    hasSubscriptionBus: !!subscriptionBus,
-    hasAmountConfig: !!args.amountConfig,
-  });
   return createScreenActionSession({
     screenType: args.screenType,
     handlers: args.handlers,
@@ -412,7 +380,6 @@ export function useScreenActions(
     getOfflineRef,
     getBtcPriceRef,
     getDisplayCurrencyRef,
-    adaptersRef,
     subscriptionBusRef,
     notificationsRef,
     operationsRef,
@@ -434,7 +401,6 @@ export function useScreenActions(
       machineRef,
       writeClipboardRef,
       shareContentRef,
-      adaptersRef,
       notificationsRef,
     }),
   );
@@ -529,20 +495,11 @@ export function useScreenActions(
   const snapshotKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    logger.debug('react.useScreenActions.entrySeed', {
-      screenType,
-      isAmountEntry,
-      ...summarizeEntryParam(entryParam),
-    });
     session.setEntrySeed(entryParam);
   }, [entryParam, isAmountEntry, screenType, session]);
 
   useEffect(() => {
     return () => {
-      logger.info('react.useScreenActions.session.dispose', {
-        screenType,
-        isAmountEntry,
-      });
       session.dispose();
     };
   }, [isAmountEntry, screenType, session]);
@@ -584,19 +541,6 @@ export function useScreenActions(
     });
     if (snapshotKeyRef.current === key) return;
     snapshotKeyRef.current = key;
-    logger.debug('react.useScreenActions.snapshot', {
-      screenType,
-      isAmountEntry,
-      hasError: !!snapshot.error,
-      errorLength: snapshot.error?.length ?? 0,
-      hasMintUrl: !!snapshot.mintUrl,
-      mintUrlLength: snapshot.mintUrl?.length ?? 0,
-      hasSource: !!snapshot.source,
-      sourceLength: snapshot.source?.length ?? 0,
-      suggestionCount: snapshot.suggestions.length,
-      ...summarizeEntryParam(snapshot.entry),
-      ...actionSummary,
-    });
   }, [isAmountEntry, screenType, snapshot]);
 
   const actions = useMemo(() => {

@@ -37,7 +37,6 @@ jest.mock('@/shared/config/backend', () => ({
 jest.mock('wallet', () => ({
   combineSignals: (...signals: (AbortSignal | undefined)[]) =>
     signals.find((signal): signal is AbortSignal => !!signal) ?? new AbortController().signal,
-  createNostrMintEnrichment: () => ({}),
   isAbortError: () => false,
   timeoutSignal: () => new AbortController().signal,
 }));

@@ -72,11 +72,6 @@ export function tryDeriveStandardCashuSeed(
   options: DeriveStandardCashuSeedOptions = {},
 ): CashuSeedResult {
   const mnemonic = normalizeCashuMnemonic(input);
-  logger.debug('walletSeed.deriveStandard.start', {
-    inputLength: input.length,
-    wordCount: mnemonic ? mnemonic.split(' ').length : 0,
-    passphraseProvided: !!options.passphrase,
-  });
   if (!mnemonic) {
     logger.warn('walletSeed.deriveStandard.failed', {
       reason: 'missing_mnemonic',
@@ -140,15 +135,7 @@ export function createCashuSeedGetter({
   });
 
   const getter = async () => {
-    logger.debug('walletSeed.getter.start', {
-      hasMemoizedSeed: !!memoizedSeed,
-      hasCacheLoad: !!cache?.load,
-      hasCacheStore: !!cache?.store,
-    });
     if (memoizedSeed) {
-      logger.debug('walletSeed.getter.memoized', {
-        seedByteLength: memoizedSeed.length,
-      });
       return copySeed(memoizedSeed);
     }
 
@@ -174,10 +161,6 @@ export function createCashuSeedGetter({
     }
 
     const context: CashuSeedCacheContext = { mnemonic };
-    logger.debug('walletSeed.getter.cache.load.start', {
-      enabled: !!cache?.load,
-      wordCount: mnemonic.split(' ').length,
-    });
     let cached: Uint8Array | null | undefined;
     try {
       cached = await cache?.load?.(context);
@@ -194,9 +177,6 @@ export function createCashuSeedGetter({
       });
       return copySeed(memoizedSeed);
     }
-    logger.debug('walletSeed.getter.cache.miss', {
-      enabled: !!cache?.load,
-    });
 
     try {
       memoizedSeed = validateCashuSeed(await deriveSeed(mnemonic), 'derived');
@@ -210,9 +190,6 @@ export function createCashuSeedGetter({
       seedByteLength: memoizedSeed.length,
     });
     if (cache?.store) {
-      logger.debug('walletSeed.getter.cache.store.start', {
-        seedByteLength: memoizedSeed.length,
-      });
       try {
         await cache.store(copySeed(memoizedSeed), context);
         logger.info('walletSeed.getter.cache.store.done');
@@ -247,10 +224,6 @@ function validateCashuSeed(
       `${source} Cashu seed must be a 64-byte Uint8Array`,
     );
   }
-  logger.debug('walletSeed.validate.done', {
-    source,
-    byteLength: seed.length,
-  });
   return copySeed(seed);
 }
 

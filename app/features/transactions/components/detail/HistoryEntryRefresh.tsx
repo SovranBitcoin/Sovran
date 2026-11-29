@@ -6,7 +6,7 @@ import type { GetInfoResponse } from '@cashu/cashu-ts';
 import { ListGroup } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { withAlpha } from '@/shared/lib/color';
-import { getHistoryEntryRefreshLabel } from 'wallet';
+import { getHistoryEntryRefreshLabel, getPaymentCopy } from 'wallet';
 
 import type { HistoryEntry } from '@cashu/coco-core';
 
@@ -17,7 +17,6 @@ import { SkeletonContentCrossfade } from '@/shared/ui/composed/SkeletonContentCr
 import { Surface } from '@/shared/ui/composed/Surface';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useStylePaint } from '@/shared/styles/appStyle';
-import { usePaymentCopyResolver } from '@/shared/hooks/usePaymentCopyResolver';
 import { Log, paymentLog } from '@/shared/lib/logger';
 
 interface HistoryEntryRefreshProps {
@@ -40,7 +39,6 @@ export function HistoryEntryRefresh({
   // On a bare surface the row sits on the screen gutter like the amount
   // above it; a framed surface keeps the item's own inset.
   const { cardIsBare } = useStylePaint();
-  const paymentCopy = usePaymentCopyResolver();
   // A mint that cannot be reached never sends its info. Its address is known
   // from the payment itself, so the row names the mint by host at once and
   // takes the mint's own name if it arrives; it only waits when there is no
@@ -48,8 +46,7 @@ export function HistoryEntryRefresh({
   const mintName =
     mintInfo?.name || (historyEntry.mintUrl ? getMintDisplayName(historyEntry.mintUrl) : '');
   const loading = !mintInfo && mintName === '';
-  const text = paymentCopy.text;
-  const statusLabel = getHistoryEntryRefreshLabel(historyEntry, paymentCopy);
+  const statusLabel = getHistoryEntryRefreshLabel(historyEntry);
 
   useEffect(() => {
     paymentLog.debug('tx.history_refresh.render', {
@@ -72,7 +69,7 @@ export function HistoryEntryRefresh({
           size={40}
           name={mintName}
           isLoading={loading}
-          alt={`${mintName || text('history.refresh.mintAlt')} icon`}
+          alt={`${mintName || getPaymentCopy('history.refresh.mintAlt')} icon`}
         />
       </ListGroup.ItemPrefix>
       <ListGroup.ItemContent>

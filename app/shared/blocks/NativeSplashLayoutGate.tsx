@@ -19,6 +19,7 @@ import { INVARIANT_WHITE, SPLASH_QR_BASE } from '@/shared/lib/brandColors';
 import { initLog, log, useInitMount } from '@/shared/lib/logger';
 import { useInitializationState } from '@/runtime/initializationStages';
 import {
+  dockTarget,
   getQRButtonAnchor,
   getWalletTabFocused,
   requestQRButtonRemeasure,
@@ -51,21 +52,22 @@ const MORPH_TIMING = 'ease-out';
 // first launch (legacy migration + global migration + nostr + coco) plus
 // WalletScreen mount.
 const MORPH_FALLBACK_TIMEOUT_MS = 8000;
-// Stability window for the QR-button anchor before kicking off the morph.
-// The morph effect re-arms this timer every time the anchor changes, so
-// the morph only fires once the position has been STABLE for this long.
-// Combined with the polling interval below, the morph will track late
-// layout shifts (iOS `contentInsetAdjustmentBehavior`, safe-area updates,
-// wallpaper image load) instead of locking to an early/wrong position.
-const LAYOUT_SETTLE_DELAY_MS = 500;
+// The morph starts once the QR button has not moved for this long. The timer is
+// re-armed whenever the anchor changes, and the button is measured throughout
+// (below), so a late layout shift (iOS `contentInsetAdjustmentBehavior`,
+// safe-area updates, wallpaper image load) is waited for.
+const LAYOUT_STILL_MS = 150;
+// A button that keeps moving is not waited for longer than this: the morph
+// follows it from there (`dockTarget`).
+const LAYOUT_SETTLE_CAP_MS = 500;
 // Hard wall-clock cap on the overlay's life, measured from `await_anchor`
 // entry (native splash hidden). Anchor republishes restart the morph
 // tween/timer by design; the cap guarantees restarts can only ever SHORTEN
 // the remaining overlay life, never extend it indefinitely.
 const OVERLAY_LIFETIME_CAP_MS = 10_000;
-// Poll cadence for `measureInWindow` during the settle window. Cheap call —
+// Poll cadence for `measureInWindow`, until the splash has docked. Cheap call —
 // the store dedupes redundant anchor publishes via field-level equality.
-const LAYOUT_POLL_INTERVAL_MS = 100;
+const LAYOUT_POLL_INTERVAL_MS = 50;
 // UI-thread self-fade of the overlay's content after the tween docks. The JS
 // completion timer that unmounts the overlay routinely fires 0.3–1.3s late on
 // a congested boot thread, so the overlay must make itself invisible on the
@@ -152,10 +154,19 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
   useEffect(() => {
     const unsub = subscribeQRButtonAnchor((next) => {
       initLog('SplashMorph', `anchor published — ${next ? JSON.stringify(next) : 'null'}`);
-      setAnchor(next);
+      setAnchor((target) => (phase === 'morphing' ? dockTarget(target, next) : next));
     });
     return unsub;
-  }, []);
+  }, [phase]);
+
+  // Measured from the moment the button can appear until the splash has docked
+  // on it: a late wallpaper or inset change moves the button without laying it
+  // out again.
+  useEffect(() => {
+    if ((phase !== 'await_anchor' && phase !== 'morphing') || profileSwitchHeld) return;
+    const poll = setInterval(requestQRButtonRemeasure, LAYOUT_POLL_INTERVAL_MS);
+    return () => clearInterval(poll);
+  }, [phase, profileSwitchHeld]);
 
   const onLayoutRootView = useCallback(() => {
     setHasRootLaidOut(true);
@@ -217,9 +228,10 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
   }, [phase, pageInsteadOfWallet, profileSwitchHeld]);
 
   // Phase 2 — await_anchor: wait for the QR button to publish a stable
-  // anchor. We poll `measureInWindow` for `LAYOUT_SETTLE_DELAY_MS` ms because
-  // ancestor layout (safe-area, wallpaper image load) can shift the button's
-  // window position without firing a fresh `onLayout` on the button itself.
+  // anchor. We poll `measureInWindow` until it has been still for
+  // `LAYOUT_STILL_MS` because ancestor layout (safe-area, wallpaper image load)
+  // can shift the button's window position without firing a fresh `onLayout` on
+  // the button itself.
   // If we still have no anchor after `MORPH_FALLBACK_TIMEOUT_MS`, fall back to
   // a plain fade so we never strand the user on the splash.
   useEffect(() => {
@@ -234,66 +246,53 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
       settleTimer = null;
     };
 
-    const startAnchorSettle = (reason: 'initial' | 'polled') => {
-      if (cancelled || settleTimer) return;
-      requestQRButtonRemeasure();
-      initLog(
-        'SplashMorph',
-        `anchor ${reason} — settling ${LAYOUT_SETTLE_DELAY_MS}ms before morph`
+    let settleDeadline: number | null = null;
+    const settleAnchor = () => {
+      if (cancelled || !getQRButtonAnchor()) return;
+      if (settleDeadline === null) {
+        settleDeadline = Date.now() + LAYOUT_SETTLE_CAP_MS;
+        requestQRButtonRemeasure();
+        initLog('SplashMorph', 'anchor published — morph once it is still');
+      }
+      clearSettleTimer();
+      settleTimer = setTimeout(
+        () => {
+          if (cancelled) return;
+          const latest = getQRButtonAnchor();
+          if (latest) {
+            initLog(
+              'SplashMorph',
+              `morph start — target=${JSON.stringify(latest)} screen=${splash.screenWidth}x${splash.screenHeight}`
+            );
+            setAnchor(latest);
+            setPhase('morphing');
+            return;
+          }
+          initLog('SplashMorph', 'anchor disappeared during settle — fading out');
+          setPhase('fading');
+        },
+        Math.min(LAYOUT_STILL_MS, Math.max(0, settleDeadline - Date.now()))
       );
-
-      settleTimer = setTimeout(() => {
-        if (cancelled) return;
-        const latest = getQRButtonAnchor();
-        if (latest) {
-          initLog(
-            'SplashMorph',
-            `morph start — target=${JSON.stringify(latest)} screen=${splash.screenWidth}x${splash.screenHeight}`
-          );
-          setAnchor(latest);
-          setPhase('morphing');
-          return;
-        }
-        initLog('SplashMorph', 'anchor disappeared during settle — fading out');
-        setPhase('fading');
-      }, LAYOUT_SETTLE_DELAY_MS);
     };
 
-    const initialAnchor = getQRButtonAnchor();
-    if (initialAnchor) {
-      setAnchor(initialAnchor);
-      startAnchorSettle('initial');
-    } else {
+    const unsubscribe = subscribeQRButtonAnchor(settleAnchor);
+    settleAnchor();
+    if (!getQRButtonAnchor()) {
       initLog(
         'SplashMorph',
         `init done but no anchor yet — waiting up to ${MORPH_FALLBACK_TIMEOUT_MS}ms`
       );
     }
 
-    const poll = setInterval(() => {
-      requestQRButtonRemeasure();
-      if (getQRButtonAnchor()) startAnchorSettle('polled');
-    }, LAYOUT_POLL_INTERVAL_MS);
-
     const fallback = setTimeout(() => {
       if (cancelled || settleTimer) return;
-      const latest = getQRButtonAnchor();
-      if (latest) {
-        initLog('SplashMorph', `late anchor — morphing to ${JSON.stringify(latest)}`);
-        clearInterval(poll);
-        requestQRButtonRemeasure();
-        setAnchor(latest);
-        setPhase('morphing');
-      } else {
-        initLog('SplashMorph', 'no anchor — fading out');
-        clearInterval(poll);
-        setPhase('fading');
-      }
+      initLog('SplashMorph', 'no anchor — fading out');
+      setPhase('fading');
     }, MORPH_FALLBACK_TIMEOUT_MS);
 
     return () => {
       cancelled = true;
-      clearInterval(poll);
+      unsubscribe();
       clearTimeout(fallback);
       clearSettleTimer();
     };

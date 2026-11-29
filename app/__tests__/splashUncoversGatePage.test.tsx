@@ -8,6 +8,7 @@
  * says so, and the splash uncovers it at once.
  */
 import { act, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import { NativeSplashLayoutGate } from '@/shared/blocks/NativeSplashLayoutGate';
 import { initializationStages } from '@/runtime/initializationStages';
@@ -15,6 +16,7 @@ import { log } from '@/shared/lib/logger';
 import {
   getBootMorphCompleted,
   getBootSplashHandoff,
+  registerQRButtonRemeasure,
   setQRButtonAnchor,
   useShownInsteadOfWallet,
 } from '@/shared/lib/qrButtonAnchor';
@@ -116,6 +118,120 @@ describe('the boot splash over a page shown in place of the wallet home', () => 
     act(() => jest.advanceTimersByTime(800));
     expect(getBootMorphCompleted()).toBe(true);
     expect(info).toHaveBeenCalledWith('splash.gone', { by: 'morph' });
+  });
+
+  describe('once the wallet has laid out its QR button', () => {
+    const at = (y: number) =>
+      act(() => setQRButtonAnchor({ x: 120, y, width: 72, height: 72, borderRadius: 16 }));
+    const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
+
+    it('morphs when the button has been still for 150 ms', () => {
+      render(<NativeSplashLayoutGate>{null}</NativeSplashLayoutGate>);
+      layOutRoot();
+      at(350);
+      wait(149);
+      expect(getBootSplashHandoff()).toBe(false);
+      wait(1);
+      expect(getBootSplashHandoff()).toBe(true);
+    });
+
+    it('waits for a button that moves, and no longer than 500 ms for one that never stops', () => {
+      render(<NativeSplashLayoutGate>{null}</NativeSplashLayoutGate>);
+      layOutRoot();
+      at(350);
+      wait(100);
+      at(300);
+      wait(140);
+      expect(getBootSplashHandoff()).toBe(false);
+      for (let moved = 0; moved < 5; moved++) {
+        at(290 - moved * 10);
+        wait(50);
+      }
+      expect(getBootSplashHandoff()).toBe(false);
+      wait(10);
+      expect(getBootSplashHandoff()).toBe(true);
+    });
+
+    describe('while it docks', () => {
+      const TILE = { x: 120, width: 72, height: 72, borderRadius: 16 };
+      /** Where the overlay is headed. */
+      const dockedAt = () => {
+        const [overlay] = screen.UNSAFE_root.findAll(
+          (node) => node.type === 'div' && node.props['data-testid'] === 'boot-splash-overlay'
+        );
+        return overlay && parseFloat(StyleSheet.flatten(overlay.props.style).top);
+      };
+      let measured = { ...TILE, y: 350 };
+      let measurements = 0;
+      let unregister: () => void;
+      beforeEach(() => {
+        measured = { ...TILE, y: 350 };
+        measurements = 0;
+        unregister = registerQRButtonRemeasure(() => {
+          measurements += 1;
+          setQRButtonAnchor(measured);
+        });
+        at(350);
+        render(<NativeSplashLayoutGate>{null}</NativeSplashLayoutGate>);
+        layOutRoot();
+        wait(150);
+        expect(getBootSplashHandoff()).toBe(true);
+      });
+      afterEach(() => unregister());
+
+      it('follows a button a late wallpaper or inset moves, though nothing is laid out again', () => {
+        wait(300);
+        measured = { ...TILE, y: 300 };
+        wait(60);
+        expect(dockedAt()).toBe(300);
+        wait(760);
+        // The tween and its timer started again together.
+        expect(getBootMorphCompleted()).toBe(false);
+        wait(60);
+        expect(getBootMorphCompleted()).toBe(true);
+      });
+
+      it('is not led astray by the wallet growing in, which scales every measurement', () => {
+        for (const scale of [1.08, 1.05, 1.01, 1.002]) {
+          const edge = 72 * scale;
+          measured = {
+            x: 120 * scale,
+            y: 350 * scale,
+            width: edge,
+            height: edge,
+            borderRadius: 16,
+          };
+          wait(100);
+          expect(dockedAt()).toBe(350);
+        }
+        measured = { ...TILE, y: 350 };
+        wait(370);
+        expect(dockedAt()).toBe(350);
+        expect(getBootMorphCompleted()).toBe(false);
+        // Not restarted: done 780 ms after it began.
+        wait(20);
+        expect(getBootMorphCompleted()).toBe(true);
+      });
+
+      it('measures until it has docked and not after', () => {
+        const before = measurements;
+        wait(700);
+        expect(measurements - before).toBeGreaterThanOrEqual(13);
+        wait(100);
+        expect(getBootMorphCompleted()).toBe(true);
+        const after = measurements;
+        wait(1000);
+        expect(measurements).toBe(after);
+      });
+    });
+
+    it('morphs to a button laid out before the splash began to wait', () => {
+      at(350);
+      render(<NativeSplashLayoutGate>{null}</NativeSplashLayoutGate>);
+      layOutRoot();
+      wait(150);
+      expect(getBootSplashHandoff()).toBe(true);
+    });
   });
 
   it('still waits for the wallet home when no such page is shown', () => {

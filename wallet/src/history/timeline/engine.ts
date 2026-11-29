@@ -17,7 +17,7 @@
 // (`doneRowKeys`). Every row keeps a stable `rowKey`; whatever lands in the
 // open slot inherits that slot's key, so it morphs in place.
 
-import { logger } from "../../logger";
+import { getPaymentCopy as text } from "../../copy";
 import { createTimelineContext } from "./context";
 import { TIMELINE_FLOWS } from "./flows";
 import type {
@@ -64,8 +64,8 @@ function unknownRow(ctx: TimelineContext): TimelineStep {
     id: "unknown",
     rowKey: "unknown",
     state: ctx.state,
-    displayLabel: ctx.paymentCopy.text("timeline.unknown.label"),
-    info: ctx.paymentCopy.text("timeline.unknown.info"),
+    displayLabel: text("timeline.unknown.label"),
+    info: text("timeline.unknown.info"),
     stepType: "waiting",
   };
 }
@@ -151,15 +151,15 @@ function buildSteps(
       !ctx.cancelling && slowAt !== null && ctx.currentTime >= slowAt;
     // The user's tap is a cancel; a flow reversing itself may say why.
     const copy = (!ctx.cancelling && flow.reversalCopy?.(ctx)) || {
-      label: ctx.paymentCopy.text("timeline.cancelling.label"),
-      info: ctx.paymentCopy.text("timeline.cancelling.info"),
+      label: text("timeline.cancelling.label"),
+      info: text("timeline.cancelling.info"),
     };
     steps.push({
       id: "cancelling",
       rowKey: open.id,
       state: "rolling_back",
       displayLabel: copy.label,
-      info: slow ? ctx.paymentCopy.text("timeline.cancelling.slowInfo") : copy.info,
+      info: slow ? text("timeline.cancelling.slowInfo") : copy.info,
       stepType: slow ? "waiting" : "current",
     });
     return {
@@ -225,35 +225,7 @@ function buildModel(ctx: TimelineContext): TimelineModel {
 }
 
 export function buildTimelineModel(input: BuildTimelineInput): TimelineModel {
-  const ctx = createTimelineContext(input);
-  const model = buildModel(ctx);
-  const timeline = model.steps;
-  logger.info("history.timeline.build.result", {
-    type: input.historyEntry.type,
-    state: String(
-      (input.historyEntry as Record<string, unknown>).state ?? "",
-    ),
-    itemCount: timeline.length,
-    stepTypes: timeline.map((item) => item.stepType),
-    currentStates: timeline
-      .filter(
-        (item) =>
-          item.stepType === "current" ||
-          item.stepType === "waiting" ||
-          item.stepType === "next-pending" ||
-          item.stepType === "success" ||
-          item.stepType === "expired" ||
-          item.stepType === "rolled-back" ||
-          item.stepType === "already-spent",
-      )
-      .map((item) => item.state),
-    hasMeltQuote: !!input.meltQuote,
-    tokenCreated: input.tokenCreated ?? null,
-    nostrSent: input.nostrSent ?? null,
-    hasOnchainConfirmationProgress: !!input.onchainConfirmationProgress,
-    onchainSatisfied: input.onchainConfirmationProgress?.isSatisfied ?? null,
-  });
-  return model;
+  return buildModel(createTimelineContext(input));
 }
 
 /** Legacy consumer contract: the model's steps mapped onto the exact

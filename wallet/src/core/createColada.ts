@@ -11,13 +11,11 @@
 // ---------------------------------------------------------------------------
 
 import type { Manager } from "@cashu/coco-core";
-import { logger, setLogger, type CocoLogger } from "../logger";
+import { setLogger, type CocoLogger } from "../logger";
 import type { MachineOperations } from "../machine/types";
 import type {
   MintCatalogEntry,
-  MintContactProfileResolver,
   MintReviewInfo,
-  MintReviewsFetcher,
   WalletContext,
 } from "../types";
 import {
@@ -28,16 +26,11 @@ import {
   createWalletContextTracker,
   type WalletContextTracker,
 } from "./walletContextTracker";
-import { createNostrMintEnrichment } from "../nostr-mint-enrichment";
 
 // NUT-06 mint info as returned by coco's `Manager`. Re-derived here (rather than
 // imported from cashu-ts) so the type tracks whatever shape `mgr.mint.getMintInfo`
 // actually resolves to.
 type MintInfo = Awaited<ReturnType<Manager["mint"]["getMintInfo"]>>;
-
-// ---------------------------------------------------------------------------
-// Config
-// ---------------------------------------------------------------------------
 
 export interface ColadaConfig {
   manager: Manager;
@@ -102,19 +95,6 @@ export interface ColadaConfig {
   fetchMintInfo?: (mintUrl: string) => Promise<MintInfo | null>;
   /** Per-mint enrichment for the trust-review screen. Read from local caches. */
   enrichMintReviewInfo?: (mintUrl: string) => Partial<MintReviewInfo>;
-  /**
-   * Optional nagg REST app-view base URL (e.g. `https://nagg.example`). When
-   * set, Colada can resolve mint contact profiles and mint reviews from the
-   * indexed Nostr app-view without knowing which backend serves it.
-   */
-  nostrAppViewBaseUrl?: string;
-  /** App-view route version prefix: `''` → `/nostr/*`, `'v1'` → `/v1/nostr/*`. Default `'v1'`. */
-  nostrAppViewVersion?: "" | "v1";
-  /** Resolve a mint operator Nostr pubkey from NUT-06 contact metadata. */
-  resolveMintContactProfile?: MintContactProfileResolver;
-  /** Fetch aggregated Nostr reviews for a mint. */
-  fetchMintReviews?: MintReviewsFetcher;
-
   // Operation-level failure toggles. For transport-level faults (specific mint
   // error bodies, offline, timeouts per endpoint) prefer the app's e2e
   // mint-fault interceptor (sovran-app/app/shared/lib/e2e/mintFaults) — it
@@ -142,10 +122,6 @@ export interface ColadaConfig {
   logger?: CocoLogger;
 }
 
-// ---------------------------------------------------------------------------
-// Instance
-// ---------------------------------------------------------------------------
-
 export interface ColadaInstance {
   config: ColadaConfig;
   tracker: WalletContextTracker;
@@ -155,54 +131,16 @@ export interface ColadaInstance {
   dispose: () => void;
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
 export function createColada(config: ColadaConfig): ColadaInstance {
   const { manager, sendNostrDM, enrichMintReviewInfo } = config;
 
   if (config.logger) setLogger(config.logger);
-
-  logger.info("core.createColada.start", {
-    unit: config.unit ?? "sat",
-    hasLogger: !!config.logger,
-    hasOfflineGetter: !!config.getOffline,
-    hasLocaleGetter: !!config.getLocale,
-    hasBtcPriceGetter: !!config.getBtcPrice,
-    hasDisplayCurrencyGetter: !!config.getDisplayCurrency,
-    enableEcashSendMemo: config.enableEcashSendMemo === true,
-    hasPreferredMintGetter: !!config.getPreferredMintUrl,
-    hasFetchMintCatalog: !!config.fetchMintCatalog,
-    hasFetchMintInfo: !!config.fetchMintInfo,
-    hasEnrichMintReviewInfo: !!enrichMintReviewInfo,
-    hasNostrAppViewBaseUrl: !!config.nostrAppViewBaseUrl,
-    hasResolveMintContactProfile: !!config.resolveMintContactProfile,
-    hasFetchMintReviews: !!config.fetchMintReviews,
-    hasSendNostrDM: !!sendNostrDM,
-    hasMockPaymentRequestFlag: !!config.shouldMockFailPaymentRequest,
-    hasMockMeltFlag: !!config.shouldMockFailMelt,
-    hasMockSendFlag: !!config.shouldMockFailSend,
-    lightningTimeoutMs: config.lightningTimeoutMs ?? null,
-  });
 
   const tracker = createWalletContextTracker(manager, {
     getPreferredMintUrl: config.getPreferredMintUrl,
     getActiveUnit: config.getActiveUnit,
     isTestnutMint: config.isTestnutMint,
     isTestnutAccount: config.isTestnutAccount,
-  });
-
-  const appViewEnrichment = config.nostrAppViewBaseUrl
-    ? createNostrMintEnrichment({
-        appViewBaseUrl: config.nostrAppViewBaseUrl,
-        appViewVersion: config.nostrAppViewVersion,
-      })
-    : null;
-  logger.info("core.createColada.enrichment", {
-    appViewEnabled: !!appViewEnrichment,
-    explicitContactResolver: !!config.resolveMintContactProfile,
-    explicitReviewsFetcher: !!config.fetchMintReviews,
   });
 
   const operations = createDefaultOperations({
@@ -215,11 +153,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     isTestnutMint: config.isTestnutMint,
     isTestnutAccount: config.isTestnutAccount,
     fetchMintInfo: config.fetchMintInfo,
-    resolveMintContactProfile:
-      config.resolveMintContactProfile ??
-      appViewEnrichment?.resolveMintContactProfile,
-    fetchMintReviews:
-      config.fetchMintReviews ?? appViewEnrichment?.fetchMintReviews,
     selectOnchainFeeIndex: config.selectOnchainFeeIndex,
     getSatsPerUnitMinor: config.getSatsPerUnitMinor,
     getLnurlPayExtras: config.getLnurlPayExtras,
@@ -237,14 +170,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
       return readHeldNotes(request);
     };
   }
-  logger.info("core.createColada.operations.ready", {
-    operationCount: Object.keys(operations).length,
-    hasExecuteSend: !!operations.executeSend,
-    hasExecuteOfflineSend: !!operations.executeOfflineSend,
-    hasExecuteMelt: !!operations.executeMelt,
-    hasExecutePaymentRequest: !!operations.executePaymentRequest,
-    hasExecuteNfcSend: !!operations.executeNfcSend,
-  });
 
   return {
     config,
@@ -253,7 +178,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     subscribeWalletContext: tracker.subscribe,
     operations,
     dispose: () => {
-      logger.info("core.createColada.dispose");
       tracker.dispose();
     },
   };

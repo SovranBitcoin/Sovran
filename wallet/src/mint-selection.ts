@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { localizeReason } from "./formatting/locales";
-import { logger, mintUrlFields } from "./logger";
+import { logger } from "./logger";
 import { accountMintUrls } from "./mint-capabilities";
 import type {
   WalletContext,
@@ -58,12 +58,6 @@ export function getValidMintCandidates(
   config: MintSelectionConfig = {},
 ): MintCandidate[] {
   const { allowedMints, minAmount, strategy = "highestBalance" } = config;
-  logger.debug("mintSelection.candidates.start", {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    allowedMintCount: allowedMints?.length ?? 0,
-    hasMinAmount: minAmount != null && minAmount > 0,
-    strategy,
-  });
 
   // The active account's mints only. A mint across the testnut split is not
   // a candidate for any flow, funded or not; its balance reading zero from
@@ -108,16 +102,6 @@ export function getValidMintCandidates(
     );
   }
 
-  logger.info("mintSelection.candidates.result", {
-    candidateCount: candidates.length,
-    strategy,
-    allowedMintCount: allowedMints?.length ?? 0,
-    hasMinAmount: minAmount != null && minAmount > 0,
-    candidates: candidates.map((candidate) => ({
-      ...mintUrlFields(candidate.mintUrl),
-      balance: candidate.balance,
-    })),
-  });
   return candidates;
 }
 
@@ -139,15 +123,7 @@ export function selectMint(
   config: MintSelectionConfig = {},
   locale: string = "en",
 ): MintSelectionResult {
-  const { allowedMints, strategy = "highestBalance" } = config;
-  logger.debug("mintSelection.select.start", {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    allowedMintCount: allowedMints?.length ?? 0,
-    hasMinAmount: config.minAmount != null && config.minAmount > 0,
-    hasPreferredMint: !!ctx.preferredMintUrl,
-    strategy,
-    locale,
-  });
+  const { allowedMints } = config;
   const candidates = getValidMintCandidates(ctx, config);
 
   if (candidates.length === 0) {
@@ -185,45 +161,23 @@ export function selectMint(
       (c) => c.mintUrl === ctx.preferredMintUrl,
     );
     if (preferred) {
-      const result = {
+      return {
         type: "selected",
         mintUrl: preferred.mintUrl,
         balance: preferred.balance,
       } as const;
-      logger.info("mintSelection.select.selected", {
-        reason: "preferred",
-        ...mintUrlFields(result.mintUrl),
-        balance: result.balance,
-        candidateCount: candidates.length,
-      });
-      return result;
     }
   }
 
   if (candidates.length === 1) {
-    const result = {
+    return {
       type: "selected",
       mintUrl: candidates[0].mintUrl,
       balance: candidates[0].balance,
     } as const;
-    logger.info("mintSelection.select.selected", {
-      reason: "single_candidate",
-      ...mintUrlFields(result.mintUrl),
-      balance: result.balance,
-      candidateCount: candidates.length,
-    });
-    return result;
   }
 
-  const result = { type: "selectionNeeded" as const, validMints: candidates };
-  logger.info("mintSelection.select.selectionNeeded", {
-    candidateCount: candidates.length,
-    candidates: candidates.map((candidate) => ({
-      ...mintUrlFields(candidate.mintUrl),
-      balance: candidate.balance,
-    })),
-  });
-  return result;
+  return { type: "selectionNeeded" as const, validMints: candidates };
 }
 
 /**
@@ -270,12 +224,5 @@ export function preselectMintForSend(
     getValidMintCandidates(ctx),
     ctx.preferredMintUrl,
   );
-  if (funded && funded.mintUrl !== candidate) {
-    logger.info("mintSelection.preselect.fundedFallback", {
-      ...mintUrlFields(funded.mintUrl),
-      balance: funded.balance,
-      hadCandidate: !!candidate,
-    });
-  }
   return funded?.mintUrl ?? candidate;
 }

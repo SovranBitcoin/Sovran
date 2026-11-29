@@ -6,7 +6,10 @@ import {
   dedupeByReviewer,
   discoverFromReviews,
   parseReviewEvent,
+  type NostrTierStrategy,
+  type ResolvedMintReviews,
 } from '../src/facade';
+import { answered } from '../src/tiers';
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import type { NaggError } from '../src/errors';
 
@@ -95,4 +98,27 @@ describe('mint-reviews through the facade', () => {
     expect(out.averageScore).toBe(3.5);
   });
 
+  test('a later tier adds its reviews to the ones already painted', async () => {
+    const tierOf = (tier: 'primal' | 'relay', ...events: RawRelayEvent[]): NostrTierStrategy => ({
+      tier,
+      getMintReviews: async () => answered(summarizeReviews(MINT, events as never)),
+    });
+    const complete = new Promise<ResolvedMintReviews>((resolve) => {
+      const layer = createNostrDataLayer({
+        tiers: [
+          tierOf('primal', review('1'.repeat(64), A, '4', 200)),
+          tierOf('relay', review('2'.repeat(64), B, '3', 100)),
+        ],
+      });
+      void layer.getMintReviews({
+        mintUrl: MINT,
+        onUpdate: (resolved) => {
+          if (resolved.provenance?.complete) resolve(resolved);
+        },
+      });
+    });
+    const merged = await complete;
+    expect(merged.reviews.map((r) => r.reviewerPubkey).sort()).toEqual([A, B]);
+    expect(merged.reviewCount).toBe(2);
+  });
 });

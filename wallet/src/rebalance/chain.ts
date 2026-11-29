@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// Chain steps — a transfer routed through middleman mints, as one step per hop
-// ---------------------------------------------------------------------------
-
 import { logger } from '../logger';
 import type { RebalanceTransfer } from './types';
 
@@ -20,14 +16,7 @@ export function insertStepsAfter<T extends RebalanceTransfer>(
     });
     return [...steps];
   }
-  const next = [...steps.slice(0, index + 1), ...toInsert, ...steps.slice(index + 1)];
-  logger.info('mint.rebalance.run_state.insert_steps.result', {
-    afterId,
-    originalCount: steps.length,
-    insertCount: toInsert.length,
-    nextCount: next.length,
-  });
-  return next;
+  return [...steps.slice(0, index + 1), ...toInsert, ...steps.slice(index + 1)];
 }
 
 /**
@@ -60,11 +49,5 @@ export function createChainSteps<T extends RebalanceTransfer>({
       chainHopIndex: index,
     });
   }
-  logger.info('mint.rebalance.run_state.chain_steps.result', {
-    chainId,
-    pathLength: chainPath.length,
-    stepCount: steps.length,
-    idPrefix,
-  });
   return steps;
 }

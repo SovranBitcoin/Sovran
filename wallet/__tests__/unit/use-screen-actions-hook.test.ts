@@ -127,7 +127,6 @@ function walletFixture(options: { offline?: boolean } = {}) {
     getOfflineRef: { current: () => options.offline ?? false },
     getBtcPriceRef: { current: undefined },
     getDisplayCurrencyRef: { current: undefined },
-    adaptersRef: { current: undefined },
     subscriptionBusRef: { current: bus },
     notificationsRef: { current: notifications },
     operationsRef: { current: operations },

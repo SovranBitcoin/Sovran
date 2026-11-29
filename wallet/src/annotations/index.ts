@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// colada/annotations — public surface
-// ---------------------------------------------------------------------------
-
 export { encodeAnnotation, decodeAnnotation } from "./model";
 export type {
   AnnotationRecord,

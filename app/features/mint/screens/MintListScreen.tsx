@@ -187,8 +187,7 @@ export function MintListScreen({
 
   // Which unit tabs exist, which is selected, and which rows that tab hides
   // (with the units that ruled them out). Logged on change only. A testnut tab
-  // (TSAT, TUSD) can only appear when a test mint reaches `items` at all; see
-  // `operations.buildMintListItems.scope` for the mints a flow picker leaves out.
+  // (TSAT, TUSD) can only appear when a test mint reaches `items` at all.
   const prevTabsLogKey = useRef('');
   useEffect(() => {
     if (!cashuLog.isLevelEnabled('info')) return;

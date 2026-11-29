@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// Merge annotations into a read-model entry (framework-agnostic)
-// ---------------------------------------------------------------------------
-
 import type { AnnotationRecord } from "./model";
 
 /** Minimal entry shape: anything carrying a string metadata map. */

@@ -1,5 +1,4 @@
 import type { ChainAddressSummary } from "../adapters";
-import { logger } from "../logger";
 
 export const DEFAULT_ONCHAIN_REQUIRED_CONFIRMATIONS = 6;
 
@@ -29,10 +28,6 @@ export function getOnchainConfirmationProgress(
   requiredConfirmations = DEFAULT_ONCHAIN_REQUIRED_CONFIRMATIONS,
 ): OnchainConfirmationProgress | null {
   if (!summary) {
-    logger.debug("chain.onchain.confirmationProgress.result", {
-      reason: "missing-summary",
-      requiredConfirmations,
-    });
     return null;
   }
 
@@ -45,12 +40,6 @@ export function getOnchainConfirmationProgress(
   const hasConfirmedPayment = summary.confirmedTxCount > 0;
 
   if (!hasUnconfirmedPayment && !hasConfirmedPayment) {
-    logger.debug("chain.onchain.confirmationProgress.result", {
-      reason: "no-payment",
-      requiredConfirmations: normalizedRequired,
-      unconfirmedTxCount: summary.unconfirmedTxCount,
-      confirmedTxCount: summary.confirmedTxCount,
-    });
     return null;
   }
 
@@ -62,7 +51,7 @@ export function getOnchainConfirmationProgress(
       ? null
       : Math.min(currentConfirmations, normalizedRequired);
 
-  const progress = {
+  return {
     hasPayment: true,
     hasUnconfirmedPayment,
     receivedSats,
@@ -73,15 +62,6 @@ export function getOnchainConfirmationProgress(
       currentConfirmations >= normalizedRequired,
     observedConfirmations: currentConfirmations,
   };
-  logger.info("chain.onchain.confirmationProgress.result", {
-    reason: progress.isSatisfied ? "satisfied" : "waiting",
-    hasUnconfirmedPayment,
-    receivedSats,
-    currentConfirmations: cappedConfirmations,
-    requiredConfirmations: normalizedRequired,
-    isSatisfied: progress.isSatisfied,
-  });
-  return progress;
 }
 
 /** Split a coco onchain-melt `outpoint` ("txid:vout") into its parts, or null
@@ -96,7 +76,6 @@ export function parseOutpoint(
   const txid = outpoint.slice(0, idx).trim().toLowerCase();
   const vout = Number(outpoint.slice(idx + 1).trim());
   if (!/^[0-9a-f]{64}$/.test(txid) || !Number.isInteger(vout) || vout < 0) {
-    logger.debug("chain.onchain.parseOutpoint.result", { reason: "malformed" });
     return null;
   }
   return { txid, vout };
@@ -114,10 +93,6 @@ export function buildOnchainConfirmationProgressFromTx(
   requiredConfirmations = DEFAULT_ONCHAIN_REQUIRED_CONFIRMATIONS,
 ): OnchainConfirmationProgress | null {
   if (!status) {
-    logger.debug("chain.onchain.confirmationProgressFromTx.result", {
-      reason: "no-tx-status",
-      requiredConfirmations,
-    });
     return null;
   }
   const normalizedRequired =
@@ -128,7 +103,7 @@ export function buildOnchainConfirmationProgressFromTx(
   const currentConfirmations = confirmed
     ? Math.min(status.confirmations, normalizedRequired)
     : null;
-  const progress = {
+  return {
     hasPayment: true,
     // In the mempool with 0 confirmations counts as an unconfirmed payment, so
     // the timeline shows "Waiting for first confirmation".
@@ -138,13 +113,6 @@ export function buildOnchainConfirmationProgressFromTx(
     requiredConfirmations: normalizedRequired,
     isSatisfied: confirmed && status.confirmations >= normalizedRequired,
   };
-  logger.info("chain.onchain.confirmationProgressFromTx.result", {
-    reason: progress.isSatisfied ? "satisfied" : "waiting",
-    confirmed,
-    currentConfirmations,
-    requiredConfirmations: normalizedRequired,
-  });
-  return progress;
 }
 
 /**

@@ -1,6 +1,5 @@
 export {
   addressExplorerUrl,
-  createMempoolSpaceChainAdapter,
   defaultChainAdapter,
   fetchAddressOutpointCandidates,
   fetchMempoolAddressStats,

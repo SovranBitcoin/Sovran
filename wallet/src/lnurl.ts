@@ -234,10 +234,6 @@ function assertSecureCallback(callback: string): URL {
       "LNURL callback protocol must be https (or http for .onion)",
     );
   }
-  logger.debug("lnurl.callback.secure", {
-    ...summarizeCallbackUrl(url),
-    isOnion,
-  });
   return url;
 }
 
@@ -245,18 +241,8 @@ async function getLnurlPayParams(
   meltTarget: string,
   controls: RequestControls = {},
 ): Promise<LnurlPayParams | null> {
-  logger.info("lnurl.payParams.start", {
-    ...summarizeTarget(meltTarget),
-    hasSignal: !!controls.signal,
-    signalAborted: controls.signal?.aborted === true,
-    timeoutMs: controls.timeoutMs ?? null,
-  });
   const url = decodeUrlOrAddress(meltTarget);
   if (!url) {
-    logger.info("lnurl.payParams.skipped", {
-      reason: "invalid_target",
-      inputLength: meltTarget.length,
-    });
     return null;
   }
 
@@ -322,13 +308,6 @@ async function getLnurlPayParams(
     });
     return null;
   }
-  logger.info("lnurl.payParams.done", {
-    host: parsedUrl.host,
-    pathnameLength: parsedUrl.pathname.length,
-    minSendable: parsed.value.minSendable,
-    maxSendable: parsed.value.maxSendable,
-    hasCallback: !!parsed.value.callback,
-  });
   return parsed.value;
 }
 
@@ -338,13 +317,6 @@ export async function requestInvoiceFromLnurl(
   controls: RequestControls = {},
   getExtras?: LnurlPayExtrasProvider,
 ): Promise<string> {
-  logger.info("lnurl.invoice.start", {
-    ...summarizeTarget(meltTarget),
-    amountSats,
-    hasSignal: !!controls.signal,
-    signalAborted: controls.signal?.aborted === true,
-    timeoutMs: controls.timeoutMs ?? null,
-  });
   const params = await getLnurlPayParams(meltTarget, controls);
   if (!params || !params.callback) {
     logger.warn("lnurl.invoice.invalidTarget", {
@@ -393,22 +365,12 @@ export async function requestInvoiceFromLnurl(
           extras.comment.slice(0, params.commentAllowed),
         );
       }
-      logger.info("lnurl.invoice.extras", {
-        hasNostr: !!extras?.nostr,
-        nostrLength: extras?.nostr?.length ?? 0,
-        hasComment: !!extras?.comment,
-        allowsNostr: params.allowsNostr === true,
-      });
     } catch (e) {
       // Extras are best-effort decoration — a failed zap-request build must
       // not block the payment. Continue as a plain LNURL pay.
       logger.warn("lnurl.invoice.extrasFailed", { error: errField(e) });
     }
   }
-  logger.info("lnurl.invoice.callback", {
-    ...summarizeCallbackUrl(callbackUrl),
-    amountMsats,
-  });
 
   let response: Response;
   try {
@@ -475,25 +437,11 @@ export async function requestInvoiceFromLnurl(
     );
   }
 
-  logger.info("lnurl.invoice.done", {
-    ...summarizeCallbackUrl(callbackUrl),
-    amountMsats,
-    invoiceLength: invoice.length,
-  });
   return invoice;
 }
 
 export function isLightningInvoiceBolt11(invoice: string): boolean {
   const lower = invoice.toLowerCase().trim();
-  logger.debug("lnurl.invoice.kindChecked", {
-    invoiceLength: invoice.length,
-    trimmedLength: lower.length,
-    bolt11:
-      lower.startsWith("lnbc") ||
-      lower.startsWith("lntbs") ||
-      lower.startsWith("lntb") ||
-      lower.startsWith("lnbcrt"),
-  });
   return (
     lower.startsWith("lnbc") ||
     lower.startsWith("lntbs") ||

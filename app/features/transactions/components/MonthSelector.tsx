@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useRef, useEffect } from 'react';
-import { ScrollView, LayoutChangeEvent } from 'react-native';
+import { memo, useEffect, useRef } from 'react';
+import { ScrollView, type LayoutChangeEvent } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -14,19 +15,19 @@ interface MonthTabProps {
   item: MonthItem;
   isSelected: boolean;
   onPress: (monthKey: string) => void;
-  showYear?: boolean;
+  showYear: boolean;
 }
 
-function MonthTab({ item, isSelected, onPress, showYear }: MonthTabProps) {
+const MonthTab = memo(function MonthTab({ item, isSelected, onPress, showYear }: MonthTabProps) {
   const [foreground, surfaceSecondary] = useThemeColor([
     'foreground',
     'surface-secondary',
   ] as const);
 
-  const handlePress = useCallback(() => {
+  const handlePress = () => {
     log.info('transaction.month.select', { monthKey: item.key, label: item.label });
     onPress(item.key);
-  }, [item.key, item.label, onPress]);
+  };
 
   return (
     <Pressable
@@ -48,45 +49,31 @@ function MonthTab({ item, isSelected, onPress, showYear }: MonthTabProps) {
       </View>
     </Pressable>
   );
-}
+});
 
 interface MonthSelectorProps {
   months: MonthItem[];
   selectedMonth: string | null;
-  onMonthChange: (monthKey: string | null) => void;
-  showYear?: boolean;
+  onMonthChange: (monthKey: string) => void;
 }
 
-export function MonthSelector({
-  months,
-  selectedMonth,
-  onMonthChange,
-  showYear: showYearProp,
-}: MonthSelectorProps) {
+export function MonthSelector({ months, selectedMonth, onMonthChange }: MonthSelectorProps) {
+  const reducedMotion = useReducedMotion();
   const scrollViewRef = useRef<ScrollView>(null);
   const itemPositions = useRef<Map<string, number>>(new Map());
 
-  const showYear = useMemo(() => {
-    if (showYearProp !== undefined) return showYearProp;
-    const years = new Set(months.map((m) => m.year));
-    return years.size > 1;
-  }, [months, showYearProp]);
-
-  const handleItemLayout = useCallback(
-    (monthKey: string) => (event: LayoutChangeEvent) => {
-      itemPositions.current.set(monthKey, event.nativeEvent.layout.x);
-    },
-    []
-  );
+  const handleItemLayout = (monthKey: string, event: LayoutChangeEvent) => {
+    const { x } = event.nativeEvent.layout;
+    itemPositions.current.set(monthKey, x);
+    if (monthKey !== selectedMonth) return;
+    scrollViewRef.current?.scrollTo({ x: Math.max(0, x - 100), animated: false });
+  };
 
   useEffect(() => {
-    if (selectedMonth && scrollViewRef.current) {
-      const position = itemPositions.current.get(selectedMonth);
-      if (position !== undefined) {
-        scrollViewRef.current.scrollTo({ x: Math.max(0, position - 100), animated: true });
-      }
-    }
-  }, [selectedMonth]);
+    const x = selectedMonth ? itemPositions.current.get(selectedMonth) : undefined;
+    if (x === undefined) return;
+    scrollViewRef.current?.scrollTo({ x: Math.max(0, x - 100), animated: !reducedMotion });
+  }, [selectedMonth, reducedMotion]);
 
   if (months.length === 0) return null;
 
@@ -101,12 +88,14 @@ export function MonthSelector({
             contentContainerClassName="pr-4">
             <HStack align="center" accessibilityRole="tablist">
               {months.map((item) => (
-                <View key={item.key} onLayout={handleItemLayout(item.key)}>
+                <View key={item.key} onLayout={(event) => handleItemLayout(item.key, event)}>
                   <MonthTab
                     item={item}
                     isSelected={selectedMonth === item.key}
                     onPress={onMonthChange}
-                    showYear={showYear}
+                    // Decided per month: an older year arriving must not
+                    // widen, and so move, the pills already there.
+                    showYear={item.year !== months[0].year}
                   />
                 </View>
               ))}

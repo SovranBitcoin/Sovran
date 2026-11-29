@@ -84,7 +84,6 @@ export function AppRoot() {
       actions={walletScreenActions}
       clipboardAdapter={clipboardAdapter}
       shareAdapter={shareAdapter}
-      chainAdapter={chainAdapter}
       navigation={{ goBack: () => router.back(), scanQr: openScanner }}
     >
       <App />
@@ -116,7 +115,7 @@ Important props:
 | `screenActionsBridge` | App-owned bridge for extra action context, subscription binding, entry merge rules, decoration, locale, and source labels. |
 | `annotationStore` | Persistence for per-transaction annotations. In memory when omitted. |
 | `getUnit` | The wallet's active unit, read on every flow reset. |
-| `clipboardAdapter`, `shareAdapter`, `nfcAdapter`, `chainAdapter`, `qrDecoderAdapter` | JSON-shaped native/platform seams. |
+| `clipboardAdapter`, `shareAdapter`, `nfcAdapter`, `qrDecoderAdapter` | JSON-shaped native/platform seams. |
 | `scanSources` | Where `machine.scan()` reads clipboard, gallery and NFC input from. |
 | `deepLinks` | Reactive deep-link input and scheme filtering. Accepted Cashu links are scanned by the machine. |
 | `navigation` | Default screen-action navigation callbacks such as `goBack`, `scanQr`, `mintInfo`, and `addMint`. |
@@ -251,11 +250,9 @@ React.
 
 ## Copy And Localization
 
-Use `createPaymentCopyResolver` (with per-key `overrides`) and
-`createPaymentCopyGroups` for payment-state text.
+Use `getPaymentCopy` for payment-state text and `paymentToastCopy` for toasts.
 
-Apps may override individual copy keys, but default payment copy belongs in
-Colada. New payment states should declare copy keys beside the state/action
+Payment copy belongs in Colada. New payment states should declare copy keys beside the state/action
 logic instead of adding app-screen strings.
 
 ## Subscription Bus
@@ -276,8 +273,7 @@ They should not each invent custom polling hooks for payment detail updates.
 
 ## Chain Helpers
 
-The default chain implementation is `defaultChainAdapter`, backed by
-`createMempoolSpaceChainAdapter()`.
+`defaultChainAdapter` reads a transaction's status from mempool.space.
 
 Framework-agnostic helpers include:
 
@@ -286,10 +282,6 @@ Framework-agnostic helpers include:
 - `getOnchainConfirmationProgress`
 - `MempoolAddressStatsSchema`
 
-The `ChainAdapter` contract covers fees, address transactions, address summary,
-transaction status, broadcast, and optional address subscriptions. Apps can
-replace mempool.space with Esplora, Electrum, or a local node by implementing
-the same adapter shape.
 
 ## Mint Method Capabilities
 

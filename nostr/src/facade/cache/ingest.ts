@@ -2,7 +2,6 @@ import type { ResolvedSocialGraph } from "../social-graph";
 import type { ResolvedProfiles } from "../profiles";
 import type { ResolvedProfileStats } from "../profile-stats";
 import type { ProfileSearchHit } from "../search";
-import type { NaggIdentity } from "../../envelope";
 import type { ProfileMetadata } from "../profiles";
 import type { CacheSource } from "./entity-cache";
 import type { NostrEntityCache } from "./entity-cache";
@@ -147,54 +146,6 @@ export function ingestSearchHits(
     // An index entry with no verified event behind it: a display hint. It
     // carries no payment address and never changes a verified record.
     cache.ingestProfileHints(seeds, source);
-  }
-}
-
-/**
- * nagg's `identities` map, from whichever route carried it (profile, search,
- * discovery, reviews, mint info, the AI provider directory): each entry's
- * figures go to the profile stats and its kind-0 fields go in as a display
- * hint (name, picture; never a payment address). One writer for every route, so the six shapes
- * those routes used to spell an operator in collapse into one cache entry.
- */
-export function ingestIdentities(
-  cache: NostrEntityCache,
-  identities: Readonly<Record<string, NaggIdentity>>,
-  source: CacheSource,
-): void {
-  const metadata: Record<string, ProfileMetadata> = {};
-  for (const [key, identity] of Object.entries(identities)) {
-    const pubkey = identity.pubkey || key;
-    cache.ingestProfileStats({
-      pubkey,
-      followersCount: numberOrUndefined(identity.reach.followers),
-      followingCount: numberOrUndefined(identity.reach.follows),
-      score: numberOrUndefined(identity.vertex.score),
-      rank: numberOrUndefined(identity.vertex.rank),
-      vertexFetchedAt: numberOrUndefined(identity.vertex.fetchedAt),
-      joinedAtSec: numberOrUndefined(identity.firstEventAt),
-      operatesMints: identity.operates.mints,
-      operatesAiProviders: identity.operates.aiProviders,
-    });
-    const profile = identity.profile;
-    if (profile && Object.keys(profile).length > 0) {
-      metadata[pubkey] = {
-        ...(profile.name ? { name: profile.name } : {}),
-        ...(profile.displayName ? { displayName: profile.displayName } : {}),
-        ...(profile.picture ? { picture: profile.picture } : {}),
-        ...(profile.banner ? { banner: profile.banner } : {}),
-        ...(profile.about ? { about: profile.about } : {}),
-        ...(profile.nip05 ? { nip05: profile.nip05 } : {}),
-        ...(profile.website ? { website: profile.website } : {}),
-        ...(profile.lud16 ? { lud16: profile.lud16 } : {}),
-        ...(profile.lud06 ? { lud06: profile.lud06 } : {}),
-      };
-    }
-  }
-  if (Object.keys(metadata).length > 0) {
-    // No verified kind-0 travels with it: a display hint. The cache drops the
-    // payment and identity fields.
-    cache.ingestProfileHints(metadata, source);
   }
 }
 

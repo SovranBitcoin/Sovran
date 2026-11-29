@@ -9,16 +9,10 @@
 import { MintQuoteState } from "@cashu/cashu-ts";
 import type { HistoryEntry } from "@cashu/coco-core";
 
-import type { PaymentCopyResolver } from "../../copy";
-import { logger } from "../../logger";
+import { getPaymentCopy as text } from "../../copy";
 import { getPaymentRequest } from "../../annotations";
 import { receiveFailedAsSpent } from "../states";
-import {
-  DEFAULT_PAYMENT_COPY,
-  EXPIRED_STATE,
-  getMintTimelineState,
-  type EntryRecord,
-} from "./context";
+import { EXPIRED_STATE, getMintTimelineState } from "./context";
 import type { TimelineItem, TimelineStepType } from "./types";
 
 const SETTLED_STEP_TYPES: ReadonlySet<TimelineStepType> = new Set([
@@ -39,9 +33,7 @@ export function getCardLabel(
   timeline: TimelineItem[],
   tokenCreated?: boolean,
   nostrSent?: boolean,
-  paymentCopy: PaymentCopyResolver = DEFAULT_PAYMENT_COPY,
 ): string {
-  const text = paymentCopy.text;
   const isFailed = timeline.some(
     (item) =>
       item.stepType === "expired" ||
@@ -79,18 +71,7 @@ export function getCardLabel(
       }
       // Intentional collapse with the 'receive' branch: a Lightning mint quote and a
       // token-redemption receive both surface to the user as 'incoming payment'.
-      const label = `${text("timeline.flow.receive")} • ${status}`;
-      logger.debug("history.timeline.cardLabel.result", {
-        type: historyEntry.type,
-        state: String((historyEntry as EntryRecord).state ?? ""),
-        status,
-        isFailed,
-        label,
-        timelineItemCount: timeline.length,
-        tokenCreated: tokenCreated ?? null,
-        nostrSent: nostrSent ?? null,
-      });
-      return label;
+      return `${text("timeline.flow.receive")} • ${status}`;
     }
     case "melt": {
       // Read off the rows, not the entry: the mint's state and our explorer
@@ -117,18 +98,7 @@ export function getCardLabel(
       } else {
         status = text("timeline.status.inProgress");
       }
-      const label = `${text("timeline.flow.send")} • ${status}`;
-      logger.debug("history.timeline.cardLabel.result", {
-        type: historyEntry.type,
-        state: String((historyEntry as EntryRecord).state ?? ""),
-        status,
-        isFailed,
-        label,
-        timelineItemCount: timeline.length,
-        tokenCreated: tokenCreated ?? null,
-        nostrSent: nostrSent ?? null,
-      });
-      return label;
+      return `${text("timeline.flow.send")} • ${status}`;
     }
     case "send": {
       const isPaymentRequestMode =
@@ -159,19 +129,7 @@ export function getCardLabel(
       } else {
         status = text("timeline.status.ready");
       }
-      const cardLabel = `${label} • ${status}`;
-      logger.debug("history.timeline.cardLabel.result", {
-        type: historyEntry.type,
-        state: String((historyEntry as EntryRecord).state ?? ""),
-        status,
-        isFailed,
-        label: cardLabel,
-        isPaymentRequestMode,
-        timelineItemCount: timeline.length,
-        tokenCreated: tokenCreated ?? null,
-        nostrSent: nostrSent ?? null,
-      });
-      return cardLabel;
+      return `${label} • ${status}`;
     }
     case "receive": {
       const receiveState = String(historyEntry.state);
@@ -189,31 +147,10 @@ export function getCardLabel(
       } else {
         status = text("timeline.status.pending");
       }
-      const label = `${text("timeline.flow.receive")} • ${status}`;
-      logger.debug("history.timeline.cardLabel.result", {
-        type: historyEntry.type,
-        state: String((historyEntry as EntryRecord).state ?? ""),
-        status,
-        isFailed,
-        label,
-        timelineItemCount: timeline.length,
-        tokenCreated: tokenCreated ?? null,
-        nostrSent: nostrSent ?? null,
-      });
-      return label;
+      return `${text("timeline.flow.receive")} • ${status}`;
     }
     default:
       const label = text("timeline.flow.transaction");
-      logger.debug("history.timeline.cardLabel.result", {
-        type: String((historyEntry as EntryRecord).type ?? ""),
-        state: String((historyEntry as EntryRecord).state ?? ""),
-        status: "unknown",
-        isFailed,
-        label,
-        timelineItemCount: timeline.length,
-        tokenCreated: tokenCreated ?? null,
-        nostrSent: nostrSent ?? null,
-      });
       return label;
   }
 }
@@ -229,36 +166,13 @@ export function getStatusHeader(timeline: TimelineItem[]): string {
       item.stepType === "already-spent",
   );
   if (current) {
-    const header = current.displayLabel.toUpperCase();
-    logger.debug("history.timeline.statusHeader.result", {
-      reason: "current",
-      header,
-      stepType: current.stepType,
-      state: current.state,
-      timelineItemCount: timeline.length,
-    });
-    return header;
+    return current.displayLabel.toUpperCase();
   }
   const nextUp = timeline.find((item) => item.stepType === "next-pending");
   if (nextUp) {
-    const header = nextUp.displayLabel.toUpperCase();
-    logger.debug("history.timeline.statusHeader.result", {
-      reason: "next-pending",
-      header,
-      stepType: nextUp.stepType,
-      state: nextUp.state,
-      timelineItemCount: timeline.length,
-    });
-    return header;
+    return nextUp.displayLabel.toUpperCase();
   }
-  const header =
-    timeline[timeline.length - 1]?.displayLabel.toUpperCase() || "";
-  logger.debug("history.timeline.statusHeader.result", {
-    reason: header ? "last-item" : "empty",
-    header,
-    timelineItemCount: timeline.length,
-  });
-  return header;
+  return timeline[timeline.length - 1]?.displayLabel.toUpperCase() || "";
 }
 
 type StatusColorType = "default" | "success" | "error" | "warning";
@@ -274,33 +188,7 @@ export function getStatusColorType(timeline: TimelineItem[]): StatusColorType {
   const hasWaiting = timeline.some((item) => item.stepType === "waiting");
   const hasSuccess = timeline.some((item) => item.stepType === "success");
 
-  let colorType: StatusColorType = "default";
-  let reason = "default";
-  if (hasExpired) {
-    colorType = "error";
-    reason = "expired";
-  } else if (hasAlreadySpent) {
-    colorType = "warning";
-    reason = "already-spent";
-  } else if (hasRolledBack) {
-    colorType = "warning";
-    reason = "rolled-back";
-  } else if (hasWaiting) {
-    colorType = "warning";
-    reason = "waiting";
-  } else if (hasSuccess) {
-    colorType = "success";
-    reason = "success";
-  }
-  logger.debug("history.timeline.statusColor.result", {
-    colorType,
-    reason,
-    hasExpired,
-    hasRolledBack,
-    hasAlreadySpent,
-    hasWaiting,
-    hasSuccess,
-    timelineItemCount: timeline.length,
-  });
-  return colorType;
+  if (hasExpired) return "error";
+  if (hasAlreadySpent || hasRolledBack || hasWaiting) return "warning";
+  return hasSuccess ? "success" : "default";
 }
