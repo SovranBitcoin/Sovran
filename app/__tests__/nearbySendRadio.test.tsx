@@ -40,6 +40,8 @@ const mockNative = {
   removeListeners: () => undefined,
 };
 const mockPrepare = jest.fn(async (): Promise<unknown> => Promise.reject(new Error('offline')));
+let mockWriting: Promise<void> | undefined;
+let mockScope = 'scope-a';
 const mockVault = new Map<string, string>();
 let mockSend: { state: string; token?: unknown } | null = null;
 const mockEvents = new Map<string, Set<(event: unknown) => void>>();
@@ -86,7 +88,7 @@ jest.mock('@/features/bitchat/hooks/useBitchatNickname', () => ({
   useBitchatNickname: () => 'alice',
 }));
 jest.mock('@/features/bitchat/lib/profileScope', () => ({
-  getBitchatProfileScope: () => 'scope-a',
+  getBitchatProfileScope: () => mockScope,
   useBitchatProfileScope: () => 'scope-a',
 }));
 jest.mock('@/features/bitchat/hooks/useBitchatBLEIdentityMaterial', () => ({
@@ -113,7 +115,10 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
 jest.mock('@/shared/lib/persist/secureVault', () => ({
   createSecureVault: (owner: string, name: string) => ({
     read: async () => mockVault.get(`${owner}:${name}`) ?? null,
-    write: async (value: string) => void mockVault.set(`${owner}:${name}`, value),
+    write: async (value: string) => {
+      await mockWriting;
+      mockVault.set(`${owner}:${name}`, value);
+    },
   }),
 }));
 jest.mock('@/shared/lib/nostr/sendDirectMessage', () => ({
@@ -474,6 +479,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockManager = mockNewManager();
   mockVault.clear();
+  mockWriting = undefined;
   mockPrepare.mockReset().mockRejectedValue(new Error('offline'));
   mockNative.sendBLEPrivateMessage.mockReset().mockResolvedValue('sent');
   mockEvents.clear();
@@ -936,5 +942,30 @@ describe('the first delivery attempt', () => {
     top!.blur();
     expect(isNearbyRadioHeld()).toBe(false);
     expect([...mockEvents.values()].every((set) => set.size === 0)).toBe(true);
+  });
+
+  it('takes no hold when its account closed, or another opened, as it was being recorded', async () => {
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    for (const closed of ['switched', 'closed']) {
+      let write!: () => void;
+      mockWriting = new Promise((resolve) => (write = resolve));
+      const bound = capture()!('send-a');
+      await flush();
+      step.blur();
+      if (closed === 'switched') mockScope = 'scope-b';
+      else owner.unmount();
+      write();
+      await act(async () => bound);
+      expect(isNearbyRadioHeld()).toBe(false);
+      mockScope = 'scope-a';
+      if (closed === 'switched') {
+        step.focus();
+        act(() => {
+          const { active, setHandedOver } = useNearPaySessionStore.getState();
+          setHandedOver(active!.id, false);
+        });
+      }
+    }
   });
 });

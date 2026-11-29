@@ -17,9 +17,9 @@ start native already has cannot be called off: its stop is queued behind it, wit
 grace, and nothing is published or sent meanwhile. A
 mesh switch forgets every verified capability. A failed start is stopped, shown as
 Bluetooth unavailable and tried again while the hold lasts. A failed stop, or a
-command native does not answer within 15 s, is tried again too, with no view open,
-after nine attempts every minute in the foreground:
-nothing starts until a stop has succeeded. A receiver must therefore have a nearby view in front to be found.
+command native does not answer within 15 s, is tried again too, with no view open
+(after nine attempts, every minute and in the foreground only): nothing starts until
+a stop has succeeded. A receiver must therefore have a nearby view in front to be found.
 Send does not hold the radio: its Nut Drop entry opens the view that does.
 Amended 2026-11-29 (owner decision): while a nearby person is being paid, the
 amount step and the mint and note pickers over it hold the wallet mesh too, in

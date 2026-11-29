@@ -83,6 +83,8 @@ class NearbyPayments {
   private readonly attempts = new Map<string, Promise<void>>();
   /** Payments captured and not attempted yet, with what keeps Bluetooth on for that. */
   private readonly captured = new Map<string, ReturnType<typeof holdForDelivery>>();
+  /** The account's listeners are up: they drain this journal, until `release`. */
+  private open = false;
   private lastRecoveryAt = 0;
   constructor(
     private readonly manager: Manager,
@@ -118,7 +120,7 @@ class NearbyPayments {
     return this.update((journal) => {
       journal.outbound[operationId] = delivery;
     }).then(() => {
-      this.captured.set(operationId, holdForDelivery());
+      if (this.open && this.isCurrent()) this.captured.set(operationId, holdForDelivery());
     });
   }
   /** Coco has made or cancelled the send: a captured payment is attempted now, not at the next drain. */
@@ -130,6 +132,7 @@ class NearbyPayments {
   }
   /** Lets go of every first attempt, as the account's listeners end. */
   release(): void {
+    this.open = false;
     for (const operationId of this.captured.keys()) this.letGo(operationId);
   }
   private letGo(operationId: string): void {
@@ -173,6 +176,7 @@ class NearbyPayments {
     identity: BitchatBLEIdentityMaterial,
     nickname: string
   ): Promise<void> {
+    this.open = true;
     // A stalled mint may hold receive recovery, but must not hold delivery of
     // already-created payments. Each direction owns its own single-flight guard.
     const receiving = (this.receiving ??= this.receive(identity).finally(() => {
@@ -276,13 +280,11 @@ class NearbyPayments {
   }
   /** One attempt at a time for each payment, whoever asks. */
   private attempt(operationId: string, privateKey: Uint8Array, nickname: string): Promise<void> {
-    let attempt = this.attempts.get(operationId);
-    if (!attempt) {
-      attempt = this.deliverOne(operationId, privateKey, nickname).finally(() =>
-        this.attempts.delete(operationId)
-      );
-      this.attempts.set(operationId, attempt);
-    }
+    const running = this.attempts.get(operationId);
+    if (running) return running;
+    const done = () => this.attempts.delete(operationId);
+    const attempt = this.deliverOne(operationId, privateKey, nickname).finally(done);
+    this.attempts.set(operationId, attempt);
     return attempt;
   }
   private async deliverOne(
@@ -411,10 +413,8 @@ function sendWithBluetoothAck(
       if (event.status === 'delivered' || event.status === 'read') finish();
       else if (event.status === 'failed') finish(new Error('Bluetooth delivery failed'));
     });
-    const timer = setTimeout(
-      () => finish(new Error('Bluetooth acknowledgement timed out')),
-      12_000
-    );
+    const late = new Error('Bluetooth acknowledgement timed out');
+    const timer = setTimeout(() => finish(late), 12_000);
     void sendBLEPrivateMessage({ peerID, content, nickname, messageID }).catch((error) =>
       finish(error instanceof Error ? error : new Error('Bluetooth delivery failed'))
     );
