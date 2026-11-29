@@ -32,15 +32,12 @@ export function subscribeNearbyRadio(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** The mounted discovery owner's answer to `isVerifiedWalletNearby`. */
+/** The last mounted discovery owner's answer to `isVerifiedWalletNearby`. */
 let walletCheck: ((peerID: string, nostrPubkeyHex: string) => boolean) | null = null;
 
-/** Gives the owner's check until the returned release is called. */
-export function provideWalletCheck(check: NonNullable<typeof walletCheck>): () => void {
+/** Gives the owner's check, which answers false once its run has ended. */
+export function provideWalletCheck(check: NonNullable<typeof walletCheck>): void {
   walletCheck = check;
-  return () => {
-    if (walletCheck === check) walletCheck = null;
-  };
 }
 
 /** Whether the wallet mesh is up and, right now, this device on it is that wallet. */

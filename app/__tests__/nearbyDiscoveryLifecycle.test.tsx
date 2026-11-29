@@ -618,6 +618,37 @@ describe('starting and stopping Bluetooth', () => {
     view.unmount();
   });
 
+  it('a start answered while its own stop is pending is stopped again: that stop may have run first', async () => {
+    const starting = deferred();
+    const stopping = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const view = await mount();
+    releaseRadio!();
+    mockNative.stopBLE.mockReturnValueOnce(stopping.promise);
+    await flush(15_000);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+
+    starting.resolve();
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    stopping.resolve();
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('answered commands leave no deadline running', async () => {
+    const view = await mount({ viewOpen: false });
+    const idle = jest.getTimerCount();
+    const close = openView();
+    await flush();
+    close();
+    await flush(GRACE);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(idle);
+    view.unmount();
+  });
+
   it('a start that native answers after its deadline is stopped, with no view open', async () => {
     const starting = deferred();
     mockNative.startBLE.mockReturnValueOnce(starting.promise);
@@ -1163,6 +1194,23 @@ describe('a Bluetooth chat', () => {
     }
   );
 
+  it('one still open keeps its pending start when a wallet view opens too', async () => {
+    const view = await mount({ viewOpen: false });
+    const starting = deferred();
+    mockNative.startBLE.mockReturnValueOnce(starting.promise);
+    const chat = openChat('ble');
+    await flush();
+    const closeWallet = openView();
+    starting.resolve();
+    await flush();
+    expect(mockNative.stopBLE).not.toHaveBeenCalled();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(chat.isConnected()).toBe(true);
+    closeWallet();
+    chat.unmount();
+    view.unmount();
+  });
+
   it('one that closed long before its start ended is still stopped as it comes up', async () => {
     const view = await mount({ viewOpen: false });
     const starting = deferred();
@@ -1345,8 +1393,11 @@ describe('peers and wallet capabilities', () => {
     await flush();
     verify();
     expect(isWallet()).toBe(true);
-    const stopping = deferred();
-    mockNative.stopBLE.mockReturnValueOnce(stopping.promise);
+    // The grace period keeps the mesh up, but nothing more is sent on it.
+    releaseRadio!();
+    expect(isWallet()).toBe(false);
+    releaseRadio = openView();
+    expect(isWallet()).toBe(true);
     view.unmount();
     expect(isWallet()).toBe(false);
   });

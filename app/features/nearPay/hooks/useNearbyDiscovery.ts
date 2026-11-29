@@ -338,7 +338,7 @@ export function useNearbyDiscovery(): void {
         ? cap
         : null;
     };
-    const usable = () => wanted() && !radio.teardown && !!radio.mesh?.published;
+    const usable = () => wanted() && !!radio.mesh?.published;
     const refresh = () => {
       if (!usable()) return;
       const now = Date.now();
@@ -501,7 +501,7 @@ export function useNearbyDiscovery(): void {
       }
     };
     radio.settle = settle;
-    const withdrawWalletCheck = provideWalletCheck((peerID, nostrPubkeyHex) => {
+    provideWalletCheck((peerID, nostrPubkeyHex) => {
       if (!usable() || radio.mesh?.publicMesh) return false;
       const now = Date.now();
       const peer = filterFreshBLEPeers(getBLEPeers(), now).find((one) => one.peerID === peerID);
@@ -515,7 +515,6 @@ export function useNearbyDiscovery(): void {
     settle();
     return () => {
       radio.settle = null;
-      withdrawWalletCheck();
       holds();
       appStates.remove();
       stop();
