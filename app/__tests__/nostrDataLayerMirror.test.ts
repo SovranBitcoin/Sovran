@@ -81,13 +81,13 @@ afterEach(() => {
 describe('what is mirrored and when', () => {
   it('writes the cached profiles once, five seconds after the first change', () => {
     const built = layer();
-    built.cache.ingestProfileMetadata(
+    built.cache.ingestVerifiedProfiles(
       { [CONTACT]: { name: 'carl', picture: 'https://p/c.png', nip05: 'c@x' } },
-      100,
+      { [CONTACT]: 1_700_000_000 },
       'cache'
     );
     jest.advanceTimersByTime(4_000);
-    built.cache.ingestProfileMetadata({ [OTHER]: { name: 'dora' } }, 101, 'cache');
+    built.cache.ingestProfileHints({ [OTHER]: { name: 'dora' } }, 'cache');
     jest.advanceTimersByTime(999);
     expect(mirrored()).toEqual({});
 
@@ -106,7 +106,7 @@ describe('what is mirrored and when', () => {
     // The store hydrates at app start before anything writes to it.
     await useNostrMetadataCache.persist.rehydrate();
     const built = layer();
-    built.cache.ingestProfileMetadata({ [CONTACT]: { name: 'carl' } }, 100, 'cache');
+    built.cache.ingestProfileHints({ [CONTACT]: { name: 'carl' } }, 'cache');
     jest.advanceTimersByTime(5_000);
     for (let i = 0; i < 10; i++) await Promise.resolve();
 
@@ -122,11 +122,7 @@ describe('what is mirrored and when', () => {
 
   it('never mirrors a legacy fixture profile', () => {
     const built = layer();
-    built.cache.ingestProfileMetadata(
-      { [LEGACY]: LEGACY_META, [CONTACT]: { name: 'carl' } },
-      100,
-      'cache'
-    );
+    built.cache.ingestProfileHints({ [LEGACY]: LEGACY_META, [CONTACT]: { name: 'carl' } }, 'cache');
     jest.advanceTimersByTime(5_000);
     expect(Object.keys(mirrored())).toEqual([CONTACT]);
   });
@@ -138,7 +134,7 @@ describe('what is mirrored and when', () => {
       cachedPicture: 'https://p/me.png',
     };
     const built = layer();
-    built.cache.ingestProfileMetadata({ [CONTACT]: { name: 'carl' } }, 100, 'cache');
+    built.cache.ingestProfileHints({ [CONTACT]: { name: 'carl' } }, 'cache');
     jest.advanceTimersByTime(5_000);
     expect(mirrored()[ACCOUNT]).toMatchObject({ name: 'Me', picture: 'https://p/me.png' });
   });
@@ -152,7 +148,7 @@ describe('what a build reads back', () => {
     const built = layer();
     expect(built.cache.profiles.get(CONTACT)).toMatchObject({ name: 'from disk', seenAt: 0 });
 
-    built.cache.ingestProfileMetadata({ [CONTACT]: { name: 'fetched' } }, 1, 'cache');
+    built.cache.ingestProfileHints({ [CONTACT]: { name: 'fetched' } }, 'cache');
     expect(built.cache.profiles.get(CONTACT)).toMatchObject({ name: 'fetched' });
   });
 

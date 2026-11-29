@@ -1,4 +1,5 @@
 import { meltNeverSent, meltSettledUnpaid } from 'wallet';
+import { withRollbackIntent } from 'wallet/rollbackIntent';
 
 import { cashuLog, redactError } from '@/shared/lib/logger';
 import { legMoneyMayMove, swapGroupPhase } from '@/shared/lib/cashu/swapGroupPhase';
@@ -148,10 +149,11 @@ export async function reconcileSwapLegs(
         }
         if (melt && status === 'paymentPending' && meltNeverSent(melt.state)) {
           if (!stillRead()) continue;
+          const meltOperationId = leg.meltOperationId;
+          // The swap's own cleanup, told by the swap: not a payment that failed.
           // Throws when Coco will not cancel it; the leg is then left for the next pass.
-          await manager.ops.melt.cancel(
-            leg.meltOperationId,
-            'Swap leg given up before it was sent'
+          await withRollbackIntent(meltOperationId, 'internal', () =>
+            manager.ops.melt.cancel(meltOperationId, 'Swap leg given up before it was sent')
           );
           move({ localStatus: 'failed', errorMessage: MELT_ROLLED_BACK });
           continue;

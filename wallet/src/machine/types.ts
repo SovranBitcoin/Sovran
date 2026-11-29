@@ -30,6 +30,7 @@ export type FlowStep =
   | "receiveToken"
   | "confirmSend"
   | "sendComplete"
+  | "paymentRequestHandOver"
   | "navigateToMeltPreview"
   | "navigateToPaymentRequest"
   | "createMintQuote"
@@ -287,6 +288,14 @@ export interface StepDataMap {
     /** See `FlowContext.p2pkLock` — the terms, for the record we persist. */
     p2pkLock?: P2pkLockSpec;
   };
+  /**
+   * A payment request that names no transport was paid into a token that
+   * nothing carried to the payee: the send holding it is shown for the payer
+   * to hand over. Deliberately not `sendComplete`, whose handler routes a
+   * finished send to whoever it was addressed to: this token is addressed to
+   * nobody, so its handler may only show it.
+   */
+  paymentRequestHandOver: { historyEntry: string };
   navigateToMeltPreview: {
     /**
      * This preview's own identity, new for every preview the machine creates.
@@ -745,6 +754,13 @@ export type NotificationHandlerMap = {
    * The wallet shows a processing indicator (toast/sheet).
    */
   onPaymentProcessing?: (data: {
+    /**
+     * The preview this payment is confirmed from (`previewIdOf`). The other
+     * payment notifications of the same confirm carry the same id, and no
+     * other preview's do: it is how the wallet tells this payment's
+     * notifications from those of another of the same mint, amount and unit.
+     */
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;
@@ -767,6 +783,7 @@ export type NotificationHandlerMap = {
    * The wallet updates the processing indicator to show success.
    */
   onPaymentConfirmed?: (data: {
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;
@@ -774,12 +791,31 @@ export type NotificationHandlerMap = {
     historyEntry: string;
   }) => MaybeAsync;
   /**
-   * Called when the user deliberately backs out of a multi-step operation
-   * mid-flow (e.g. dismisses the onchain fee sheet). The wallet dismisses
-   * the processing indicator WITHOUT showing a failure.
+   * Called when a multi-step operation ends with neither a success nor a
+   * failure to show: the user deliberately backed out mid-flow (e.g.
+   * dismissed the onchain fee sheet), or a payment request that names no
+   * transport ended with its token for the payer to hand over (the
+   * `paymentRequestHandOver` step shows it). The wallet dismisses the
+   * processing indicator WITHOUT showing a failure. Carries what
+   * `onPaymentProcessing` did, so the indicator closed is the one it opened.
    */
   onPaymentCancelled?: (data: {
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
+    mintUrl: string;
+    amount: number;
+    unit: string;
+  }) => MaybeAsync;
+  /**
+   * Called when a payment request that names no transport ended with its
+   * token for the payer to hand over. Not a cancellation and not a delivery:
+   * the ecash was made and is out of the balance. It comes just before the
+   * `onPaymentCancelled` that closes the indicator for the same payment, so a
+   * host that handles this one can tell that close apart from a cancel.
+   */
+  onPaymentHandedOver?: (data: {
+    previewId: string;
+    variant: "paymentRequest";
     mintUrl: string;
     amount: number;
     unit: string;
@@ -790,6 +826,7 @@ export type NotificationHandlerMap = {
    * `chooseFallbackOption` instead of firing this notification.
    */
   onPaymentFailed?: (data: {
+    previewId: string;
     variant: "melt" | "paymentRequest" | "send";
     mintUrl: string;
     amount: number;
@@ -801,6 +838,21 @@ export type NotificationHandlerMap = {
     message: string;
     authored?: boolean;
     rolledBack?: boolean;
+    /**
+     * The payment was not seen to fail: it left the wallet and its result is
+     * not known (a melt whose reply was lost, ecash that could not be taken
+     * back). It may still complete, so the wallet must not present it as a
+     * failure.
+     */
+    outcomeUnknown?: boolean;
+    /**
+     * The operation this payment was, when Coco had created one before it
+     * failed (and, for a melt, its quote). Every wallet event of that payment
+     * carries the same ids at `mintUrl`, so the wallet can report this failure
+     * and that operation's rollback as the one failure they are.
+     */
+    operationId?: string;
+    quoteId?: string;
   }) => MaybeAsync;
   /**
    * Called during NFC POS payment to report progress phases.
@@ -824,6 +876,14 @@ export type NotificationHandlerMap = {
      * `write`: the token existed and the tag write itself failed.
      */
     stage?: "prepare" | "write";
+    /**
+     * The send this is about, when it is still in history to act on: one
+     * left holding ecash, or one that may have been paid. The wallet can
+     * open it directly, whichever unit's history it is in.
+     */
+    operationId?: string;
+    /** The send this was, when Coco had created one: as in `onPaymentFailed`. */
+    failed?: { mintUrl: string; operationId: string };
   }) => MaybeAsync;
 
   // ── Screen action notifications ─────────────────────────────────────
@@ -861,6 +921,12 @@ export type NotificationHandlerMap = {
     amount: number;
     unit: string;
   }) => MaybeAsync;
+
+  /**
+   * Called once the receive has its wallet operation, before anything is sent
+   * to the mint. Every later wallet event of this receive carries `operationId`.
+   */
+  onReceivePrepared?: (data: { id: string; operationId: string }) => MaybeAsync;
 
   /**
    * Called when an ecash receive was accepted locally but is waiting for
@@ -1029,9 +1095,15 @@ export type SendRollbackResult =
 export interface MachineOperations {
   /** Update the active unit and make its cached context readable before resolving. */
   switchUnit?: (unit: string) => void | Promise<void>;
+  /**
+   * Every operation that moves value takes the unit its amount is in: the
+   * flow's unit, which the amount was shown and validated in. Coco reads an
+   * amount with no unit as `sat`.
+   */
   executeSend: (request: {
     mintUrl: string;
     amount: number;
+    unit: string;
     memo?: string;
     /** See `FlowContext.p2pkLockPubkey` — lock outputs to this pubkey via a mint swap. */
     p2pkLockPubkey?: string;
@@ -1046,8 +1118,18 @@ export interface MachineOperations {
   executeOfflineSend?: (request: {
     mintUrl: string;
     amount: number;
+    unit: string;
     memo?: string;
   }) => Promise<{ historyEntry: string }>;
+  /**
+   * The notes of `unit` a send can use at this mint right now, read from the
+   * wallet's store. Asked after a local send is refused: the screen's notes
+   * were out of date.
+   */
+  readHeldNotes?: (request: {
+    mintUrl: string;
+    unit: string;
+  }) => Promise<number[]>;
   executeMintQuote: (request: {
     mintUrl: string;
     amount: number;
@@ -1126,6 +1208,10 @@ export interface MachineOperations {
    * Execute a payment request send. Called when the user confirms from the
    * payment request screen via `confirmPaymentRequest()`. The machine routes
    * to the result handler on success or BIP321 fallback / error on failure.
+   *
+   * `handOver` is set for a request that names no transport: nothing carried
+   * the ecash to the payee, so `historyEntry` is the send holding its token
+   * and the machine shows it for the payer to hand over.
    */
   executePaymentRequest?: (request: {
     mintUrl: string;
@@ -1136,6 +1222,7 @@ export interface MachineOperations {
     historyEntry: string;
     rolledBack?: boolean;
     errorMessage?: string;
+    handOver?: boolean;
   }>;
   /**
    * Link a scanned input string to a transaction ID for history provenance.
@@ -1148,11 +1235,19 @@ export interface MachineOperations {
   /**
    * Execute a send for NFC POS payment. Unlike `executeSend`, returns the
    * encoded V4 token (for NFC write-back) and the operationId (for rollback).
+   *
+   * `paymentRequest` is the tapped request the send answers. The send refuses
+   * before reserving anything when the request locks the ecash (NUT-10) or
+   * names supported methods the mint does not meet (NUT-18 `sm`). `isCurrent`
+   * is asked after each wait before the token is made: false makes none and
+   * leaves nothing reserved.
    */
   executeNfcSend?: (request: {
     mintUrl: string;
     amount: number;
-    unit?: string;
+    unit: string;
+    paymentRequest?: string;
+    isCurrent?: () => boolean;
   }) => Promise<{ token: string; historyEntry: string; operationId: string }>;
   /**
    * Take back a send: reclaim its ecash, or cancel it before it executed.
@@ -1170,6 +1265,10 @@ export interface MachineOperations {
   paymentRequestPayabilityFrom?: (request: {
     mintUrl: string;
     unit: string;
+    /** Set for a request that names supported methods (NUT-18 `sm`). */
+    paymentRequest?: string;
+    /** The amount to pay, checked against the mint's limits for those methods. */
+    amount?: number;
   }) => Promise<{ payable: true } | { payable: false; reason: string }>;
 
   // ── Screen action operations ────────────────────────────────────────
@@ -1193,6 +1292,8 @@ export interface MachineOperations {
     tokenString: string;
     mintUrl: string;
     amount: number;
+    /** Told the receive's operation id as soon as it exists, before it executes. */
+    onPrepared?: (operationId: string) => void;
   }) => Promise<ReceiveExecuteResult>;
 
   /**
@@ -1204,6 +1305,8 @@ export interface MachineOperations {
   executeAutoRedeem?: (request: {
     tokenString: string;
     mintUrl: string;
+    /** Told the receive's operation id as soon as it exists, before it executes. */
+    onPrepared?: (operationId: string) => void;
   }) => Promise<{ historyEntryId: string | null; historyEntry: string | null }>;
 
   /**
@@ -1282,6 +1385,12 @@ export interface ScanOptions {
   source?: "clipboard" | "gallery" | string;
   /** When true, resets all flow state before processing the scan input. */
   reset?: boolean;
+  /**
+   * Called once when the machine accepts the scanned payload as something it
+   * can act on: a supported input type, or the first part of a multi-part UR.
+   * Not called for unsupported input. The camera fires its "got it" tap here.
+   */
+  onRecognised?: () => void;
 }
 
 export interface ProcessResult {
@@ -1398,6 +1507,8 @@ export interface CreateMachineConfig {
 /**
  * How one `confirmPaymentRequest()` call ended.
  * - `delivered`: the transport took the ecash.
+ * - `handOver`: the request names no transport; the ecash was created and
+ *   the machine moved on to show its token for the payer to hand over.
  * - `rolledBack`: delivery failed and the ecash was taken back.
  * - `failed`: it failed before any ecash existed; Pay can be tried again.
  * - `undelivered`: ecash was created, delivery failed and taking it back
@@ -1407,6 +1518,7 @@ export interface CreateMachineConfig {
  */
 export type PaymentRequestConfirmOutcome =
   | { kind: "delivered" }
+  | { kind: "handOver" }
   | { kind: "rolledBack" }
   | { kind: "failed" }
   | { kind: "undelivered"; operationId: string }

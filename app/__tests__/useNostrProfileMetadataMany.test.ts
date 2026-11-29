@@ -11,6 +11,7 @@ jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
 }));
 jest.mock('@/shared/lib/nostr/fetchProfiles', () => ({
   fetchProfilesViaFacade: (...args: unknown[]) => mockFetchProfiles(...args),
+  ensureProfilesViaFacade: jest.fn(),
 }));
 
 beforeEach(() => {
@@ -110,7 +111,11 @@ it('holds seeded and missing contact avatars only until the first attempt settle
 it('does not refetch a tier-fetched profile inside its freshness TTL', () => {
   const cache = facade.createNostrEntityCache();
   mockStore = cache.profiles;
-  cache.ingestProfileMetadata({ contact: { name: 'Fresh contact' } }, 1, 'primal');
+  cache.ingestVerifiedProfiles(
+    { contact: { name: 'Fresh contact' } },
+    { contact: 1_700_000_000 },
+    'primal'
+  );
   const { result } = renderHook(() => useNostrProfileMetadataMany(['contact']));
   expect(result.current.metadata.get('contact')?.fetchedAt).toBeGreaterThan(Date.now() - 1000);
   expect(result.current.isLoading).toBe(false);
@@ -143,4 +148,14 @@ it('keeps a previously settled miss out of grey on a new consumer', () => {
   mockCache.pendingProfiles.end(['stranger']);
   const { result } = renderHook(() => useNostrProfileMetadataMany(['stranger']));
   expect(result.current.loadingPubkeys.has('stranger')).toBe(false);
+});
+
+it('does not ask again for a profile a recent fetch could not find', () => {
+  const cache = facade.createNostrEntityCache();
+  mockCache = cache;
+  mockStore = cache.profiles;
+  cache.recordProfileMisses(['absent'], 'answered');
+  const { result } = renderHook(() => useNostrProfileMetadataMany(['absent']));
+  expect(mockFetchProfiles).not.toHaveBeenCalled();
+  expect(result.current.isLoading).toBe(false);
 });

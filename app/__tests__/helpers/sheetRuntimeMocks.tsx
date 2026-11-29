@@ -81,7 +81,7 @@ function layoutBuilder(): Record<string, unknown> {
 /** An animated stand-in for `Component` (or a react-native export, resolved on first render). */
 function animatedHost(Component: React.ElementType | 'View' | 'ScrollView' | 'Text') {
   return React.forwardRef(function AnimatedHost(
-    { entering: _entering, exiting: _exiting, ...props }: Record<string, unknown>,
+    { entering: _entering, exiting: _exiting, layout: _layout, ...props }: Record<string, unknown>,
     ref
   ) {
     const Resolved =
@@ -117,6 +117,7 @@ export const reanimated = {
   FadeIn: layoutBuilder(),
   FadeOut: layoutBuilder(),
   FadeInUp: layoutBuilder(),
+  LinearTransition: layoutBuilder(),
   Keyframe: class {
     duration() {
       return this;

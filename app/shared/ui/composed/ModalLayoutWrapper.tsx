@@ -37,6 +37,7 @@ import { Log, log } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { zIndex } from '@/shared/styles/tokens';
 import { useScreenInsets } from '@/shared/hooks/useScreenInsets';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 /**
  * Owns the Reanimated shared value + scroll handler for the animated-scroll
@@ -74,24 +75,26 @@ function AnimatedScrollContainer({
   });
 
   return (
-    <Animated.ScrollView
-      ref={scrollViewRef}
-      innerViewRef={scrollContentRef as RefObject<View> | undefined}
-      style={{ flex: 1 }}
-      contentContainerStyle={contentContainerStyle}
-      onScroll={animatedScrollHandler}
-      scrollEventThrottle={16}
-      // Android: opt this scroll view into the nested-scroll protocol so the
-      // native form-sheet's Material BottomSheetBehavior recognises it as the
-      // sheet's scrolling child. Without it, dragging the content down (to
-      // scroll back to the top) is read as a drag-to-dismiss and the sheet
-      // closes. Ignored on iOS. See ModalLayoutWrapper's plain ScrollView too.
-      nestedScrollEnabled
-      contentInsetAdjustmentBehavior="never"
-      scrollIndicatorInsets={scrollIndicatorInsets}>
-      {showHeaderSpacer && <View style={{ height: totalHeaderHeight }} />}
-      {children}
-    </Animated.ScrollView>
+    <ScrollHapticsBoundary>
+      <Animated.ScrollView
+        ref={scrollViewRef}
+        innerViewRef={scrollContentRef as RefObject<View> | undefined}
+        style={{ flex: 1 }}
+        contentContainerStyle={contentContainerStyle}
+        onScroll={animatedScrollHandler}
+        scrollEventThrottle={16}
+        // Android: opt this scroll view into the nested-scroll protocol so the
+        // native form-sheet's Material BottomSheetBehavior recognises it as the
+        // sheet's scrolling child. Without it, dragging the content down (to
+        // scroll back to the top) is read as a drag-to-dismiss and the sheet
+        // closes. Ignored on iOS. See ModalLayoutWrapper's plain ScrollView too.
+        nestedScrollEnabled
+        contentInsetAdjustmentBehavior="never"
+        scrollIndicatorInsets={scrollIndicatorInsets}>
+        {showHeaderSpacer && <View style={{ height: totalHeaderHeight }} />}
+        {children}
+      </Animated.ScrollView>
+    </ScrollHapticsBoundary>
   );
 }
 
@@ -275,20 +278,22 @@ export function ModalLayoutWrapper({
             {children}
           </AnimatedScrollContainer>
         ) : (
-          <ScrollView
-            ref={scrollViewRef}
-            innerViewRef={scrollContentRef as RefObject<View> | undefined}
-            className="flex-1"
-            contentInsetAdjustmentBehavior="never"
-            // Android: see the nested-scroll note on AnimatedScrollContainer
-            // above — required so the native form-sheet scrolls the content
-            // instead of dismissing when the user drags back toward the top.
-            nestedScrollEnabled
-            contentContainerStyle={scrollContentStyle}
-            scrollIndicatorInsets={scrollIndicatorInsets}>
-            {shouldRenderHeaderSpacer && <View style={{ height: totalHeaderHeight }} />}
-            {children}
-          </ScrollView>
+          <ScrollHapticsBoundary>
+            <ScrollView
+              ref={scrollViewRef}
+              innerViewRef={scrollContentRef as RefObject<View> | undefined}
+              className="flex-1"
+              contentInsetAdjustmentBehavior="never"
+              // Android: see the nested-scroll note on AnimatedScrollContainer
+              // above — required so the native form-sheet scrolls the content
+              // instead of dismissing when the user drags back toward the top.
+              nestedScrollEnabled
+              contentContainerStyle={scrollContentStyle}
+              scrollIndicatorInsets={scrollIndicatorInsets}>
+              {shouldRenderHeaderSpacer && <View style={{ height: totalHeaderHeight }} />}
+              {children}
+            </ScrollView>
+          </ScrollHapticsBoundary>
         )}
 
         {/* Skip inside Android formSheets: FlowSheetHeader already paints the

@@ -19,6 +19,7 @@
  */
 import {
   ingestOwnProfileMetadata,
+  ownProfileDatedAhead,
   parseOwnProfileSnapshot,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -112,7 +113,9 @@ type OwnSyncSession = {
 /** The saved own profile's time and id, the newest this account has applied before. */
 function savedProfileNewest(): OwnSyncSession['profileNewest'] {
   const saved = useOwnProfileMetadataStore.getState().latest;
-  return saved && { created_at: saved.createdAt, id: saved.eventId };
+  // A saved profile dated ahead is not one a real profile has to beat.
+  if (!saved || ownProfileDatedAhead(saved.createdAt)) return null;
+  return { created_at: saved.createdAt, id: saved.eventId };
 }
 
 /** Whether `profile` is newer than every profile `session` has applied. One without a time (read as 0) never is. */
@@ -182,7 +185,15 @@ export function useOwnEventsSync(): void {
       const event = toOwnSyncEvent(raw);
       // An event still held from the previous account's subscription.
       if (event.pubkey !== session.owner) continue;
+      // A profile dated ahead is left out BEFORE the newest of the batch is
+      // chosen, so it cannot hide a usable one. Not marked seen: it is
+      // looked at again, and applied, once its date has come round.
+      if (event.kind === Metadata && ownProfileDatedAhead(event.created_at)) continue;
       session.seen.add(id);
+      // One whose content does not parse can never be applied. Left out here
+      // too, as the editor's load does, so it can neither be chosen over a
+      // usable profile nor move the newest-applied mark past one.
+      if (event.kind === Metadata && !parseOwnProfileSnapshot(event)) continue;
       fresh.push(event);
     }
     if (fresh.length === 0) return;
@@ -213,8 +224,10 @@ export function useOwnEventsSync(): void {
     if (!session.profileNewest) session.profileNewest = savedProfileNewest();
     if (profile && admitsProfile(session, profile)) {
       const snapshot = parseOwnProfileSnapshot(profile);
-      if (snapshot) ingestOwnProfileMetadata(snapshot, session.owner, active.accountIndex);
-      session.profileNewest = { created_at: profile.created_at, id: profile.id };
+      if (snapshot) {
+        ingestOwnProfileMetadata(snapshot, session.owner, active.accountIndex);
+        session.profileNewest = { created_at: profile.created_at, id: profile.id };
+      }
     }
 
     nostrLog.debug('nostr.ownsync.ingested', {

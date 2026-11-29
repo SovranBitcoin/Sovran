@@ -73,7 +73,8 @@ export function StandaloneCameraScreen() {
             ),
           })}
         />
-        <CameraScreen />
+        {/* An NFC payment open must not prompt for the camera. */}
+        <CameraScreen askOnOpen={!shouldAutoStartNfc} />
       </>
     </Log>
   );

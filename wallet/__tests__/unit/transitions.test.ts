@@ -244,9 +244,14 @@ describe('transition — EXECUTE', () => {
 /**
  * Scanned fixed amounts (BIP-321 `amount=`, fixed bolt11/bolt12) are ALWAYS
  * sat-denominated, but `ctx.amount` must be denominated in `ctx.unit`. On a
- * fiat-unit account the sats are re-denominated to the active unit ONCE at
- * seeding; booking raw sats into a fiat context double-converts at execution
- * (a 1000-sat BIP-321 target would melt ~rate× the requested amount).
+ * fiat-unit account a fixed bolt11/bolt12 amount is re-denominated to the
+ * active unit ONCE at seeding; booking raw sats into a fiat context
+ * double-converts at execution.
+ *
+ * Corrected on 2026-11-29 with the owner's approval of the three tests below:
+ * a BIP-321 on-chain `amount=` is no longer re-denominated. It asks for an
+ * exact amount of sats, which only a sat balance pays exactly, so on a
+ * fiat-unit account it is refused.
  */
 describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
   // 10 sats per usd-cent (≈ $100k/BTC).
@@ -270,8 +275,11 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
     ),
   };
 
-  it('re-denominates a BIP-321 amount into the active fiat unit once', () => {
-    // amount=0.0001 BTC = 10,000 sats → 1000¢ at 10 sats/¢.
+  // Changed on 2026-11-29 with the owner's approval, from "re-denominates a
+  // BIP-321 amount into the active fiat unit once", which expected a melt
+  // preview of 1000¢. The URI asks for exactly 10,000 sats; from a cents
+  // balance the mint pays out at its own rate, so it is refused instead.
+  it('refuses a BIP-321 amount on a fiat-unit account: it is an exact amount of sats', () => {
     const result = tx(
       'idle',
       { unit: 'usd' },
@@ -280,10 +288,14 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
       { unit: 'usd', getSatsPerUnitMinor: tenSatsPerCent }
     );
 
-    expect(result.step).toBe('navigateToMeltPreview');
+    expect(result.step).toBe('error');
     expect(result.context.unit).toBe('usd');
-    expect(result.context.amount).toBe(1000);
-    expect(result.data).toMatchObject({ amount: 1000, unit: 'usd' });
+    expect(result.context.amount).toBeUndefined();
+    expect(result.data).toMatchObject({
+      code: 'UNSUPPORTED_PAYMENT_METHOD',
+      message:
+        'This Bitcoin request asks for an exact amount in sats, but your wallet is using usd. Switch your wallet unit to sat to pay it.',
+    });
   });
 
   it('keeps sat seeding untouched on a sat-unit account', () => {
@@ -313,9 +325,10 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
     expect(result.context.unit).toBe('sat');
   });
 
-  it('bounces to amount entry when no fiat rate is available', () => {
-    // No rate getter → the amount must NOT be seeded as raw sats into the
-    // fiat context. The flow asks the user to type the amount instead.
+  // Changed on 2026-11-29 with the owner's approval, from "bounces to amount
+  // entry when no fiat rate is available", which expected the amount screen.
+  // A typed amount in cents would not be the sats the URI asks for either.
+  it('refuses it the same way when no fiat rate is available', () => {
     const result = tx(
       'idle',
       { unit: 'usd' },
@@ -324,12 +337,15 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
       { unit: 'usd' }
     );
 
-    expect(result.step).toBe('enterAmount');
+    expect(result.step).toBe('error');
     expect(result.context.amount).toBeUndefined();
+    expect(result.data).toMatchObject({ code: 'UNSUPPORTED_PAYMENT_METHOD' });
   });
 
-  it('bounces to amount entry when the amount is below one minor unit', () => {
-    // 4 sats at 10 sats/¢ rounds to 0¢ — unrepresentable, so bounce.
+  // Changed on 2026-11-29 with the owner's approval, from "bounces to amount
+  // entry when the amount is below one minor unit", which expected the amount
+  // screen for 4 sats at 10 sats/¢. It is refused like any other fixed amount.
+  it('refuses it the same way when the amount is below one minor unit', () => {
     const result = tx(
       'idle',
       { unit: 'usd' },
@@ -342,8 +358,9 @@ describe('transition — EXECUTE scanned fixed amounts on fiat units', () => {
       { unit: 'usd', getSatsPerUnitMinor: tenSatsPerCent }
     );
 
-    expect(result.step).toBe('enterAmount');
+    expect(result.step).toBe('error');
     expect(result.context.amount).toBeUndefined();
+    expect(result.data).toMatchObject({ code: 'UNSUPPORTED_PAYMENT_METHOD' });
   });
 });
 

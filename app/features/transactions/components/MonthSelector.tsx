@@ -8,6 +8,7 @@ import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { log, Log } from '@/shared/lib/logger';
 import type { MonthItem } from '@/features/transactions/lib/months';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 interface MonthTabProps {
   item: MonthItem;
@@ -92,24 +93,26 @@ export function MonthSelector({
   return (
     <Log name="MonthSelector">
       <View className="px-4 py-2">
-        <ScrollView
-          ref={scrollViewRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerClassName="pr-4">
-          <HStack align="center" accessibilityRole="tablist">
-            {months.map((item) => (
-              <View key={item.key} onLayout={handleItemLayout(item.key)}>
-                <MonthTab
-                  item={item}
-                  isSelected={selectedMonth === item.key}
-                  onPress={onMonthChange}
-                  showYear={showYear}
-                />
-              </View>
-            ))}
-          </HStack>
-        </ScrollView>
+        <ScrollHapticsBoundary>
+          <ScrollView
+            ref={scrollViewRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerClassName="pr-4">
+            <HStack align="center" accessibilityRole="tablist">
+              {months.map((item) => (
+                <View key={item.key} onLayout={handleItemLayout(item.key)}>
+                  <MonthTab
+                    item={item}
+                    isSelected={selectedMonth === item.key}
+                    onPress={onMonthChange}
+                    showYear={showYear}
+                  />
+                </View>
+              ))}
+            </HStack>
+          </ScrollView>
+        </ScrollHapticsBoundary>
       </View>
     </Log>
   );

@@ -27,11 +27,19 @@ export type SocialGraph = {
    *  last-writer-wins gate uses this so a facade seed and a relay delta cannot
    *  fight — the newer contact list always wins. */
   contactsUpdatedAt: number;
+  /** Id of that kind-3: breaks a tie between two lists of one second (NIP-01, lowest id). */
+  contactsEventId?: string;
 };
 
 export type SocialGraphRequest = RequestControls & {
   pubkey: string;
   refresh?: boolean;
+  /**
+   * `false` asks for the lists alone: a tier that can bundle the profile of
+   * everyone followed (Primal) is told not to, and none are written to the
+   * entity cache. For callers that want a count, not thousands of profiles.
+   */
+  withProfiles?: boolean;
   /** Aggregate reads: a later tier with a newer kind-3 (or more profiles) is delivered here. */
   onUpdate?: (resolved: ResolvedSocialGraph) => void;
 };
@@ -62,6 +70,7 @@ export function socialGraphFromEvents(pubkey: string, events: ReadonlyArray<Nagg
     relayList: relays ? parseRelayList(relays) : [],
     mutes: mutes ? pTagValues(mutes) : [],
     contactsUpdatedAt: contacts?.created_at ?? 0,
+    ...(contacts ? { contactsEventId: contacts.id } : {}),
   };
 }
 

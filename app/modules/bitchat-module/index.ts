@@ -2,8 +2,8 @@ export {
   // BLE Mesh
   startBLE,
   stopBLE,
-  acquirePublicBLEMesh,
-  isPublicBLEMesh,
+  BLEDeadlineError,
+  BLE_COMMAND_DEADLINE_MS,
   sendBLEMessage,
   startBLEPrivateChat,
   sendBLEPrivateMessage,

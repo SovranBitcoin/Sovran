@@ -102,30 +102,34 @@ describe("NormalizingStore", () => {
 });
 
 describe("NostrEntityCache profile merge (monotonic guard)", () => {
-  it("a low-confidence seed fills gaps but never overwrites a fresher field", () => {
+  it("a seed changes nothing on a verified profile, not even a blank", () => {
     const cache = createNostrEntityCache();
-    // Fresh full fetch first.
-    cache.ingestProfileMetadata(
-      { pk: { name: "Alice", about: "real bio" } },
-      100,
-      "nagg",
-    );
-    // A later feed seed (seenAt 0) carries a stale name + a picture we lack.
+    // A verified kind-0 first.
+    cache.ingestVerifiedProfiles({ pk: { name: "Alice", about: "real bio" } }, { pk: 100 }, "nagg");
+    // A later feed seed carries a stale name and a picture the event lacks.
     cache.ingestProfileInfos(
       { pk: { name: "stale", picture: "pic.png" } },
       "nagg",
     );
     const p = cache.getProfile("pk");
-    expect(p?.name).toBe("Alice"); // fresher fetch wins
-    expect(p?.about).toBe("real bio"); // preserved
-    expect(p?.picture).toBe("pic.png"); // gap filled by the seed
-    expect(p?.seenAt).toBe(100); // freshness retained
+    expect(p?.name).toBe("Alice");
+    expect(p?.about).toBe("real bio");
+    // The event has no picture: that is an absence, not a gap to fill.
+    expect(p?.picture).toBeUndefined();
+    expect(p?.seenAt).toBe(100);
   });
 
-  it("a newer fetch overwrites an older one", () => {
+  it("a seed fills the gaps of another seed", () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ pk: { name: "old" } }, 100, "nagg");
-    cache.ingestProfileMetadata({ pk: { name: "new" } }, 200, "nagg");
+    cache.ingestProfileHints({ pk: { name: "Alice", about: "bio" } }, "nagg");
+    cache.ingestProfileInfos({ pk: { name: "", picture: "pic.png" } }, "relay");
+    expect(cache.getProfile("pk")).toMatchObject({ name: "Alice", about: "bio", picture: "pic.png" });
+  });
+
+  it("a newer event overwrites an older one", () => {
+    const cache = createNostrEntityCache();
+    cache.ingestVerifiedProfiles({ pk: { name: "old" } }, { pk: 100 }, "nagg");
+    cache.ingestVerifiedProfiles({ pk: { name: "new" } }, { pk: 200 }, "nagg");
     expect(cache.getProfile("pk")?.name).toBe("new");
     expect(cache.getProfile("pk")?.seenAt).toBe(200);
   });
@@ -153,8 +157,8 @@ describe("NostrEntityCache source ranking (nagg > primal > relay)", () => {
 
   it("a fresher kind-0 wins even from a lower-ranked source", () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ pk: { name: "nagg-old" } }, 100, "nagg");
-    cache.ingestProfileMetadata({ pk: { name: "relay-new" } }, 200, "relay");
+    cache.ingestVerifiedProfiles({ pk: { name: "nagg-old" } }, { pk: 100 }, "nagg");
+    cache.ingestVerifiedProfiles({ pk: { name: "relay-new" } }, { pk: 200 }, "relay");
     // Freshness dominates: a newer profile edit is the truth regardless of tier.
     expect(cache.getProfile("pk")?.name).toBe("relay-new");
   });
@@ -163,7 +167,7 @@ describe("NostrEntityCache source ranking (nagg > primal > relay)", () => {
 describe("NostrEntityCache stats + clear", () => {
   it("clears all stores on profile switch", () => {
     const cache = createNostrEntityCache();
-    cache.ingestProfileMetadata({ pk: { name: "someone" } }, 100, "relay");
+    cache.ingestProfileHints({ pk: { name: "someone" } }, "relay");
     cache.ingestProfileStats({ pubkey: "pk", followers: 3 } as never);
     expect(cache.getProfile("pk")?.name).toBe("someone");
     cache.clear();
@@ -180,13 +184,14 @@ describe("profile fetch time", () => {
       ingestProfiles(cache, {
         tier: "primal",
         profiles: { author: { name: "Fetched" } },
+        createdAt: { author: 1_700_000_000 },
       });
       const fetched = cache.getProfile("author");
       expect(fetched?.fetchedAt).toBe(Date.now());
       expect(Date.now() - (fetched?.fetchedAt ?? 0)).toBeLessThan(
         24 * 60 * 60 * 1000,
       );
-      expect(fetched?.seenAt).toBe(1);
+      expect(fetched?.seenAt).toBe(1_700_000_000);
       clock.mockReturnValue(Date.now() + 1000);
       cache.ingestProfileInfos(
         { author: { name: "Seed", picture: "seed.png" } },
@@ -194,9 +199,12 @@ describe("profile fetch time", () => {
       );
       expect(cache.getProfile("author")?.fetchedAt).toBe(fetched?.fetchedAt);
       expect(cache.getProfile("author")?.name).toBe("Fetched");
+      // A re-answer moves the stamp once it is meaningfully newer (5 min).
+      clock.mockReturnValue(Date.now() + 10 * 60_000);
       ingestProfiles(cache, {
         tier: "relay",
         profiles: { author: { name: "Lower tier" } },
+        createdAt: { author: 1_700_000_000 },
       });
       expect(cache.getProfile("author")?.fetchedAt).toBe(Date.now());
       expect(cache.getProfile("author")?.name).toBe("Fetched");

@@ -25,9 +25,11 @@ import type {
   MintQuoteMethod,
   PaymentMachine,
 } from "../machine/types";
+import { cancellableSendsNow } from "../history/filters";
 import { parseHistoryEntryOnce } from "../operations/historyEntry";
 import { getPaymentCopy } from "../copy";
 import { meltPayTarget } from "../machine/meltPayTarget";
+import { withRollbackIntent } from "../operations/rollbackIntent";
 import { getAvailableActions } from "./availability";
 import { withPaymentRequestSendOutcome } from "./paymentRequestPhase";
 import type { ScreenActionContext, ScreenActionHandlerMap } from "./types";
@@ -229,35 +231,28 @@ export function createDefaultScreenActionHandlers(
         const ops = getOperations();
         if (!ops?.rollbackSend) return;
 
-        if (getOffline?.() === true) {
-          // A prepared (never-executed) send releases its proof reservation
-          // purely locally in coco (releaseProofs — no mint contact), so
-          // cancelling it is safe while offline. A pending/executing send's
-          // reclaim swaps at the mint and stays offline-blocked. Failing
-          // sends strand in the prepared state precisely when the network
-          // drops — blocking their cancel offline strands the user's balance
-          // behind the exact condition that caused the failure (BTC-07).
-          const entryState = getString(entry, "state");
-          if (entryState !== "prepared") {
-            logger.info("screenAction.sendToken.cancel.blockedOffline", {
-              operationId,
-              state: entryState ?? null,
-            });
-            notify("onSendCancelFailed", {
-              operationId,
-              message: "Cancel transaction is not possible while offline.",
-              offline: true,
-            });
-            return;
-          }
-          logger.info("screenAction.sendToken.cancel.offlinePreparedAllowed", {
+        // Offline, only a prepared send can be taken back (`cancellableSendsNow`).
+        if (
+          cancellableSendsNow([entry], getOffline?.() === true).length === 0
+        ) {
+          logger.info("screenAction.sendToken.cancel.blockedOffline", {
             operationId,
+            state: getString(entry, "state") ?? null,
           });
+          notify("onSendCancelFailed", {
+            operationId,
+            message: "Cancel transaction is not possible while offline.",
+            offline: true,
+          });
+          return;
         }
 
         logger.info("screenAction.sendToken.cancel.start", { operationId });
         try {
-          const result = await ops.rollbackSend(operationId);
+          // The person asked for this rollback: Coco's event for it is not a failure.
+          const result = await withRollbackIntent(operationId, "user", () =>
+            ops.rollbackSend!(operationId),
+          );
           if (result.kind === "unknown") {
             // Not found, unreadable, redeemed or already being taken back:
             // the token may still be out, so it was not cancelled.
@@ -398,6 +393,8 @@ export function createDefaultScreenActionHandlers(
             tokenString,
             mintUrl,
             amount: amount ?? 0,
+            onPrepared: (operationId) =>
+              void notify("onReceivePrepared", { id, operationId }),
           });
 
           const setEntry = (ctx as EntryLike).setEntry as
@@ -577,7 +574,9 @@ export function createDefaultScreenActionHandlers(
         });
 
         try {
-          await ops.rollbackMelt(rollbackId);
+          await withRollbackIntent(rollbackId, "user", () =>
+            ops.rollbackMelt!(rollbackId),
+          );
           logger.info("screenAction.meltQuote.cancel.done", {
             operationId: rollbackId,
           });
@@ -632,6 +631,13 @@ export function createDefaultScreenActionHandlers(
           logger.info("screenAction.paymentRequest.confirm.notSent", {
             kind: outcome.kind,
           });
+          return;
+        }
+
+        // The machine moved on to the token screen: this preview is behind
+        // it and has nothing to report.
+        if (outcome.kind === "handOver") {
+          logger.info("screenAction.paymentRequest.confirm.handOver");
           return;
         }
 

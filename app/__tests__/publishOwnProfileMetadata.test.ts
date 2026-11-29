@@ -8,8 +8,8 @@ import {
   loadOwnProfileMetadata,
   type OwnProfileLoadResult,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
+import { facade } from 'nostr';
 import {
-  MAX_FUTURE_SEC,
   SILENT_READS_BEFORE_LEFT_OUT,
   forgetSilentRelays,
   readNewestOwnEvent,
@@ -52,7 +52,7 @@ jest.mock('@/shared/stores/global/profileStore', () => {
 const mockUpdate = jest.fn();
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => ({
-    cache: { profiles: { delete: mockDelete }, ingestProfileMetadata: mockIngest },
+    cache: { profiles: { delete: mockDelete }, ingestVerifiedProfiles: mockIngest },
   }),
 }));
 const mockIngest = jest.fn();
@@ -72,13 +72,14 @@ jest.mock('nostr-tools/pure', () =>
 const pubkey = 'a'.repeat(64);
 const RELAY = 'wss://relay.example/';
 /** A signed kind 0 as a relay sends it. */
-const kind0 = (id: string, created_at: number, content: unknown) => ({
+const kind0 = (id: string, created_at: number, content: unknown, sig = 'f'.repeat(128)) => ({
   pubkey,
   kind: 0,
   id,
   created_at,
+  tags: [],
   content: typeof content === 'string' ? content : JSON.stringify(content),
-  sig: 'sig',
+  sig,
 });
 const accepted = {
   eventId: 'e'.repeat(64),
@@ -162,11 +163,20 @@ it('acceptance updates profile and cache, removes the old avatar, and clears the
   const result = await publish();
   expect(result.isOk()).toBe(true);
   expect(mockUpdate).toHaveBeenCalledWith(0, 'New', undefined);
-  expect(mockDelete).toHaveBeenCalledWith(pubkey);
+  const event = jest.mocked(publishEvent).mock.calls[0][0].event as {
+    id: string;
+    created_at: number;
+  };
+  // Written through the cache's merge, which replaces every field of the
+  // entry it supersedes: nothing is evicted first.
+  expect(mockDelete).not.toHaveBeenCalled();
   expect(mockIngest).toHaveBeenCalledWith(
     { [pubkey]: expect.objectContaining({ displayName: 'New' }) },
-    expect.any(Number),
-    'relay'
+    // The merge order is the event's own time, in seconds, then its id.
+    { [pubkey]: event.created_at },
+    'relay',
+    undefined,
+    { [pubkey]: event.id }
   );
   expect(useOwnProfileMetadataStore.getState().optimistic).toBeNull();
   expect(useOwnProfileMetadataStore.getState().latest?.content).toEqual({
@@ -421,43 +431,185 @@ it('waits for the relay list before reading or saving', async () => {
   expect(client.subscribeRelay).not.toHaveBeenCalled();
   expect(publishEvent).not.toHaveBeenCalled();
 });
-it('clamps a future base and logs only its delta once per publish', async () => {
-  jest.useFakeTimers().setSystemTime(1000000);
-  const createdAtSec = 100000;
-  useOwnProfileMetadataStore.getState().setLatest({
-    content: { lud16: 'keep', nip05: 'keep', banner: 'keep', about: 'keep', website: 'keep' },
-    createdAt: createdAtSec,
-    eventId: 'b'.repeat(64),
+// A profile dated ahead of the device's clock, the account's own included, is
+// not a base. Before, an edit was published one second after it, so the new
+// profile was dated ahead as well.
+describe('an own profile dated ahead of this device', () => {
+  const NOW = 1_000_000;
+  const AHEAD = NOW + facade.MAX_FUTURE_SKEW_SEC + 1;
+  const kept = { lud16: 'keep', nip05: 'keep', banner: 'keep', about: 'keep', website: 'keep' };
+  beforeEach(() => jest.useFakeTimers().setSystemTime(NOW * 1000));
+  afterEach(() => jest.useRealTimers());
+
+  it('saved on this device: the save waits, nothing is signed or sent, and it is logged once', async () => {
+    useOwnProfileMetadataStore
+      .getState()
+      .setLatest({ content: kept, createdAt: AHEAD, eventId: 'b'.repeat(64) });
+    expect((await publish())._unsafeUnwrapErr().type).toBe('base-unavailable');
+    expect(mockSign).not.toHaveBeenCalled();
+    expect(publishEvent).not.toHaveBeenCalled();
+    expect(nostrLog.warn).toHaveBeenCalledWith('nostr.profile.publish.clock_skew', {
+      deltaSeconds: AHEAD - NOW,
+    });
   });
-  await publish();
-  const event = jest.mocked(publishEvent).mock.calls[0][0].event;
-  expect(event.created_at).toBeGreaterThan(1000 + MAX_FUTURE_SEC);
-  expect(JSON.parse(event.content)).toMatchObject({
-    lud16: 'keep',
-    nip05: 'keep',
-    banner: 'keep',
-    about: 'keep',
-    website: 'keep',
+
+  it('held by the relays, beside an older usable one: the save waits rather than build on the older one', async () => {
+    const client = makeClient();
+    client.onStart.mockImplementation(async (subscription) => {
+      subscription.emit('event', kind0('c'.repeat(64), NOW - 500, { about: 'older' }));
+      subscription.emit('event', kind0('d'.repeat(64), AHEAD, { ...kept, about: 'ahead' }));
+      subscription.eose();
+    });
+    expect((await publish(client))._unsafeUnwrapErr().type).toBe('base-unavailable');
+    expect(publishEvent).not.toHaveBeenCalled();
   });
-  expect(nostrLog.warn).toHaveBeenCalledTimes(1);
-  expect(nostrLog.warn).toHaveBeenCalledWith('nostr.profile.publish.clock_skew', {
-    deltaSeconds: createdAtSec - 1000,
+
+  it('a base a little ahead is built on while the edit itself stays within the tolerance, and that edit is kept', async () => {
+    const edge = NOW + facade.MAX_FUTURE_SKEW_SEC - 1;
+    useOwnProfileMetadataStore
+      .getState()
+      .setLatest({ content: kept, createdAt: edge, eventId: 'b'.repeat(64) });
+    expect((await publish()).isOk()).toBe(true);
+    const event = jest.mocked(publishEvent).mock.calls[0][0].event as {
+      id: string;
+      created_at: number;
+    };
+    expect(event.created_at).toBe(edge + 1);
+    expect(JSON.parse((event as unknown as { content: string }).content)).toMatchObject(kept);
+    // The edit this device just published is one it accepts.
+    expect(useOwnProfileMetadataStore.getState().latest).toMatchObject({
+      createdAt: edge + 1,
+      eventId: event.id,
+    });
   });
-  jest.useRealTimers();
+
+  it('a base whose successor would be beyond the tolerance is not built on', async () => {
+    useOwnProfileMetadataStore.getState().setLatest({
+      content: kept,
+      createdAt: NOW + facade.MAX_FUTURE_SKEW_SEC,
+      eventId: 'b'.repeat(64),
+    });
+    expect((await publish())._unsafeUnwrapErr().type).toBe('base-unavailable');
+    expect(publishEvent).not.toHaveBeenCalled();
+  });
+
+  it('an ordinary edit is dated by the device clock', async () => {
+    useOwnProfileMetadataStore
+      .getState()
+      .setLatest({ content: kept, createdAt: NOW - 3_600, eventId: 'b'.repeat(64) });
+    expect((await publish()).isOk()).toBe(true);
+    const event = jest.mocked(publishEvent).mock.calls[0][0].event;
+    expect(event.created_at).toBe(NOW);
+    expect(JSON.parse(event.content)).toMatchObject(kept);
+  });
+
+  it('the editor is not opened on it, and it does not hide the usable profile beside it', async () => {
+    const client = makeClient();
+    client.onStart.mockImplementation(async (subscription) => {
+      subscription.emit(
+        'event',
+        kind0('d'.repeat(64), AHEAD, { about: 'ahead', nip05: 'evil@x.example' })
+      );
+      subscription.emit('event', kind0('c'.repeat(64), NOW - 500, { about: 'usable' }));
+      subscription.eose();
+    });
+    const loading = loadOwnProfileMetadata(client, pubkey);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(await loading).toMatchObject({
+      status: 'found',
+      snapshot: { eventId: 'c'.repeat(64), content: { about: 'usable' } },
+    });
+  });
+
+  it('alone on the relays it reads as unavailable, never as "no profile"', async () => {
+    const client = makeClient();
+    client.onStart.mockImplementation(async (subscription) => {
+      subscription.emit('event', kind0('d'.repeat(64), AHEAD, { about: 'ahead' }));
+      subscription.eose();
+    });
+    const loading = loadOwnProfileMetadata(client, pubkey);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(await loading).toEqual({ status: 'unavailable' });
+  });
+
+  it('a saved one does not stand in for the relays’ profile when the editor opens', async () => {
+    useOwnProfileMetadataStore
+      .getState()
+      .setLatest({ content: { about: 'saved ahead' }, createdAt: AHEAD, eventId: 'b'.repeat(64) });
+    const client = makeClient();
+    client.onStart.mockImplementation(async (subscription) => {
+      subscription.emit('event', kind0('c'.repeat(64), NOW - 500, { about: 'usable' }));
+      subscription.eose();
+    });
+    const loading = loadOwnProfileMetadata(client, pubkey);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(await loading).toMatchObject({ status: 'found', snapshot: { eventId: 'c'.repeat(64) } });
+  });
+
+  it('is not saved, not shown, and the cache entry the account had is not evicted for it', () => {
+    const good = { content: { name: 'Good' }, createdAt: NOW - 100, eventId: 'b'.repeat(64) };
+    ingestOwnProfileMetadata(good, pubkey, 0);
+    jest.clearAllMocks();
+    ingestOwnProfileMetadata(
+      { content: { name: 'Ahead' }, createdAt: AHEAD, eventId: 'a'.repeat(64) },
+      pubkey,
+      0
+    );
+    expect(useOwnProfileMetadataStore.getState().latest).toEqual(good);
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockIngest).not.toHaveBeenCalled();
+  });
+
+  it('one an earlier build saved is replaced by the first real profile', () => {
+    useOwnProfileMetadataStore
+      .getState()
+      .setLatest({ content: { name: 'Ahead' }, createdAt: AHEAD, eventId: 'a'.repeat(64) });
+    const real = { content: { name: 'Real' }, createdAt: NOW - 100, eventId: 'b'.repeat(64) };
+    ingestOwnProfileMetadata(real, pubkey, 0);
+    expect(useOwnProfileMetadataStore.getState().latest).toEqual(real);
+  });
+});
+
+it('a forged or foreign kind 0 among the relays’ answers is not what the editor opens on', async () => {
+  const client = makeClient();
+  client.onStart.mockImplementation(async (subscription) => {
+    // Newer than the real one, with a signature that does not verify.
+    subscription.emit(
+      'event',
+      kind0('d'.repeat(64), 30, { about: 'forged' }, 'invalid'.padEnd(128, '0'))
+    );
+    // Newer still, and somebody else's.
+    subscription.emit('event', {
+      ...kind0('e'.repeat(64), 40, { about: 'theirs' }),
+      pubkey: 'b'.repeat(64),
+    });
+    subscription.emit('event', kind0('c'.repeat(64), 20, { about: 'real' }));
+    subscription.eose();
+  });
+  expect(await loadOwnProfileMetadata(client, pubkey)).toMatchObject({
+    status: 'found',
+    snapshot: { eventId: 'c'.repeat(64), content: { about: 'real' } },
+  });
+});
+
+it('of two confirmed profiles from the same second the lower id is kept, whichever was applied first', () => {
+  const low = { content: { name: 'Low' }, createdAt: 20, eventId: 'c'.repeat(64) };
+  const high = { content: { name: 'High' }, createdAt: 20, eventId: 'd'.repeat(64) };
+  ingestOwnProfileMetadata(low, pubkey, 0);
+  ingestOwnProfileMetadata(high, pubkey, 0);
+  expect(useOwnProfileMetadataStore.getState().latest).toEqual(low);
+  useOwnProfileMetadataStore.setState({ latest: null, optimistic: null });
+  ingestOwnProfileMetadata(high, pubkey, 0);
+  ingestOwnProfileMetadata(low, pubkey, 0);
+  expect(useOwnProfileMetadataStore.getState().latest).toEqual(low);
 });
 
 it('of two profiles from the same second, takes the one with the lower id, remote or saved', async () => {
   const emitting = (...events: { id: string; about: string }[]) => {
     const client = makeClient();
     client.onStart.mockImplementation(async (subscription) => {
-      for (const { id, about } of events)
-        subscription.emit('event', {
-          pubkey,
-          kind: 0,
-          id,
-          created_at: 20,
-          content: JSON.stringify({ about }),
-        });
+      for (const { id, about } of events) subscription.emit('event', kind0(id, 20, { about }));
       subscription.eose();
     });
     return client;

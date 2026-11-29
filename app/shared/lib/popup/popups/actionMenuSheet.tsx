@@ -18,6 +18,7 @@ import { log } from '@/shared/lib/logger';
 import { E2EActionMenuRenderMarker, E2EActionMenuTargetMarker } from '../E2EActionMenuProbe';
 
 import { showActionSheet } from './bridge';
+import { generalErrorPopup } from './generalError';
 import type { ActionSheetPayloads } from '../actionSheetTypes';
 import type { CustomSheetSharedProps } from '../sheets/types';
 
@@ -27,22 +28,37 @@ interface ActionMenuSheetContentProps extends CustomSheetSharedProps {
 
 type ActionMenuSheetButton = ActionSheetPayloads['action-menu']['buttons'][number];
 
-async function runSheetAction(button: ActionMenuSheetButton, close: () => void): Promise<void> {
-  try {
-    await button.onPress?.(close);
-  } catch (error) {
-    log.error('ui.action_menu.sheet.action_failed', {
-      testID: button.testID,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  } finally {
-    // Mirror the menu-lane host: auto-dismiss unless the item
-    // deliberately keeps the surface open to swap content.
-    if (button.keepOpen !== true) close();
-  }
+/** Close first, like the menu lane, so a slow action never holds the sheet up
+ *  (and, for `startAfterClose`, wait until it is gone); the pick is already
+ *  recorded, so this is no dismiss. The sheet has closed by the time a slow
+ *  action fails, so a failure reaches the user as the error popup. */
+function runSheetAction(
+  button: ActionMenuSheetButton,
+  close: () => void,
+  whenClosed: (afterClosed: () => void) => void
+): void {
+  const run = async () => {
+    try {
+      await button.onPress?.(close);
+    } catch (error) {
+      log.error('ui.action_menu.sheet.action_failed', {
+        testID: button.testID,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      generalErrorPopup();
+    }
+  };
+  if (button.keepOpen === true) return void run();
+  close();
+  if (button.startAfterClose === true) whenClosed(() => void run());
+  else void run();
 }
 
-export function ActionMenuSheetContent({ payload, close }: ActionMenuSheetContentProps) {
+export function ActionMenuSheetContent({
+  payload,
+  close,
+  whenClosed,
+}: ActionMenuSheetContentProps) {
   const { title, buttons, onDismiss } = payload;
 
   useEffect(() => {
@@ -85,9 +101,11 @@ export function ActionMenuSheetContent({ payload, close }: ActionMenuSheetConten
               isSelected={button.selected}
               variant={isDanger ? 'danger' : 'default'}
               onPress={() => {
-                if (disabled) return;
+                // One action per open: a second tap while the sheet slides
+                // away must not run it (or a neighbour) again.
+                if (disabled || pickedRef.current) return;
                 pickedRef.current = true;
-                void runSheetAction(button, close);
+                runSheetAction(button, close, whenClosed);
               }}>
               <E2EActionMenuTargetMarker actionId={button.testID} disabled={disabled} />
               <SheetMenuRowContent

@@ -16,11 +16,28 @@ import type { NostrEntityCache } from "./entity-cache";
 // ---------------------------------------------------------------------------
 
 /**
- * Full kind-0 metadata fetched directly (profiles/profile-stats surfaces) beats
- * a low-confidence seed (`seenAt: 0`) but stays below any real kind-0
- * `created_at` (unix seconds), so a genuinely newer profile event still wins.
+ * Split an answer into what a tier verified and what it did not. A tier puts
+ * a `created_at` beside a profile only for a kind-0 it VERIFIED (id, signature,
+ * author); a profile without one is a display hint.
  */
-const DIRECT_METADATA_SEEN_AT = 1;
+function ingestByEvidence(
+  cache: NostrEntityCache,
+  metadata: Readonly<Record<string, ProfileMetadata>>,
+  createdAt: Readonly<Record<string, number | undefined>> | undefined,
+  eventId: Readonly<Record<string, string | undefined>> | undefined,
+  source: CacheSource,
+): void {
+  const verified: Record<string, ProfileMetadata> = {};
+  const hints: Record<string, ProfileMetadata> = {};
+  for (const [pubkey, profile] of Object.entries(metadata)) {
+    if ((createdAt?.[pubkey] ?? 0) > 0) verified[pubkey] = profile;
+    else hints[pubkey] = profile;
+  }
+  if (Object.keys(verified).length > 0) {
+    cache.ingestVerifiedProfiles(verified, createdAt ?? {}, source, undefined, eventId);
+  }
+  if (Object.keys(hints).length > 0) cache.ingestProfileHints(hints, source);
+}
 
 export function ingestSocialGraph(
   cache: NostrEntityCache,
@@ -33,11 +50,7 @@ export function ingestProfiles(
   cache: NostrEntityCache,
   resolved: ResolvedProfiles,
 ): void {
-  cache.ingestProfileMetadata(
-    resolved.profiles,
-    DIRECT_METADATA_SEEN_AT,
-    resolved.tier,
-  );
+  ingestByEvidence(cache, resolved.profiles, resolved.createdAt, resolved.eventId, resolved.tier);
 }
 
 export function ingestProfileStats(
@@ -45,15 +58,19 @@ export function ingestProfileStats(
   resolved: ResolvedProfileStats,
 ): void {
   if (resolved.metadata) {
-    cache.ingestProfileMetadata(
+    ingestByEvidence(
+      cache,
       { [resolved.pubkey]: resolved.metadata },
-      DIRECT_METADATA_SEEN_AT,
+      { [resolved.pubkey]: resolved.metadataCreatedAt },
+      { [resolved.pubkey]: resolved.metadataEventId },
       resolved.tier,
     );
   }
   cache.ingestProfileStats({
     pubkey: resolved.pubkey,
     metadata: resolved.metadata,
+    metadataCreatedAt: resolved.metadataCreatedAt,
+    metadataEventId: resolved.metadataEventId,
     followersCount: resolved.followersCount,
     followingCount: resolved.followingCount,
     noteCount: resolved.noteCount,
@@ -80,10 +97,20 @@ export function ingestSearchHits(
   hits: readonly ProfileSearchHit[],
   source: CacheSource,
 ): void {
-  const metadata: Record<string, ProfileSearchHit["metadata"]> = {};
+  const seeds: Record<string, ProfileSearchHit["metadata"]> = {};
+  const events: Record<string, ProfileSearchHit["metadata"]> = {};
+  const createdAt: Record<string, number> = {};
+  const eventId: Record<string, string> = {};
   for (const hit of hits) {
-    if (Object.keys(hit.metadata).length > 0)
-      metadata[hit.pubkey] = hit.metadata;
+    if (hit.metadataCreatedAt !== undefined && hit.metadataCreatedAt > 0) {
+      // A verified event is ingested even when it is empty: an empty profile
+      // removes what an older event said, the Lightning address included.
+      events[hit.pubkey] = hit.metadata;
+      createdAt[hit.pubkey] = hit.metadataCreatedAt;
+      if (hit.metadataEventId !== undefined) eventId[hit.pubkey] = hit.metadataEventId;
+    } else if (Object.keys(hit.metadata).length > 0) {
+      seeds[hit.pubkey] = hit.metadata;
+    }
     const stats = {
       pubkey: hit.pubkey,
       followersCount: numberOrUndefined(hit.followers),
@@ -106,18 +133,28 @@ export function ingestSearchHits(
     }
     cache.ingestProfileStats(stats);
   }
-  if (Object.keys(metadata).length > 0) {
-    // Search metadata is a kind-0 whose `created_at` the hit does not carry:
-    // seed it at zero confidence so it fills gaps and never outranks a fetch.
-    cache.ingestProfileMetadata(metadata, 0, source);
+  if (Object.keys(events).length > 0) {
+    // The tier returned the kind-0 itself and verified it (Primal, relays):
+    // cached whole, at its event time. But it is NOT stamped as fetched. A
+    // search index answers with the copy it happens to hold, which can be
+    // older than the person's current profile, and a record counted as fresh
+    // is not asked for again for a day. Left unstamped, the result rows ask
+    // every source for these people once, in one batched request.
+    const neverFetched = Object.fromEntries(Object.keys(events).map((pubkey) => [pubkey, 0]));
+    cache.ingestVerifiedProfiles(events, createdAt, source, neverFetched, eventId);
+  }
+  if (Object.keys(seeds).length > 0) {
+    // An index entry with no verified event behind it: a display hint. It
+    // carries no payment address and never changes a verified record.
+    cache.ingestProfileHints(seeds, source);
   }
 }
 
 /**
  * nagg's `identities` map, from whichever route carried it (profile, search,
  * discovery, reviews, mint info, the AI provider directory): each entry's
- * figures go to the profile stats and its kind-0 fields seed the profile
- * record at low confidence. One writer for every route, so the six shapes
+ * figures go to the profile stats and its kind-0 fields go in as a display
+ * hint (name, picture; never a payment address). One writer for every route, so the six shapes
  * those routes used to spell an operator in collapse into one cache entry.
  */
 export function ingestIdentities(
@@ -155,8 +192,9 @@ export function ingestIdentities(
     }
   }
   if (Object.keys(metadata).length > 0) {
-    // No kind-0 `created_at` travels with it: zero confidence, fills gaps only.
-    cache.ingestProfileMetadata(metadata, 0, source);
+    // No verified kind-0 travels with it: a display hint. The cache drops the
+    // payment and identity fields.
+    cache.ingestProfileHints(metadata, source);
   }
 }
 

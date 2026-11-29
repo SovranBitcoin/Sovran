@@ -1,21 +1,27 @@
 import { useWarmNip05Profiles } from '@/shared/hooks/useWarmNip05Profiles';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 import { NEARBY_PAYMENT_PREFIX, nearbyPayments } from '../lib/nearbyPayments';
+import {
+  isNearbyRadioHeld,
+  isPublicMeshHeld,
+  provideWalletCheck,
+  subscribeNearbyRadio,
+} from '../lib/nearbyRadio';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 import { useBalanceContext, useMints } from '@cashu/coco-react';
 import { isTestnutUnit } from 'wallet';
 import { useStandingPaymentRequest } from 'wallet/react';
 import {
   startBLE,
   stopBLE,
+  BLEDeadlineError,
   getBLEPeers,
   addBLEStateListener,
   addBLEPeerListener,
   addBLEPrivateMessageListener,
   startBLEPrivateChat,
   sendBLEPrivateMessage,
-  isPublicBLEMesh,
   type BLEPeer,
 } from 'bitchat-module';
 import { useBitchatNickname } from '@/features/bitchat/hooks/useBitchatNickname';
@@ -46,7 +52,108 @@ import {
   type VerifiedNearbyCapability,
 } from '../lib/nearbyCapability';
 
-/** One warm directory for the account, independent of Send and NutDrop screens. */
+/**
+ * How long Bluetooth outlives the last hold, so moving between two nearby views or a
+ * brief `inactive` does not restart the mesh. Going to the background ends it at once.
+ */
+const RELEASE_GRACE_MS = 400;
+/** The wait before a failed start or stop is tried again: 1, 2, 4, then every 10 s. */
+const retryMs = (failures: number) => (failures < 3 ? 1_000 * 2 ** failures : 10_000);
+/** Failed stops tried again like that; then every minute, in the foreground only. */
+const STOP_RETRIES = 8;
+
+// The one place that commands native Bluetooth. A start is issued only when
+// nothing is in flight, so it follows from the holds of that moment; a stop is
+// issued at once (the module drops a stopped account's messages from then on).
+// All of it outlives the mounted owner: a wallet that closed still owes a stop.
+const radio = {
+  inFlight: 0,
+  /** What native may be running: set as a start is issued, cleared only by a stop that succeeded. */
+  mesh: null as { publicMesh: boolean; published: boolean } | null,
+  /** A public start is with native, which cannot call it off. */
+  joiningPublic: false,
+  /** The stop that must succeed before anything starts, and how often it has failed. */
+  teardown: null as { failures: number; again(): void } | null,
+  /** The mounted owner's; run after every command. */
+  settle: null as (() => void) | null,
+};
+
+function reportRadio(error: unknown): void {
+  bitchatLog.debug('bitchat.discovery.retry', {
+    error: error instanceof Error ? error.name : 'unknown',
+  });
+}
+
+function command(action: Promise<void>, onFailed: () => void, onDone?: () => void): void {
+  radio.inFlight += 1;
+  void action
+    .then(onDone, (error: unknown) => {
+      reportRadio(error);
+      onFailed();
+      if (!(error instanceof BLEDeadlineError)) return;
+      // Native answered after all, so what it runs now is unknown again.
+      void error.landed.then(() => {
+        tearDown();
+        radio.settle?.();
+      }, reportRadio);
+    })
+    .then(() => {
+      radio.inFlight -= 1;
+      radio.joiningPublic = false;
+      radio.settle?.();
+    })
+    .catch(reportRadio);
+}
+
+/** Stops native, trying until a stop succeeds. Nothing starts before one has. */
+function tearDown(): void {
+  if (radio.teardown) return radio.teardown.again();
+  let pending = false;
+  let repeat = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  const attempt = () => {
+    if (retry) clearTimeout(retry);
+    retry = null;
+    pending = true;
+    repeat = false;
+    command(
+      stopBLE(),
+      () => {
+        pending = false;
+        teardown.failures += 1;
+        const soon = teardown.failures <= STOP_RETRIES;
+        if (soon || AppState.currentState !== 'background')
+          retry = setTimeout(attempt, soon ? retryMs(teardown.failures - 1) : 60_000);
+      },
+      () => {
+        pending = false;
+        if (repeat) return attempt();
+        holds();
+        appStates.remove();
+        radio.teardown = null;
+        radio.mesh = null;
+      }
+    );
+  };
+  // The stop in flight may have run before what asks for another.
+  const again = () => (pending ? void (repeat = true) : attempt());
+  const teardown = { failures: 0, again };
+  const changed = () => {
+    if (pending) return;
+    teardown.failures = 0;
+    attempt();
+  };
+  const holds = subscribeNearbyRadio(changed);
+  const appStates = AppState.addEventListener('change', changed);
+  radio.teardown = teardown;
+  attempt();
+}
+
+/**
+ * The account's nearby directory. Bluetooth runs only while a view holds the
+ * radio (`useNearbyRadio`) and the app is in the foreground; the payment
+ * journal is pumped regardless, because it also delivers over Nostr.
+ */
 export function useNearbyDiscovery(): void {
   const nickname = useBitchatNickname();
   const profileScope = useBitchatProfileScope();
@@ -167,12 +274,18 @@ export function useNearbyDiscovery(): void {
       if (state === 'active') pump();
     });
     const interval = setInterval(pump, 5_000);
+    // Coco waits for its listeners, so these only start the attempt.
+    const attempt = ({ operationId }: { operationId: string }) =>
+      void payments.sendSettled(operationId, keys.privateKey, nickname).catch(reportRadio);
+    const sends = [manager.on('send:pending', attempt), manager.on('send:rolled-back', attempt)];
     pump();
     return () => {
       disposed = true;
       messages.remove();
       foreground.remove();
       clearInterval(interval);
+      for (const off of sends) off();
+      payments.release();
     };
   }, [keys, identityMaterial, nickname]);
 
@@ -184,31 +297,63 @@ export function useNearbyDiscovery(): void {
       bitchatLog.warn('bitchat.discovery.identity_unusable');
       return;
     }
-    let disposed = false;
+    const ourPeerID = nearbyNoiseIdentity(identityMaterial.noisePrivateKeyHex).peerID;
+    // Desired state: Bluetooth runs exactly while the radio is held and the app is
+    // not in the background, on the public mesh exactly while a hold asks for it.
+    let appState: AppStateStatus = AppState.currentState;
+    // Views let go when `inactive`; a payment's first delivery does not (ADR 0023).
+    const awake = () => appState === 'active' || appState === 'inactive';
+    const wanted = () =>
+      isNearbyRadioHeld() && awake() && getBitchatProfileScope() === profileScope;
+    /** Bluetooth powered on, so native is asked to start again. */
+    let startAgain = false;
+    /** Ends what runs alongside the mesh: its listeners and the poll. */
+    let closeRun: (() => void) | null = null;
+    let grace: ReturnType<typeof setTimeout> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
+    const cancelGrace = () => {
+      if (grace) clearTimeout(grace);
+      grace = null;
+    };
+    const cancelRetry = () => {
+      if (retry) clearTimeout(retry);
+      retry = null;
+    };
+
+    // Everything learned from one mesh. It proves nothing about a device on another.
     const capabilities = new Map<string, VerifiedNearbyCapability>();
     const sent = new Map<string, { at: number; creq: string | null; fingerprint: string }>();
     const handshakes = new Map<string, number>();
     let peerCursor = 0;
-    const ourPeerID = nearbyNoiseIdentity(identityMaterial.noisePrivateKeyHex).peerID;
-    const current = () => !disposed && getBitchatProfileScope() === profileScope;
-    const report = (error: unknown) =>
-      bitchatLog.debug('bitchat.discovery.retry', {
-        error: error instanceof Error ? error.name : 'unknown',
-      });
+    const forgetMesh = (failed?: { startFailed: boolean }) => {
+      if (radio.mesh) radio.mesh.published = false;
+      capabilities.clear();
+      sent.clear();
+      handshakes.clear();
+      peerCursor = 0;
+      useBLEPeerDirectory.setState({ peers: [], session: null, ...failed });
+    };
+    /** The capability that makes this device, as authenticated now, a verified wallet. */
+    const verifiedWallet = (peer: BLEPeer, now: number) => {
+      const cap = capabilities.get(peer.peerID);
+      return cap && cap.expiresAt > now && cap.fingerprint === peer.authenticatedNoiseFingerprint
+        ? cap
+        : null;
+    };
+    const usable = () => wanted() && !!radio.mesh?.published;
     const refresh = () => {
-      if (!current()) return;
+      if (!usable()) return;
       const now = Date.now();
       const raw = filterFreshBLEPeers(getBLEPeers(), now);
       const next: BLEPeer[] = raw.map((peer) => {
-        const cap = capabilities.get(peer.peerID);
-        const valid =
-          cap && cap.expiresAt > now && cap.fingerprint === peer.authenticatedNoiseFingerprint;
+        const cap = verifiedWallet(peer, now);
         // Native favorites and announces are self-assertions, not payment identity.
         return {
           ...peer,
-          nostrPubkeyHex: valid ? cap.nostrPubkeyHex : undefined,
-          creq: valid ? (cap.creq ?? undefined) : undefined,
-          walletCapabilityExpiresAt: valid ? cap.expiresAt : undefined,
+          nostrPubkeyHex: cap?.nostrPubkeyHex,
+          creq: cap?.creq ?? undefined,
+          walletCapabilityExpiresAt: cap?.expiresAt,
         };
       });
       if (!areBLEPeerSnapshotsEquivalent(useBLEPeerDirectory.getState().peers, next))
@@ -219,7 +364,7 @@ export function useNearbyDiscovery(): void {
       peerCursor = raw.length ? (peerCursor + page.length) % raw.length : 0;
       for (const peer of page) {
         // Unknown stock clients must never receive wallet control messages.
-        if (isPublicBLEMesh() && !capabilities.has(peer.peerID)) continue;
+        if (radio.mesh?.publicMesh && !verifiedWallet(peer, now)) continue;
         const fingerprint = peer.authenticatedNoiseFingerprint;
         if (!fingerprint) {
           if (
@@ -229,7 +374,7 @@ export function useNearbyDiscovery(): void {
           ) {
             handshakes.set(peer.peerID, now);
             handshakeBudget--;
-            void startBLEPrivateChat(peer.peerID).catch(report);
+            void startBLEPrivateChat(peer.peerID).catch(reportRadio);
           }
           continue;
         }
@@ -249,15 +394,16 @@ export function useNearbyDiscovery(): void {
           input.creq,
           now
         );
-        sent.set(peer.peerID, { at: now, creq: input.creq, fingerprint });
+        const record = { at: now, creq: input.creq, fingerprint };
+        sent.set(peer.peerID, record);
         void sendBLEPrivateMessage({
           peerID: peer.peerID,
           content: message,
           nickname,
           messageID: `cap-${ourPeerID}-${now}`,
         }).catch((error) => {
-          sent.delete(peer.peerID);
-          report(error);
+          if (sent.get(peer.peerID) === record) sent.delete(peer.peerID);
+          reportRadio(error);
         });
       }
       // Bound hostile discovery churn as well as work per tick.
@@ -266,48 +412,115 @@ export function useNearbyDiscovery(): void {
       for (const [id, at] of handshakes) if (now - at > 120_000) handshakes.delete(id);
       for (const [id, value] of sent) if (now - value.at > 120_000) sent.delete(id);
     };
-    const messages = addBLEPrivateMessageListener((event) => {
-      if (!current() || event.isOwn || !event.content.startsWith(CAPABILITY_PREFIX)) return;
-      const peer = getBLEPeers().find((candidate) => candidate.peerID === event.peerID);
-      const cap = verifyNearbyCapability(event.content, peer?.authenticatedNoiseFingerprint);
-      if (
-        !cap ||
-        (capabilities.get(event.peerID)?.issuedAt ?? 0) > cap.issuedAt ||
-        (capabilities.size >= 64 && !capabilities.has(event.peerID))
-      )
-        return;
-      capabilities.set(event.peerID, cap);
-      refresh();
-    });
-    const start = () => {
-      if (!current() || AppState.currentState !== 'active') return;
-      void startBLE({
-        nickname: nickname || 'sovran',
-        profileScope,
-        identityMaterial,
-        creq: null,
-      })
-        .then(refresh)
-        .catch(report);
+    const openRun = () => {
+      const messages = addBLEPrivateMessageListener((event) => {
+        if (!usable() || event.isOwn || !event.content.startsWith(CAPABILITY_PREFIX)) return;
+        const peer = getBLEPeers().find((candidate) => candidate.peerID === event.peerID);
+        const cap = verifyNearbyCapability(event.content, peer?.authenticatedNoiseFingerprint);
+        if (
+          !cap ||
+          (capabilities.get(event.peerID)?.issuedAt ?? 0) > cap.issuedAt ||
+          (capabilities.size >= 64 && !capabilities.has(event.peerID))
+        )
+          return;
+        capabilities.set(event.peerID, cap);
+        refresh();
+      });
+      const state = addBLEStateListener((event) => {
+        if (event.state !== 'poweredOn' || !wanted()) return;
+        startAgain = true;
+        cancelRetry();
+        settle();
+      });
+      const updates = addBLEPeerListener(refresh);
+      const interval = setInterval(refresh, 3_000);
+      closeRun = () => {
+        closeRun = null;
+        for (const listener of [messages, updates, state]) listener.remove();
+        clearInterval(interval);
+      };
     };
-    const state = addBLEStateListener((event) => {
-      if (event.state === 'poweredOn') start();
+    const stop = () => {
+      cancelGrace();
+      cancelRetry();
+      closeRun?.();
+      startAgain = false;
+      failures = 0;
+      forgetMesh({ startFailed: false });
+      if (radio.mesh && !radio.teardown) tearDown();
+    };
+    const start = (publicMesh: boolean) => {
+      startAgain = false;
+      // A power-on restart finds the mesh already up and keeps its session.
+      const issued = { publicMesh, published: radio.mesh?.published ?? false };
+      radio.mesh = issued;
+      command(
+        startBLE({
+          nickname: nickname || 'sovran',
+          profileScope,
+          identityMaterial,
+          creq: null,
+          publicMesh: () =>
+            (radio.joiningPublic = issued.publicMesh = wanted() && isPublicMeshHeld()),
+        }),
+        () => {
+          // Not running, whatever a failed start or the mesh before it left up.
+          if (radio.teardown) return;
+          forgetMesh({ startFailed: true });
+          tearDown();
+          retry = setTimeout(() => {
+            cancelRetry();
+            settle();
+          }, retryMs(failures));
+          failures += 1;
+        }
+      );
+    };
+    const settle = () => {
+      // Nobody wants the public mesh that is coming up: stop it as soon as it is.
+      if (radio.joiningPublic && !radio.teardown && !isPublicMeshHeld()) stop();
+      if (!wanted()) {
+        cancelRetry();
+        // Only leaving the radio altogether waits; nothing is started meanwhile.
+        if (!closeRun) return;
+        if (appState === 'background') stop();
+        else if (!grace) grace = setTimeout(stop, RELEASE_GRACE_MS);
+        return;
+      }
+      cancelGrace();
+      if (!closeRun) openRun();
+      const publicMesh = isPublicMeshHeld();
+      // Native restarts the mesh to change its service.
+      if (radio.mesh && (radio.teardown || radio.mesh.publicMesh !== publicMesh)) forgetMesh();
+      if (radio.teardown?.failures) useBLEPeerDirectory.setState({ startFailed: true });
+      if (radio.inFlight > 0 || radio.teardown || retry) return;
+      if (startAgain || radio.mesh?.publicMesh !== publicMesh) {
+        start(publicMesh);
+      } else if (!radio.mesh.published) {
+        radio.mesh.published = true;
+        failures = 0;
+        useBLEPeerDirectory.setState({ session: { publicMesh }, startFailed: false });
+        refresh();
+      }
+    };
+    radio.settle = settle;
+    provideWalletCheck((peerID, nostrPubkeyHex) => {
+      if (!usable() || radio.mesh?.publicMesh) return false;
+      const now = Date.now();
+      const peer = filterFreshBLEPeers(getBLEPeers(), now).find((one) => one.peerID === peerID);
+      return !!peer && verifiedWallet(peer, now)?.nostrPubkeyHex === nostrPubkeyHex;
     });
-    const foreground = AppState.addEventListener('change', (state) => {
-      if (state === 'active') start();
+    const holds = subscribeNearbyRadio(settle);
+    const appStates = AppState.addEventListener('change', (next) => {
+      appState = next;
+      settle();
     });
-    const updates = addBLEPeerListener(refresh);
-    const interval = setInterval(refresh, 3_000);
-    start();
+    settle();
     return () => {
-      disposed = true;
-      messages.remove();
-      updates.remove();
-      state.remove();
-      foreground.remove();
-      clearInterval(interval);
-      useBLEPeerDirectory.setState({ peers: [] });
-      void stopBLE().catch(report);
+      radio.settle = null;
+      holds();
+      appStates.remove();
+      stop();
     };
   }, [identityMaterial, nickname, profileScope]);
 }

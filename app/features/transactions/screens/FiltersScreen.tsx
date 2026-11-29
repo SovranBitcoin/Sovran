@@ -44,6 +44,7 @@ import {
   transactionsRouteParams,
   type TransactionFilters,
 } from '../components/TransactionsFilterContext';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 const PAYMENT_TYPE_OPTIONS = {
   all: { label: 'All', icon: 'fluent:apps-16-filled' },
@@ -226,32 +227,34 @@ export function FiltersScreen() {
       }>
       <View className="px-4 pb-4">
         <Section title="Mint">
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View className="flex-row items-center gap-2 pr-4">
-              {mintOptions.map((mint) => (
-                <CapsuleButton
-                  key={mint.mintUrl}
-                  label={mint.name}
-                  iconNode={
-                    mint.mintUrl !== 'all' ? (
-                      <MintIcon
-                        iconUrl={mint.icon_url}
-                        size={22}
-                        name={mint.name}
-                        alt={`${mint.name} icon`}
-                      />
-                    ) : undefined
-                  }
-                  isActive={mintUrl === mint.mintUrl}
-                  selectedVariant="contrast"
-                  fitContent
-                  accessibilityRole="radio"
-                  onPress={() => change({ mintUrl: mint.mintUrl })}
-                  testID={`filter-mint-${mint.mintUrl}`}
-                />
-              ))}
-            </View>
-          </ScrollView>
+          <ScrollHapticsBoundary>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row items-center gap-2 pr-4">
+                {mintOptions.map((mint) => (
+                  <CapsuleButton
+                    key={mint.mintUrl}
+                    label={mint.name}
+                    iconNode={
+                      mint.mintUrl !== 'all' ? (
+                        <MintIcon
+                          iconUrl={mint.icon_url}
+                          size={22}
+                          name={mint.name}
+                          alt={`${mint.name} icon`}
+                        />
+                      ) : undefined
+                    }
+                    isActive={mintUrl === mint.mintUrl}
+                    selectedVariant="contrast"
+                    fitContent
+                    accessibilityRole="radio"
+                    onPress={() => change({ mintUrl: mint.mintUrl })}
+                    testID={`filter-mint-${mint.mintUrl}`}
+                  />
+                ))}
+              </View>
+            </ScrollView>
+          </ScrollHapticsBoundary>
         </Section>
 
         <Section title="Currency">

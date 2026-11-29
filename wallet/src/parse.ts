@@ -50,6 +50,7 @@ const KNOWN_BIP321_KEYS = new Set([
   "bcrt",
 ]);
 
+const FORM_ENCODED_BIP321_KEYS = new Set(["label", "message"]);
 const UNSUPPORTED_REQUIRED_BIP321_KEYS = new Set(["req-pop", "req-pj"]);
 const ONCHAIN_ADDRESS_PARAM_KEYS = new Set(["bc", "tb", "bcrt"]);
 const ONCHAIN_INSTRUCTION_PARAM_KEYS = new Set(["pay", "sp"]);
@@ -343,7 +344,27 @@ function parseBip321Container(input: string): Bip321Container | null {
   >;
 
   try {
-    const url = new URL(trimmed.replace(/^bitcoin:/i, "bitcoin://x/"));
+    // A BIP-321 query is RFC 3986, not a web form: `+` is a plus. Reading it
+    // as a space (what `searchParams` does) breaks a standard-base64 creqA or
+    // a BOLT12 offer written into the URI unescaped. Only the free-text
+    // fields keep the form reading, for wallets that write spaces that way,
+    // and only for a raw `+`: it is rewritten before percent-decoding, so an
+    // escaped `%2B` stays a plus everywhere. Which field a pair is, is asked
+    // of its name once decoded: `%6cabel` is `label`.
+    const [head, ...rest] = trimmed.split("?");
+    const query = rest
+      .join("?")
+      .split("&")
+      .map((pair) => {
+        const key = safeDecodeURIComponent(pair.split("=", 1)[0]).toLowerCase();
+        return pair.replace(
+          /\+/g,
+          FORM_ENCODED_BIP321_KEYS.has(key) ? "%20" : "%2B",
+        );
+      })
+      .join("&");
+    const literalPlus = query.length > 0 ? `${head}?${query}` : head;
+    const url = new URL(literalPlus.replace(/^bitcoin:/i, "bitcoin://x/"));
     const path = url.pathname.replace(/^\/+/, "");
     address = path && path !== "x" ? path : null;
 

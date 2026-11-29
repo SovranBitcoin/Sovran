@@ -2763,8 +2763,17 @@ exports[`persisted schema drift nostr-metadata-cache schema matches the golden s
                 "maxLength": 2048,
                 "type": "string",
               },
+              "createdAt": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer",
+              },
               "displayName": {
                 "maxLength": 512,
+                "type": "string",
+              },
+              "eventId": {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string",
               },
               "fetchedAt": {
@@ -2791,6 +2800,9 @@ exports[`persisted schema drift nostr-metadata-cache schema matches the golden s
               "picture": {
                 "maxLength": 2048,
                 "type": "string",
+              },
+              "verified": {
+                "type": "boolean",
               },
               "website": {
                 "maxLength": 2048,
@@ -2828,8 +2840,17 @@ exports[`persisted schema drift nostr-metadata-cache schema matches the golden s
                 "maxLength": 2048,
                 "type": "string",
               },
+              "createdAt": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer",
+              },
               "displayName": {
                 "maxLength": 512,
+                "type": "string",
+              },
+              "eventId": {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string",
               },
               "fetchedAt": {
@@ -2856,6 +2877,9 @@ exports[`persisted schema drift nostr-metadata-cache schema matches the golden s
               "picture": {
                 "maxLength": 2048,
                 "type": "string",
+              },
+              "verified": {
+                "type": "boolean",
               },
               "website": {
                 "maxLength": 2048,

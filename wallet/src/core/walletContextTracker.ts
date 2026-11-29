@@ -5,30 +5,13 @@
 // WalletContext. Framework-agnostic — no React dependency.
 // ---------------------------------------------------------------------------
 
-import type { CoreProof, Manager } from '@cashu/coco-core';
+import type { Manager } from '@cashu/coco-core';
 import { amountToNumber } from '../amount';
+import { readNotesByUnit, type HeldNotes } from '../heldNotes';
 import { getKeysetUnits } from './keysetUnits';
 import { errField, logger, mintUrlFields } from '../logger';
 import { deriveMintMethodCapabilityMapFromTrustedMints } from '../mint-capabilities';
 import type { WalletContext } from '../types';
-
-// Reach past coco's `private` ProofService to get the ready (UNSPENT,
-// unreserved) proofs for one mint. The public surface only exposes balance
-// totals; the tracker needs the per-proof amount distribution to drive
-// offline-amount composition. Cast lives here because the tracker is the
-// only intra-package consumer; sovran-side reach-ins live in
-// sovran-app/shared/lib/cashu/managerInternals.ts.
-function getReadyProofs(
-  manager: Manager,
-  mintUrl: string,
-): Promise<CoreProof[]> {
-  return (
-    manager as unknown as {
-      proofService: { getReadyProofs(mintUrl: string): Promise<CoreProof[]> };
-    }
-  ).proofService.getReadyProofs(mintUrl);
-}
-
 
 interface WalletContextTrackerConfig {
   getPreferredMintUrl?: () => string | undefined;
@@ -90,7 +73,11 @@ export function createWalletContextTracker(
     mintInfo?: unknown;
     keysetUnits?: string[];
   }[] = [];
-  let proofsByMint: Record<string, { amount: number; unit: string }[]> = {};
+  // Mints whose notes were read at the last refresh, and those that could not
+  // be: their notes are unknown, which is not the same as holding none.
+  let noteMints: string[] = [];
+  let notesUnavailable: string[] = [];
+  let proofAmountsByUnit: Record<string, Record<string, HeldNotes>> = {};
   let balancesByMintAndUnit: Record<string, Record<string, number>> = {};
   let unitBalances: Record<string, Record<string, number>> = {};
   let revision = 0;
@@ -139,12 +126,9 @@ export function createWalletContextTracker(
         ]),
       ),
       proofAmounts: Object.fromEntries(
-        Object.entries(proofsByMint).map(([url, proofs]) => [
+        noteMints.map((url) => [
           url,
-          proofs
-            .filter((p) => p.unit === unit)
-            .map((p) => p.amount)
-            .sort((a, b) => a - b),
+          proofAmountsByUnit[unit]?.[url] ?? [],
         ]),
       ),
       mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints(
@@ -182,7 +166,7 @@ export function createWalletContextTracker(
       listenerCount: listeners.size,
       trustedMintCount: trustedMints.length,
       balanceMintCount: Object.keys(balancesByMintAndUnit).length,
-      proofMintCount: Object.keys(proofsByMint).length,
+      proofMintCount: noteMints.length,
     });
     listeners.forEach((fn) => fn());
   }
@@ -215,30 +199,23 @@ export function createWalletContextTracker(
         manager.wallet.balances.byMintAndUnit(),
       ]);
 
-      const proofs: Record<string, { amount: number; unit: string }[]> =
-        Object.fromEntries(
-          await Promise.all(
-            mints.map(async (mint) => {
-              const mintUrl = (mint as TrustedMint).mintUrl;
-              try {
-                const ready = await getReadyProofs(manager, mintUrl);
-                return [
-                  mintUrl,
-                  ready.map((p) => ({
-                    amount: amountToNumber(p.amount),
-                    unit: (p.unit || 'sat').toLowerCase(),
-                  })),
-                ] as const;
-              } catch (e) {
-                logger.warn('walletContextTracker.getReadyProofs.failed', {
-                  ...mintUrlFields(mintUrl),
-                  error: errField(e),
-                });
-                return [mintUrl, []] as const;
-              }
-            }),
-          ),
-        );
+      const unreadable: string[] = [];
+      const notes: Record<string, Record<string, HeldNotes>> = {};
+      await Promise.all(
+        mints.map(async (mint) => {
+          const mintUrl = (mint as TrustedMint).mintUrl;
+          try {
+            notes[mintUrl] = await readNotesByUnit(manager, mintUrl);
+          } catch (e) {
+            // Never an empty list, which reads as "holds no notes".
+            logger.error('walletContextTracker.notes.unavailable', {
+              ...mintUrlFields(mintUrl),
+              error: errField(e),
+            });
+            unreadable.push(mintUrl);
+          }
+        }),
+      );
 
       const keysetUnitsByMint: Record<string, string[] | undefined> =
         Object.fromEntries(
@@ -282,7 +259,14 @@ export function createWalletContextTracker(
           (unitBalances[unit] ??= {})[mintUrl] = balance;
         }
       }
-      proofsByMint = proofs;
+      noteMints = Object.keys(notes);
+      notesUnavailable = unreadable;
+      proofAmountsByUnit = {};
+      for (const [mintUrl, byUnit] of Object.entries(notes)) {
+        for (const [unit, held] of Object.entries(byUnit)) {
+          (proofAmountsByUnit[unit] ??= {})[mintUrl] = held;
+        }
+      }
       revision += 1;
       consecutiveFailures = 0;
       logger.info('walletContextTracker.refresh.done', {
@@ -290,7 +274,7 @@ export function createWalletContextTracker(
         revision,
         trustedMintCount: trustedMints.length,
         balanceMintCount: Object.keys(balancesByMintAndUnit).length,
-        proofMintCount: Object.keys(proofsByMint).length,
+        proofMintCount: noteMints.length,
         listenerCount: listeners.size,
       });
 
@@ -363,6 +347,8 @@ export function createWalletContextTracker(
         unitBalances,
         mintMethodCapabilities: view.mintMethodCapabilities,
         proofAmounts: view.proofAmounts,
+        proofAmountsByUnit,
+        notesUnavailable,
         preferredMintUrl: config?.getPreferredMintUrl?.(),
       };
     },
@@ -391,7 +377,7 @@ export function createWalletContextTracker(
         listenerCount: listeners.size,
         trustedMintCount: trustedMints.length,
         balanceMintCount: Object.keys(balancesByMintAndUnit).length,
-        proofMintCount: Object.keys(proofsByMint).length,
+        proofMintCount: noteMints.length,
       });
       unsubscribes.forEach((unsub) => unsub());
       listeners.clear();

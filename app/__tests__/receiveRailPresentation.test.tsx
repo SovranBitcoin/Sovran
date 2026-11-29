@@ -18,7 +18,21 @@ const mockQuote = jest.fn<unknown, unknown[]>(() => ({
 let mockSupports = true;
 let mockRail = 'bolt12';
 let mockActiveUnit = 'sat';
-const mockManager = {};
+const mockTrustListeners = new Map<string, Set<() => void>>();
+const mockIsTrustedMint = jest.fn(async (_mintUrl: string) => true);
+const mockManager = {
+  on: (event: string, handler: () => void) => {
+    const handlers = mockTrustListeners.get(event) ?? new Set<() => void>();
+    handlers.add(handler);
+    mockTrustListeners.set(event, handlers);
+    return () => handlers.delete(handler);
+  },
+  mint: { isTrustedMint: (mintUrl: string) => mockIsTrustedMint(mintUrl) },
+};
+const mockEmit = (event: string) => mockTrustListeners.get(event)?.forEach((handler) => handler());
+// Each focus effect registers here; `mockRefocus` runs a blur + focus.
+const mockFocusEffects = new Set<() => void>();
+const mockRefocus = () => [...mockFocusEffects].forEach((refocus) => refocus());
 jest.mock('@/features/receive/components/OnchainDepositLimitsCard', () => ({
   OnchainDepositLimitsCard: () => null,
 }));
@@ -28,6 +42,21 @@ jest.mock('expo-router', () => ({
     navigate: (...args: unknown[]) => mockNavigate(...args),
   },
   Stack: { Screen: () => null },
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    useEffect(() => {
+      let cleanup = effect();
+      const refocus = () => {
+        cleanup?.();
+        cleanup = effect();
+      };
+      mockFocusEffects.add(refocus);
+      return () => {
+        mockFocusEffects.delete(refocus);
+        cleanup?.();
+      };
+    }, [effect]);
+  },
 }));
 jest.mock('wallet/react', () => ({
   useReusableMintQuote: (...args: unknown[]) => mockQuote(...args),
@@ -53,6 +82,7 @@ jest.mock('@/shared/hooks/useMintInfo', () => ({ useMintInfo: () => null }));
 // Each poll of the standing address hands the tab a fresh summary object; a
 // test publishes one with `mockReportMempool` and the tab re-renders on it.
 let mockMempoolSummary: { totalReceivedSats: number } | null = null;
+const mockMempoolCalls: unknown[][] = [];
 const mockMempoolListeners = new Set<() => void>();
 const mockReportMempool = (summary: { totalReceivedSats: number } | null) => {
   mockMempoolSummary = summary;
@@ -65,9 +95,10 @@ jest.mock('@/shared/hooks/useMempoolAddressSummary', () => {
     return () => mockMempoolListeners.delete(listener);
   };
   return {
-    useMempoolAddressSummary: () => ({
-      summary: useSyncExternalStore(subscribe, () => mockMempoolSummary),
-    }),
+    useMempoolAddressSummary: (...args: unknown[]) => {
+      mockMempoolCalls.push(args);
+      return { summary: useSyncExternalStore(subscribe, () => mockMempoolSummary) };
+    },
   };
 });
 jest.mock('@/features/receive/lib/standingQuoteIdentityStore', () => ({
@@ -108,13 +139,18 @@ jest.mock('@/features/receive/lib/receiveRailItems', () => ({
   buildBolt12Items: (...args: unknown[]) => mockLoadItems(...args),
   buildOnchainItems: (...args: unknown[]) => mockLoadItems(...args),
   buildPaymentRequestItems: (...args: unknown[]) => mockLoadItems(...args),
-  isRailItemCopyable: () => true,
+  isRailItemCopyable: (status: string) => status === 'reusable' || status === 'awaiting',
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
-jest.mock('@/shared/ui/primitives/Haptics', () => ({ EnhancedHaptics: { copyHaptic: jest.fn() } }));
+jest.mock('@/shared/ui/primitives/Haptics', () => ({
+  ...jest.requireActual<typeof import('@/shared/ui/primitives/Haptics')>(
+    '@/shared/ui/primitives/Haptics'
+  ),
+  EnhancedHaptics: { copyHaptic: jest.fn() },
+}));
 jest.mock('@/shared/ui/primitives/View/View', () => ({
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => (
     <view {...props}>{children}</view>
@@ -287,6 +323,39 @@ describe('receive rail presentation', () => {
       }));
     }
   });
+  it('asks mempool.space about the standing address only while it is on screen', () => {
+    mockQuote.mockImplementation(() => ({
+      quote: { request: 'bc1qstanding', expiry: 10_000_000_000 },
+      error: null,
+      rotate: jest.fn(),
+    }));
+    let renderer!: TestRenderer.ReactTestRenderer;
+    try {
+      act(() => {
+        renderer = TestRenderer.create(
+          <ReceiveReusableQuoteTab {...props} method="onchain" active={false} />
+        );
+      });
+      expect(mockMempoolCalls.at(-1)).toEqual(['bc1qstanding', { enabled: false }]);
+      act(() => renderer.update(<ReceiveReusableQuoteTab {...props} method="onchain" active />));
+      expect(mockMempoolCalls.at(-1)).toEqual(['bc1qstanding', { enabled: true }]);
+      // Unified shows the address while this tab is hidden.
+      act(() =>
+        renderer.update(
+          <ReceiveReusableQuoteTab {...props} method="onchain" active={false} watchDeposits />
+        )
+      );
+      expect(mockMempoolCalls.at(-1)).toEqual(['bc1qstanding', { enabled: true }]);
+    } finally {
+      act(() => renderer?.unmount());
+      mockQuote.mockReset();
+      mockQuote.mockImplementation(() => ({
+        quote: { request: 'lno-fixture', expiry: 10_000_000_000 },
+        error: null,
+        rotate: jest.fn(),
+      }));
+    }
+  });
   it('opens Discover only once on a rapid double tap', () => {
     mockSupports = false;
     let renderer!: TestRenderer.ReactTestRenderer;
@@ -428,8 +497,10 @@ describe('receive rail presentation', () => {
     await act(async () => {
       renderer = TestRenderer.create(<ReceiveRailListScreen />);
     });
-    const press = () =>
-      renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+    // The press guard holds the returned promise until the copy is done.
+    const press = () => {
+      void renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+    };
 
     let write!: { resolve: () => void; reject: (error: Error) => void };
     setStringAsync.mockImplementationOnce(
@@ -450,5 +521,226 @@ describe('receive rail presentation', () => {
     expect(popup.copyPopup).not.toHaveBeenCalled();
     expect(popup.staticPopup).toHaveBeenCalledWith('copy-failed');
     act(() => renderer.unmount());
+  });
+  describe('trust while the list is open', () => {
+    const offer = {
+      key: 'offer',
+      rail: 'bolt12',
+      request: 'lno-offer',
+      status: 'reusable',
+      createdAt: 1,
+      copyTarget: 'bolt12Offer',
+      mintUrl: 'https://mint.example',
+    };
+    const loadingShown = (renderer: TestRenderer.ReactTestRenderer) =>
+      renderer.root.findAllByProps({ testID: 'receive-rail-list-loading' }).length > 0;
+
+    beforeEach(() => {
+      mockRail = 'bolt12';
+      mockLoadItems.mockReset();
+      mockLoadItems.mockResolvedValue([offer]);
+      mockIsTrustedMint.mockReset();
+      mockIsTrustedMint.mockResolvedValue(true);
+    });
+
+    it.each(['mint:trusted', 'mint:untrusted'])(
+      'reloads the list on %s, showing the spinner until it is known',
+      async (event) => {
+        let renderer!: TestRenderer.ReactTestRenderer;
+        await act(async () => {
+          renderer = TestRenderer.create(<ReceiveRailListScreen />);
+        });
+        expect(mockLoadItems).toHaveBeenCalledTimes(1);
+
+        let resolve!: (items: unknown[]) => void;
+        mockLoadItems.mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          })
+        );
+        await act(async () => mockEmit(event));
+        expect(mockLoadItems).toHaveBeenCalledTimes(2);
+        expect(loadingShown(renderer)).toBe(true);
+        await act(async () => resolve([{ ...offer, status: 'inactive' }]));
+        expect(loadingShown(renderer)).toBe(false);
+        act(() => renderer.unmount());
+        expect(mockTrustListeners.get(event)?.size ?? 0).toBe(0);
+      }
+    );
+
+    it('reloads the list each time the screen is focused again', async () => {
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      expect(mockLoadItems).toHaveBeenCalledTimes(1);
+      await act(async () => mockRefocus());
+      expect(mockLoadItems).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
+    });
+
+    it('keeps the rows on screen while a refocus reloads them', async () => {
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      expect(loadingShown(renderer)).toBe(false);
+      // Refocus without letting the reload resolve: no spinner in between.
+      act(() => mockRefocus());
+      expect(mockLoadItems).toHaveBeenCalledTimes(2);
+      expect(loadingShown(renderer)).toBe(false);
+      await act(async () => undefined);
+      expect(loadingShown(renderer)).toBe(false);
+      act(() => renderer.unmount());
+    });
+
+    describe('a refocus reload in flight', () => {
+      const popupMock = () =>
+        jest.requireMock<{
+          copyPopup: jest.Mock;
+          paramPopup: jest.Mock;
+          staticPopup: jest.Mock;
+        }>('@/shared/lib/popup');
+      const clipboard = () => jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
+      const row = (renderer: TestRenderer.ReactTestRenderer) =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0];
+      const mountThenRefocus = async () => {
+        let renderer!: TestRenderer.ReactTestRenderer;
+        await act(async () => {
+          renderer = TestRenderer.create(<ReceiveRailListScreen />);
+        });
+        let settle!: { resolve: (items: unknown[]) => void; reject: (error: Error) => void };
+        mockLoadItems.mockReturnValueOnce(
+          new Promise((resolve, reject) => {
+            settle = { resolve, reject };
+          })
+        );
+        act(() => mockRefocus());
+        return { renderer, settle };
+      };
+
+      beforeEach(() => {
+        clipboard().setStringAsync.mockReset();
+        popupMock().copyPopup.mockClear();
+        popupMock().paramPopup.mockClear();
+        popupMock().staticPopup.mockClear();
+      });
+
+      it('keeps the rows in place but disables them until it settles', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        expect(row(renderer).props.isDisabled).toBe(true);
+        expect(row(renderer).props.accessibilityState).toMatchObject({ disabled: true });
+        expect(row(renderer).props.onPress).toBeUndefined();
+        expect(loadingShown(renderer)).toBe(false);
+        await act(async () => settle.resolve([offer]));
+        expect(row(renderer).props.isDisabled).toBe(false);
+        expect(row(renderer).props.accessibilityState).toMatchObject({ disabled: false });
+        act(() => renderer.unmount());
+      });
+
+      it('blocks a request that completed meanwhile by the normal rule', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        await act(async () => settle.resolve([{ ...offer, status: 'paid' }]));
+        await act(async () => row(renderer).props.onPress());
+        expect(clipboard().setStringAsync).not.toHaveBeenCalled();
+        expect(popupMock().copyPopup).not.toHaveBeenCalled();
+        expect(popupMock().paramPopup).toHaveBeenCalledWith(
+          'action-unavailable',
+          expect.objectContaining({ title: 'Already paid' })
+        );
+        act(() => renderer.unmount());
+      });
+
+      it('copies once when the reload returns the row copyable', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        await act(async () => settle.resolve([offer]));
+        await act(async () => row(renderer).props.onPress());
+        expect(clipboard().setStringAsync).toHaveBeenCalledTimes(1);
+        expect(clipboard().setStringAsync).toHaveBeenCalledWith('lno-offer');
+        act(() => renderer.unmount());
+      });
+
+      it('re-enables the rows as they were when the reload fails', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        await act(async () => settle.reject(new Error('db unavailable')));
+        expect(row(renderer).props.isDisabled).toBe(false);
+        await act(async () => row(renderer).props.onPress());
+        expect(clipboard().setStringAsync).toHaveBeenCalledWith('lno-offer');
+        act(() => renderer.unmount());
+      });
+
+      it('does nothing once the screen is left mid-reload', async () => {
+        const { renderer, settle } = await mountThenRefocus();
+        act(() => renderer.unmount());
+        await act(async () => settle.resolve([offer]));
+        expect(clipboard().setStringAsync).not.toHaveBeenCalled();
+        expect(popupMock().copyPopup).not.toHaveBeenCalled();
+        expect(popupMock().paramPopup).not.toHaveBeenCalled();
+      });
+    });
+
+    it('ignores a second tap while a copy is still in progress', async () => {
+      const clipboard = jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
+      clipboard.setStringAsync.mockReset();
+      let finish!: () => void;
+      clipboard.setStringAsync.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+      );
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      const press = () =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+      await act(async () => {
+        void press();
+        void press();
+      });
+      await act(async () => finish());
+      expect(clipboard.setStringAsync).toHaveBeenCalledTimes(1);
+      // The guard releases once the copy is done.
+      await act(async () => press());
+      expect(clipboard.setStringAsync).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
+    });
+
+    it('does not copy an offer whose mint is no longer trusted when tapped', async () => {
+      const { setStringAsync } = jest.requireMock<{ setStringAsync: jest.Mock }>('expo-clipboard');
+      const popup = jest.requireMock<{ copyPopup: jest.Mock; paramPopup: jest.Mock }>(
+        '@/shared/lib/popup'
+      );
+      setStringAsync.mockClear();
+      popup.copyPopup.mockClear();
+      popup.paramPopup.mockClear();
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      const press = () =>
+        renderer.root.findAllByProps({ testID: 'receive-rail-item-offer' })[0].props.onPress();
+
+      mockIsTrustedMint.mockResolvedValueOnce(false);
+      await act(async () => press());
+      expect(mockIsTrustedMint).toHaveBeenLastCalledWith('https://mint.example');
+      expect(setStringAsync).not.toHaveBeenCalled();
+      expect(popup.copyPopup).not.toHaveBeenCalled();
+      expect(popup.paramPopup).toHaveBeenCalledWith(
+        'action-unavailable',
+        expect.objectContaining({ title: expect.any(String) })
+      );
+      // The stale row is replaced by a fresh read.
+      expect(mockLoadItems).toHaveBeenCalledTimes(2);
+
+      mockIsTrustedMint.mockRejectedValueOnce(new Error('db unavailable'));
+      await act(async () => press());
+      expect(setStringAsync).not.toHaveBeenCalled();
+
+      await act(async () => press());
+      expect(setStringAsync).toHaveBeenCalledWith('lno-offer');
+      act(() => renderer.unmount());
+    });
   });
 });

@@ -256,7 +256,7 @@ export function GeohashChatScreen({
         surface={surface}
         log={bitchatLog}
         messages={blocked ? [] : messages}
-        composerDisabled={blocked}
+        composerDisabled={blocked || (isBleTransport && !isConnected)}
         banner={banner}
         onSend={guardSend(sendMessage)}
         composerPlaceholder="Write here"

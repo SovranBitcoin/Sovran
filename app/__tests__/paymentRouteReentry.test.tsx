@@ -74,7 +74,7 @@ jest.mock('@/runtime/connectivity', () => ({
   useOfflineStatus: () => ({ isOffline: false }),
 }));
 jest.mock('@/features/camera/hooks/useHandleCameraPermission', () => ({
-  useHandleCameraPermission: () => ({ handlePermission: async () => true }),
+  useCameraPermissionGate: () => ({ view: 'camera', requestPermission: jest.fn() }),
 }));
 jest.mock('@/shared/lib/nfc', () => ({
   createNfcAdapter: () => undefined,
@@ -102,7 +102,6 @@ jest.mock('@/shared/lib/popup', () => ({
   nfcEcashSharedPopup: jest.fn(),
   nfcSendFailedPopup: jest.fn(),
   paymentCancelledPopup: jest.fn(),
-  paymentStatusPopup: jest.fn(),
   sendMemoPopup: jest.fn(),
   staticPopup: jest.fn(),
   paramPopup: jest.fn(),
@@ -145,14 +144,12 @@ jest.mock('@/shared/hooks/useMeltQuoteExpiry', () => ({
 }));
 jest.mock('@/shared/hooks/useNostrProfileMetadata', () => ({
   useNostrProfileMetadata: () => ({ metadata: null }),
-  parseRawMetadata: () => null,
 }));
 jest.mock('@/shared/ui/composed/MiddleEllipsisValue', () => ({ MiddleEllipsisValue: () => null }));
 jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));
 jest.mock('@/shared/ui/composed/CopyableValue', () => ({ CopyableValue: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({
   ScreenErrorState: () => 'error state',
-  ScreenLoadingState: () => 'loading state',
 }));
 jest.mock('@/shared/ui/composed/BottomButtons', () => ({
   BottomButtons: ({ children }: React.PropsWithChildren) => <>{children}</>,
@@ -363,7 +360,10 @@ describe('reopening a Lightning send', () => {
     });
 
     expect(testIds()).not.toContain('melt-pay');
+    // A payment already in flight cannot be cancelled (Coco cancels only a
+    // prepared melt), so it is offered Close, never Cancel.
     expect(testIds()).not.toContain('melt-cancel');
+    expect(testIds()).toContain('melt-close');
     expect(moneyCalls()).toEqual([]);
   });
 
@@ -439,6 +439,19 @@ describe('reopening an ecash send (route shell only)', () => {
       createdOffline: false,
       mintWasOffline: false,
     });
+  });
+
+  // Set by the hand-over of a payment request's token, and by nothing else:
+  // a send reopened from history carries no such flag.
+  it('tells the screen when the token was made for a payment request', async () => {
+    await open(<SendTokenRoute where="test.sendToken" />, {
+      sendHistoryEntry: '{}',
+      forPaymentRequest: 'true',
+    });
+    expect(mockSendScreenProps.current).toMatchObject({ forPaymentRequest: true });
+
+    await open(<SendTokenRoute where="test.sendToken" />, { sendHistoryEntry: '{}' });
+    expect(mockSendScreenProps.current).toMatchObject({ forPaymentRequest: false });
   });
 
   it('closes back through the router', async () => {

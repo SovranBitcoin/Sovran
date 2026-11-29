@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react';
 import { Linking } from 'react-native';
+import { setStringAsync } from 'expo-clipboard';
 import { popup } from './engine';
+import { copyPopup, type CopyTarget } from './copy';
+import { popupLog } from '@/shared/lib/logger';
+import { GENERAL_ERROR } from './generalError';
 import type { PopupOverrides } from './types';
 import type { PopupIcon } from '../icons';
 import type { PopupTextSegment } from '../format';
@@ -12,9 +16,6 @@ export { sendMemoPopup } from './sendMemoSheet';
 export { copyTokenAsEmoji } from './emojiPicker';
 export { actionMenuPopup, replaceActionMenuPopup } from './actionMenu';
 export {
-  paymentStatusPopup,
-  swapStatusPopup,
-  isSwapStatusToastMounted,
   paymentCancelledPopup,
   nfcEcashSharedPopup,
   nfcConnectionLostPopup,
@@ -74,12 +75,7 @@ const STATIC_POPUPS = {
   },
 
   // general
-  'general-error': {
-    message: 'Something went wrong',
-    text: 'Please try again.',
-    icon: 'icon:mdi:alert-circle',
-    type: 'error',
-  },
+  'general-error': GENERAL_ERROR,
   'copy-failed': { message: 'Failed to copy', icon: ALERT_ICON, type: 'error' },
   'open-link-failed': {
     message: 'Failed to open link',
@@ -412,11 +408,13 @@ const PARAM_POPUPS = {
     };
   },
 
-  'nfc-error': (p: { title: string; message: string }): PopupSpec => ({
+  'nfc-error': (p: { title: string; message: string; onView?: () => void }): PopupSpec => ({
     message: p.title,
     text: p.message,
     icon: 'icon:lucide:nfc',
     type: 'error',
+    // The send the notice is about, opened directly.
+    ...(p.onView ? { buttons: [{ text: 'View', onPress: p.onView }] } : {}),
   }),
 
   /** Generic "this action can't run" toast with caller-supplied wording —
@@ -453,6 +451,31 @@ type PopupParams<K extends ParamPopupKey> = Parameters<(typeof PARAM_POPUPS)[K]>
 
 export function staticPopup(key: StaticPopupKey, overrides?: PopupOverrides): void {
   popup({ ...STATIC_POPUPS[key], ...overrides, e2eProbeKey: key });
+}
+
+/**
+ * Copy `text` and end in exactly one outcome with its haptic: the copy toast
+ * once the clipboard took it, or "Failed to copy" when it did not. Copy
+ * controls that opt out of the press haptic call this, so a rejected write is
+ * never silent. Resolves whether the text was copied.
+ */
+export async function copyToClipboard(
+  text: string,
+  target: CopyTarget,
+  overrides?: PopupOverrides
+): Promise<boolean> {
+  try {
+    await setStringAsync(text);
+  } catch (error) {
+    popupLog.warn('popup.copy.failed', {
+      target,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    staticPopup('copy-failed');
+    return false;
+  }
+  copyPopup(target, overrides);
+  return true;
 }
 
 export function paramPopup<K extends ParamPopupKey>(

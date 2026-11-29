@@ -6,6 +6,7 @@
  * its final state from Coco's own operations, and never guessed.
  */
 
+import { takeRollbackIntent } from 'wallet/rollbackIntent';
 import { createSwapLegReconciler, reconcileSwapLegs } from '@/shared/lib/cashu/reconcileSwapLegs';
 import { holdSwapGroup } from '@/shared/lib/cashu/swapGroupPhase';
 import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
@@ -129,12 +130,18 @@ describe('a pending payment whose melt was never sent (the engine gave up on it 
     async (state) => {
       const leg = savedLeg('paymentPending');
       const coco = manager({ melt: { state } });
-      coco.ops.melt.cancel.mockImplementation(async () => {
+      let askedAs: string | undefined;
+      coco.ops.melt.cancel.mockImplementation(async (operationId: string) => {
         // Until the cancel has returned, the melt could still be sent.
         expect(leg().localStatus).toBe('paymentPending');
+        // As Coco's rollback event reads it, inside the call.
+        askedAs = takeRollbackIntent(operationId);
       });
 
       await reconcileSwapLegs(coco);
+
+      // The swap's own cleanup: its rollback is not told as a failed payment.
+      expect(askedAs).toBe('internal');
 
       expect(coco.ops.melt.cancel).toHaveBeenCalledWith('melt-op', expect.any(String));
       expect(leg()).toMatchObject({ localStatus: 'failed', errorMessage: expect.any(String) });
@@ -154,6 +161,8 @@ describe('a pending payment whose melt was never sent (the engine gave up on it 
       await reconcileSwapLegs(coco);
 
       expect(leg().localStatus).toBe('paymentPending');
+      // Nothing was rolled back: a later failure of this melt is not excused.
+      expect(takeRollbackIntent('melt-op')).toBeUndefined();
     }
   );
 

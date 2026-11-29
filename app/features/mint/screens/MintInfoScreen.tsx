@@ -46,6 +46,7 @@ import {
 import { copyPopup } from '@/shared/lib/popup';
 import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { useCachedMintMetadata } from '@/shared/stores/global/mintMetadataStore';
+import { resolveMintInfoIdentity } from '@/features/mint/lib/mintInfoIdentity';
 import { Button } from '@/shared/ui/primitives/Button';
 import { DetailsSection } from '@/shared/ui/composed/DetailsSection';
 import { useMintDetailRead, type MintDetailGroupStatus } from '../hooks/useMintDetailRead';
@@ -127,6 +128,9 @@ function StatsGrid({
   );
 }
 
+/** Contact methods the row opens in another app; every other one copies. */
+const LINK_CONTACT_METHODS = new Set(['email', 'twitter', 'x']);
+
 export function MintInfoScreen() {
   useLifecycleLogger('MintInfoScreen');
   const [foreground, background] = useThemeColor(['foreground', 'surface'] as const);
@@ -140,18 +144,8 @@ export function MintInfoScreen() {
   // log as `mintUrl: 24x new object identity`, invalidating everything keyed on
   // it. A primitive compares by value, so those re-renders simply stop.
   const mintUrl = entry?.mintUrl != null ? String(entry.mintUrl) : '';
-  // Fetched value first, then whatever the caller already had on screen, then
-  // the URL. The seed is why opening a mint from search paints its name and
-  // icon on the first frame instead of skeletoning them for a round-trip.
-  const seedDisplayName = entry?.seedDisplayName;
-  const displayName =
-    entry?.displayName != null
-      ? String(entry.displayName)
-      : typeof seedDisplayName === 'string' && seedDisplayName.length > 0
-        ? seedDisplayName
-        : mintUrl;
-  const iconUrl =
-    (entry?.iconUrl as string | undefined) ?? (entry?.seedIconUrl as string | undefined);
+  const cachedMeta = useCachedMintMetadata(mintUrl || null);
+  const { displayName, iconUrl } = resolveMintInfoIdentity(entry, cachedMeta, mintUrl);
   const morph = useIdentityHeader({
     identity: {
       kind: 'mint',
@@ -173,7 +167,6 @@ export function MintInfoScreen() {
   // made an installed mint flash "Add mint" and delayed its Settings section,
   // because `!entry?.isTrusted` reads UNKNOWN as UNTRUSTED.
   const isTrusted = useIsMintTrusted(mintUrl) || entry?.isTrusted === true;
-  const cachedMeta = useCachedMintMetadata(mintUrl || null);
   const detail = useMintDetailRead(mintUrl, entry);
   const kymScore =
     typeof entry?.kymScore === 'number'
@@ -299,6 +292,7 @@ export function MintInfoScreen() {
     if (!mintUrl) return;
     log.info('mint.info.address.copy');
     await Clipboard.setStringAsync(mintUrl);
+    void EnhancedHaptics.copyHaptic();
   };
 
   const handleContactPress = async (method: string, info: string, pubkey?: string) => {
@@ -308,6 +302,7 @@ export function MintInfoScreen() {
       if (result.isErr()) {
         log.warn('mint.info.contact.open_failed', { method, reason: result.error.type });
         await Clipboard.setStringAsync(info);
+        void EnhancedHaptics.copyHaptic();
       }
     };
     switch (method.toLowerCase()) {
@@ -321,7 +316,6 @@ export function MintInfoScreen() {
       case 'nostr': {
         const npubToCopy = getMintInfoNostrCopyValue(info, pubkey);
         if (npubToCopy) {
-          await EnhancedHaptics.copyHaptic();
           await Clipboard.setStringAsync(npubToCopy);
           copyPopup('npub');
         }
@@ -329,6 +323,7 @@ export function MintInfoScreen() {
       }
       default:
         await Clipboard.setStringAsync(info);
+        void EnhancedHaptics.copyHaptic();
     }
   };
 
@@ -545,6 +540,8 @@ export function MintInfoScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Copy mint address, ${mintUrl}`}
                   testID="mint-info-url-copy"
+                  // The copy's success is the row's one haptic.
+                  haptics={false}
                   onPress={handleMintUrlPress}>
                   <PressableFeedback.Scale>
                     <ListGroup.Item disabled>
@@ -645,6 +642,9 @@ export function MintInfoScreen() {
                       accessibilityLabel={
                         c.isNostr ? `Copy ${title} npub` : `${c.method}, ${c.info}`
                       }
+                      // A row that copies (npub, unknown methods) has the copy's
+                      // success as its one haptic; one that opens a link taps.
+                      haptics={LINK_CONTACT_METHODS.has(c.method.toLowerCase()) ? undefined : false}
                       onPress={() => handleContactPress(c.method, c.info, rowNostrPubkey)}>
                       <PressableFeedback.Scale>
                         <ListGroup.Item disabled>

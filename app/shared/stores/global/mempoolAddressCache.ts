@@ -1,9 +1,10 @@
 /**
- * Short-lived SWR cache for mempool.space address stats.
+ * Last-seen mempool.space address stats.
  *
- * Address stats are public chain data, not profile-scoped wallet state. Keep
- * this global and aggressively stale so receive/history screens can show the
- * latest seen funding status without re-fetching on every render.
+ * Address stats are public chain data, not profile-scoped wallet state. Kept
+ * global so receive/history screens show the latest seen funding status at
+ * once; `useMempoolAddressSummary` still asks afresh whenever an address is
+ * shown, through `joinMempoolAddressRead` so every consumer shares one read.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
@@ -11,12 +12,14 @@ import { defineStore as create } from '@/shared/lib/persist/defineStore';
 import { persist } from 'zustand/middleware';
 
 import { evictLruOverCap } from '@/shared/lib/cache/evictLruOverCap';
-import { log, storeLog } from '@/shared/lib/logger';
+import { storeLog } from '@/shared/lib/logger';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
-import { MempoolAddressStatsSchema, type MempoolAddressStats } from 'wallet';
+import type { MempoolAddressStats } from 'wallet';
 
-const STALE_TTL_MS = 60_000;
 const MAX_ENTRIES = 100;
+// A read that finished this recently, failed or not, is not repeated: its
+// answer is current, or the server is struggling and a refocus must not hammer it.
+const MIN_READ_SPACING_MS = 5_000;
 
 interface MempoolAddressCacheEntry {
   stats: MempoolAddressStats;
@@ -101,6 +104,7 @@ export const useMempoolAddressCache = create<MempoolAddressCacheState>({
         storeLog.info('store.mempool_address.clear', {
           totalCached: Object.keys(useMempoolAddressCache.getState().byAddress).length,
         });
+        abandonAllReads();
         set({ byAddress: {} });
       },
     }),
@@ -114,119 +118,96 @@ export const useMempoolAddressCache = create<MempoolAddressCacheState>({
   )
 );
 
-const inflight = new Map<string, Promise<MempoolAddressStats>>();
-
-export async function getCachedMempoolAddressStats(
-  fetcher: (address: string) => Promise<MempoolAddressStats>,
-  address: string
-): Promise<MempoolAddressStats> {
-  const key = normalizeAddressKey(address);
-  if (!key) {
-    storeLog.warn('store.mempool_address.cache.invalid_request', { reason: 'empty_address' });
-  }
-  const entry = getValidatedCacheEntry(key);
-  const now = Date.now();
-
-  if (entry && now - entry.fetchedAt <= STALE_TTL_MS) {
-    storeLog.debug('store.mempool_address.cache.hit', {
-      ...summarizeAddress(address),
-      ageMs: now - entry.fetchedAt,
-    });
-    return entry.stats;
-  }
-
-  if (entry) {
-    storeLog.info('store.mempool_address.cache.stale', {
-      ...summarizeAddress(address),
-      ageMs: now - entry.fetchedAt,
-    });
-    refreshInBackground(fetcher, address);
-    return entry.stats;
-  }
-
-  storeLog.info('store.mempool_address.cache.miss', summarizeAddress(address));
-  return fetchAndCache(fetcher, address);
+interface SharedRead {
+  seq: number;
+  users: number;
+  controller: AbortController;
+  done: Promise<MempoolAddressStats>;
 }
 
-function getValidatedCacheEntry(key: string): MempoolAddressCacheEntry | undefined {
-  const entry = useMempoolAddressCache.getState().byAddress[key];
-  if (!entry) {
-    storeLog.debug('store.mempool_address.cache.lookup_miss', {
-      addressLength: key.length,
-    });
-    return undefined;
-  }
-  const parsed = MempoolAddressStatsSchema.safeParse(entry.stats);
-  if (!parsed.success) {
-    storeLog.warn('store.mempool_address.cache.invalid_shape', {
-      addressLength: key.length,
-      issueCount: parsed.error.issues.length,
-      issues: parsed.error.issues.map((issue) => ({
-        path: issue.path.join('.'),
-        code: issue.code,
-      })),
-    });
-    return undefined;
-  }
-  return { ...entry, stats: parsed.data };
+const inflightReads = new Map<string, SharedRead>();
+// Bumped by every read started and every read abandoned: only the read whose
+// number is still current may write its answer.
+const readSeq = new Map<string, number>();
+const lastRead = new Map<string, { at: number; failed: boolean }>();
+
+function abandonRead(key: string, read: SharedRead): void {
+  if (inflightReads.get(key) !== read) return;
+  inflightReads.delete(key);
+  readSeq.set(key, read.seq + 1);
+  read.controller.abort();
 }
 
-function fetchAndCache(
-  fetcher: (address: string) => Promise<MempoolAddressStats>,
-  address: string
-): Promise<MempoolAddressStats> {
-  const key = normalizeAddressKey(address);
-  const existing = inflight.get(key);
-  if (existing) {
-    storeLog.debug('store.mempool_address.fetch.join_inflight', {
-      ...summarizeAddress(address),
-    });
-    return existing;
-  }
+function abandonAllReads(): void {
+  inflightReads.forEach((read, key) => abandonRead(key, read));
+  lastRead.clear();
+}
 
-  const p = (async () => {
-    try {
-      storeLog.info('store.mempool_address.fetch.start', summarizeAddress(address));
-      const stats = await fetcher(address);
-      useMempoolAddressCache.getState().setAddressStats(address, stats);
-      storeLog.info('store.mempool_address.fetch.done', {
-        ...summarizeAddress(address),
-        confirmedTxCount: stats.chain_stats.tx_count,
-        mempoolTxCount: stats.mempool_stats.tx_count,
-      });
-      return stats;
-    } catch (error) {
-      storeLog.warn('store.mempool_address.fetch.failed', {
-        ...summarizeAddress(address),
-        error: error instanceof Error ? error : new Error(String(error)),
-      });
-      throw error;
-    } finally {
-      inflight.delete(key);
-      storeLog.debug('store.mempool_address.fetch.inflight_cleared', {
-        ...summarizeAddress(address),
-      });
+/**
+ * Join the one read of `address` in flight, or start it. Every consumer of an
+ * address shares that read; the last to `leave` abandons it. Returns null when
+ * a read finished less than a few seconds ago (see `mempoolReadRetryDelayMs`).
+ * A read abandoned or replaced meanwhile never writes the cache.
+ */
+export function joinMempoolAddressRead(
+  address: string,
+  fetcher: (address: string, controls: { signal: AbortSignal }) => Promise<MempoolAddressStats>
+): { done: Promise<MempoolAddressStats>; leave: () => void } | null {
+  const key = normalizeAddressKey(address);
+  let read = inflightReads.get(key);
+  if (!read) {
+    const finished = lastRead.get(key);
+    if (finished && Date.now() - finished.at < MIN_READ_SPACING_MS) {
+      storeLog.debug('store.mempool_address.read.spaced', summarizeAddress(address));
+      return null;
     }
-  })();
-  inflight.set(key, p);
-  return p;
+    const seq = (readSeq.get(key) ?? 0) + 1;
+    readSeq.set(key, seq);
+    const controller = new AbortController();
+    let succeeded = false;
+    const done = fetcher(key, { signal: controller.signal })
+      .then((stats) => {
+        if (readSeq.get(key) !== seq) {
+          storeLog.debug('store.mempool_address.read.stale', summarizeAddress(address));
+          throw new Error('mempool address read abandoned');
+        }
+        useMempoolAddressCache.getState().setAddressStats(key, stats);
+        succeeded = true;
+        return stats;
+      })
+      .finally(() => {
+        if (inflightReads.get(key) !== started) return;
+        inflightReads.delete(key);
+        lastRead.set(key, { at: Date.now(), failed: !succeeded });
+      });
+    // Consumers that left no longer listen; the failure is theirs to report.
+    done.catch(() => undefined);
+    const started: SharedRead = { seq, users: 0, controller, done };
+    inflightReads.set(key, started);
+    read = started;
+  }
+  const joined = read;
+  joined.users += 1;
+  let left = false;
+  return {
+    done: joined.done,
+    leave: () => {
+      if (left) return;
+      left = true;
+      joined.users -= 1;
+      if (joined.users === 0) abandonRead(key, joined);
+    },
+  };
 }
 
-function refreshInBackground(
-  fetcher: (address: string) => Promise<MempoolAddressStats>,
-  address: string
-): void {
-  const key = normalizeAddressKey(address);
-  if (inflight.has(key)) {
-    storeLog.debug('store.mempool_address.swr.skip_inflight', {
-      ...summarizeAddress(address),
-    });
-    return;
-  }
-  fetchAndCache(fetcher, address).catch((error) => {
-    log.warn('mempool.address.cache.swr_refresh_failed', {
-      ...summarizeAddress(address),
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
-  });
+/**
+ * How long until a read skipped for spacing should be retried: the rest of the
+ * window when the last read failed, else null (a successful read's answer is
+ * already cached).
+ */
+export function mempoolReadRetryDelayMs(address: string): number | null {
+  const finished = lastRead.get(normalizeAddressKey(address));
+  if (!finished?.failed) return null;
+  const remaining = MIN_READ_SPACING_MS - (Date.now() - finished.at);
+  return remaining > 0 ? remaining : null;
 }

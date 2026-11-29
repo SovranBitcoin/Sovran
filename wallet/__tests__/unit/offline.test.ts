@@ -8,8 +8,9 @@
  * ═══════════════════════════════════════════════════════════════════════════
  *
  * When the wallet is offline, it can't swap proofs with the mint — it must
- * compose a payment from the exact proof denominations it already has.
- * This is a variant of the subset-sum problem.
+ * compose a payment from the exact proof denominations it already has, and
+ * only by the rule Coco's offline send selects with: the largest proof that
+ * still fits, then the next.
  *
  * Example: User has proofs [1, 2, 4, 8, 16, 32, 64, 128, 256, 512] sats.
  * To send exactly 100 sats offline, we need to find a subset that sums
@@ -19,31 +20,22 @@
  * no exact combination works — the closest are 96 (64+32) and 104 (64+32+8).
  * The user must choose: send less (96) or more (104) than intended.
  *
- * Three algorithms are used based on proof count and sum:
- *
- *   1. EXHAUSTIVE (≤20 proofs): Enumerate all 2^n subsets. Guaranteed
- *      optimal but exponential — only viable for small proof sets.
- *
- *   2. BITSET-DP (>20 proofs, small total sum): Dynamic programming
- *      using a bitset to track reachable sums. O(n × totalSum) but
- *      memory-efficient with the bitset representation.
- *
- *   3. MEET-IN-THE-MIDDLE (>20 proofs, large total sum): Split proofs
- *      into halves, enumerate subsets of each half, then combine.
- *      O(2^(n/2)) — much better than O(2^n) for large inputs.
+ * An amount counts as exact only when that walk lands on it. With power-of-2
+ * proofs that is every sum the proofs can make. With other denominations a
+ * sum can exist that the walk misses: [4, 3, 3] holds 6, but the walk takes
+ * the 4 first, Coco refuses the send, and so 6 is not offered.
  *
  * composeSatoshis returns:
- *   - exactMatch: boolean — can we compose the exact target?
- *   - nearestLower: closest sum below target (for "round down")
- *   - nearestUpper: closest sum above target (for "round up")
- *   - strategy: which algorithm was used
+ *   - exactMatch: boolean — does the walk land on the exact target?
+ *   - nearestLower: closest amount below target the walk lands on ("round down")
+ *   - nearestUpper: closest amount above target the walk lands on ("round up")
  *   - target: the original target amount
  *
  * composeFiat does the same but in fiat terms — it finds the sat amount
  * that rounds to the target fiat amount at the given exchange rate.
  *
- * buildExactOfflineAmountIndex precomputes ALL reachable sums for a proof
- * set, used to quickly check "can we send exactly X sats?" for any X.
+ * buildExactOfflineAmountIndex precomputes every amount the walk lands on
+ * for a proof set, used to quickly check "can we send exactly X sats?".
  */
 
 import { describe, it, expect } from 'vitest';
@@ -117,20 +109,30 @@ describe('composeSatoshis — edge cases', () => {
 // composeSatoshis — algorithm selection
 // ---------------------------------------------------------------------------
 
-/**
- * The algorithm selection tests verify that:
- *   1. Small proof sets use the exhaustive search
- *   2. The correct algorithm is reported in the `strategy` field
- *   3. Each algorithm produces correct results for its input range
- */
-describe('composeSatoshis — algorithm selection', () => {
-  it('uses exact denomination composition for power-of-two proofs', () => {
-    // Canonical denominations no longer require enumerating their subsets.
-    const coins = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
-    const result = composeSatoshis(coins, 100);
-    expect(result.strategy).toBe('denomination-greedy');
-    // 4 + 32 + 64 = 100
-    expect(result.exactMatch).toBe(true);
+describe('composeSatoshis — the largest-first rule', () => {
+  it('does not call exact a sum the walk misses', () => {
+    // 3 + 3 = 6, but Coco takes the 4 first and then nothing fits the 2 left.
+    expect(composeSatoshis([4, 3, 3], 6)).toMatchObject({
+      exactMatch: false,
+      nearestLower: 4,
+      nearestUpper: 7,
+    });
+    // 4 + 4 = 8, but the 6 goes first.
+    expect(composeSatoshis([6, 4, 4], 8)).toMatchObject({
+      exactMatch: false,
+      nearestLower: 6,
+      nearestUpper: 10,
+    });
+  });
+
+  it('offers as nearest amounts only ones the walk lands on', () => {
+    const coins = [4, 3, 3];
+    for (const target of [1, 2, 5, 6, 8, 9]) {
+      const { nearestLower, nearestUpper } = composeSatoshis(coins, target);
+      for (const offered of [nearestLower, nearestUpper]) {
+        if (offered != null) expect(composeSatoshis(coins, offered).exactMatch).toBe(true);
+      }
+    }
   });
 
   it('finds exact match from standard denominations', () => {
@@ -183,36 +185,27 @@ describe('composeSatoshis — algorithm selection', () => {
  * memory usage (bitset-dp) vs computation (meet-in-the-middle).
  */
 describe('composeSatoshis — larger inputs', () => {
-  it('handles 25 proofs with small sums (bitset-dp)', () => {
-    // 25 coins valued 1..25, total sum = 325. Small enough for bitset-dp.
-    // 100 is definitely reachable (e.g. 1+2+3+...+13+9 or many combos)
+  it('handles 25 proofs with small sums', () => {
+    // 25 coins valued 1..25, total sum = 325.
+    // 25 + 24 + 23 + 22 = 94, then the 6 makes 100.
     const coins = Array.from({ length: 25 }, (_, i) => i + 1);
-    const total = coins.reduce((a, b) => a + b, 0); // 325
     const result = composeSatoshis(coins, 100);
-    expect(result.strategy).toBe('bitset-dp');
     expect(result.exactMatch).toBe(true);
   });
 
-  it('handles 25 proofs with large sums (meet-in-the-middle)', () => {
-    // 25 coins valued 100k, 200k, ..., 2500k. Total = very large.
-    // This forces the meet-in-the-middle algorithm because the sum is
-    // too large for bitset-dp's memory usage.
+  it('handles 25 proofs with large sums', () => {
+    // 25 coins valued 100k, 200k, ..., 2500k.
     const coins = Array.from({ length: 25 }, (_, i) => (i + 1) * 100_000);
-    // 350k is NOT directly in the array (array has 100k, 200k, 300k, 400k...),
-    // so it won't short-circuit on the `valid.includes(target)` check.
+    // 350k is not a multiple of 100k, so nothing makes it.
     const result = composeSatoshis(coins, 350_000);
-    expect(result.strategy).toBe('meet-in-the-middle');
-    // MITM with the prefilter may not find exact when coins are pruned,
-    // but it should find a nearby lower value
-    expect(result.nearestLower).not.toBeNull();
+    expect(result.exactMatch).toBe(false);
+    expect(result.nearestLower).toBe(300_000);
+    expect(result.nearestUpper).toBe(400_000);
   });
 
   /**
-   * Past 40 proofs with a sum too large for bitset-dp, meet-in-the-middle
-   * runs on 40 proofs picked by a prefilter. The 40 largest proofs at or below
-   * the target can sum to less than it, so on their own they offer no round-up
-   * at all, though the wallet holds far more than the target. A greedy pass
-   * over every proof still gives real subsets on both sides of the target.
+   * The walk is one pass over the proofs, so thousands of them cost no more
+   * than sorting, and both nearest amounts are real sets of these proofs.
    */
   it('offers both nearest amounts from thousands of non-power-of-two proofs', () => {
     const coins = Array.from({ length: 3000 }, (_, i) => (i % 2 === 0 ? 100_003 : 70_001));
@@ -251,14 +244,15 @@ describe('composeSatoshis — larger inputs', () => {
     expect(result.nearestLower!).toBeLessThanOrEqual(target);
   });
 
-  it('finds an exact match among thousands of proofs in few denominations', () => {
+  it('does not offer a sum of thousands of proofs that the walk misses', () => {
     const coins = Array.from({ length: 3000 }, (_, i) => (i % 2 === 0 ? 100_003 : 70_001));
-    // 30 × 100_003 + 20 × 70_001: reachable, beyond what 40 prefiltered proofs hold.
+    // 30 × 100_003 + 20 × 70_001 is held, but the walk takes 43 of the larger
+    // proof first and one of the smaller, leaving 29_980 nothing fits.
     const target = 30 * 100_003 + 20 * 70_001;
     const result = composeSatoshis(coins, target);
-    expect(result.exactMatch).toBe(true);
-    expect(result.nearestLower).toBe(target);
-    expect(result.nearestUpper).toBe(target);
+    expect(result.exactMatch).toBe(false);
+    expect(result.nearestLower).toBe(43 * 100_003 + 70_001);
+    expect(result.nearestUpper).toBe(44 * 100_003);
   });
 });
 
@@ -379,12 +373,12 @@ describe('fiat amount offline optimization', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * buildExactOfflineAmountIndex precomputes the set of all amounts that can
- * be exactly composed from the given proofs. This is used by the amount
- * entry screen to show the user which amounts are "sendable" offline.
+ * buildExactOfflineAmountIndex precomputes the set of all amounts the
+ * largest-first walk lands on. This is used by the amount entry screen to
+ * show the user which amounts are "sendable" offline.
  *
- * For small proof sets, this is a complete enumeration. For example,
- * proofs [1, 2, 4] can compose: {1, 2, 3, 4, 5, 6, 7}.
+ * For example, proofs [1, 2, 4] make {1, 2, 3, 4, 5, 6, 7}; proofs [4, 3, 3]
+ * make {3, 4, 7, 10} and not 6.
  *
  * The index also includes `totalReadyBalance` — the sum of all proofs,
  * which is the maximum possible offline send amount.
@@ -396,6 +390,17 @@ describe('buildExactOfflineAmountIndex', () => {
     const index = buildExactOfflineAmountIndex([1, 2, 4]);
     expect(index.reachableSums).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(index.totalReadyBalance).toBe(7);
+  });
+
+  it('leaves out a sum the walk misses, and agrees with composeSatoshis on every amount', () => {
+    const proofs = [4, 3, 3];
+    const index = buildExactOfflineAmountIndex(proofs);
+    expect(index.reachableSums).toEqual([3, 4, 7, 10]);
+    for (let amount = 1; amount <= index.totalReadyBalance; amount += 1) {
+      expect(index.reachableSums.includes(amount)).toBe(
+        composeSatoshis(proofs, amount).exactMatch,
+      );
+    }
   });
 
   it('returns empty for no proofs', () => {
@@ -436,7 +441,7 @@ describe('composeSatoshis — unsafe amounts and large proofs', () => {
     expect(composeSatoshis([Number.MAX_SAFE_INTEGER, 1], 5).exactMatch).toBe(false);
   });
 
-  it('finds an exact match among small proofs hidden by many large ones', () => {
+  it('reads small proofs past many large ones, and still takes the largest that fits', () => {
     const coins = [
       ...Array.from({ length: 37 }, () => 6),
       3,
@@ -445,10 +450,12 @@ describe('composeSatoshis — unsafe amounts and large proofs', () => {
       5,
       ...Array.from({ length: 41 }, (_, i) => 2_000_001 + i),
     ];
+    // 3 + 5 = 8 is held, but the walk takes a 6 first: 6, or 6 + 3.
     const result = composeSatoshis(coins, 8);
-    expect(result.exactMatch).toBe(true);
-    expect(result.nearestLower).toBe(8);
-    expect(result.nearestUpper).toBe(8);
+    expect(result.exactMatch).toBe(false);
+    expect(result.nearestLower).toBe(6);
+    expect(result.nearestUpper).toBe(9);
+    expect(composeSatoshis(coins, 9).exactMatch).toBe(true);
   });
 
   it('gives the nearest amounts around a target only large proofs pass', () => {

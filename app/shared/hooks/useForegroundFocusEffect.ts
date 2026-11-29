@@ -4,6 +4,18 @@ import { useFocusEffect } from 'expo-router';
 
 const inForeground = () => AppState.currentState !== 'background';
 
+/** The app is not in the background (`inactive` counts as foreground). */
+export function useAppInForeground(): boolean {
+  const [foreground, setForeground] = useState(inForeground);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', () => setForeground(inForeground()));
+    return () => subscription.remove();
+  }, []);
+
+  return foreground;
+}
+
 /**
  * `useFocusEffect` for something the system tears down while the app is in
  * the background: an NFC session, a subscription, a probe, a countdown.
@@ -20,12 +32,7 @@ const inForeground = () => AppState.currentState !== 'background';
  * be worse than leaving it. Pass a stable callback, as with `useFocusEffect`.
  */
 export function useForegroundFocusEffect(effect: () => void | (() => void)): void {
-  const [foreground, setForeground] = useState(inForeground);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', () => setForeground(inForeground()));
-    return () => subscription.remove();
-  }, []);
+  const foreground = useAppInForeground();
 
   useFocusEffect(
     useCallback(() => {

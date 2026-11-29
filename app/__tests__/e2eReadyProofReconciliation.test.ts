@@ -38,10 +38,8 @@ function managerWith(
   const setProofState = jest.fn(async () => {});
   return {
     manager: {
-      proofService: {
-        getReadyProofs: jest.fn(async () => proofs),
-        setProofState,
-      },
+      proofRepository: { getAvailableProofs: jest.fn(async () => proofs) },
+      proofService: { setProofState },
       walletService: {
         getWallet: jest.fn(async () => ({ checkProofsStates })),
       },

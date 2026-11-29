@@ -3,12 +3,14 @@ import { logger, mintUrlFields } from "../logger";
 import { createAmountEntryMethodContext } from "../mint-capabilities";
 import { parsePaymentInput } from "../parse";
 import { isValidSatAmount } from "../guards";
-import { normalizeNostrPubkey } from "../recipient";
+import { paymentRequestDelivery } from "../payment-request";
+import { parseNostrRecipient } from "../recipient";
 import { normalizeP2pkLock, type P2pkLockSpec } from "../p2pk";
 import type { Detectors, WalletContext } from "../types";
 import { previewStep, resolveNext, type StepResult } from "./resolveNext";
 import { buildProofSuggestions } from "./amountFallback";
 import type { FlowContext, FlowEvent, FlowStep } from "./types";
+import { heldNotes } from "../heldNotes";
 import { startSendFlow, startSendEcashFlow } from "./flows/send";
 import {
   startReceiveFlow,
@@ -88,6 +90,36 @@ function scannedAmountInUnit(
   return minor;
 }
 
+/**
+ * An on-chain send's target and, from a Bitcoin URI that names one, its exact
+ * amount in sats. Only a sats balance pays exactly that: from another unit the
+ * mint would be asked for what the wallet reckons those sats are worth and
+ * pays out at its own rate, so it is declined before an amount or a quote.
+ */
+function seedOnchainSend(
+  ctx: FlowContext,
+  option: { value: string; amount?: number | null },
+): TransitionResult | null {
+  ctx.destination = "meltQuote";
+  ctx.meltQuoteMethod = "onchain";
+  ctx.meltTarget = option.value;
+  if (!isValidSatAmount(option.amount)) return null;
+  const unit = ctx.unit.trim().toLowerCase();
+  if (unit === "sat") {
+    ctx.amount = option.amount;
+    return null;
+  }
+  logger.warn("transitions.onchainFixedAmount.declined", { unit });
+  return {
+    step: "error",
+    context: ctx,
+    data: {
+      code: "UNSUPPORTED_PAYMENT_METHOD" as const,
+      message: `This Bitcoin request asks for an exact amount in sats, but your wallet is using ${unit}. Switch your wallet unit to sat to pay it.`,
+    },
+  };
+}
+
 function handleExecute(
   input: string,
   detectors: Detectors,
@@ -160,16 +192,13 @@ function handleExecute(
           amount: intent.info.amount,
         });
       }
-      // A nostr transport entry is the request's identity disclosure
-      // (NUT-18 convention). Seeding recipientPubkey here lets the stage-2
-      // profile resolver paint "Pay <name>" on the amount screen for any
-      // scanned creq.
-      const nostrTransport = intent.info.transports?.find(
-        (transport) => transport.type === "nostr",
-      );
-      if (nostrTransport?.target) {
-        const recipientPubkey = normalizeNostrPubkey(nostrTransport.target);
-        if (recipientPubkey) ctx.recipientPubkey = recipientPubkey;
+      // The Nostr inbox the ecash is sent to is the payee the amount screen
+      // names ("Pay <name>", resolved from this key). Only when it is sent
+      // there: a request delivered to an HTTP endpoint, or to nobody, names
+      // no Nostr payee, whatever other transports it lists.
+      const delivery = paymentRequestDelivery(intent.info);
+      if (delivery.via === "nostr") {
+        ctx.recipientPubkey = parseNostrRecipient(delivery.transport.target)?.pubkey;
       }
       break;
     }
@@ -211,19 +240,11 @@ function handleExecute(
       }
       break;
     case "meltOnchainAddress":
-      ctx.destination = "meltQuote";
-      ctx.meltQuoteMethod = "onchain";
-      ctx.meltTarget = intent.option.value;
-      if (isValidSatAmount(intent.option.amount)) {
-        const scannedAmount = scannedAmountInUnit(
-          ctx.unit,
-          intent.option.amount,
-          "meltOnchainAddress",
-          getSatsPerUnitMinor,
-        );
-        if (scannedAmount !== undefined) ctx.amount = scannedAmount;
+      {
+        const refused = seedOnchainSend(ctx, intent.option);
+        if (refused) return refused;
+        break;
       }
-      break;
   }
 
   return apply(resolveNext(intent, ctx, walletCtx), ctx);
@@ -343,19 +364,11 @@ function handleOptionChosen(
       }
       break;
     case "meltOnchainAddress":
-      ctx.destination = "meltQuote";
-      ctx.meltQuoteMethod = "onchain";
-      ctx.meltTarget = intent.option.value;
-      if (isValidSatAmount(intent.option.amount)) {
-        const scannedAmount = scannedAmountInUnit(
-          ctx.unit,
-          intent.option.amount,
-          "meltOnchainAddress",
-          getSatsPerUnitMinor,
-        );
-        if (scannedAmount !== undefined) ctx.amount = scannedAmount;
+      {
+        const refused = seedOnchainSend(ctx, intent.option);
+        if (refused) return refused;
+        break;
       }
-      break;
   }
 
   return apply(resolveNext(intent, ctx, walletCtx), ctx);
@@ -608,9 +621,7 @@ function handleProofsChosen(
   enableEcashSendMemo: boolean,
 ): TransitionResult {
   const destination = currentCtx.destination ?? "sendEcash";
-  const proofAmounts = currentCtx.mintUrl
-    ? (walletCtx.proofAmounts[currentCtx.mintUrl] ?? [])
-    : [];
+  const proofAmounts = heldNotes(walletCtx, currentCtx.mintUrl, currentCtx.unit);
   // P2PK-locked sends require a mint swap — local proofs can never satisfy a
   // lock, so locked flows must not take the local-proof shortcut.
   const canSendLocally =

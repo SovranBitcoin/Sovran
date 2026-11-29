@@ -99,6 +99,7 @@ const ALL_STEPS: FlowStep[] = [
   'receiveToken',
   'confirmSend',
   'sendComplete',
+  'paymentRequestHandOver',
   'navigateToMeltPreview',
   'navigateToPaymentRequest',
   'createMintQuote',

@@ -55,8 +55,24 @@ jest.mock('@/shared/ui/composed/SkeletonContentCrossfade', () => ({
 jest.mock('@/shared/ui/primitives/Pressable', () => ({
   Pressable: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));
-jest.mock('@/shared/lib/popup', () => ({ copyPopup: jest.fn() }));
+jest.mock('@/shared/lib/popup', () => {
+  const copyPopup = jest.fn();
+  return {
+    copyPopup,
+    copyToClipboard: async (text: string, target: string, overrides?: unknown) => {
+      await jest
+        .requireMock<{ setStringAsync: (value: string) => Promise<unknown> }>('expo-clipboard')
+        .setStringAsync(text);
+      if (overrides) copyPopup(target, overrides);
+      else copyPopup(target);
+      return true;
+    },
+  };
+});
 jest.mock('@/shared/ui/primitives/Haptics', () => ({
+  ...jest.requireActual<typeof import('@/shared/ui/primitives/Haptics')>(
+    '@/shared/ui/primitives/Haptics'
+  ),
   EnhancedHaptics: { copyHaptic: jest.fn() },
 }));
 jest.mock('@/shared/lib/logger', () => ({

@@ -15,3 +15,21 @@ export function supersedes(candidate: Replaceable, current: Replaceable): boolea
     (candidate.created_at === current.created_at && candidate.id < current.id)
   );
 }
+
+/** What is kept of a replaceable event once its fields are parsed out: its date and, where known, its id. */
+export type EventStamp = { createdAt: number; id?: string | undefined };
+
+/**
+ * `supersedes` for parsed records, whose event id may not be known (a profile
+ * saved before its id was kept carries its date and no id). At the same second
+ * the lower id stands when both are known. A record whose id is NOT known is
+ * kept against any event of that second: which event it was is not known, so
+ * replacing it could put back what the standing event had removed. Only a
+ * strictly newer event replaces it. With neither known, or the same event
+ * twice, what is held stays.
+ */
+export function stampSupersedes(candidate: EventStamp, current: EventStamp): boolean {
+  if (candidate.createdAt !== current.createdAt) return candidate.createdAt > current.createdAt;
+  if (candidate.id === undefined || current.id === undefined) return false;
+  return candidate.id < current.id;
+}

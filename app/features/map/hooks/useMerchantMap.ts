@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InteractionManager } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 import { useIsFocused } from 'expo-router';
+import { readablePlaces } from '@/shared/lib/map/readablePlaces';
 import { useBTCMapStore } from '@/shared/stores/global/btcMapStore';
 import { ClusterManager, cameraToBbox, MapMarker, GeoPoint } from '@/shared/lib/map/mapClustering';
 import {
@@ -68,7 +69,7 @@ export function useMerchantMap({
       setError: s.setError,
     }))
   );
-  const places = useMemo(() => placesCache?.data ?? [], [placesCache]);
+  const places = useMemo(() => readablePlaces(placesCache?.data), [placesCache]);
 
   const [isClusteringReady, setIsClusteringReady] = useState(false);
   const [markers, setMarkers] = useState<RenderedMarker[]>([]);

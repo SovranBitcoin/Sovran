@@ -40,7 +40,8 @@ function createFakeManager() {
         ),
       },
     },
-    proofService: { getReadyProofs: jest.fn(() => Promise.resolve([{ amount: 8 }])) },
+    // The pinned Coco's shape: notes are read from the proof repository.
+    proofRepository: { getAvailableProofs: jest.fn(() => Promise.resolve([{ amount: 8 }])) },
     walletService: { getWallet: jest.fn(() => Promise.resolve(wallet)) },
     ops: { mintSwap },
     mint: {
@@ -81,12 +82,14 @@ describe('createRebalanceWalletPort', () => {
     expect(fake.manager.wallet.balances.byMint).toHaveBeenCalledWith({ units: ['sat'] });
   });
 
-  it('prices the input fee from the ready proofs of the sat wallet', async () => {
+  it('prices the input fee from the available proofs of the sat wallet', async () => {
     const fake = createFakeManager();
 
     await expect(port(fake, 'sat').worstCaseInputFee(A)).resolves.toBe(3);
 
-    expect(fake.manager.proofService.getReadyProofs).toHaveBeenCalledWith(A, { units: ['sat'] });
+    expect(fake.manager.proofRepository.getAvailableProofs).toHaveBeenCalledWith(A, {
+      units: ['sat'],
+    });
     expect(fake.manager.walletService.getWallet).toHaveBeenCalledWith(A, 'sat');
     expect(fake.wallet.getFeesForProofs).toHaveBeenCalledWith([{ amount: 8 }]);
   });

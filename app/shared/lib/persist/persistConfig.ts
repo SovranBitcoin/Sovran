@@ -5,11 +5,13 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import {
   createJSONStorage,
   type PersistOptions,
+  type PersistStorage,
   type StateStorage,
   type StorageValue,
 } from 'zustand/middleware';
 
 import { redactError, storeLog } from '@/shared/lib/logger';
+import { countIdleWork } from '@/shared/lib/loggerIdleCounters';
 import type { LiveStore } from '@/shared/lib/account/accountRegistry';
 import { createMergeWithSchema } from '@/shared/lib/persist/createMergeWithSchema';
 import { declaredStores } from '@/shared/lib/account/accountRegistry';
@@ -79,6 +81,8 @@ interface PersistConfigOptions<TFull, TPartial> {
    * person cannot get back any other way. See `recoverUnreadable`.
    */
   recoverUnreadable?: UnreadableRecovery<TFull, TPartial>;
+  /** Skip saves that change only unpersisted state (a loading flag). Not with `recoverUnreadable`. */
+  skipUnchangedSaves?: boolean;
 }
 
 interface UnreadableRecovery<TFull, TPartial> {
@@ -100,6 +104,36 @@ interface UnreadableRecovery<TFull, TPartial> {
   owner: () => string | undefined;
 }
 
+/** Drop a save whose top-level persisted fields are the same objects as the last save's or load's. */
+function skipUnchangedSaves<T>(storage: PersistStorage<T>) {
+  let last: StorageValue<T> | null = null;
+  const same = (a: StorageValue<T>, b: StorageValue<T>) => {
+    const [x, y] = [a.state, b.state] as Record<string, unknown>[];
+    const keys = Object.keys(y);
+    return (
+      a.version === b.version &&
+      keys.length === Object.keys(x).length &&
+      keys.every((key) => key in x && Object.is(x[key], y[key]))
+    );
+  };
+  return {
+    /** What a load put in the store, unless a save (a migration's) is already newer. */
+    loaded: (value: StorageValue<T>) => {
+      last ??= value;
+    },
+    getItem: (name: string) => ((last = null), storage.getItem(name)),
+    removeItem: (name: string) => ((last = null), storage.removeItem(name)),
+    setItem: async (name: string, value: StorageValue<T>) => {
+      if (last && same(last, value)) return;
+      last = value;
+      await Promise.resolve(storage.setItem(name, value)).catch((error: unknown) => {
+        if (last === value) last = null;
+        throw error;
+      });
+    },
+  };
+}
+
 /**
  * Log a save that the storage rejected, then pass the rejection on. Once per
  * store and message: a full database fails every save the same way.
@@ -114,6 +148,7 @@ function reportFailedSaves(logKey: string, storage: StateStorage): StateStorage 
     getItem: (name) => storage.getItem(name),
     removeItem: (name) => storage.removeItem(name),
     setItem: async (name, value) => {
+      countIdleWork('store.write');
       try {
         await storage.setItem(name, value);
       } catch (error) {
@@ -314,9 +349,10 @@ export function persistConfig<TFull, TPartial>(
     onRejected: turnDown,
   });
   const jsonStorage = createJSONStorage<TPartial>(() => guard?.storage ?? reported);
+  const skipping = opts.skipUnchangedSaves && jsonStorage ? skipUnchangedSaves(jsonStorage) : null;
   return {
     name: opts.name,
-    storage: jsonStorage,
+    storage: skipping ?? jsonStorage,
     version,
     partialize: opts.partialize,
     migrate,
@@ -332,6 +368,10 @@ export function persistConfig<TFull, TPartial>(
           storeLog.warn(`store.${logKey}.rehydrate_failed`, { error: redactError(error) });
           markHydrationFailed(opts.name);
         } else markHydrationLoaded(opts.name);
+        // A turned-down blob is not what the store holds: the next save replaces it.
+        if (state && !loadTurnedDown) {
+          skipping?.loaded({ state: opts.partialize(state), version });
+        }
         opts.afterHydrate?.(state, error);
         const recovery = opts.recoverUnreadable;
         // Not after a load that was itself turned down: its own blob is the

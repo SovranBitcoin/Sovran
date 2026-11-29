@@ -25,6 +25,10 @@ export type ProfileStatsRequest = RequestControls & {
 export type ProfileStats = {
   pubkey: string;
   metadata?: ProfileMetadata;
+  /** `created_at` (unix seconds) of the kind-0 `metadata` came from, where the tier knows it. */
+  metadataCreatedAt?: number;
+  /** Id of that kind-0: breaks a tie between two events of one second (NIP-01, lowest id). */
+  metadataEventId?: string;
   followersCount?: number;
   followingCount?: number;
   noteCount?: number;

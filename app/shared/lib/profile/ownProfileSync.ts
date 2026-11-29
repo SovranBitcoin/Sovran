@@ -10,7 +10,7 @@
 import { fetchNostrProfile } from '@/shared/lib/apiClient';
 import { log } from '@/shared/lib/logger';
 import { ownProfileStatsCache } from '@/shared/lib/profile/ownProfileStatsStore';
-import { ingestResolvedProfiles } from '@/shared/lib/nostr/useEntityCache';
+import { ingestProfileHints } from '@/shared/lib/nostr/useEntityCache';
 import { useProfileStore } from '@/shared/stores/global/profileStore';
 
 export async function syncOwnProfiles(signal?: AbortSignal): Promise<void> {
@@ -54,7 +54,8 @@ export async function syncOwnProfiles(signal?: AbortSignal): Promise<void> {
   );
 
   if (Object.keys(metadataEntries).length > 0) {
-    ingestResolvedProfiles(metadataEntries);
+    // The app-view hands over fields, not the signed event: display hints only.
+    ingestProfileHints(metadataEntries);
   }
   log.info('own_profile_sync.done', { accounts: profiles.length, synced });
 }

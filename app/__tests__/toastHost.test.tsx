@@ -7,7 +7,8 @@
  * app uses (`showToast` / `showCustomToast`). Every toast is drawn once (no
  * measuring copy a screen reader could find twice); a toast's own `hide()`
  * removes only that toast; a toast hides itself after 4 s unless it is
- * persistent; at most three are kept, the oldest dropped first.
+ * persistent; at most three are kept, the oldest dropped first, except one
+ * that asks to be kept.
  */
 
 import React from 'react';
@@ -62,15 +63,17 @@ function showNamed(
   name: string,
   options: { durationMs?: number | 'persistent'; onHide?: () => void } = {}
 ) {
-  act(() =>
-    showCustomToast({
+  let takeDown: (() => void) | null = null;
+  act(() => {
+    takeDown = showCustomToast({
       ...options,
       component: ({ hide }) => {
         hides.set(name, hide);
         return React.createElement('Toast', { testID: `toast-${name}`, accessibilityLabel: name });
       },
-    })
-  );
+    });
+  });
+  return takeDown as (() => void) | null;
 }
 
 const drawn = (r: TestRenderer.ReactTestRenderer, name: string) =>
@@ -131,6 +134,32 @@ describe('ToastHost', () => {
     expect(drawn(r, 'second')).toBe(1);
   });
 
+  it('lets whoever showed a toast take it down, once', () => {
+    const r = mountHost();
+    const onHide = jest.fn();
+    const takeDown = showNamed('mine', { durationMs: 'persistent', onHide });
+    showNamed('other', { durationMs: 'persistent' });
+
+    act(() => takeDown!());
+    expect(drawn(r, 'mine')).toBe(0);
+    expect(drawn(r, 'other')).toBe(1);
+    expect(onHide).toHaveBeenCalledTimes(1);
+    act(() => takeDown!());
+    expect(onHide).toHaveBeenCalledTimes(1);
+  });
+
+  // A toast's own timers depend on `hide`: a new function each time another
+  // toast came or went used to restart them (T4).
+  it('gives a toast the same hide() for its whole life, whatever other toasts do', () => {
+    mountHost();
+    showNamed('steady', { durationMs: 'persistent' });
+    const first = hides.get('steady');
+    showNamed('passing', { durationMs: 'persistent' });
+    act(() => hides.get('passing')!());
+    showNamed('another', { durationMs: 'persistent' });
+    expect(hides.get('steady')).toBe(first);
+  });
+
   it('hides a toast after 4 s, and keeps a persistent one', () => {
     const r = mountHost();
     const onHide = jest.fn();
@@ -165,6 +194,48 @@ describe('ToastHost', () => {
     expect(drawn(r, 'one')).toBe(0);
     expect(['two', 'three', 'four'].map((name) => drawn(r, name))).toEqual([1, 1, 1]);
     expect(hidden.map((onHide) => onHide.mock.calls.length)).toEqual([1, 0, 0, 0]);
+  });
+
+  it('draws every toast in full, none laid over another, so each can be swiped away', () => {
+    const r = mountHost();
+    showNamed('a', { durationMs: 'persistent' });
+    showNamed('b', { durationMs: 'persistent' });
+    const items = r.root.findAll((node) => (node.type as unknown) === 'GestureDetector');
+    expect(items).toHaveLength(2);
+    expect(r.root.findAll((node) => /absolute/.test(String(node.props.className ?? '')))).toEqual(
+      []
+    );
+  });
+
+  it('makes room by taking down the oldest toast that does not ask to be kept', () => {
+    const r = mountHost();
+    act(() => {
+      showCustomToast({
+        durationMs: 'persistent',
+        keep: true,
+        component: () => React.createElement('Toast', { testID: 'toast-kept' }),
+      });
+    });
+    showNamed('b', { durationMs: 'persistent' });
+    showNamed('c', { durationMs: 'persistent' });
+    showNamed('d', { durationMs: 'persistent' });
+    // The oldest asked to stay: the next oldest went instead.
+    expect(['kept', 'b', 'c', 'd'].map((name) => drawn(r, name))).toEqual([1, 0, 1, 1]);
+  });
+
+  it('holds one more than three rather than take down a toast that asks to be kept', () => {
+    const r = mountHost();
+    for (const name of ['a', 'b', 'c']) {
+      act(() => {
+        showCustomToast({
+          durationMs: 'persistent',
+          keep: true,
+          component: () => React.createElement('Toast', { testID: `toast-${name}` }),
+        });
+      });
+    }
+    showNamed('d', { durationMs: 'persistent' });
+    expect(['a', 'b', 'c', 'd'].map((name) => drawn(r, name))).toEqual([1, 1, 1, 1]);
   });
 
   it('lets the overlay outlive its last toast just long enough to animate it out', () => {

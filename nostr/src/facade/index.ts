@@ -15,3 +15,4 @@ export * as primal from "./primal";
 export * as relay from "./relay";
 export * from "./vertex-request";
 export * from "./vertex-direct";
+export * from "./verify";

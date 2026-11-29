@@ -1,148 +1,117 @@
 import type { facade } from 'nostr';
 
-import { log } from '@/shared/lib/logger';
 import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
+import { sameAccountAsNow } from '@/shared/lib/nostr/useEntityCache';
+import { onceLoaded, whenLoaded } from '@/shared/lib/persist/hydrationOutcome';
+import {
+  NOSTR_METADATA_STALE_TTL_MS,
+  useNostrMetadataCache,
+} from '@/shared/stores/global/nostrMetadataCache';
 
 type ProfileMetadata = facade.ProfileMetadata;
-type ProfileBatch = Record<string, ProfileMetadata>;
-// Overlapping lookups of one key share one read; account/tier changes get a new layer.
-const profileFlights = new WeakMap<
-  facade.NostrDataLayer,
-  Map<string, Promise<ProfileMetadata | undefined>>
->();
+
+// ---------------------------------------------------------------------------
+// Waiting for the saved profiles before asking the network.
+//
+// The saved mirror is not one of the stores the app waits for at launch, so a
+// list can be on screen before its read has finished, with the entity cache
+// empty: every row asked the network for a profile that was sitting on disk.
+//
+// So a request made before the read is known is held until it is; the layer
+// seeds the cache on that same notification, and only what is still missing
+// or stale goes out, together. A read that fails, or takes longer than
+// `MIRROR_WAIT_MS`, releases the requests as they are.
+// ---------------------------------------------------------------------------
+
+/** The longest a profile request waits for the saved mirror. A read is normally a few milliseconds. */
+const MIRROR_WAIT_MS = 1_500;
+const MIRROR_WAIT = { orFailed: true, timeoutMs: MIRROR_WAIT_MS } as const;
+
+/** Pubkeys asked for before the saved mirror was known, and a check that the account that asked is still active: dropped if not. */
+let heldForMirror: { sameAccount: () => boolean; pubkeys: Set<string> } | null = null;
 
 /**
  * Fetch kind-0 metadata for a set of pubkeys through the tier-selecting facade
- * (every enabled tier is asked at once; relays fill what Primal lacks).
- * Always asks the tiers, never answers from the cache alone. Returns pubkey →
- * metadata for the ones a tier resolved; never throws. Empty when every tier is
- * disabled or exhausted.
+ * (every enabled tier is asked at once and the newest event wins). Always asks
+ * the tiers, never answers from the cache alone, with one exception: a call
+ * made before the saved profiles have been read waits for them and does not
+ * refetch the ones that turn out to be saved and fresh.
+ *
+ * Batched in the facade: every pubkey asked for within one frame, by any
+ * caller, goes out as ONE request per source, and a pubkey already being
+ * fetched joins that request. Returns pubkey → metadata for the ones a tier
+ * resolved; never throws. Empty when every tier is disabled or exhausted.
  */
 export async function fetchProfilesViaFacade(
-  pubkeys: string[],
-  options: { readId?: string } = {}
+  pubkeys: readonly string[]
 ): Promise<Record<string, ProfileMetadata>> {
   if (pubkeys.length === 0) return {};
-  const layer = buildNostrDataLayer();
+  const current = buildNostrDataLayer();
+  if (!current) return {};
+  if (useNostrMetadataCache.persist.hasHydrated()) return current.loadProfiles(pubkeys);
+  // Asked before the saved profiles were read: wait, then fetch only what is still missing or stale.
+  const sameAccount = sameAccountAsNow(); // the request is dropped if the account changes meanwhile
+  await whenLoaded(useNostrMetadataCache, MIRROR_WAIT);
+  const layer = sameAccount() ? buildNostrDataLayer() : null;
   if (!layer) return {};
-  return fetchProfilesFromLayer(layer, pubkeys, options);
-}
-
-async function fetchProfilesFromLayer(
-  layer: facade.NostrDataLayer,
-  pubkeys: string[],
-  options: { readId?: string } = {}
-): Promise<ProfileBatch> {
-  const fetch = async (keys: string[]): Promise<ProfileBatch> => {
-    const result = await layer.getProfiles({
-      pubkeys: keys,
-      refresh: true,
-      ...options,
-    });
-    return result.match(
-      (resolved) => resolved.profiles,
-      () => ({})
-    );
-  };
-  const resolveProfile = async (
-    key: string,
-    profiles: ProfileBatch,
-    previous: facade.CachedProfile | undefined
-  ): Promise<ProfileMetadata | undefined> => {
-    const recordAtAnswer = layer.cache.getProfile(key);
-    const seedPending =
-      layer.cache.pendingProfiles.has(key) && (!recordAtAnswer || recordAtAnswer.seenAt === 0);
-    if (Object.hasOwn(profiles, key) && !seedPending) return profiles[key];
-    // A partial aggregate is not a miss. Wait for this key's remaining
-    // sources so joining screens do not spend retry attempts on one read.
-    if (layer.cache.pendingProfiles.has(key)) {
-      await new Promise<void>((resolve) => {
-        const finish = () => {
-          unsubscribe();
-          resolve();
-        };
-        const unsubscribe = layer.cache.pendingProfiles.subscribeKey(key, () => {
-          if (!layer.cache.pendingProfiles.has(key)) finish();
-        });
-        if (!layer.cache.pendingProfiles.has(key)) finish();
-      });
-    }
-    const record = layer.cache.getProfile(key);
-    if (record === previous || !record?.seenAt) return undefined;
-    const {
-      pubkey: _pubkey,
-      seenAt: _seenAt,
-      srcRank: _srcRank,
-      fetchedAt: _fetchedAt,
-      ...metadata
-    } = record;
-    return metadata;
-  };
-  const flights =
-    profileFlights.get(layer) ?? new Map<string, Promise<ProfileMetadata | undefined>>();
-  profileFlights.set(layer, flights);
-  const keys = [...new Set(pubkeys)];
-  const missing = keys.filter((key) => !flights.has(key));
-  if (missing.length) {
-    const previous = new Map(missing.map((key) => [key, layer.cache.getProfile(key)]));
-    const batch = fetch(missing);
-    for (const key of missing) {
-      const flight = batch.then((profiles) => resolveProfile(key, profiles, previous.get(key)));
-      flights.set(key, flight);
-      const release = () => {
-        if (layer.cache.pendingProfiles.has(key)) {
-          const unsubscribe = layer.cache.pendingProfiles.subscribeKey(key, () => {
-            if (layer.cache.pendingProfiles.has(key)) return;
-            if (flights.get(key) === flight) flights.delete(key);
-            unsubscribe();
-          });
-        } else if (flights.get(key) === flight) flights.delete(key);
-      };
-      void flight.then(release, release);
+  const now = Date.now();
+  const held: Record<string, ProfileMetadata> = {};
+  const owed: string[] = [];
+  for (const pubkey of pubkeys) {
+    const record = layer.cache.profiles.peek(pubkey);
+    if (record?.verified && now - (record.fetchedAt ?? 0) <= NOSTR_METADATA_STALE_TTL_MS) {
+      const {
+        pubkey: _p,
+        seenAt: _s,
+        srcRank: _r,
+        fetchedAt: _f,
+        verified: _v,
+        eventId: _e,
+        ...metadata
+      } = record;
+      held[pubkey] = metadata;
+    } else {
+      owed.push(pubkey);
     }
   }
-  const entries = await Promise.all(
-    keys.map(async (key) => [key, await flights.get(key)] as const)
-  );
-  return Object.fromEntries(
-    entries.filter((entry): entry is readonly [string, ProfileMetadata] => entry[1] !== undefined)
-  );
+  return owed.length === 0 ? held : { ...held, ...(await layer.loadProfiles(owed)) };
 }
 
-const queuedProfileBackfills = new WeakMap<facade.NostrDataLayer, Set<string>>();
-
-/** Batch idle row lookups in one microtask; the shared flight owns their settlement. */
-export function backfillProfile(layer: facade.NostrDataLayer, pubkey: string): void {
-  const queued = queuedProfileBackfills.get(layer);
-  if (queued) {
-    queued.add(pubkey);
+/**
+ * Make sure these profiles are loaded, without waiting for them: schedules a
+ * batched fetch for each one that is missing or older than the staleness
+ * window, unless a recent fetch already found nothing or one is in flight.
+ * The row reads the result from the entity cache. Safe to call from every row
+ * on every mount: a call that has nothing to do costs a few map lookups. A
+ * call made before the saved profiles have been read is held until they are.
+ */
+export function ensureProfilesViaFacade(pubkeys: readonly string[]): void {
+  if (pubkeys.length === 0) return;
+  const layer = buildNostrDataLayer();
+  if (!layer) return;
+  if (useNostrMetadataCache.persist.hasHydrated()) {
+    layer.ensureProfiles(pubkeys, { maxAgeMs: NOSTR_METADATA_STALE_TTL_MS });
     return;
   }
-  const batch = new Set([pubkey]);
-  queuedProfileBackfills.set(layer, batch);
-  void Promise.resolve().then(async () => {
-    queuedProfileBackfills.delete(layer);
-    const keys = [...batch].filter((key) => {
-      const record = layer.cache.getProfile(key);
-      return (
-        !layer.cache.settledProfiles.has(key) &&
-        !layer.cache.pendingProfiles.has(key) &&
-        (!record || (record.seenAt === 0 && !record.picture))
-      );
-    });
-    if (keys.length === 0) return;
-    try {
-      await fetchProfilesFromLayer(layer, keys);
-    } catch (error) {
-      log.warn('nostr.profiles.backfill_failed', () => ({ count: keys.length, error }));
-    } finally {
-      for (const key of keys) {
-        if (!layer.cache.pendingProfiles.has(key) && !layer.cache.settledProfiles.has(key)) {
-          layer.cache.settledProfiles.set(key, { settledAt: Date.now() });
-        }
-      }
-    }
-  });
+  // Before the saved profiles are read: held, and asked for once they are.
+  if (heldForMirror?.sameAccount()) {
+    for (const pubkey of pubkeys) heldForMirror.pubkeys.add(pubkey);
+    return;
+  }
+  const held = { sameAccount: sameAccountAsNow(), pubkeys: new Set(pubkeys) };
+  heldForMirror = held;
+  onceLoaded(
+    useNostrMetadataCache,
+    () =>
+      // After the layer's own listener on this notification has seeded the cache.
+      queueMicrotask(() => {
+        if (heldForMirror === held) heldForMirror = null;
+        if (!held.sameAccount()) return;
+        const maxAgeMs = NOSTR_METADATA_STALE_TTL_MS;
+        buildNostrDataLayer()?.ensureProfiles([...held.pubkeys], { maxAgeMs });
+      }),
+    MIRROR_WAIT
+  );
 }
 
 /**
@@ -190,8 +159,12 @@ export async function fetchFollowingCountViaFacade(
 ): Promise<number | undefined> {
   const layer = buildNostrDataLayer();
   if (!layer) return undefined;
+  // The lists alone: only the count is wanted. Asking for everyone followed
+  // with their profiles pulled thousands of kind-0s for one number and pushed
+  // them through the cache the viewer's own contacts live in.
   const result = await layer.getSocialGraph({
     pubkey,
+    withProfiles: false,
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.readId ? { readId: options.readId } : {}),
   });

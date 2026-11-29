@@ -21,6 +21,7 @@ import { Text } from '@/shared/ui/primitives/Text';
 import Icon, { CurrencyIcon } from 'assets/icons';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { cashuLog, Log } from '@/shared/lib/logger';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 // Size constants
 const LARGE_ICON_SIZE = 28;
 const SMALL_ICON_SIZE = 22;
@@ -238,30 +239,32 @@ export function MintCurrencyTabs({
 
   return (
     <Log name="MintCurrencyTabs">
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        className="px-4 pb-2"
-        // Pinned height — the tabs animate/shrink INSIDE this band on scroll, but
-        // the band itself never re-measures, so the sticky header (and the list's
-        // reserved top space) never shifts. See MINT_CURRENCY_TABS_HEIGHT.
-        style={{ height: MINT_CURRENCY_TABS_HEIGHT }}
-        contentContainerClassName="items-center">
-        <Animated.View className="flex-row items-center" style={animatedListGapStyle}>
-          {currencies.map((currency) => (
-            <AnimatedCurrencyTab
-              key={currency}
-              currency={currency}
-              isSelected={selectedCurrency === currency}
-              onPress={() => handleCurrencyChange(currency)}
-              scrollY={scrollY}
-              primaryColor0={primaryColor0}
-              primaryColor700={primaryColor700}
-              primaryColor900={primaryColor900}
-            />
-          ))}
-        </Animated.View>
-      </ScrollView>
+      <ScrollHapticsBoundary>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="px-4 pb-2"
+          // Pinned height — the tabs animate/shrink INSIDE this band on scroll, but
+          // the band itself never re-measures, so the sticky header (and the list's
+          // reserved top space) never shifts. See MINT_CURRENCY_TABS_HEIGHT.
+          style={{ height: MINT_CURRENCY_TABS_HEIGHT }}
+          contentContainerClassName="items-center">
+          <Animated.View className="flex-row items-center" style={animatedListGapStyle}>
+            {currencies.map((currency) => (
+              <AnimatedCurrencyTab
+                key={currency}
+                currency={currency}
+                isSelected={selectedCurrency === currency}
+                onPress={() => handleCurrencyChange(currency)}
+                scrollY={scrollY}
+                primaryColor0={primaryColor0}
+                primaryColor700={primaryColor700}
+                primaryColor900={primaryColor900}
+              />
+            ))}
+          </Animated.View>
+        </ScrollView>
+      </ScrollHapticsBoundary>
     </Log>
   );
 }

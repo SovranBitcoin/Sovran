@@ -1,6 +1,7 @@
 import { type Ref } from 'react';
 import { ScrollView, type ScrollViewProps } from 'react-native';
 import { useScreenContentPadding } from '@/shared/hooks/useScreenInsets';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 /**
  * A page scroller inside Screen scroll="custom" or a manually framed page.
@@ -20,17 +21,19 @@ export function ScreenScrollView({
     bottomSpacing
   );
   return (
-    <ScrollView
-      nestedScrollEnabled
-      {...props}
-      ref={ref}
-      contentInsetAdjustmentBehavior="never"
-      contentContainerStyle={[contentContainerStyle, contentPadding]}
-      scrollIndicatorInsets={{
-        top: headerPadding,
-        ...scrollIndicatorInsets,
-        bottom: contentPadding.paddingBottom,
-      }}
-    />
+    <ScrollHapticsBoundary>
+      <ScrollView
+        nestedScrollEnabled
+        {...props}
+        ref={ref}
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={[contentContainerStyle, contentPadding]}
+        scrollIndicatorInsets={{
+          top: headerPadding,
+          ...scrollIndicatorInsets,
+          bottom: contentPadding.paddingBottom,
+        }}
+      />
+    </ScrollHapticsBoundary>
   );
 }

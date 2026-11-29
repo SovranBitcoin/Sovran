@@ -17,6 +17,7 @@ import {
 } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { takeRollbackIntent } from "../../src/operations/rollbackIntent";
 import { createSubscriptionBus } from "../../src/subscriptions";
 import type { ScreenType } from "../../src/screen-actions/types";
 import {
@@ -425,6 +426,85 @@ describe("what pressing each action calls", () => {
     });
   });
 
+  it("send Cancel records the person's cancel while Coco is asked, and leaves no record once Coco has answered", async () => {
+    const wallet = walletFixture();
+    let recordedWhenAsked: string | undefined;
+    wallet.operations.rollbackSend.mockImplementationOnce(async () => {
+      // As Coco's rollback event reads it, inside the call.
+      recordedWhenAsked = takeRollbackIntent("op-cancel-1");
+      return { kind: "reclaimed" as const };
+    });
+    const cancelled = await mount(
+      wallet,
+      "sendToken",
+      sendEntry({ operationId: "op-cancel-1" }),
+    );
+    await press(cancelled, "cancel");
+    // Coco's rollback event fires inside the call: the record is there by then.
+    expect(recordedWhenAsked).toBe("user");
+    expect(takeRollbackIntent("op-cancel-1")).toBeUndefined();
+
+    wallet.operations.rollbackSend.mockRejectedValueOnce(new Error("mint down"));
+    const refused = await mount(
+      wallet,
+      "sendToken",
+      sendEntry({ operationId: "op-cancel-2" }),
+    );
+    await press(refused, "cancel");
+    expect(takeRollbackIntent("op-cancel-2")).toBeUndefined();
+
+    wallet.operations.rollbackSend.mockResolvedValueOnce({
+      kind: "unknown",
+      reason: "notFound",
+    } as never);
+    const unknown = await mount(
+      wallet,
+      "sendToken",
+      sendEntry({ operationId: "op-cancel-3" }),
+    );
+    await press(unknown, "cancel");
+    expect(takeRollbackIntent("op-cancel-3")).toBeUndefined();
+  });
+
+  it("a notification handler that rejects is caught: it cannot disturb the action that reported", async () => {
+    const wallet = walletFixture();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    // A plain function: a `vi.fn` would observe the promise itself.
+    let notified = 0;
+    (wallet.notifications as Record<string, unknown>).onSendCancelled =
+      async () => {
+        notified += 1;
+        throw new Error("handler broke");
+      };
+    const mounted = await mount(wallet, "sendToken", sendEntry());
+    await press(mounted, "cancel");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off("unhandledRejection", unhandled);
+    expect(wallet.operations.rollbackSend).toHaveBeenCalledTimes(1);
+    expect(notified).toBe(1);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it("a notification handler that throws at once is caught too: the action finishes what it was doing", async () => {
+    const wallet = walletFixture();
+    (wallet.notifications as Record<string, unknown>).onReceiveProcessing =
+      () => {
+        throw new Error("handler broke");
+      };
+    const mounted = await mount(wallet, "receiveToken", {
+      id: "receive-scan",
+      type: "receive",
+      mintUrl: MINT_URL,
+      amount: 8,
+      unit: "sat",
+      metadata: { rawToken: ENCODED },
+    });
+    await press(mounted, "redeem");
+    // The redeem went on to the wallet although its first notification threw.
+    expect(wallet.operations.executeReceive).toHaveBeenCalledTimes(1);
+  });
+
   it("send Cancel while offline refuses a pending send but releases a prepared one", async () => {
     const wallet = walletFixture({ offline: true });
     const pending = await mount(wallet, "sendToken", sendEntry());
@@ -482,6 +562,7 @@ describe("what pressing each action calls", () => {
       tokenString: ENCODED,
       mintUrl: MINT_URL,
       amount: 8,
+      onPrepared: expect.any(Function),
     });
     expect(wallet.operations.linkTransaction).toHaveBeenCalledWith({
       scannedInput: "scanned-raw",

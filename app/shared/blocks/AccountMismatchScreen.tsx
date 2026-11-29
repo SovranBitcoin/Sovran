@@ -1,5 +1,6 @@
 import { accountMismatchCopy as copy } from 'copy/onboarding';
 import * as Clipboard from 'expo-clipboard';
+import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { useState } from 'react';
 
 import { SettingsProfileRecoveryScreen } from '@/features/settings/screens/SettingsProfileRecoveryScreen';
@@ -73,6 +74,7 @@ export function AccountMismatchScreen({
         onViewRecovery={() => setShowRecovery(true)}
         onCopyCode={async () => {
           await Clipboard.setStringAsync(code);
+          void EnhancedHaptics.copyHaptic();
           setCopied(true);
         }}
         onSwitch={(accountIndex) => void switchTo(accountIndex)}
@@ -152,6 +154,8 @@ export function AccountMismatchView({
           accessibilityLabel={copy.copyCode}
           text={copied ? copy.codeCopied : copy.copyCode}
           variant="secondary"
+          // The copy's success is this button's one haptic.
+          haptics={false}
           onPress={onCopyCode}
         />
         <Text>{copy.codeHint}</Text>

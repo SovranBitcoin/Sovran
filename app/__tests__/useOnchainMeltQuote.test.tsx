@@ -90,6 +90,35 @@ describe('useOnchainMeltQuote', () => {
     unmount();
   });
 
+  it('skips the poll while the page is not active and resumes at the next tick', async () => {
+    const refresh = jest.fn().mockResolvedValue({ state: 'PENDING' });
+    installRefresh(refresh);
+
+    const { rerender, unmount } = renderHook(
+      ({ active }: { active: boolean }) => useOnchainMeltQuote(MINT_URL, QUOTE_ID, { active }),
+      { initialProps: { active: true } }
+    );
+    await flushEffects();
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    rerender({ active: false });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS * 3);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    rerender({ active: true });
+    // Becoming active again neither restarts the watch nor fires an extra read.
+    await flushEffects();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    unmount();
+  });
+
   it('stops every future poll once a PAID quote includes its outpoint', async () => {
     const refresh = jest.fn().mockResolvedValue({
       outpoint: `${'a'.repeat(64)}:0`,
@@ -274,6 +303,63 @@ describe('useOnchainMeltQuote', () => {
     expect(refresh).toHaveBeenCalledTimes(callsAtClear);
 
     unmount();
+  });
+
+  it('does not start a poll read while the previous one is still in flight', async () => {
+    const slow = deferred<Record<string, unknown>>();
+    const refresh = jest
+      .fn()
+      .mockResolvedValueOnce({ state: 'PENDING' })
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValue({ state: 'PENDING' });
+    installRefresh(refresh);
+
+    const { result, unmount } = renderHook(() => useOnchainMeltQuote(MINT_URL, QUOTE_ID));
+    await flushEffects();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    // The slow read is still out: the next tick asks nothing.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    slow.resolve({ state: 'PAID', outpoint: `${'b'.repeat(64)}:1` });
+    await flushEffects();
+    expect(result.current.state).toBe('PAID');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_MS * 3);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    unmount();
+  });
+
+  it('schedules no retry when a verdict read fails after unmount', async () => {
+    const confirm = deferred<Record<string, unknown>>();
+    const refresh = jest
+      .fn()
+      .mockResolvedValueOnce({ state: 'PAID' })
+      .mockReturnValueOnce(confirm.promise);
+    installRefresh(refresh);
+
+    const { unmount } = renderHook(() => useOnchainMeltQuote(MINT_URL, QUOTE_ID));
+    await flushEffects();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3_000);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    unmount();
+    confirm.reject(new Error('mint offline'));
+    await flushEffects();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(120_000);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it('suppresses a late state write after unmount', async () => {

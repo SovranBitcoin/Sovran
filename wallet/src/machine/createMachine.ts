@@ -6,18 +6,21 @@ import { defaultDetectors } from "../detectors";
 import type { P2pkLockSpec } from "../p2pk";
 import { createMintRowRules } from "../mint-list-rows";
 import {
+  failedOperationOf,
   failureText,
   isMeltUserCancelledError,
   isMintOfflineError,
   PaymentRequestUndeliveredError,
   MeltOutcomeUnknownError,
+  NFC_LOCKED_REQUEST_UNSUPPORTED,
 } from "../errors";
 import { isLockedSend } from "../p2pk";
 import { t } from "../formatting/locales";
 import { compareMintDisplayOrder } from "../mint-capabilities";
-import { errField, logger, mintUrlFields } from "../logger";
+import { errField, logger, mintUrlFields, notifyQuietly } from "../logger";
 import { buildProofSuggestions } from "./amountFallback";
 import {
+  previewIdOf,
   runConfirmMeltEffect,
   runConfirmPaymentRequestEffect,
   runConfirmSendEffect,
@@ -41,6 +44,7 @@ import {
   type MeltPayTarget,
 } from "./meltPayTarget";
 import { meltQuotePreviewMatches } from "./meltQuotePreview";
+import { heldNotes } from "../heldNotes";
 import type { UnitAmount } from "../amount-actions";
 import type { MintListItem, PaymentOption } from "../types";
 import type {
@@ -149,7 +153,8 @@ const INTENT_EVENTS = new Set<FlowEvent["type"]>([
 /**
  * Whether an event may leave a settled payment: a preview paid, delivered, or
  * sent and not taken back, or an ecash send that made its token
- * (`sendComplete`). Those that start another flow may. Any other event would
+ * (`sendComplete`, or `paymentRequestHandOver` for a request with no
+ * transport). Those that start another flow may. Any other event would
  * carry on the settled flow: re-resolve its amount or mint, re-choose its
  * option, reopen its mint list or Pay again, each rebuilding a preview that
  * Pay sends a second time, or a send that makes a second token. On a settled
@@ -204,6 +209,8 @@ interface NfcTap {
 interface ScanOrigin {
   source: string | undefined;
   nfc: NfcReadHandover | null;
+  /** The scanner's "recognised" callback (`ScanOptions.onRecognised`). */
+  onRecognised?: () => void;
 }
 
 /**
@@ -258,6 +265,8 @@ export function createPaymentMachine(
 
   let urDecoder: ReturnType<NonNullable<typeof createURDecoder>> | null =
     createURDecoder?.() ?? null;
+  /** The current UR decoder has taken a part (the scan was recognised). */
+  let urPartReceived = false;
   let processedScanInput: string | null = null;
   // The tag session and the unit belong to one NFC tap at a time, and the
   // adapter cannot tell one session from the next. `nfcRead` counts the NFC
@@ -325,6 +334,7 @@ export function createPaymentMachine(
     processedScanInput = null;
     if (createURDecoder) {
       urDecoder = createURDecoder();
+      urPartReceived = false;
     }
   }
 
@@ -441,17 +451,7 @@ export function createPaymentMachine(
    * next step's handler or the caller's outcome.
    */
   function tell(name: string, call: () => unknown): void {
-    const failed = (err: unknown) => {
-      logger.warn("machine.notification.failed", {
-        name,
-        error: errField(err),
-      });
-    };
-    try {
-      Promise.resolve(call()).catch(failed);
-    } catch (err) {
-      failed(err);
-    }
+    notifyQuietly("machine.notification.failed", { name }, call);
   }
 
   /**
@@ -477,6 +477,10 @@ export function createPaymentMachine(
         switch (notification.type) {
           case "onPaymentConfirmed":
             return notifications?.onPaymentConfirmed?.(notification.data);
+          case "onPaymentCancelled":
+            return notifications?.onPaymentCancelled?.(notification.data);
+          case "onPaymentHandedOver":
+            return notifications?.onPaymentHandedOver?.(notification.data);
           case "onTransactionCreated":
             return notifications?.onTransactionCreated?.(notification.data);
           case "onMeltQuoteCreated":
@@ -773,6 +777,19 @@ export function createPaymentMachine(
     };
   }
 
+  /** The operation a failure was, as `onPaymentFailed` carries it. */
+  function failedOperationFields(err: unknown): {
+    operationId?: string;
+    quoteId?: string;
+  } {
+    const failed = failedOperationOf(err);
+    if (!failed) return {};
+    return {
+      operationId: failed.operationId,
+      ...(failed.quoteId ? { quoteId: failed.quoteId } : {}),
+    };
+  }
+
   /**
    * Route an operation failure. For BIP321 multi-option flows, marks the
    * failed option and routes to fallback or ALL_OPTIONS_DISABLED error.
@@ -793,6 +810,7 @@ export function createPaymentMachine(
       logger.info("machine.operationFailure.userCancelled", { variant });
       tell("onPaymentCancelled", () =>
         notifications?.onPaymentCancelled?.({
+          previewId: previewIdOf(data),
           variant,
           mintUrl: data.mintUrl,
           amount: data.amount,
@@ -812,6 +830,7 @@ export function createPaymentMachine(
     // Always notify failure so the processing notification is dismissed.
     tell("onPaymentFailed", () =>
       notifications?.onPaymentFailed?.({
+        previewId: previewIdOf(data),
         variant,
         mintUrl: data.mintUrl,
         amount: data.amount,
@@ -819,6 +838,9 @@ export function createPaymentMachine(
         message,
         authored,
         rolledBack: opts?.rolledBack,
+        // Ecash that left and could not be taken back may be claimed yet.
+        ...(opts?.undelivered ? { outcomeUnknown: true } : {}),
+        ...failedOperationFields(err),
       }),
     );
 
@@ -979,6 +1001,22 @@ export function createPaymentMachine(
     })();
 
     return task;
+  }
+
+  /**
+   * The request, for the operations that must meet its NUT-18 supported
+   * methods; nothing for a request that names none.
+   */
+  function methodConstraint(
+    paymentRequest: string | undefined,
+    amount: number | undefined,
+  ): { paymentRequest: string; amount?: number } | undefined {
+    // An empty `sm` list is still a constraint: one no mint meets.
+    return paymentRequest &&
+      detectors.getPaymentRequestInfo(paymentRequest)?.supportedMethods !==
+        undefined
+      ? { paymentRequest, ...(amount ? { amount } : {}) }
+      : undefined;
   }
 
   /**
@@ -1144,6 +1182,7 @@ export function createPaymentMachine(
     // A settled payment is final for its flow: only another flow leaves it.
     if (
       (step === "sendComplete" ||
+        step === "paymentRequestHandOver" ||
         ((step === "navigateToMeltPreview" ||
           step === "navigateToPaymentRequest") &&
           !awaitsPay((stepData as StepDataMap[typeof step]).phase))) &&
@@ -1307,6 +1346,7 @@ export function createPaymentMachine(
 
       tell("onPaymentProcessing", () =>
         notifications?.onPaymentProcessing?.({
+          previewId: previewIdOf(data),
           variant: "melt",
           mintUrl: data.mintUrl,
           amount: data.amount,
@@ -1358,12 +1398,15 @@ export function createPaymentMachine(
           // Do not offer another rail or refresh the invoice: this one may pay.
           tell("onPaymentFailed", () =>
             notifications?.onPaymentFailed?.({
+              previewId: previewIdOf(data),
               variant: "melt",
               mintUrl: data.mintUrl,
               amount: data.amount,
               unit: data.unit,
               message: cause.message,
               authored: cause.authored,
+              outcomeUnknown: true,
+              ...failedOperationFields(cause),
             }),
           );
         } else {
@@ -1399,6 +1442,7 @@ export function createPaymentMachine(
 
       tell("onPaymentProcessing", () =>
         notifications?.onPaymentProcessing?.({
+          previewId: previewIdOf(data),
           variant: "paymentRequest",
           mintUrl: data.mintUrl,
           amount: data.amount,
@@ -1441,8 +1485,11 @@ export function createPaymentMachine(
           // Normal success path
           logger.info("machine.paymentRequest.success", {
             ...mintUrlFields(data.mintUrl),
+            handOver: effect.value.kind === "handOver",
           });
-          settleConfirm({ kind: "delivered" });
+          settleConfirm({
+            kind: effect.value.kind === "handOver" ? "handOver" : "delivered",
+          });
           setStep(effect.value.step, effect.value.data);
           announcePayment(effect.value);
         }
@@ -1545,16 +1592,17 @@ export function createPaymentMachine(
           const requestedUnit = (info.unit ?? "sat").trim().toLowerCase();
           const amount = info.amount;
           if (info.hasSpendingCondition || info.lockP2pkPubkey) {
+            // Refused before anything is reserved, with or without an amount:
+            // a locked token that then fails to reach the tag could not be
+            // taken back.
             nfcError = {
               code: "UNSUPPORTED_PAYMENT_METHOD",
-              message:
-                "This request requires locked ecash, which NFC payments do not support yet.",
+              message: NFC_LOCKED_REQUEST_UNSUPPORTED,
             };
           } else if (!isValidSatAmount(amount)) {
-            nfcError = {
-              code: "NFC_READ_FAILED",
-              message: "Payment request must include an amount for NFC payment",
-            };
+            // No amount on the tag: the flow below asks the payer for one.
+            // The unit is not switched for an amount nobody has entered; a
+            // request in another unit is turned down for its unit.
           } else if (requestedUnit !== unit.trim().toLowerCase()) {
             const funded = walletCtx.trustedMintUrls.some(
               (mintUrl) =>
@@ -1709,6 +1757,12 @@ export function createPaymentMachine(
       if (event.type === "EXECUTE") {
         const scanSource = origin?.source;
         flowCtx.source = scanSource;
+        // The classifier settled on a type the wallet handles: the scan is
+        // recognised. An `ignore` intent is the unsupported-input path.
+        if (flowCtx.intent && flowCtx.intent.type !== "ignore" && origin?.onRecognised) {
+          const recognised = origin.onRecognised;
+          tell("onRecognised", () => recognised());
+        }
         if (notifications?.onScanResolved && flowCtx.parsed) {
           const optionKinds =
             flowCtx.parsed.options.length > 0
@@ -1886,7 +1940,7 @@ export function createPaymentMachine(
                     walletCtxInner.mintBalances,
                   canPayLocally: (mintUrl) =>
                     buildProofSuggestions(
-                      walletCtxInner.proofAmounts[mintUrl] ?? [],
+                      heldNotes(walletCtxInner, mintUrl, flowCtx.unit),
                       amount,
                     ).exactMatch,
                 },
@@ -1906,6 +1960,10 @@ export function createPaymentMachine(
                   ? await operations.paymentRequestPayabilityFrom({
                       mintUrl: candidate.mintUrl,
                       unit: flowCtx.unit,
+                      ...methodConstraint(
+                        flowCtx.paymentRequest,
+                        flowCtx.amount,
+                      ),
                     })
                   : { payable: true as const };
                 // Overtaken: the tap's end lets go of the tag and the unit.
@@ -1981,15 +2039,21 @@ export function createPaymentMachine(
                   }
                 : { kind: "stopped" };
             } else if (step === "enterAmount") {
-              // NFC requires amount in payment request — if we reach enterAmount, the request lacked it
-              end = {
-                kind: "stopped",
-                error: {
-                  code: "NFC_READ_FAILED",
-                  message:
-                    "Payment request must include an amount for NFC payment",
-                },
-              };
+              // An ecash request without an amount (macadamia, cashu-wallet):
+              // the tag is let go and the payer enters it on the amount
+              // screen, then pays from the preview like a scanned request.
+              // Anything else that needs an amount stays a failed read.
+              end =
+                flowCtx.paymentRequest && !flowCtx.meltTarget
+                  ? { kind: "stopped" }
+                  : {
+                      kind: "stopped",
+                      error: {
+                        code: "NFC_READ_FAILED",
+                        message:
+                          "Payment request must include an amount for NFC payment",
+                      },
+                    };
             } else if (
               step === "navigateToPaymentRequest" &&
               operations?.executeNfcSend
@@ -2010,6 +2074,7 @@ export function createPaymentMachine(
                   await operations.paymentRequestPayabilityFrom({
                     mintUrl: data.mintUrl,
                     unit: data.unit,
+                    ...methodConstraint(data.paymentRequest, data.amount),
                   });
                 // Overtaken: the tap's end lets go of the tag and the unit.
                 if (stale("nfc.payability")) {
@@ -2058,6 +2123,13 @@ export function createPaymentMachine(
 
               if (effect.isOk()) {
                 if (effect.value.kind === "stale") {
+                  // Ecash the overtaken tap could not release: said aloud,
+                  // though the machine is another flow's by now.
+                  if (effect.value.notifications) {
+                    announcePayment({
+                      notifications: effect.value.notifications,
+                    });
+                  }
                   // Overtaken: a token on the tag is paid, and keeps the unit.
                   end = effect.value.delivered
                     ? { kind: "paid" }
@@ -2105,7 +2177,8 @@ export function createPaymentMachine(
         if (step === "confirmSend") {
           const data = stepData as StepDataMap["confirmSend"];
           const walletCtx = getContext();
-          const proofAmounts = walletCtx.proofAmounts[data.mintUrl] ?? [];
+          // The flow's unit, not the active one: the debit is in the flow's.
+          const proofAmounts = heldNotes(walletCtx, data.mintUrl, flowCtx.unit);
           // Which path the send takes is decided, and logged, by the effect.
           logger.info("machine.confirmSend.start", {
             ...mintUrlFields(data.mintUrl),
@@ -2407,12 +2480,22 @@ export function createPaymentMachine(
     if (isUR && createURDecoder && urDecoder) {
       urDecoder.receivePart(data);
       const nextProgress = urDecoder.getProgress();
+      // A multi-part code is recognised on its first part, once.
+      const firstPart = !urPartReceived;
+      urPartReceived = true;
+      if (firstPart && origin.onRecognised) {
+        const recognised = origin.onRecognised;
+        tell("onRecognised", () => recognised());
+      }
 
       if (urDecoder.isComplete() && urDecoder.isSuccess()) {
         const decoded = urDecoder.resultUR().decodeCBOR();
         const decodedString = new TextDecoder().decode(decoded);
-        await runTurn({ type: "EXECUTE", input: decodedString }, origin);
+        // Already recognised on its first part: the assembled payload does not tap again.
+        const { onRecognised: _tapped, ...assembled } = origin;
+        await runTurn({ type: "EXECUTE", input: decodedString }, assembled);
         urDecoder = createURDecoder();
+        urPartReceived = false;
         return { urInProgress: false };
       }
 
@@ -2446,6 +2529,9 @@ export function createPaymentMachine(
           const origin: ScanOrigin = {
             source: scanSource,
             nfc: scanSource === "nfc" ? { read: ++nfcRead, taken: "no" } : null,
+            ...(options?.onRecognised
+              ? { onRecognised: options.onRecognised }
+              : {}),
           };
 
           if (hasData) {

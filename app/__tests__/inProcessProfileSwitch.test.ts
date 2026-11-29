@@ -313,6 +313,28 @@ it('canary resets every registered profile/session store and invokes every reach
   for (const entry of entries) {
     if (entry.store.persist) await entry.store.persist.rehydrate();
   }
+  // A payment toast of account A that has left the screen and still waits for
+  // its result (parked), one on screen, and one remembered as shown.
+  const { paymentToasts } =
+    require('@/shared/stores/runtime/paymentStatusStore') as typeof import('@/shared/stores/runtime/paymentStatusStore');
+  const toastOfA = (subtitle: string) => ({
+    kind: 'payment' as const,
+    variant: 'receive-ecash' as const,
+    mintUrl: 'https://mint.example',
+    amount: 21,
+    unit: 'sat',
+    subtitle,
+  });
+  paymentToasts.start('receive:parked-of-a', toastOfA(sentinel));
+  paymentToasts.report('receive:parked-of-a', 'slow', toastOfA(sentinel));
+  paymentToasts.userDismissed(
+    paymentToasts.views().find((view) => view.key === 'receive:parked-of-a')!.id
+  );
+  paymentToasts.report('receive:shown-of-a', 'done', toastOfA(sentinel));
+  expect(paymentToasts.tracked().map((toast) => toast.key)).toEqual([
+    'receive:parked-of-a',
+    'receive:shown-of-a',
+  ]);
   const originals = new Map<string, string>();
   for (const entry of entries) {
     const state = {
@@ -381,6 +403,12 @@ it('canary resets every registered profile/session store and invokes every reach
       saveAsync: async () => ({ base64: 'ACCOUNT_B', width: 1, height: 1 }),
     }),
   });
+  // Account B never finds A's toasts: a receipt of the same amount at the same
+  // mint, even under the same key, is B's own and shows B's content.
+  expect(paymentToasts.tracked()).toEqual([]);
+  paymentToasts.report('receive:parked-of-a', 'done', toastOfA('of account B'));
+  expect(JSON.stringify(paymentToasts.tracked())).not.toContain(sentinel);
+  paymentToasts.dismissAll();
   expect(zaps.peekPendingZap(sentinel)).toBeUndefined();
   expect(nip04Cache.get('a'.repeat(64), sentinel)).toBeUndefined();
   expect(giftWrapCache.cache.get('a'.repeat(64), sentinel)).toBeUndefined();
@@ -389,7 +417,7 @@ it('canary resets every registered profile/session store and invokes every reach
     JSON.stringify({
       stores: entries.length,
       holders: env.accountHolders.length,
-      seededHolders: 7,
+      seededHolders: 8,
       inspectedHolders: holders.filter((holder) => holder.inspect).length,
       inspectedNames: holders.filter((holder) => holder.inspect).map((holder) => holder.name),
       uninspectable: Object.keys(uninspectable),

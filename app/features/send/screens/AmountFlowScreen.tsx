@@ -15,7 +15,10 @@ import { useExecutionState, useScreenActions, usePaymentFlowMachine } from 'wall
 import {
   decodePaymentRequestInfo,
   fetchNip05Pubkey,
+  heldNotes,
   minorToRawInput,
+  notesUnavailableAt,
+  paymentRequestDelivery,
   startNewEcashSendIfFinished,
   type RecipientProfile,
 } from 'wallet';
@@ -25,6 +28,7 @@ import { useMints } from '@cashu/coco-react';
 import { useWalletContextWithOverride } from '@/runtime/WalletProjection';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
+import { recipientAddressUnsettled } from '@/features/send/lib/npcFallbackWording';
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -32,6 +36,7 @@ import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { ScreenErrorState } from '@/shared/ui/composed/ScreenStates';
 import { paymentLog, useLifecycleLogger, Log } from '@/shared/lib/logger';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
+import { useNearbySendRadio } from '@/features/nearPay/hooks/useNearbySendRadio';
 import { useNearPaySessionStore } from '@/shared/stores/runtime/nearPayStore';
 import { useOfflineStatus } from '@/runtime/connectivity';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
@@ -152,6 +157,8 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   const nearPaySession = useNearPaySessionStore((s) => s.active);
   const nearPayRecipient =
     entry?.destination === 'sendEcash' ? (nearPaySession?.recipient ?? null) : null;
+
+  useNearbySendRadio(entry?.destination === 'sendEcash');
 
   // Path 3: local NIP-05 fallback. Kicks in only when neither the entry
   // nor the live ctx already supplied a pubkey. Cancellable so a melt
@@ -331,11 +338,24 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   // request names its transport, a Nut Drop goes over the mesh, a contact is
   // sent a Nostr message, and anything else is shown for the other phone.
   const contactTarget = useContactSendStore((state) => state.active);
+  const routedRecipientPubkey = entryRecipientPubkey ?? liveCtx.recipientPubkey;
+  // Where a request's ecash will go, by the one function the send asks.
+  const requestDelivery = useMemo(
+    () =>
+      entryPaymentRequest
+        ? paymentRequestDelivery(decodePaymentRequestInfo(entryPaymentRequest) ?? {})
+        : null,
+    [entryPaymentRequest]
+  );
   const carrier = useMemo(() => {
-    if (entryPaymentRequest) {
-      return requestCarrierOf(decodePaymentRequestInfo(entryPaymentRequest)?.transports);
-    }
-    const route = sendRouteOf({ nearby: nearPayRecipient, contact: contactTarget });
+    if (requestDelivery) return requestCarrierOf(requestDelivery);
+    const route = sendRouteOf({
+      nearby: nearPayRecipient,
+      contact: contactTarget,
+      // What the send will name at `sendComplete`, so this says how the token
+      // will really travel.
+      recipientPubkey: routedRecipientPubkey,
+    });
     switch (route.kind) {
       case 'nearby':
         return 'bluetooth' as const;
@@ -348,7 +368,12 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         return unreachable;
       }
     }
-  }, [contactTarget, entryPaymentRequest, nearPayRecipient]);
+  }, [contactTarget, nearPayRecipient, requestDelivery, routedRecipientPubkey]);
+  // The notes held at the mint being sent from, in the payment's own unit:
+  // the active unit can change under an open amount screen.
+  const entryUnit = typeof entry?.unit === 'string' ? entry.unit : 'sat';
+  const notes = heldNotes(walletContext, mintUrl, entryUnit);
+  const notesUnavailable = notesUnavailableAt(walletContext, mintUrl);
   const delivery = useMemo(
     () =>
       describeSendDelivery({
@@ -357,14 +382,21 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
         locked: sendLock.locked,
         recipientName: headerDisplayName,
         canSendOffline,
+        notesUnavailable,
         carrier,
+        serverHost: requestDelivery?.via === 'post' ? requestDelivery.host : null,
       }),
-    [entryDestination, sendLock.mode, sendLock.locked, headerDisplayName, canSendOffline, carrier]
+    [
+      entryDestination,
+      sendLock.mode,
+      sendLock.locked,
+      headerDisplayName,
+      canSendOffline,
+      notesUnavailable,
+      carrier,
+      requestDelivery,
+    ]
   );
-  // The notes held at the mint being sent from, for picking by hand. Only an
-  // ecash send offers it: the point of picking is an amount that needs no mint.
-  const heldNotes = mintUrl ? walletContext?.proofAmounts[mintUrl] : undefined;
-  const entryUnit = typeof entry?.unit === 'string' ? entry.unit : 'sat';
   // In minor units of the account's unit, as the notes are. `numericValue`
   // is the typed figure, which is dollars on a fiat account.
   const effective = entry?.effectiveAmount as { value?: unknown } | undefined;
@@ -375,10 +407,10 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   // the keypad's function column jump. An empty picker says so itself.
   const canPickNotes = entryDestination === 'sendEcash' && !!mintUrl;
   const handlePickNotes = useCallback(() => {
-    const notes = heldNotes ?? [];
     paymentLog.info('amount_flow.notes.open', { held: notes.length, unit: entryUnit });
     useNotePickerStore.getState().present({
       notes,
+      unavailable: notesUnavailable,
       unit: entryUnit,
       // An amount that can already leave offline opens with its notes picked,
       // whichever currency it was typed in: a fiat entry resolves to a sat
@@ -391,7 +423,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
       },
     });
     router.navigate('/notes');
-  }, [actions.setInput, canSendOffline, effectiveAmount, entryUnit, heldNotes]);
+  }, [actions.setInput, canSendOffline, effectiveAmount, entryUnit, notes, notesUnavailable]);
   const stackOptions = useMemo(
     () =>
       withGlassHeaderItems({
@@ -408,8 +440,11 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
     void actions.back.execute();
   }, [actions.back]);
 
-  if (error) {
-    return <ScreenErrorState message={error} onGoBack={handleErrorGoBack} />;
+  // A request this wallet cannot deliver is refused here, before an amount
+  // is typed, with the reason Pay would give.
+  const refusal = error ?? (requestDelivery?.via === 'none' ? requestDelivery.reason : null);
+  if (refusal) {
+    return <ScreenErrorState message={refusal} onGoBack={handleErrorGoBack} />;
   }
 
   if (!entry) {
@@ -450,6 +485,7 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
           delivery={delivery}
           onPickNotes={canPickNotes ? handlePickNotes : undefined}
           suppressNextVariants={!!nearPayRecipient}
+          recipientAddressUnsettled={recipientAddressUnsettled(liveNostrMetadata)}
         />
       </View>
     </Log>

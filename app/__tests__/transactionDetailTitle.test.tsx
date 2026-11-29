@@ -33,6 +33,9 @@ let mockCardMounts = 0;
 let mockCardEntryId: string | null = null;
 let mockOurPubkeys: readonly string[] | undefined;
 
+jest.mock('@/features/transactions/lib/useFocusedTransaction', () => ({
+  useFocusedTransaction: () => {},
+}));
 jest.mock('@/shared/ui/composed/IdentityHeader', () => {
   return {
     useIdentityHeader: ({ title }: { title: string }) => ({

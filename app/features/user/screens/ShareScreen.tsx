@@ -10,8 +10,7 @@ import { PaymentInfo } from '@/shared/blocks/PaymentInfo';
 import { Section } from '@/shared/ui/composed/Section';
 import Icon, { CurrencyIcon } from 'assets/icons';
 import { View } from '@/shared/ui/primitives/View/View';
-import * as Clipboard from 'expo-clipboard';
-import { copyPopup } from '@/shared/lib/popup';
+import { copyToClipboard } from '@/shared/lib/popup';
 import { withAlpha } from '@/shared/lib/color';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { UnderlineTabs } from '@/shared/ui/composed/UnderlineTabs';
@@ -139,8 +138,7 @@ export function ShareScreen({ type, data, npub, lud16, onTitleChange }: ShareScr
 
   const handleCopy = useCallback(async () => {
     nostrLog.info('share.copy', { target: config.copyTarget });
-    await Clipboard.setStringAsync(activeData);
-    copyPopup(config.copyTarget);
+    await copyToClipboard(activeData, config.copyTarget);
   }, [activeData, config.copyTarget]);
 
   return (

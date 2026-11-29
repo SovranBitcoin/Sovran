@@ -18,7 +18,7 @@ const { create }: { create: (element: ReactElement) => TestRoot } =
   createRequire(new URL("../../../app/package.json", import.meta.url))(
     "react-test-renderer",
   );
-import { Amount, type Manager, type HistoryEntry } from "@cashu/coco-core";
+import { Amount, Manager, MemoryRepositories, type HistoryEntry } from "@cashu/coco-core";
 import type { AnnotationStoreAdapter } from "../../src/annotations";
 import { emitPaymentRequestCreated } from "../../src/paymentRequestEvents";
 import { createInMemoryAnnotationStore } from "../../src/annotations/store";
@@ -412,6 +412,128 @@ test("shared balance bursts discard invalidated results and run exactly one trai
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
 });
 
+/**
+ * The fixture on the pinned Coco's own EventBus (it awaits each listener) with
+ * its HistoryService attached, so a finalized operation really nests
+ * `history:updated`. `publish` awaits each emit, as Coco's operations do.
+ */
+async function onCocoBus(readMs: number | null) {
+  const LocalManager = Manager as unknown as new (config: object) => {
+    eventBus: { emit: (event: string, payload: object) => Promise<void> };
+    on: Manager["on"];
+    off: Manager["off"];
+    dispose: () => Promise<void>;
+  };
+  const coco = new LocalManager({
+    repo: new MemoryRepositories(),
+    seedGetter: async () => new Uint8Array(64),
+  });
+  fixture.manager.on = vi.fn((event, listener) => coco.on(event as "proofs:saved", listener)) as never;
+  fixture.manager.off = vi.fn((event, listener) => coco.off(event as "proofs:saved", listener)) as never;
+  if (readMs !== null) {
+    // SQLite reads take real time; a mock that answers in a microtask does not.
+    const slow = (spy: { getMockImplementation: () => unknown; mockImplementation: (f: never) => unknown }) => {
+      const answer = spy.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+      spy.mockImplementation((async (...args: unknown[]) => {
+        await new Promise((resolve) => setTimeout(resolve, readMs));
+        return answer(...args);
+      }) as never);
+    };
+    slow(fixture.manager.wallet.balances.byMint as never);
+    slow(fixture.manager.history.getPaginatedHistory as never);
+    slow(fixture.manager.ops.receive.listInFlight as never);
+  }
+  return {
+    settle: () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 60))),
+    publish: (...events: [string, object?][]) =>
+      act(async () => {
+        for (const [event, payload] of events) await coco.eventBus.emit(event, payload ?? {});
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      }),
+    /** Emits without awaiting in between: one synchronous turn. */
+    publishTogether: (...events: string[]) =>
+      act(async () => {
+        await Promise.all(events.map((event) => coco.eventBus.emit(event, {})));
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      }),
+    dispose: () => coco.dispose(),
+  };
+}
+
+const receiveFinalized: [string, object] = [
+  "receive-op:finalized",
+  {
+    mintUrl: "https://one.example",
+    operationId: "op",
+    operation: {
+      id: "op",
+      state: "finalized",
+      mintUrl: "https://one.example",
+      unit: "sat",
+      amount: Amount.from(1),
+      fee: Amount.zero(),
+      inputProofs: [],
+      outputData: { keep: [], send: [] },
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  },
+];
+
+const balanceReads = () => [
+  fixture.manager.wallet.balances.byMint.mock.calls.length,
+  fixture.manager.history.getPaginatedHistory.mock.calls.length,
+  fixture.manager.ops.receive.listInFlight.mock.calls.length,
+];
+
+test("a coco receive on coco's own bus re-reads every figure, with one trailing read, and publishes only a change", async () => {
+  const coco = await onCocoBus(5);
+  const mounted = await mount(() => useColadaBalance(), 3);
+  await coco.settle();
+  const first = mounted.values[0];
+  expect(first.total).toBe(350);
+  expect(balanceReads()).toEqual([1, 1, 1]);
+  await coco.publish(["proofs:saved"], receiveFinalized);
+  // proofs:saved starts a read; history:updated (nested) and
+  // receive-op:finalized land during it and share one trailing read.
+  expect(balanceReads()).toEqual([3, 3, 3]);
+  expect(mounted.values.every((value) => value === first)).toBe(true);
+  fixture.manager.wallet.balances.byMint.mockResolvedValueOnce({
+    "https://one.example": balance(150, 20),
+    "https://two.example": balance(200, 30),
+  });
+  await coco.publish(["proofs:reserved"]);
+  expect(mounted.values[0].total).toBe(400);
+  expect(mounted.values[1]).toBe(mounted.values[0]);
+  await coco.dispose();
+});
+
+test("events coco's bus emits in one synchronous turn share a single balance read", async () => {
+  const coco = await onCocoBus(5);
+  const mounted = await mount(() => useColadaBalance());
+  await coco.settle();
+  await coco.publishTogether("proofs:saved", "proofs:state-changed", "proofs:reserved");
+  expect(balanceReads()).toEqual([2, 2, 2]);
+  expect(mounted.values[0].total).toBe(350);
+  await coco.dispose();
+});
+
+test("a move between mints publishes even though every total is the same", async () => {
+  const coco = await onCocoBus(5);
+  const mounted = await mount(() => useColadaBalance());
+  await coco.settle();
+  const first = mounted.values[0];
+  fixture.manager.wallet.balances.byMint.mockResolvedValue({
+    "https://one.example": balance(150, 20),
+    "https://two.example": balance(150, 30),
+  });
+  await coco.publish(["proofs:state-changed"]);
+  expect(mounted.values[0]).not.toBe(first);
+  expect(mounted.values[0].total).toBe(350);
+  expect(mounted.values[0].byMint["https://one.example"].total.toNumber()).toBe(170);
+  await coco.dispose();
+});
+
 test("shared pagination keeps one trailing history refresh and preserves loaded pages", async () => {
   const mounted = await mount(() => useColadaTransactions(1), 7);
   const pending = deferred<HistoryEntry[]>();
@@ -591,4 +713,25 @@ test("receive bursts share independent supplements and retire the payment-reques
   await mounted.unmount();
   await act(async () => emitPaymentRequestCreated());
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(3);
+});
+
+test("history diagnostics are not built when the host drops info logs", async () => {
+  const { setLogger } = await import("../../src/logger");
+  const info = vi.fn();
+  const toISOString = vi.spyOn(Date.prototype, "toISOString");
+  setLogger({
+    debug: vi.fn(),
+    info,
+    warn: vi.fn(),
+    error: vi.fn(),
+    isLevelEnabled: () => false,
+  });
+  try {
+    await mount(() => useColadaTransactions().history.length);
+    expect(info).not.toHaveBeenCalled();
+    expect(toISOString).not.toHaveBeenCalled();
+  } finally {
+    setLogger(null);
+    toISOString.mockRestore();
+  }
 });

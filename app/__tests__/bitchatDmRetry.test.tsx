@@ -31,6 +31,7 @@ let mockRows: { id: string; isOwn: boolean; deliveryStatus?: string }[] = [];
 let mockOnSend: ((text: string) => unknown) | undefined;
 let mockChat: { composerDisabled?: boolean; banner?: unknown } = {};
 let mockIgnored: string[] = [];
+let mockSession: { publicMesh: boolean } | null = null;
 
 type Listener = (event: Record<string, unknown>) => void;
 const mockListeners: Record<string, Set<Listener>> = {};
@@ -41,15 +42,12 @@ function mockAddListener(name: string) {
   };
 }
 const mockNative = {
-  startBLE: jest.fn(async (_opts: unknown) => undefined),
-  acquirePublicBLEMesh: jest.fn(() => () => undefined),
   sendBLEMessage: jest.fn(async (_content: string) => undefined),
   startBLEPrivateChat: jest.fn(async (_peer: string) => undefined),
   sendBLEPrivateMessage: jest.fn(
     async (args: { content: string; messageID: string }) => args.messageID
   ),
   getBLEPeers: jest.fn((): unknown[] => []),
-  getBLEState: jest.fn(() => 'poweredOn'),
   startNostr: jest.fn(async (_scope: string) => undefined),
   joinGeohash: jest.fn(async (_geohash: string) => undefined),
   sendGeohashMessage: jest.fn(async (_content: string, _nickname?: string) => undefined),
@@ -62,13 +60,10 @@ function mockForward(name: NativeName) {
 jest.mock('bitchat-module', () => ({
   ...Object.fromEntries(
     [
-      'startBLE',
-      'acquirePublicBLEMesh',
       'sendBLEMessage',
       'startBLEPrivateChat',
       'sendBLEPrivateMessage',
       'getBLEPeers',
-      'getBLEState',
       'startNostr',
       'joinGeohash',
       'sendGeohashMessage',
@@ -106,6 +101,10 @@ jest.mock('@/features/bitchat/lib/profileScope', () => ({
 }));
 jest.mock('@/features/bitchat/hooks/useBLEPeers', () => ({
   useBLEPeers: () => ({ peers: [], connectedCount: 0 }),
+  useBLEPeerDirectory: Object.assign(
+    (selector: (state: unknown) => unknown) => selector({ session: mockSession }),
+    { getState: () => ({ session: mockSession }) }
+  ),
 }));
 jest.mock('@/features/bitchat/hooks/useBluetoothState', () => ({
   useBluetoothState: () => ({ status: 'ready' }),
@@ -254,6 +253,7 @@ beforeEach(() => {
   useBitchatDmMessagesStore.setState({ byPeer: {} });
   mockRows = [];
   mockIgnored = [];
+  mockSession = { publicMesh: true };
 });
 
 afterEach(() => {
@@ -361,6 +361,31 @@ it('a failed message that was retried no longer offers a retry, and the new copy
     fireEvent.press(screen.getByLabelText(RETRY));
   });
   expect(mockSendPrivate).toHaveBeenCalledTimes(2);
+});
+
+it('the composer and the retry are off until the public mesh is up', async () => {
+  mockSession = { publicMesh: false };
+  seed(row('failed-4', 'hello there', 'failed'));
+  const view = await openChat();
+  expect(mockChat.composerDisabled).toBe(true);
+  expect(screen.queryByLabelText(RETRY)).toBeNull();
+
+  mockSession = { publicMesh: true };
+  view.rerender(<GeohashChatScreen transport="ble-dm" dmPeerID={PEER} dmNickname="peer" />);
+  expect(mockChat.composerDisabled).toBe(false);
+  expect(screen.getByLabelText(RETRY)).toBeTruthy();
+});
+
+it('a geohash chat’s composer does not wait for Bluetooth', async () => {
+  mockSession = null;
+  render(<GeohashChatScreen geohash={GEOHASH} transport="nostr" />);
+  expect(mockChat.composerDisabled).toBe(false);
+});
+
+it('a failed message that is Sovran protocol text offers no retry', async () => {
+  seed(row('failed-5', 'sovran:payment:1:{}', 'failed'));
+  await openChat();
+  expect(screen.queryByLabelText(RETRY)).toBeNull();
 });
 
 it('reopening the chat does not offer a retry for a message already retried', async () => {

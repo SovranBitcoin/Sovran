@@ -26,6 +26,7 @@ const ParamsSchema = z.object({
   sendHistoryEntry: z.string().min(1).max(64_000).optional(),
   createdOffline: z.string().max(16).optional(),
   mintWasOffline: z.string().max(16).optional(),
+  forPaymentRequest: z.string().max(16).optional(),
 });
 
 interface SendTokenRouteProps {
@@ -42,6 +43,7 @@ export function SendTokenRoute({ where }: SendTokenRouteProps) {
       sendHistoryEntry={params.sendHistoryEntry}
       createdOffline={params.createdOffline === 'true'}
       mintWasOffline={params.mintWasOffline === 'true'}
+      forPaymentRequest={params.forPaymentRequest === 'true'}
       onNavigateBack={() => router.back()}
     />
   );

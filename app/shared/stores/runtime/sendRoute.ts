@@ -17,12 +17,23 @@ type SendRoute =
  * The route for a send. No entry point sets both a nearby recipient and a
  * contact; were both set, the nearby recipient wins, as the amount screen has
  * always shown it.
+ *
+ * `recipientPubkey` is the recipient the send itself names (its amount
+ * screen's entry, then its `sendComplete` step). An armed contact is this
+ * send's only when the send names them: a contact picked for an earlier,
+ * abandoned send can still be in the store, and that store outlives the flow.
  */
 export function sendRouteOf(context: {
   nearby: NearPayRecipient | null;
   contact: ContactSendTarget | null;
+  recipientPubkey: string | undefined;
 }): SendRoute {
   if (context.nearby) return { kind: 'nearby', recipient: context.nearby };
-  if (context.contact) return { kind: 'contact', target: context.contact };
+  if (
+    context.contact &&
+    context.recipientPubkey?.toLowerCase() === context.contact.pubkey.toLowerCase()
+  ) {
+    return { kind: 'contact', target: context.contact };
+  }
   return { kind: 'handOff' };
 }

@@ -18,7 +18,7 @@ export async function prepareMintQuote(
   method: 'bolt11' | 'onchain',
   mintUrl: string,
   amount: number,
-  unit = 'sat'
+  unit: string
 ): Promise<PreparedBolt11MintOperation> {
   cashuLog.info('coco.operations.mint.prepare.start', {
     ...mintUrlLogFields(mintUrl),
@@ -65,7 +65,7 @@ export async function prepareBolt11MeltQuote(
   manager: Manager,
   mintUrl: string,
   invoice: string,
-  unit = 'sat'
+  unit: string
 ): Promise<PreparedBolt11MeltOperation> {
   cashuLog.info('coco.operations.melt.prepare.start', {
     ...mintUrlLogFields(mintUrl),

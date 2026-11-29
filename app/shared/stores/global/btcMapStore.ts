@@ -1,15 +1,16 @@
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
+import { readablePlaces } from '@/shared/lib/map/readablePlaces';
 import { persist } from 'zustand/middleware';
 import { z } from 'zod';
 import { redactError, storeLog } from '@/shared/lib/logger';
 import {
-  type BtcMapPlace,
+  BtcMapPlace,
   type BtcMapPlaceDetails as BtcMapPlaceDetailsBase,
   BtcMapPlaceDetails as BtcMapPlaceDetailsSchema,
-  BtcMapPlacesResponse,
   parseWith,
 } from '@sovranbitcoin/schemas';
-import { fetchJson } from '@/shared/lib/apiClient';
+import { err, ok, type Result } from 'neverthrow';
+import { ApiParseError, fetchJson } from '@/shared/lib/apiClient';
 import { type RequestControls } from 'wallet';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { createFileCacheStorage } from '@/shared/lib/persist/fileCacheStorage';
@@ -56,8 +57,8 @@ interface PlaceDetailsCache {
   };
 }
 
-/** 1 hour — places don't change frequently */
-const PLACES_CACHE_TTL_MS = 60 * 60 * 1000;
+/** 24 hours: places change slowly, and each refetch parses ~30k rows. */
+const PLACES_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** 24 hours for individual place details */
 const PLACE_DETAILS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -127,7 +128,59 @@ function isCacheExpired(timestampMs: number, ttlMs: number, nowMs: number): bool
 }
 
 // Shared schemas tolerate new upstream fields; detail parsing preserves osm:*.
-const parsePlaces = parseWith(BtcMapPlacesResponse, 'app/btcmap/places');
+// The places list is checked as an envelope here (the same 200k cap as
+// `BtcMapPlacesResponse`) and its rows in chunks below.
+const PLACES_WHERE = 'app/btcmap/places';
+const parsePlacesEnvelope = parseWith(z.array(z.unknown()).max(200_000), PLACES_WHERE);
+const PlaceRows = z.array(BtcMapPlace);
+/** Rows parsed per JS-thread turn: a few ms each, instead of one 2–3 s block. */
+const PLACES_PARSE_CHUNK = 2_000;
+
+/**
+ * Parse every row exactly as `BtcMapPlacesResponse` does, yielding to the JS
+ * thread between chunks so animations and touches keep running.
+ */
+async function parsePlacesInChunks(rows: unknown[]): Promise<Result<BtcMapPlace[], Error>> {
+  const places: BtcMapPlace[] = [];
+  for (let start = 0; start < rows.length; start += PLACES_PARSE_CHUNK) {
+    if (start > 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const parsed = PlaceRows.safeParse(rows.slice(start, start + PLACES_PARSE_CHUNK));
+    if (!parsed.success) {
+      const error = new ApiParseError({
+        type: 'schema/zod',
+        where: PLACES_WHERE,
+        issues: parsed.error.issues.map((issue) => ({
+          ...issue,
+          path: [start + Number(issue.path[0]), ...issue.path.slice(1)],
+        })),
+      });
+      storeLog.warn('store.btc_map.fetch_places.parse_failed', { issues: error.issues });
+      return err(error);
+    }
+    for (const place of parsed.data) places.push(place);
+  }
+  return ok(places);
+}
+
+const isRow = (row: unknown): row is Record<string, unknown> =>
+  typeof row === 'object' && row !== null;
+
+/**
+ * Same rows in the same order: a refetch that changed nothing keeps the old
+ * array. `before` was loaded with only its envelope checked, so it may hold
+ * anything; a row that is not an object is simply not the same.
+ */
+function samePlaces(before: readonly unknown[], after: readonly BtcMapPlace[]): boolean {
+  return (
+    before.length === after.length &&
+    after.every((row: unknown, index) => {
+      const old = before[index];
+      if (!isRow(old) || !isRow(row)) return false;
+      const keys = Object.keys(row);
+      return keys.length === Object.keys(old).length && keys.every((key) => old[key] === row[key]);
+    })
+  );
+}
 const parsePlaceDetails = parseWith(BtcMapPlaceDetailsSchema, 'app/btcmap/places/:id');
 
 interface BTCMapState {
@@ -206,7 +259,7 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
       getCachedPlaces: () => {
         const cache = get().placesCache;
         if (!cache || isCacheExpired(cache.timestamp, PLACES_CACHE_TTL_MS, Date.now())) return null;
-        return cache.data;
+        return readablePlaces(cache.data);
       },
 
       fetchPlaces: async (forceRefresh = false, controls) => {
@@ -227,13 +280,16 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
         set({ isLoading: true, error: null });
 
         const run = async (): Promise<BtcMapPlace[]> => {
-          const result = await fetchJson(
+          const envelope = await fetchJson(
             BTCMAP_PLACES_URL,
-            parsePlaces,
-            'app/btcmap/places',
+            parsePlacesEnvelope,
+            PLACES_WHERE,
             undefined,
             controls
           );
+          const result = envelope.isOk()
+            ? await parsePlacesInChunks(envelope.value)
+            : err(envelope.error);
 
           // reset() ran while the request was in flight — drop the result
           // rather than re-populating storage that was just cleared.
@@ -259,7 +315,8 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
             throw result.error;
           }
 
-          const data = result.value as BtcMapPlace[];
+          const previous = get().placesCache?.data;
+          const data = previous && samePlaces(previous, result.value) ? previous : result.value;
           storeLog.info('store.btc_map.fetch_places.success', {
             count: data.length,
             duration_ms: Math.round((performance.now() - startTime) * 100) / 100,
@@ -274,10 +331,19 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
           return data;
         };
 
-        inflightPlacesFetch = run().finally(() => {
-          inflightPlacesFetch = null;
-        });
-        return inflightPlacesFetch;
+        // A fetch discarded by reset() settles after a newer one took the
+        // slot: clear the slot only while it still holds this request.
+        const request: Promise<BtcMapPlace[]> = run()
+          .catch((error: unknown) => {
+            // Whatever threw, this fetch is not loading any more.
+            if (storeEpoch === startEpoch && get().isLoading) set({ isLoading: false });
+            throw error;
+          })
+          .finally(() => {
+            if (inflightPlacesFetch === request) inflightPlacesFetch = null;
+          });
+        inflightPlacesFetch = request;
+        return request;
       },
 
       getCachedPlaceDetails: (id: number) => {
@@ -370,6 +436,8 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
       storage: createFileCacheStorage(),
       // A cache of public map data: a bad blob is simply replaced.
       preserveUnreadable: false,
+      // Loading and error flips must not reserialise and rewrite the 2 MB file.
+      skipUnchangedSaves: true,
       schema: PersistedBtcMapStore,
       logKey: 'btc_map',
       partialize: (state) => ({

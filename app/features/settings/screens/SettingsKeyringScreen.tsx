@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { LoadingIndicator } from '@/shared/blocks/status';
-import * as Clipboard from 'expo-clipboard';
 import { Stack } from 'expo-router';
 import { useNavigationState } from 'expo-router/react-navigation';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
@@ -15,7 +14,7 @@ import { useManager } from '@cashu/coco-react';
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { cashuP2pkPubkeyFromNostrHex, nostrPubkeyHexFromCashuP2pk } from '@/shared/lib/protocolIds';
 import { log, useLifecycleLogger } from '@/shared/lib/logger';
-import { actionMenuPopup, copyPopup, staticPopup } from '@/shared/lib/popup';
+import { actionMenuPopup, copyToClipboard, staticPopup } from '@/shared/lib/popup';
 import { truncateMiddle } from '@/shared/lib/strings';
 import { Section } from '@/shared/ui/composed/Section';
 import type { Keypair } from '@cashu/coco-core';
@@ -143,6 +142,7 @@ const CurrentKeyItem: React.FC<{
           variant="secondary"
           className="flex-1"
           testID="keyring-active-copy"
+          haptics={false}
           onPress={handleCopy}>
           <Icon name="lets-icons:copy" size={16} color={foreground} />
           <PillButton.Label className="text-foreground">Copy</PillButton.Label>
@@ -193,7 +193,10 @@ const KeyItem: React.FC<{
   return (
     // The whole-row tap is a shortcut for the Copy button inside it; the row
     // stays out of the AX tree so VoiceOver and the harness reach both buttons.
-    <PressableFeedback onPress={() => onCopy(keypair.publicKeyHex)} accessible={false}>
+    <PressableFeedback
+      onPress={() => onCopy(keypair.publicKeyHex)}
+      haptics={false}
+      accessible={false}>
       <PressableFeedback.Highlight />
       <View className="flex-row items-center gap-3 p-4">
         <View className="bg-default items-center justify-center rounded-lg p-2">
@@ -218,6 +221,7 @@ const KeyItem: React.FC<{
             isIconOnly
             accessibilityLabel="Copy key"
             testID={`keyring-key-copy-${keypair.publicKeyHex}`}
+            haptics={false}
             onPress={() => onCopy(keypair.publicKeyHex)}>
             <Icon name="lets-icons:copy" size={16} />
           </PillButton>
@@ -503,8 +507,7 @@ export const SettingsKeyringScreen: React.FC = () => {
   );
 
   const handleCopyKey = async (publicKey: string) => {
-    await Clipboard.setStringAsync(publicKey);
-    copyPopup('publicKey');
+    await copyToClipboard(publicKey, 'publicKey');
   };
 
   const canImportCurrentNsec = !!manager && nostrKeysReady && !!nostrKeys?.privateKey;

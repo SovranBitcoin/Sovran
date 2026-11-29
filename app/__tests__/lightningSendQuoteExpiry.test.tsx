@@ -727,7 +727,7 @@ describe('LightningSendScreen quote expiry', () => {
 
     it('offers no Cancel on a payment in flight at the mint', async () => {
       const renderer = await open(history({ state: 'PENDING' }));
-      expect(mockButtons.map(({ testID }) => testID)).toEqual(['melt-details']);
+      expect(mockButtons.map(({ testID }) => testID)).toEqual(['melt-details', 'melt-close']);
       act(() => renderer.unmount());
     });
 

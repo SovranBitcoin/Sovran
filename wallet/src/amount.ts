@@ -67,3 +67,15 @@ export function requireAmount(value: AmountValue): number {
   }
   return amount;
 }
+
+/**
+ * The unit of an amount that is handed to Coco. Coco reads a bare amount as `sat`, so an
+ * operation that moves value names the unit the amount was shown and validated in. Throws
+ * instead of letting a missing unit become sats.
+ */
+export function requireUnit(unit: string | null | undefined): string {
+  if (typeof unit !== "string" || unit.trim() === "") {
+    throw new TypeError("unit is required to move value");
+  }
+  return unit;
+}

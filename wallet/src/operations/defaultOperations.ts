@@ -55,23 +55,47 @@ import {
 import { parsePaymentInput } from "../parse";
 import {
   AuthoredError,
+  OfflineSendRefused,
+  SendHeldError,
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
+  NFC_LOCKED_REQUEST_UNSUPPORTED,
   PaymentRequestUndeliveredError,
+  PaymentSupersededError,
+  markReservationHeld,
+  tagFailedOperation,
   UnitRateUnavailableError,
 } from "../errors";
 import { normalizeNostrPubkey, resolveRecipientPubkey } from "../recipient";
-import { amountToNumber, requireAmount, type AmountLike } from "../amount";
-import { toAccountUnit } from "../units/accounts";
+import {
+  amountToNumber,
+  requireAmount,
+  requireUnit,
+  type AmountLike,
+} from "../amount";
+import { toAccountUnit, toRealUnit } from "../units/accounts";
+import {
+  paymentRequestDelivery,
+  sdkPaymentRequest,
+  supportedMethodsRefusal,
+} from "../payment-request";
 import {
   compareMintDisplayOrder,
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
+  meltMethodOffersFromInfo,
 } from "../mint-capabilities";
+import {
+  preparedSendIsSendable,
+  readNotesByUnit,
+  type PreparedSelection,
+} from "../heldNotes";
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
 import { parseHistoryEntryOnce } from "./historyEntry";
+import { tellPrepared } from "./receiveOperations";
+import { withRollbackIntent } from "./rollbackIntent";
 import { outcomeOfFailedMeltExecute } from "../melt-outcome";
 import type { MeltOperationLike } from "../screen-actions/createManager";
 
@@ -145,7 +169,7 @@ function mapMeltOperationState(state: string): string {
  */
 async function executeMeltWithRescue(
   mgr: Manager,
-  operation: MeltOperationLike,
+  operation: MeltOperationLike & { quoteId: string },
   input: {
     mockFail: boolean;
     onPrepared: ((operation: MeltOperationLike) => void) | undefined;
@@ -167,6 +191,13 @@ async function executeMeltWithRescue(
       operationId: operation.id,
       error: errField(e),
     });
+    // Whoever reports this failure can name the melt it is about.
+    const failed = {
+      mintUrl: operation.mintUrl,
+      operationId: operation.id,
+      quoteId: operation.quoteId,
+    };
+    tagFailedOperation(e, failed);
     const saved = await mgr.ops.melt.get(operation.id).catch((lookupError) => {
       logger.warn(`operations.${logPrefix}.lookupAfterFailureFailed`, {
         operationId: operation.id,
@@ -177,7 +208,10 @@ async function executeMeltWithRescue(
     const outcome = outcomeOfFailedMeltExecute(e, saved?.state ?? null);
     if (outcome === "paid" && saved?.state === "finalized") return saved;
     if (outcome === "unknown") {
-      throw new MeltOutcomeUnknownError(operation.id, e);
+      throw tagFailedOperation(
+        new MeltOutcomeUnknownError(operation.id, e),
+        failed,
+      );
     }
     if (saved?.state === "prepared") {
       await mgr.ops.melt.cancel(operation.id, "Execute failed").catch((cancelErr) => {
@@ -225,7 +259,7 @@ function buildMeltEntry(
  */
 async function executeSendWithRescue(
   mgr: Manager,
-  operation: { id: string },
+  operation: { id: string; mintUrl: string; needsSwap?: boolean } & PreparedSelection,
   input: {
     logPrefix:
       | "executeSend"
@@ -236,9 +270,38 @@ async function executeSendWithRescue(
     executeOptions?: { memo?: string };
     /** Dev mock-fail gate — inside the try so the rescue path is exercised. */
     mockFail?: boolean;
+    /** How to prepare the send as a swap, where the mint may be asked. */
+    prepareSwap?: () => ReturnType<Manager["ops"]["send"]["prepare"]>;
   },
 ): Promise<Awaited<ReturnType<Manager["ops"]["send"]["execute"]>>> {
   const { logPrefix } = input;
+  // Notes that leave as they are, with no swap, are held to the amount
+  // screen's rule first, whichever path prepared the send: Coco selected them
+  // by face value from what was free at that moment. Nothing has left yet.
+  if (
+    operation.needsSwap !== true &&
+    !(await preparedSendIsSendable(mgr, operation))
+  ) {
+    logger.warn(`operations.${logPrefix}.refused`, { operationId: operation.id });
+    // The wallet's own step, told by the refusal (or not at all, when the swap
+    // takes its place): Coco's rollback event for it is not a failed payment.
+    const release = (id: string) =>
+      withRollbackIntent(id, "internal", () => mgr.ops.send.cancel(id)).catch(
+        (error: unknown) => {
+          throw new SendHeldError(id, error);
+        },
+      );
+    await release(operation.id);
+    if (!input.prepareSwap) throw new OfflineSendRefused();
+    // With the mint to ask, the notes are swapped for fresh ones instead,
+    // unless that costs a fee: the person approved the amount alone.
+    const swap = await input.prepareSwap();
+    if (amountToNumber(swap.fee) > 0) {
+      await release(swap.id);
+      throw new Error("Swapping the notes for this send would cost a fee");
+    }
+    return executeSendWithRescue(mgr, swap, { ...input, prepareSwap: undefined });
+  }
   try {
     if (input.mockFail) {
       throw new Error("Mock send failure (dev)");
@@ -256,6 +319,12 @@ async function executeSendWithRescue(
       operationId: operation.id,
       error: errField(e),
     });
+    // Whoever reports this failure can name the send it is about: Coco
+    // reports the cancel below like any other rollback.
+    tagFailedOperation(e, {
+      mintUrl: operation.mintUrl,
+      operationId: operation.id,
+    });
     // Best-effort rescue: a cancel failure (or a sync throw) must never
     // mask the original execute error.
     try {
@@ -265,6 +334,9 @@ async function executeSendWithRescue(
         operationId: operation.id,
         error: errField(cancelErr),
       });
+      // Whoever catches the original error can still learn that the
+      // reservation is held, and tell the person where to release it.
+      markReservationHeld(e, operation.id);
     }
     throw e;
   }
@@ -287,14 +359,10 @@ function extractBolt12Offer(meltTarget: string): string | null {
 interface ExecuteOnchainMeltInput {
   mintUrl: string;
   address: string;
-  /** Amount in minor units of `unit` (what the user entered / the quote cost basis). */
+  /** Amount in minor units of `unit`: what the person entered, and what the mint is asked for. */
   amount: number;
-  /** BTC amount to send onchain, in sats (converted when `unit` is fiat). */
-  amountSats: number;
   unit: string;
-  selectFeeIndex?: (
-    options: readonly OnchainMeltFeeOption[],
-  ) => Promise<number | null>;
+  selectFeeIndex?: DefaultOperationsConfig["selectOnchainFeeIndex"];
   mockFail: boolean;
   onPrepared: ((operation: MeltOperationLike) => void) | undefined;
 }
@@ -310,11 +378,10 @@ async function executeOnchainMelt(
   mgr: Manager,
   input: ExecuteOnchainMeltInput,
 ): Promise<{ historyEntry: string }> {
-  const { mintUrl, address, amount, amountSats, unit } = input;
+  const { mintUrl, address, amount, unit } = input;
   logger.info("operations.executeMeltOnchain.start", {
     ...mintUrlFields(mintUrl),
     amount,
-    amountSats,
     unit,
     addressLength: address.length,
   });
@@ -322,7 +389,9 @@ async function executeOnchainMelt(
   const quote = await mgr.quotes.melt.create({
     mintUrl,
     method: "onchain",
-    methodData: { address, amountSats },
+    // Coco sends this field as NUT-30's `amount`, which the mint reads in
+    // `unit`: despite its name it is the amount in the wallet's unit.
+    methodData: { address, amountSats: amount },
     unit,
   });
   const feeOptions = quote.fee_options ?? [];
@@ -350,7 +419,10 @@ async function executeOnchainMelt(
     logger.info("operations.executeMeltOnchain.fee_options_shown", {
       optionCount: feeOptions.length,
     });
-    feeIndex = await input.selectFeeIndex(feeOptions);
+    // The reserves are in the quote's unit. Sats is the picker's default.
+    feeIndex = await (unit === "sat"
+      ? input.selectFeeIndex(feeOptions)
+      : input.selectFeeIndex(feeOptions, unit));
   } else {
     feeIndex = feeOptions.reduce((cheapest, option) =>
       requireAmount(option.fee_reserve) < requireAmount(cheapest.fee_reserve)
@@ -442,7 +514,9 @@ function buildSyntheticSendEntry(
   token: CoreToken,
 ): SyntheticSendEntry {
   return {
-    id: operation.id,
+    // The id the real row has, so what is linked to this entry (scan,
+    // location) is found again under the row.
+    id: operationHistoryId("send", operation.id),
     type: "send",
     createdAt: operation.createdAt,
     mintUrl: operation.mintUrl,
@@ -476,26 +550,48 @@ function ensureSendEntryToken(historyEntry: string, token: CoreToken): string {
   return JSON.stringify({ ...parsed, token });
 }
 
+const HISTORY_READ_ATTEMPTS = 3;
+const HISTORY_READ_RETRY_MS = 40;
+
 /**
- * What a send hands back: its history row (there after execute), or an entry
- * built from the operation when the row is not there yet. Either carries the
- * token.
+ * What a send hands back once its token exists: its history row, read by the
+ * canonical operation history id, or an entry built from the operation when
+ * the row cannot be read. The ecash has left the balance by now, so this
+ * never throws and never loses the operation id: a read that fails or finds
+ * nothing is tried again a bounded number of times, then stood in for.
  */
 async function sendEntryWithToken(
   mgr: Manager,
   operation: SendOperationLike,
   token: CoreToken,
-  logPrefix: "executeSend" | "executeOfflineSend",
+  logPrefix:
+    | "executeSend"
+    | "executeOfflineSend"
+    | "executeNfcSend"
+    | "executePaymentRequest",
 ): Promise<{ historyEntry: string }> {
-  const historyEntry = await findSendHistoryEntryByOperationId(
-    mgr,
-    operation.id,
-  );
-  if (historyEntry) {
-    logger.info(`operations.${logPrefix}.historyFound`, {
-      operationId: operation.id,
+  for (let attempt = 1; attempt <= HISTORY_READ_ATTEMPTS; attempt++) {
+    const historyEntry = await findSendHistoryEntryByOperationId(
+      mgr,
+      operation.id,
+    ).catch((error: unknown) => {
+      logger.warn(`operations.${logPrefix}.historyLookupFailed`, {
+        operationId: operation.id,
+        attempt,
+        error: errField(error),
+      });
+      return null;
     });
-    return { historyEntry: ensureSendEntryToken(historyEntry, token) };
+    if (historyEntry) {
+      logger.info(`operations.${logPrefix}.historyFound`, {
+        operationId: operation.id,
+        attempt,
+      });
+      return { historyEntry: ensureSendEntryToken(historyEntry, token) };
+    }
+    if (attempt < HISTORY_READ_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, HISTORY_READ_RETRY_MS));
+    }
   }
 
   logger.warn(`operations.${logPrefix}.historyMissing`, {
@@ -544,6 +640,88 @@ async function attemptRollback(
     });
     return false;
   }
+}
+
+/** Waits before each try at cancelling a reservation nobody will use. */
+const RESERVATION_CANCEL_WAITS_MS = [0, 150, 400];
+
+/**
+ * Cancels the reservation of a send that will not be made, trying again a
+ * bounded number of times: what makes a cancel fail here (a busy database, a
+ * read that threw) usually passes. False when the ecash is still set aside.
+ */
+async function releaseReservation(
+  mgr: Manager,
+  operationId: string,
+): Promise<boolean> {
+  for (const wait of RESERVATION_CANCEL_WAITS_MS) {
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (await attemptRollback(mgr, operationId)) return true;
+    // A cancel whose call failed may still have been saved.
+    const state = await mgr.ops.send.get(operationId).then(
+      (operation) => operation?.state,
+      () => undefined,
+    );
+    if (state === "rolled_back") return true;
+  }
+  logger.warn("operations.releaseReservation.held", { operationId });
+  return false;
+}
+
+type RequestInfo = NonNullable<
+  ReturnType<typeof defaultDetectors.getPaymentRequestInfo>
+>;
+
+/**
+ * NUT-18 `sm`: the ecash must come from a mint that melts the request unit by
+ * a listed method within its NUT-05 limits for `amount`, and a mint outside
+ * the request's list owes a method fee this wallet cannot add. Refused here,
+ * before any ecash is reserved; a mint whose methods cannot be read is one
+ * that meets none, and an `sm` that cannot be enforced is never paid.
+ */
+async function assertSupportedMethodsHonoured(
+  mgr: Manager,
+  info: RequestInfo,
+  mintUrl: string,
+  unit: string,
+  amount: number | undefined,
+): Promise<void> {
+  if (info.supportedMethods === undefined) return;
+  const meltMethods = info.supportedMethodsInvalid
+    ? []
+    : await mgr.mint
+        .getMintInfo(mintUrl)
+        .then((mintInfo) => meltMethodOffersFromInfo(mintInfo, unit))
+        .catch((error: unknown) => {
+          logger.warn("operations.paymentRequest.methods.mintInfoFailed", {
+            ...mintUrlFields(mintUrl),
+            error: errField(error),
+          });
+          return [];
+        });
+  const refusal = supportedMethodsRefusal(info, mintUrl, meltMethods, amount);
+  if (refusal) {
+    logger.warn("operations.paymentRequest.methods.refused", {
+      ...mintUrlFields(mintUrl),
+      requested: info.supportedMethods.map(({ method }) => method),
+      meltMethods: meltMethods.map(({ method }) => method),
+      malformed: !!info.supportedMethodsInvalid,
+    });
+    throw new AuthoredError(refusal);
+  }
+}
+
+/** The request as Coco's payment-request API takes it. */
+function requestForCoco(paymentRequest: string, info: RequestInfo): string {
+  // Coco decodes with the SDK, which refuses supported methods; they were
+  // checked by `assertSupportedMethodsHonoured` and are left out of its copy.
+  const sdkReadable = sdkPaymentRequest(paymentRequest);
+  if (!info.mintsPreferred) return sdkReadable;
+  // Coco 2.0.0 treats every m list as strict. Remove only the advisory
+  // list in its input copy; the original request remains the flow identity.
+  const sdkRequest = decodePaymentRequest(sdkReadable);
+  sdkRequest.mints = undefined;
+  return sdkRequest.toEncodedRequest();
 }
 
 function buildRolledBackResult(
@@ -599,11 +777,12 @@ export interface DefaultOperationsConfig {
   /**
    * Onchain melt fee picker (NUT-30 fee_options). Called BEFORE prepare (no
    * proofs reserved yet); resolve null to cancel. Omitted -> cheapest option.
+   * `unit` is the unit each `fee_reserve` is in, the quote's; absent for sats.
    */
   selectOnchainFeeIndex?: (
     options: readonly OnchainMeltFeeOption[],
+    unit?: string,
   ) => Promise<number | null>;
-  getProofAmounts?: () => Record<string, number[]>;
   getPreferredMintUrl?: () => string | undefined;
   /** Required for Nostr payment request transport. Wallet supplies a NIP-17 publisher bound to the user's private key. */
   sendNostrDM?: (dm: { nprofile: string; message: string }) => Promise<void>;
@@ -673,8 +852,8 @@ export interface DefaultOperationsConfig {
   lightningTimeoutMs?: number;
   /**
    * Sats per one minor unit of `unit` (e.g. sats per usd-cent), used when a
-   * fiat-unit melt must express its payment amount in sats: LNURL invoice
-   * requests and onchain amountSats. Return null when no rate is available —
+   * fiat-unit melt must express its payment amount in sats (LNURL invoice
+   * requests, BOLT-12 offers). Return null when no rate is available —
    * the melt throws UnitRateUnavailableError instead of misbooking cents as
    * sats. Never called for unit 'sat'.
    */
@@ -759,8 +938,16 @@ export function createDefaultOperations(
   >();
 
   return {
-    executeSend: async ({ mintUrl, amount, memo, p2pkLock, p2pkLockPubkey }) => {
+    executeSend: async ({
+      mintUrl,
+      amount,
+      unit: requestedUnit,
+      memo,
+      p2pkLock,
+      p2pkLockPubkey,
+    }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       const requestedLock = p2pkLock ?? p2pkLockPubkey;
       const lock = normalizeP2pkLock(requestedLock);
       if (requestedLock !== undefined && !lock) {
@@ -774,6 +961,7 @@ export function createDefaultOperations(
       logger.info("operations.executeSend.prepare", {
         ...mintUrlFields(mintUrl),
         amount,
+        unit,
         p2pkLocked: !!lock,
         hasLocktime: !!lock?.locktimeSec,
         refundKeyCount: lock?.refundKeys?.length ?? 0,
@@ -781,6 +969,7 @@ export function createDefaultOperations(
       const prepared = await mgr.ops.send.prepare({
         mintUrl,
         amount,
+        unit,
         // `pubkey` and `options` are mutually exclusive in coco's target
         // type, so the terms replace the shorthand rather than joining it.
         // n_sigs and sigflag are deliberately left unset: cashu-ts omits
@@ -807,6 +996,10 @@ export function createDefaultOperations(
         try {
           await bindDelivery(prepared.id);
         } catch (error) {
+          tagFailedOperation(error, {
+            mintUrl: prepared.mintUrl,
+            operationId: prepared.id,
+          });
           // As in the rescue: a cancel that fails must not replace the error
           // that caused it.
           try {
@@ -837,6 +1030,10 @@ export function createDefaultOperations(
         logPrefix: "executeSend",
         executeOptions: { memo: normalizeMemo(memo) },
         mockFail: mockFailEnabled("send"),
+        // A delivery is bound to the send already prepared, so it has no second one.
+        prepareSwap: bindDelivery
+          ? undefined
+          : () => mgr.ops.send.prepare({ mintUrl, amount, unit, forceSwap: true }),
       });
       const tokenWithMemo = applyTokenMemo(token, memo);
       logger.info("operations.executeSend.complete", {
@@ -849,24 +1046,38 @@ export function createDefaultOperations(
       return sendEntryWithToken(mgr, operation, tokenWithMemo, "executeSend");
     },
 
-    executeOfflineSend: async ({ mintUrl, amount, memo }) => {
+    readHeldNotes: async ({ mintUrl, unit: requestedUnit }) => {
+      const unit = requireUnit(requestedUnit);
+      return (await readNotesByUnit(requireManager(), mintUrl))[unit] ?? [];
+    },
+
+    executeOfflineSend: async ({ mintUrl, amount, unit: requestedUnit, memo }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       logger.info("operations.executeOfflineSend.prepare", {
         ...mintUrlFields(mintUrl),
         amount,
+        unit,
         hadMemo: !!normalizeMemo(memo),
       });
-      // Unmodified upstream Coco prepares exact-match sends without a mint swap.
+      // Prepared from stored proofs with nothing from the mint (coco patch,
+      // cashubtc/coco#533), and the token is then made the same way. Coco
+      // refuses with `OfflineSendError`, before reserving anything, when no
+      // exact match exists. Without the option coco refreshes mint data older
+      // than five minutes and throws when the mint is unreachable. Once the
+      // send is pending, coco's proof-state watcher may ask the mint for its
+      // state (`/v1/checkstate`); the send does not depend on the answer.
       const prepared = await mgr.ops.send.prepare({
         mintUrl,
         amount,
+        unit,
+        offline: true,
       });
       logger.info("operations.executeOfflineSend.prepared", {
         operationId: prepared.id,
         ...mintUrlFields(mintUrl),
         amount,
       });
-
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeOfflineSend",
         executeOptions: { memo: normalizeMemo(memo) },
@@ -1131,8 +1342,9 @@ export function createDefaultOperations(
     // sane. The request names the REAL unit, which a testnut mint shares with
     // its real counterpart — listing both sides would let a payer settle a
     // real `sat` request in worthless test ecash.
-    createPaymentRequestReceive: async ({ amount, unit }) => {
+    createPaymentRequestReceive: async ({ amount, unit: requestedUnit }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       const trusted = await mgr.mint.getAllTrustedMints();
       const testnutAccount = config.isTestnutAccount?.() ?? false;
       const mints = trusted
@@ -1178,10 +1390,21 @@ export function createDefaultOperations(
       logger.info("operations.trustMint.done", { ...mintUrlFields(mintUrl) });
     },
 
-    paymentRequestPayabilityFrom: async ({ mintUrl, unit }) => {
+    paymentRequestPayabilityFrom: async ({
+      mintUrl,
+      unit,
+      paymentRequest,
+      amount,
+    }) => {
       const mgr = requireManager();
       try {
         await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
+        const info = paymentRequest
+          ? defaultDetectors.getPaymentRequestInfo(paymentRequest)
+          : null;
+        if (info) {
+          await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
+        }
         return { payable: true };
       } catch (error) {
         return {
@@ -1194,18 +1417,64 @@ export function createDefaultOperations(
       }
     },
 
-    executeNfcSend: async ({ mintUrl, amount, unit = "sat" }) => {
+    executeNfcSend: async ({
+      mintUrl,
+      amount,
+      unit: requestedUnit,
+      paymentRequest,
+      isCurrent,
+    }) => {
       const mgr = requireManager();
+      const unit = requireUnit(requestedUnit);
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
       logger.info("operations.executeNfcSend.prepare", {
         ...mintUrlFields(mintUrl),
         amount,
       });
+      const requestInfo = paymentRequest
+        ? defaultDetectors.getPaymentRequestInfo(paymentRequest)
+        : null;
+      if (paymentRequest && !requestInfo) {
+        throw new AuthoredError("Invalid payment request");
+      }
+      // A lock is refused before anything is reserved: an executed locked
+      // send cannot be taken back if the tag then fails to take it.
+      if (requestInfo?.hasSpendingCondition || requestInfo?.lockP2pkPubkey) {
+        logger.warn("operations.executeNfcSend.lockRefused");
+        throw new AuthoredError(NFC_LOCKED_REQUEST_UNSUPPORTED);
+      }
+      if (requestInfo) {
+        await assertSupportedMethodsHonoured(
+          mgr,
+          requestInfo,
+          mintUrl,
+          unit,
+          amount,
+        );
+      }
+      // Asked after the last wait before ecash is reserved.
+      if (isCurrent && !isCurrent()) {
+        logger.info("operations.executeNfcSend.superseded");
+        throw new PaymentSupersededError();
+      }
       const prepared = await mgr.ops.send.prepare({ mintUrl, amount, unit });
       logger.info("operations.executeNfcSend.prepared", {
         operationId: prepared.id,
         needsSwap: !!prepared.needsSwap,
       });
+      // Overtaken while reserving: the reservation is cancelled and no token
+      // is made. A reservation that will not cancel is named on the error, so
+      // the ecash it holds is never left set aside without a word.
+      if (isCurrent && !isCurrent()) {
+        const released = await withRollbackIntent(prepared.id, "internal", () =>
+          releaseReservation(mgr, prepared.id),
+        );
+        logger.info("operations.executeNfcSend.superseded", {
+          operationId: prepared.id,
+          released,
+        });
+        throw new PaymentSupersededError(released ? undefined : prepared.id);
+      }
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeNfcSend",
       });
@@ -1214,21 +1483,14 @@ export function createDefaultOperations(
         state: operation.state,
         proofCount: token.proofs.length,
       });
-      const historyEntry = await findSendHistoryEntryByOperationId(
+      // The token exists: from here nothing may throw, or the caller would
+      // lose the operation id it needs to take the token back or report it.
+      const { historyEntry } = await sendEntryWithToken(
         mgr,
-        operation.id,
+        operation,
+        token,
+        "executeNfcSend",
       );
-      if (!historyEntry) {
-        logger.warn("operations.executeNfcSend.historyMissing", {
-          operationId: operation.id,
-          ...mintUrlFields(mintUrl),
-          amount,
-        });
-        throw new Error("Send history entry not found after creation");
-      }
-      logger.info("operations.executeNfcSend.historyFound", {
-        operationId: operation.id,
-      });
       return {
         token: getEncodedToken(token),
         historyEntry,
@@ -1429,7 +1691,7 @@ export function createDefaultOperations(
 
     quoteMelt: async ({ mintUrl, meltTarget, amount, unit: _unit }) => {
       const mgr = requireManager();
-      const unit = _unit || "sat";
+      const unit = requireUnit(_unit);
 
       // Onchain targets keep their at-execution fee picker (NUT-30
       // fee_options) — quote-first covers bolt11/lnurl/bolt12 only.
@@ -1511,7 +1773,7 @@ export function createDefaultOperations(
 
     executeMelt: async ({ mintUrl, meltTarget, amount, unit: _unit, quoteId, onPrepared }) => {
       const mgr = requireManager();
-      const unit = _unit || "sat";
+      const unit = requireUnit(_unit);
 
       // Onchain targets (bare address or bitcoin:/BIP-321 URI) take the
       // onchain melt path; everything else is Lightning (bolt11 or lnurl).
@@ -1521,7 +1783,6 @@ export function createDefaultOperations(
           mintUrl,
           address: onchainAddress,
           amount,
-          amountSats: toSatDenominated(unit, amount),
           unit,
           selectFeeIndex: config.selectOnchainFeeIndex,
           mockFail: mockFailEnabled("melt"),
@@ -1661,6 +1922,7 @@ export function createDefaultOperations(
       const readMintInfo = config.fetchMintInfo
         ? (url: string) => config.fetchMintInfo!(url).then((info) => info ?? undefined)
         : (url: string) => mgr.mint.getMintInfo(url);
+      const reviewUnit = item?.unit ?? "sat";
       const [mintInfo, balancesByMint, isTrusted] = await Promise.all([
         readMintInfo(mintUrl).catch((e) => {
           logger.warn("operations.buildMintReviewInfo.getMintInfo.failed", {
@@ -1669,7 +1931,12 @@ export function createDefaultOperations(
           });
           return undefined;
         }),
-        mgr.wallet.balances.byMint({ mintUrls: [mintUrl] }),
+        // In the unit the model is labelled with: with no unit Coco answers
+        // in sats, which read as "4 usd" beside a cents row.
+        mgr.wallet.balances.byMint({
+          mintUrls: [mintUrl],
+          units: [toRealUnit(reviewUnit)],
+        }),
         mgr.mint.isTrustedMint(mintUrl),
       ]);
 
@@ -1782,7 +2049,7 @@ export function createDefaultOperations(
         balance: amountToNumber(
           balancesByMint[mintUrl]?.total ?? item?.balance ?? 0,
         ),
-        unit: item?.unit ?? "sat",
+        unit: reviewUnit,
         isPreferred: item?.isPreferred ?? mintUrl === preferredMintUrl,
         isTrusted,
         ...enrichment,
@@ -1827,9 +2094,6 @@ export function createDefaultOperations(
         transportCount: info.transports?.length ?? 0,
       });
 
-      const nostrTransport = info.transports?.find((t) => t.type === "nostr");
-      const httpTransport = info.transports?.find((t) => t.type === "post");
-
       // The machine enforces request-unit === active unit at scan time
       // (BTC-04); assert it again at the money seam so a future caller that
       // bypasses the machine can't stamp the payload with a unit the
@@ -1847,14 +2111,26 @@ export function createDefaultOperations(
       }
 
       await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
+      // Where the ecash goes; the screens asked the same function. A request
+      // this wallet cannot deliver is refused before anything is reserved.
+      const delivery = paymentRequestDelivery(info);
+      if (delivery.via === "none") {
+        logger.warn("operations.executePaymentRequest.undeliverable");
+        throw new AuthoredError(delivery.reason);
+      }
+      await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
 
       let operationId: string;
+      let handOver: Extract<
+        Awaited<ReturnType<Manager["paymentRequests"]["execute"]>>,
+        { type: "inband" }
+      > | null = null;
 
-      if (nostrTransport && !httpTransport) {
+      if (delivery.via === "nostr") {
         // Sovran creates plain permanent P2PK requests. Reject conditions we
         // cannot preserve rather than silently stripping their tags.
         const nut10 = info.lockP2pkPubkey
-          ? decodePaymentRequest(paymentRequest).nut10
+          ? decodePaymentRequest(sdkPaymentRequest(paymentRequest)).nut10
           : undefined;
         const lock =
           nut10?.kind === "P2PK" && !nut10.tags?.length
@@ -1972,7 +2248,7 @@ export function createDefaultOperations(
             throw new Error("Mock delivery failure (dev)");
           }
           await sendNostrDM({
-            nprofile: nostrTransport.target,
+            nprofile: delivery.transport.target,
             message: JSON.stringify(payload),
           });
           logger.info("operations.executePaymentRequest.nostr.sent", {
@@ -1999,30 +2275,29 @@ export function createDefaultOperations(
               errorMessage,
             );
           }
-          throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
+          throw tagFailedOperation(
+            new PaymentRequestUndeliveredError(operationId, deliveryErr),
+            { mintUrl, operationId },
+          );
         }
       } else {
         logger.info("operations.executePaymentRequest.transport", {
           transport: "http",
         });
         // HTTP / transport-less payment request: use the paymentRequests API
-        let requestForCoco = paymentRequest;
-        if (info.mintsPreferred) {
-          // Coco 2.0.0 treats every m list as strict. Remove only the advisory
-          // list in its input copy; the original request remains the flow identity.
-          const sdkRequest = decodePaymentRequest(paymentRequest);
-          sdkRequest.mints = undefined;
-          requestForCoco = sdkRequest.toEncodedRequest();
-        }
-        const parsed = await mgr.paymentRequests.parse(requestForCoco);
+        const parsed = await mgr.paymentRequests.parse(
+          requestForCoco(paymentRequest, info),
+        );
         logger.info("operations.executePaymentRequest.http.parsed", {
           ...mintUrlFields(mintUrl),
           amount,
           paymentRequestLength: paymentRequest.length,
         });
+        // The amount travels with its unit: Coco refuses one that is not the
+        // request's, where a bare number would take the request's unit unasked.
         const transaction = await mgr.paymentRequests.prepare(parsed, {
           mintUrl,
-          amount,
+          amount: { amount, unit: requireUnit(unit) },
         });
         operationId = transaction.sendOperation.id;
         logger.info("operations.executePaymentRequest.http.prepared", {
@@ -2034,10 +2309,13 @@ export function createDefaultOperations(
           if (mockFailEnabled("paymentRequest")) {
             throw new Error("Mock delivery failure (dev)");
           }
-          await mgr.paymentRequests.execute(transaction);
+          const executed = await mgr.paymentRequests.execute(transaction);
           logger.info("operations.executePaymentRequest.http.executed", {
             operationId,
           });
+          if (delivery.via === "handOver" && executed.type === "inband") {
+            handOver = executed;
+          }
         } catch (deliveryErr) {
           logger.warn("operations.executePaymentRequest.http.deliveryFailed", {
             operationId,
@@ -2059,8 +2337,29 @@ export function createDefaultOperations(
               errorMessage,
             );
           }
-          throw new PaymentRequestUndeliveredError(operationId, deliveryErr);
+          throw tagFailedOperation(
+            new PaymentRequestUndeliveredError(operationId, deliveryErr),
+            { mintUrl, operationId },
+          );
         }
+      }
+
+      // No transport at all: Coco created the token and sent it nowhere. It
+      // is the payer's to hand over, so it goes back with the send instead of
+      // being dropped behind a "delivered" payment. The ecash is out of the
+      // balance by now, so a history read that fails must not hide the token.
+      if (handOver) {
+        const { operation, token } = handOver;
+        logger.info("operations.executePaymentRequest.handOver", {
+          operationId,
+        });
+        const entry = await sendEntryWithToken(
+          mgr,
+          operation,
+          token,
+          "executePaymentRequest",
+        );
+        return { ...entry, handOver: true };
       }
 
       // The payment is delivered by now. A history read that fails must not
@@ -2096,21 +2395,21 @@ export function createDefaultOperations(
           paymentRequest,
           phase: "delivered",
           tokenCreated: "true",
-          ...(nostrTransport
+          ...(delivery.via === "nostr"
             ? { nostrSent: "true", transportType: "nostr" }
             : { transportType: "http" }),
         },
       };
       logger.info("operations.executePaymentRequest.done", {
         operationId,
-        transport: nostrTransport ? "nostr" : "http",
+        transport: delivery.via === "nostr" ? "nostr" : "http",
       });
       return { historyEntry: JSON.stringify(enriched) };
     },
 
     // Legacy mesh tokens use an operation-bound history projection. A concurrent
     // receive from the same mint must never steal this token's annotation.
-    executeAutoRedeem: async ({ tokenString, mintUrl }) => {
+    executeAutoRedeem: async ({ tokenString, mintUrl, onPrepared }) => {
       const mgr = requireManager();
       if (
         normalizeMintUrl(getTokenMetadata(tokenString).mint) !==
@@ -2119,6 +2418,7 @@ export function createDefaultOperations(
         throw new Error("Receive mint does not match queued token");
       }
       const prepared = await mgr.ops.receive.prepare({ token: tokenString });
+      tellPrepared(onPrepared, prepared.id);
       const received = await mgr.ops.receive.execute(prepared);
       const historyEntryId = operationHistoryId("receive", received.id);
       const history = await mgr.history

@@ -34,6 +34,9 @@ const mockCommits: {
 let mockEntry: MeltEntry | null = null;
 let mockButtons: { testID: string; text: string; disabled?: boolean; onPress?: () => void }[] = [];
 
+// The quote is polled only on the focused page.
+jest.mock('expo-router', () => ({ useIsFocused: () => true }));
+jest.mock('@/shared/hooks/useForegroundFocusEffect', () => ({ useAppInForeground: () => true }));
 jest.mock('@cashu/coco-react', () => ({ useManagerContext: () => ({ manager: mockWallet.coco }) }));
 jest.mock('wallet/react', () => ({
   useScreenActions: jest.requireActual('../../wallet/src/react/useScreenActions').useScreenActions,

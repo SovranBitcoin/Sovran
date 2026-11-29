@@ -99,6 +99,7 @@ jest.mock('@/shared/ui/primitives/Button', () => ({
   },
 }));
 jest.mock('@/shared/lib/popup/popups/actionMenuSheet', () => ({ actionMenuSheet: jest.fn() }));
+jest.mock('@/shared/lib/popup/popups/generalError', () => ({ generalErrorPopup: jest.fn() }));
 jest.mock('@/shared/ui/composed/Screen', () => ({
   Screen: ({ children, footer }: { children: React.ReactNode; footer: React.ReactNode }) => (
     <>

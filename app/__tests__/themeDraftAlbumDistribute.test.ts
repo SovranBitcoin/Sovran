@@ -9,6 +9,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(() => Promise.resolve()),
   removeItem: jest.fn(() => Promise.resolve()),
 }));
+jest.mock('@/shared/lib/popup/popups/engine', () => ({ popup: jest.fn() }));
 
 import { useThemeDraft } from '@/features/theme/lib/themeDraft';
 import {

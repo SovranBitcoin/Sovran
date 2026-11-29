@@ -9,15 +9,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { z } from 'zod';
 
 import { usePaymentFlowMachine } from 'wallet/react';
-import { useHandleCameraPermission } from '../../hooks/useHandleCameraPermission';
+import { useCameraPermissionGate } from '../../hooks/useHandleCameraPermission';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useWalletContextWithOverride } from '@/runtime/WalletProjection';
+import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log, log, useLifecycleLogger } from '@/shared/lib/logger';
+import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 
 import { CameraActionButtons } from './CameraActionButtons';
 import { CameraLayout } from './CameraLayout';
+import { CameraPermissionState } from './CameraPermissionState';
 import type { ScanningData } from './types';
 
 /**
@@ -31,6 +34,7 @@ export const cameraRouteParamsSchema = z.object({
     .string()
     .regex(/^[a-z]{2,8}$/, 'unit must be a short lowercase token')
     .optional(),
+  root: z.unknown().optional(), // `scanRootToken()`; anything else is ignored
 });
 
 interface ScanOutcome {
@@ -58,10 +62,37 @@ async function attemptScan(
   }
 }
 
-export function CameraScreen() {
+const recognisedHaptic = () => {
+  void EnhancedHaptics.actionHaptic();
+};
+
+/**
+ * The payment flow is not bound, reset or scanned into until camera access is
+ * granted: a refused or blocked camera, opened from the amount screen, must
+ * leave that flow exactly as it was. `askOnOpen` false (an NFC-only open)
+ * never prompts for the camera.
+ */
+export function CameraScreen({ askOnOpen = true }: { askOnOpen?: boolean } = {}) {
   useLifecycleLogger('CameraScreen');
+  const { view, requestPermission, refresh } = useCameraPermissionGate({ askOnOpen });
+  // Settings may have changed while another screen was on top.
+  useFocusEffect(refresh);
+  if (view !== 'camera')
+    return (
+      <Log name="CameraScreen">
+        <CameraPermissionState
+          view={view}
+          requestPermission={requestPermission}
+          refresh={refresh}
+        />
+      </Log>
+    );
+  return <LiveCameraScreen />;
+}
+
+function LiveCameraScreen() {
   const params = useRouteParams(cameraRouteParamsSchema, { where: 'camera' });
-  const unit = params?.unit;
+  const { unit, root } = params ?? {};
   const selectedMint = useMintStore((state) => state.selectedMint);
   const walletContext = useWalletContextWithOverride(selectedMint);
   const foreground = useThemeColor('foreground');
@@ -70,8 +101,6 @@ export function CameraScreen() {
   const [flashlightOn, setFlashlightOn] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const { permission, handlePermission } = useHandleCameraPermission();
-  const hasPermission = !!permission?.granted;
   const [isFocused, setIsFocused] = useState(true);
   const appStateRef = useRef(AppState.currentState);
   const isProcessingRef = useRef(false);
@@ -89,6 +118,11 @@ export function CameraScreen() {
     ...(unit ? { unit } : {}),
     onOptionDismiss,
   });
+
+  // Once per open: what a scan then sets up must survive a return here.
+  useEffect(() => {
+    if (root === scanRootToken()) clearPaymentContext('camera.scan_qr');
+  }, [root]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
@@ -158,8 +192,10 @@ export function CameraScreen() {
       isUr,
       dataLength: data.data.length,
     });
+    // One "got it" tap when the wallet accepts the code (a multi-part UR on its
+    // first part); unsupported text gets the unsupported popup's haptic instead.
     await runScan('camera.scan.failed', () =>
-      machine.scan?.(data.data, { source: data.type ?? 'qr' })
+      machine.scan?.(data.data, { source: data.type ?? 'qr', onRecognised: recognisedHaptic })
     );
   };
 
@@ -190,18 +226,12 @@ export function CameraScreen() {
     setFlashlightOn((p) => !p);
   };
 
-  const requestPermission = () => {
-    void handlePermission();
-  };
-
   const shared = {
     foreground,
     insets,
     progress,
     flashlightOn,
     loading,
-    hasPermission,
-    requestPermission,
     handleScan: handleBarcodeScanned,
     handleCameraReady,
     handleClipboardPress,

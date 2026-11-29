@@ -9,8 +9,6 @@ export interface CameraScreenShared {
   progress: number;
   flashlightOn: boolean | null;
   loading: boolean;
-  hasPermission: boolean;
-  requestPermission: () => void;
   handleScan: (data: { data?: string }) => void;
   handleCameraReady: () => void;
   handleClipboardPress: () => void;

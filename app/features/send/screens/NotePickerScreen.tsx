@@ -3,9 +3,10 @@
  * from by hand.
  *
  * It answers a question the keypad cannot: "what can I hand over exactly?"
- * Whatever is picked here is an amount the wallet already holds, so it can be
- * sent with no mint and no network. The total goes back to the keypad; the
- * picker sends nothing itself.
+ * Whatever is picked here is an amount the wallet already holds. The plane
+ * lights when the wallet can send that total with no mint and no network,
+ * which the steppers beside the total always land on. The total goes back to
+ * the keypad; the picker sends nothing itself.
  */
 
 import { useEffect, useState } from 'react';
@@ -13,6 +14,7 @@ import { composeSatoshis } from 'wallet';
 
 import Icon from '@/assets/icons';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
+import { useNearbySendRadio } from '@/features/nearPay/hooks/useNearbySendRadio';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { withAlpha } from '@/shared/lib/color';
 import { formatAmount } from '@/shared/lib/currency';
@@ -29,6 +31,7 @@ import { View } from '@/shared/ui/primitives/View/View';
 
 import {
   groupNotes,
+  leavesWithNoMint,
   pickCount,
   pickFor,
   pickTotal,
@@ -123,6 +126,8 @@ function NoteRow({ denomination, unit, picked, backdrop, onStep }: NoteRowProps)
 
 export function NotePickerScreen() {
   const request = useNotePickerStore((state) => state.request);
+  // Only an ecash send opens the picker.
+  useNearbySendRadio(!!request);
   const clear = useNotePickerStore((state) => state.clear);
   const [foreground, surface, success] = useThemeColor([
     'foreground',
@@ -153,11 +158,13 @@ export function NotePickerScreen() {
   // The next amount these notes can make, either way. Worked out for both
   // directions on every pick so a step that leads nowhere is drawn faint.
   const nearest = (target: number) => {
-    const found = composeSatoshis([...notes], target);
+    // The store's own list, uncopied: it carries each note's redemption fee.
+    const found = composeSatoshis(notes as number[], target);
     return { exactMatch: found.exactMatch, lower: found.nearestLower, upper: found.nearestUpper };
   };
   const down = stepTotal(denominations, total, -1, nearest);
   const up = stepTotal(denominations, total, 1, nearest);
+  const offline = leavesWithNoMint(pick, nearest);
 
   const use = () => {
     request?.onUse(total);
@@ -194,12 +201,12 @@ export function NotePickerScreen() {
               centered
             />
             <View className="flex-row items-center gap-1.5">
-              <Icon name="mdi:airplane" size={13} color={count > 0 ? success : quiet} />
+              <Icon name="mdi:airplane" size={13} color={offline ? success : quiet} />
               <Text
                 testID="note-picker-count"
                 family="mono"
                 size={12}
-                color={count > 0 ? success : quiet}>
+                color={offline ? success : quiet}>
                 {count} of {notes.length} notes
               </Text>
             </View>
@@ -247,7 +254,9 @@ export function NotePickerScreen() {
         <View style={headerSpacer} />
         {denominations.length === 0 ? (
           <Text size={14} color={quiet} className="py-8 text-center">
-            No notes at this mint.
+            {request?.unavailable
+              ? 'Notes unavailable. The wallet could not read its notes at this mint.'
+              : 'No notes at this mint.'}
           </Text>
         ) : (
           denominations.map((denomination, index) => (

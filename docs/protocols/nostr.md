@@ -50,9 +50,13 @@ Relays can refuse or remove events, impose access rules, and become unavailable.
 
 ## The data layer
 
-The app reads profiles, contacts, and payment-inbox events directly through
-`nostr/client` (`NostrClient` + `RelayPool`) and the tiered data layer
-(Primal → direct relay) built by `buildNostrDataLayer()`. See
+The app reads profiles, contacts, and payment-inbox events through the tiered
+data layer (Primal and direct relays) built by `buildNostrDataLayer()`, and
+publishes through `nostr/client` (`NostrClient` + `RelayPool`). For profiles and
+contacts every enabled source is asked together and the newest verified event
+wins; profile reads are batched, so every profile asked for within one frame goes
+out as one request per source. Payment-inbox events (ecash sent as a message,
+payment-request replies) are read from the relay tier's default relays. See
 [Provider setup](/protocols/provider-setup) for how the client and data layer
 are assembled, and [Navigation and routes](/protocols/navigation-and-routes)
 for how screens consume them.

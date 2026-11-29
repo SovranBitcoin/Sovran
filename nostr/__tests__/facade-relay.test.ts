@@ -5,20 +5,24 @@ import {
   type RawRelayEvent,
 } from '../src/facade/relay';
 
-const ID_A = 'a'.repeat(64);
-const ID_B = 'b'.repeat(64);
-const ID_C = 'c'.repeat(64);
-const PUB = 'd'.repeat(64);
-
-function note(id: string, created_at: number): RawRelayEvent {
-  return { id, pubkey: PUB, kind: 1, content: `note ${id}`, tags: [], created_at };
+// A relay event is accepted only when its id is the hash of its own fields, so
+// the scripted notes are real events.
+const AUTHOR = generateSecretKey();
+function note(label: string, created_at: number): RawRelayEvent {
+  return finalizeEvent({ kind: 1, content: `note ${label}`, tags: [], created_at }, AUTHOR);
 }
+const NOTE_A = note('a', 200);
+const NOTE_B = note('b', 100);
+const NOTE_C = note('c', 50);
+const ID_A = NOTE_A.id!;
+const ID_B = NOTE_B.id!;
+const ID_C = NOTE_C.id!;
 
 describe('relay pool connection — dedup + EOSE quorum', () => {
   // Per-relay scripted events; ID_B is delivered by BOTH relays to prove dedup.
   const SCRIPT: Record<string, RawRelayEvent[]> = {
-    'wss://r1': [note(ID_A, 200), note(ID_B, 100)],
-    'wss://r2': [note(ID_B, 100), note(ID_C, 50)],
+    'wss://r1': [NOTE_A, NOTE_B],
+    'wss://r2': [NOTE_B, NOTE_C],
   };
 
   class FakeRelaySocket {
@@ -75,7 +79,7 @@ describe('regression — relay pool correctness (Stage-F adversarial review)', (
     send(data: string) {
       const [, subId] = JSON.parse(data) as [string, string];
       queueMicrotask(() => {
-        this.onmessage?.({ data: JSON.stringify(['EVENT', subId, note(ID_A, 100)]) });
+        this.onmessage?.({ data: JSON.stringify(['EVENT', subId, NOTE_A]) });
         this.onmessage?.({ data: JSON.stringify(['EOSE', subId]) });
       });
     }

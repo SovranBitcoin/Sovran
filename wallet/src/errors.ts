@@ -63,6 +63,58 @@ export function isMintOfflineError(err: unknown): boolean {
   return result;
 }
 
+/** Why Coco refused to prepare a send from stored proofs. */
+export type OfflineSendRefusal = "no_exact_match" | "unsupported_option";
+
+const OFFLINE_SEND_REFUSALS: readonly string[] = [
+  "no_exact_match",
+  "unsupported_option",
+] satisfies OfflineSendRefusal[];
+
+/**
+ * The reason on Coco's `OfflineSendError` (app/patches/README.coco-offline-send.md),
+ * or null for any other failure. Coco throws it before reserving anything, so
+ * the send can be made another way. Read by name, like the mint errors above:
+ * the class is the patched bundle's.
+ *
+ * `local` is for an error the LOCAL send threw: Coco stops there with a
+ * `ProofValidationError`, before its offline selection, when it holds less
+ * than the amount (the screen's notes were out of date). No stored note
+ * matches the amount either way, and nothing was reserved.
+ */
+export function offlineSendRefusal(
+  err: unknown,
+  local = false,
+): OfflineSendRefusal | null {
+  let current: unknown = err;
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current != null; depth += 1) {
+    if (current instanceof Error && current.name === "OfflineSendError") {
+      const reason = (current as { reason?: unknown }).reason;
+      return typeof reason === "string" && OFFLINE_SEND_REFUSALS.includes(reason)
+        ? (reason as OfflineSendRefusal)
+        : null;
+    }
+    if (local && current instanceof Error && current.name === "ProofValidationError") {
+      return "no_exact_match";
+    }
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return null;
+}
+
+/**
+ * The wallet's own refusal of a local send Coco had prepared, after cancelling
+ * it. Named and reasoned like Coco's refusal, because it is the same outcome:
+ * nothing is reserved, and no stored notes can be sent for the amount.
+ */
+export class OfflineSendRefused extends Error {
+  readonly reason: OfflineSendRefusal = "no_exact_match";
+  constructor() {
+    super("The notes selected for this send cannot be sent as they are");
+    this.name = "OfflineSendError";
+  }
+}
+
 /**
  * An error whose message this package wrote for the person using the app.
  * Everything else that can be thrown here (a mint's reply, a library's
@@ -77,6 +129,29 @@ export class AuthoredError extends Error {
   }
 }
 
+/**
+ * A tapped payment request asks for locked ecash (NUT-10). The mint swap
+ * would make ecash only the payee can spend before the tag has taken it, and
+ * Coco does not take back an executed locked send, so a failed write would
+ * strand it. Said before any ecash is reserved, as on `main`.
+ */
+export const NFC_LOCKED_REQUEST_UNSUPPORTED =
+  "This request requires locked ecash, which NFC payments do not support yet.";
+
+/**
+ * A payment request's only Nostr transport names NIPs other than NIP-17 (its
+ * `n` tag), the one way this wallet sends. Said before any ecash is reserved.
+ */
+export const NOSTR_TRANSPORT_UNSUPPORTED =
+  "This request asks to be paid over a Nostr message type this wallet cannot send. Ask for one that accepts NIP-17 messages.";
+
+/**
+ * A payment request lists ways to be paid and this wallet has none of them.
+ * Said before any ecash is reserved.
+ */
+export const PAYMENT_REQUEST_UNDELIVERABLE =
+  "This request cannot be paid from this wallet: it asks to be paid in a way this wallet does not support.";
+
 export interface FailureText {
   message: string;
   /** True when `message` was written by this package and can be shown as is. */
@@ -90,6 +165,35 @@ export function failureText(cause: unknown, fallback: string): FailureText {
     message: cause.message,
     authored: (cause as { authored?: unknown }).authored === true,
   };
+}
+
+/**
+ * The wallet operation a failed payment was, once Coco had created one: the
+ * same mint and ids every wallet event of that payment carries. Whoever tells
+ * the person about the failure uses it to find the one payment it is about.
+ */
+interface FailedOperation {
+  mintUrl: string;
+  operationId: string;
+  /** The melt quote, for a Lightning or on-chain send. */
+  quoteId?: string;
+}
+
+const failedOperations = new WeakMap<object, FailedOperation>();
+
+/** Remember which operation `error` is the failure of. Returns `error`. */
+export function tagFailedOperation<E>(error: E, operation: FailedOperation): E {
+  if (typeof error === "object" && error !== null) {
+    failedOperations.set(error, operation);
+  }
+  return error;
+}
+
+/** The operation `error` is the failure of, when one had been created. */
+export function failedOperationOf(error: unknown): FailedOperation | undefined {
+  return typeof error === "object" && error !== null
+    ? failedOperations.get(error)
+    : undefined;
 }
 
 /**
@@ -109,6 +213,52 @@ export class PaymentRequestUndeliveredError extends Error {
     this.name = "PaymentRequestUndeliveredError";
     this.operationId = operationId;
     this.authored = authored;
+  }
+}
+
+/**
+ * A stopped tap left ecash it could not release: a reservation that would not
+ * cancel, or a token that could not be taken back. The send stays in history
+ * under Pending, where its Cancel releases the ecash.
+ */
+export const RESERVATION_HELD =
+  "This payment was stopped, but its ecash is still held. Cancel the pending send in your history to release it.";
+
+/**
+ * Sends that failed and whose reservation then would not cancel, by the error
+ * they threw. Kept beside the error, not on it: the error is the mint's or a
+ * library's, and still reaches whoever reports the failure unchanged.
+ */
+const heldReservations = new WeakMap<object, string>();
+
+/** Records that `error` left the prepared send `operationId` holding ecash. */
+export function markReservationHeld(error: unknown, operationId: string): void {
+  if (typeof error === "object" && error !== null) {
+    heldReservations.set(error, operationId);
+  }
+}
+
+/** The prepared send a failure left holding ecash, if it left one. */
+export function heldOperationIdOf(error: unknown): string | undefined {
+  if (error instanceof PaymentSupersededError) return error.heldOperationId;
+  if (error instanceof SendHeldError) return error.operationId;
+  return typeof error === "object" && error !== null
+    ? heldReservations.get(error)
+    : undefined;
+}
+
+/**
+ * The tap that asked for a send no longer owns the flow (a reset or a newer
+ * scan took it): no token was made. Nothing is left reserved, unless
+ * `heldOperationId` names the prepared send whose reservation could not be
+ * cancelled: that one still holds its ecash, and the payer has to be told.
+ */
+export class PaymentSupersededError extends Error {
+  readonly heldOperationId?: string;
+  constructor(heldOperationId?: string) {
+    super("Payment superseded before it was made");
+    this.name = "PaymentSupersededError";
+    if (heldOperationId) this.heldOperationId = heldOperationId;
   }
 }
 
@@ -142,6 +292,21 @@ export class UnitRateUnavailableError extends Error {
     super(`No exchange rate available to convert ${unit} to sats`);
     this.name = "UnitRateUnavailableError";
     this.unit = unit;
+  }
+}
+
+/**
+ * A refused send could not be cancelled, so it stays prepared and its notes
+ * reserved. History lists it with Cancel, which releases them.
+ */
+export class SendHeldError extends AuthoredError {
+  readonly title = getPaymentCopy("send.heldAfterRefusal.title");
+  constructor(
+    readonly operationId: string,
+    cause: unknown,
+  ) {
+    super(getPaymentCopy("send.heldAfterRefusal.description"), { cause });
+    this.name = "SendHeldError";
   }
 }
 

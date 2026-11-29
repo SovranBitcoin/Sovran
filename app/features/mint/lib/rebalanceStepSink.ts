@@ -13,6 +13,7 @@ import {
 } from '@/features/mint/components/rebalance';
 import { formatCandidateRoutingDetail } from '@/features/mint/lib/rebalanceRunState';
 import { activePubkey } from '@/shared/stores/global/profileStore';
+import { foldIntoSwapToast } from '@/shared/hooks/usePaymentStatusListener';
 import { describeError } from '@/shared/lib/errors';
 import { mintLocalId } from '@/shared/lib/id';
 import { cashuLog } from '@/shared/lib/logger';
@@ -206,6 +207,11 @@ export function createRebalanceStepSink({
         });
         annotate(meltQuoteId, legId, 'melt');
       }
+      // The engine can only name a leg's payments once Coco has prepared them
+      // (`wallet.mintSwap.prepare` returns their ids), so a leg paid before
+      // this moment may already have a toast of its own: the swap takes it.
+      const recorded = swapStore()?.groups[groupId]?.legs.find((leg) => leg.id === swapLegId);
+      if (recorded) foldIntoSwapToast(recorded);
     },
     routeAttemptStarted(stepId, { route, index, count }) {
       const chainId = mintLocalId('chain');

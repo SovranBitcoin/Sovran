@@ -20,8 +20,27 @@ jest.mock('@/features/receive/lib/standingQuoteIdentityStore', () => ({
 }));
 jest.mock('@/shared/lib/logger', () => ({ paymentLog: { info: jest.fn(), warn: jest.fn() } }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
-jest.mock('@/shared/lib/popup', () => ({ copyPopup: jest.fn(), paramPopup: jest.fn() }));
-jest.mock('@/shared/ui/primitives/Haptics', () => ({ EnhancedHaptics: { copyHaptic: jest.fn() } }));
+jest.mock('@/shared/lib/popup', () => {
+  const copyPopup = jest.fn();
+  return {
+    paramPopup: jest.fn(),
+    copyPopup,
+    copyToClipboard: async (text: string, target: string, overrides?: unknown) => {
+      await jest
+        .requireMock<{ setStringAsync: (value: string) => Promise<unknown> }>('expo-clipboard')
+        .setStringAsync(text);
+      if (overrides) copyPopup(target, overrides);
+      else copyPopup(target);
+      return true;
+    },
+  };
+});
+jest.mock('@/shared/ui/primitives/Haptics', () => ({
+  ...jest.requireActual<typeof import('@/shared/ui/primitives/Haptics')>(
+    '@/shared/ui/primitives/Haptics'
+  ),
+  EnhancedHaptics: { copyHaptic: jest.fn() },
+}));
 jest.mock('@/shared/lib/strings', () => ({ truncateMiddle: (value: string) => value }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({
   useThemeColor: (tokens: string | string[]) =>

@@ -35,7 +35,19 @@ function describeSubmessage(value: unknown): string | undefined {
 
 type ToastVariant = 'default' | 'accent' | 'success' | 'warning' | 'danger';
 
-type ToastManager = { show: (options: Record<string, unknown>) => string };
+/**
+ * Why a toast left the stack: the person swiped or tapped it away (`gesture`),
+ * its time ran out, the stack needed room, whoever showed it hid it (`owner`),
+ * or the stack itself was unmounted. Only the first is the person's doing, and
+ * an unmounted stack has dismissed nothing.
+ */
+export type ToastHideReason = 'gesture' | 'timeout' | 'room' | 'owner' | 'unmount';
+
+type ToastManager = {
+  show: (options: Record<string, unknown>) => string;
+  /** Hides the toast `show` returned this id for; a no-op once it is gone. */
+  hide: (id: string) => void;
+};
 
 let toastManagerRef: ToastManager | null = null;
 let toastSequence = 0;
@@ -45,9 +57,21 @@ function nextToastId(): string {
   return `toast-${Date.now().toString(36)}-${toastSequence.toString(36)}`;
 }
 
+const toastStackListeners = new Set<(connected: boolean) => void>();
+
 /** Connects the toast stack; pass `null` when it unmounts so later toasts warn instead of vanishing. */
 export function registerToast(manager: ToastManager | null) {
   toastManagerRef = manager;
+  for (const listener of [...toastStackListeners]) listener(manager !== null);
+}
+
+/**
+ * Called each time a toast stack connects or goes: while there is none no
+ * toast can be seen, and one dropped meanwhile can be shown on the next.
+ */
+export function onToastStackChanged(listener: (connected: boolean) => void): () => void {
+  toastStackListeners.add(listener);
+  return () => void toastStackListeners.delete(listener);
 }
 
 export type ToastConfig = {
@@ -72,7 +96,10 @@ type CustomToastConfig = {
   ) => React.ReactElement;
   durationMs?: number | 'persistent';
   onShow?: () => void;
-  onHide?: () => void;
+  /** `reason` says why it left the stack (`ToastHideReason`): an unmounted stack dismissed nothing. */
+  onHide?: (reason: ToastHideReason) => void;
+  /** The stack must not take this toast down to make room: its owner does. */
+  keep?: boolean;
   debugLabel?: string;
   debugFields?: Record<string, unknown>;
 };
@@ -94,32 +121,39 @@ export type SheetConfig = {
 /**
  * Hands a toast to the registered host and logs `shown`/`hidden` with the ids,
  * `fields` and the caller's debug fields; with no host, warns with
- * `refusalFields` and drops it.
+ * `refusalFields` and drops it. Returns a function that hides the toast, or
+ * null when it was dropped.
  */
 function submitToast(
-  config: Pick<CustomToastConfig, 'durationMs' | 'onShow' | 'onHide' | 'debugFields'>,
+  config: Pick<CustomToastConfig, 'durationMs' | 'onShow' | 'onHide' | 'keep' | 'debugFields'>,
   toastId: string,
   component: (props: Record<string, unknown>) => React.ReactElement,
   [shown, hidden]: [string, string],
   fields: Record<string, unknown>,
   refusalFields: Record<string, unknown>
-): void {
-  if (!toastManagerRef) {
+): (() => void) | null {
+  const manager = toastManagerRef;
+  if (!manager) {
     popupLog.warn('popup.toast.manager_not_registered', refusalFields);
-    return;
+    return null;
   }
 
   let managerToastId: string | undefined;
-  const lifecycle = (event: string, callback: (() => void) | undefined) => () => {
-    popupLog.info(event, { toastId, managerToastId, ...fields, ...(config.debugFields ?? {}) });
-    callback?.();
-  };
-  managerToastId = toastManagerRef.show({
+  const lifecycle =
+    <A extends unknown[]>(event: string, callback: ((...args: A) => void) | undefined) =>
+    (...args: A) => {
+      popupLog.info(event, { toastId, managerToastId, ...fields, ...(config.debugFields ?? {}) });
+      callback?.(...args);
+    };
+  managerToastId = manager.show({
     component,
     duration: config.durationMs,
     onShow: lifecycle(shown, config.onShow),
     onHide: lifecycle(hidden, config.onHide),
+    ...(config.keep ? { keep: true } : {}),
   });
+  const shownId = managerToastId;
+  return () => manager.hide(shownId);
 }
 
 export function showToast(config: ToastConfig) {
@@ -160,7 +194,8 @@ export function showToast(config: ToastConfig) {
   );
 }
 
-export function showCustomToast(config: CustomToastConfig) {
+/** Shows a custom toast; the returned function hides it (null when no host took it). */
+export function showCustomToast(config: CustomToastConfig): (() => void) | null {
   const caller = getCallerFrame();
   const toastId = nextToastId();
   const componentName =
@@ -176,7 +211,7 @@ export function showCustomToast(config: CustomToastConfig) {
     ...(config.debugFields ?? {}),
   });
 
-  submitToast(
+  return submitToast(
     config,
     toastId,
     (props: Record<string, unknown>) =>

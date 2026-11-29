@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
 
-import { composeSatoshis } from "../../src/offline";
+import {
+  buildExactOfflineAmountIndex,
+  composeSatoshis,
+} from "../../src/offline";
 
 type ExpectedComposition = {
   exactMatch: boolean;
@@ -9,26 +12,34 @@ type ExpectedComposition = {
   nearestUpper: number | null;
 };
 
+/** Coco's offline selection, as written there: the largest proof that still fits, in turn. */
+function walkLandsOn(largestFirst: readonly number[], amount: number): boolean {
+  let remaining = amount;
+  for (const proof of largestFirst) if (proof <= remaining) remaining -= proof;
+  return remaining === 0;
+}
+
+/**
+ * The model: try every amount the proofs could add up to, one walk each, and
+ * read the answer off the amounts the walk lands on. Slow and obviously right,
+ * where `composeSatoshis` answers from a single walk.
+ */
 function referenceComposition(
   coins: readonly number[],
   target: number,
 ): ExpectedComposition {
-  const reachable = new Set<number>([0]);
-
-  for (const coin of coins.filter(
-    (value) => Number.isInteger(value) && value > 0,
-  )) {
-    const additions = [...reachable].map((sum) => sum + coin);
-    for (const sum of additions) reachable.add(sum);
+  const largestFirst = coins
+    .filter((value) => Number.isInteger(value) && value > 0)
+    .sort((a, b) => b - a);
+  const total = largestFirst.reduce((sum, proof) => sum + proof, 0);
+  const landedOn: number[] = [];
+  for (let amount = 1; amount <= total; amount += 1) {
+    if (walkLandsOn(largestFirst, amount)) landedOn.push(amount);
   }
-
-  const positive = [...reachable]
-    .filter((sum) => sum > 0)
-    .sort((a, b) => a - b);
   return {
-    exactMatch: reachable.has(target),
-    nearestLower: positive.filter((sum) => sum <= target).at(-1) ?? null,
-    nearestUpper: positive.find((sum) => sum >= target) ?? null,
+    exactMatch: landedOn.includes(target),
+    nearestLower: landedOn.filter((sum) => sum <= target).at(-1) ?? null,
+    nearestUpper: landedOn.find((sum) => sum >= target) ?? null,
   };
 }
 
@@ -47,7 +58,7 @@ function expectCompositionToMatchReference(
 }
 
 describe("composeSatoshis properties", () => {
-  it("matches an independent subset-sum model across exhaustive and bitset thresholds", () => {
+  it("matches a walk-per-amount model of Coco's largest-first selection, for any denominations", () => {
     fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 1, max: 32 }), {
@@ -63,7 +74,7 @@ describe("composeSatoshis properties", () => {
     );
   });
 
-  it("matches the model for large-value proof sets across short-circuits and meet-in-the-middle", () => {
+  it("matches the model for large-value proof sets", () => {
     fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 1, max: 24 }), {
@@ -88,6 +99,29 @@ describe("composeSatoshis properties", () => {
         },
       ),
       { numRuns: 50 },
+    );
+  });
+
+  it("indexes exactly the amounts the walk lands on", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 1, max: 40 }), {
+          minLength: 1,
+          maxLength: 14,
+        }),
+        (coins) => {
+          const largestFirst = [...coins].sort((a, b) => b - a);
+          const total = coins.reduce((sum, proof) => sum + proof, 0);
+          const landedOn: number[] = [];
+          for (let amount = 1; amount <= total; amount += 1) {
+            if (walkLandsOn(largestFirst, amount)) landedOn.push(amount);
+          }
+          expect(buildExactOfflineAmountIndex(coins).reachableSums).toEqual(
+            landedOn,
+          );
+        },
+      ),
+      { numRuns: 150 },
     );
   });
 

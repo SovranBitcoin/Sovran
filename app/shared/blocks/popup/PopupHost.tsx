@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Log, log } from '@/shared/lib/logger';
 import { TouchIndicatorLayer } from '@/shared/ui/composed/TouchIndicator';
 import { Keyboard, Text as RNText, View } from 'react-native';
@@ -215,6 +215,8 @@ function StandardContent({
 
 // Each sheet button owns a single-flight slot (a component, for the hook): a
 // fast double-tap would otherwise navigate twice and double-stack the route.
+// Close (scoped to this sheet) before the action so a slow one never holds it
+// up. No popup passes `onClose`, so this cannot read as a dismiss.
 type SheetActionButtonProps = {
   button: { text: string; onPress?: () => void | Promise<void>; testID?: string };
   variant: 'primary' | 'tertiary';
@@ -232,8 +234,8 @@ function SheetActionButton({
   close,
 }: SheetActionButtonProps) {
   const handlePress = useSingleFlight(async () => {
-    if (button.onPress) await button.onPress();
     close();
+    if (button.onPress) await button.onPress();
   });
 
   return (
@@ -328,6 +330,25 @@ function SheetPopup() {
   const scopedClose = useCallback(() => {
     if (shownSeq != null) close(shownSeq);
   }, [close, shownSeq]);
+  // Work each sheet instance asked to start once it has finished closing.
+  const afterClosed = useRef(new Map<number, (() => void)[]>());
+  const runAfterClosed = useCallback((seq: number) => {
+    const pending = afterClosed.current.get(seq);
+    afterClosed.current.delete(seq);
+    pending?.forEach((run) => run());
+  }, []);
+  const whenClosed = useCallback(
+    (run: () => void): void => {
+      if (shownSeq == null) return run();
+      afterClosed.current.set(shownSeq, [...(afterClosed.current.get(shownSeq) ?? []), run]);
+    },
+    [shownSeq]
+  );
+  // The instance is gone once its exit lands (`shown` clears) or a newer
+  // sheet replaces it (which unmounts it without landing its exit).
+  useEffect(() => {
+    for (const seq of [...afterClosed.current.keys()]) if (seq !== shownSeq) runAfterClosed(seq);
+  }, [shownSeq, runAfterClosed]);
 
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   useEffect(() => {
@@ -433,6 +454,7 @@ function SheetPopup() {
             <ContentComponent
               payload={payload.payload}
               close={scopedClose}
+              whenClosed={whenClosed}
               setFooterConfig={setCustomFooterConfig}
             />
             {customFooterConfig && customFooterConfig.buttons.length > 0 ? (

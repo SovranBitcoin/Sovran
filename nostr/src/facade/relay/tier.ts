@@ -20,7 +20,7 @@ import {
   type DmEnvelopesBundle,
   type DmEnvelopesRequest,
 } from '../dm';
-import { profilesFromKind0, type ProfilesBundle, type ProfilesRequest } from '../profiles';
+import { latestKind0, type ProfilesBundle, type ProfilesRequest } from '../profiles';
 import {
   profileSearchHitsFromKind0,
   type ProfileSearchBundle,
@@ -30,6 +30,7 @@ import { toFeedEvent } from '../event';
 import type { NaggFeedEvent } from '../../map/feed';
 import type { NostrTierStrategy } from '../strategy';
 import type { NostrFilter, RawRelayEvent, RelayConnection } from './protocol';
+import { sharedEventVerifier, type EventVerifier } from '../verify';
 
 // ---------------------------------------------------------------------------
 // Raw-relay tier (tier 3, the floor)
@@ -44,6 +45,11 @@ export type RelayTierConfig = {
 };
 
 export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
+  return relayTierVerifiedBy(config, sharedEventVerifier);
+}
+
+/** Tests only (their own verifier). Not exported by `relay/index.ts`, nor used by the app (hence the knip exemption). */
+export function relayTierVerifiedBy(config: RelayTierConfig, verifier: EventVerifier): NostrTierStrategy {
   return {
     tier: 'relay',
     async getMintReviews(request: MintReviewsRequest): Promise<TierOutcome<MintReviewsSummary>> {
@@ -91,10 +97,11 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
         signal: request.signal,
         timeoutMs: request.timeoutMs,
       });
-      return result.match<TierOutcome<SocialGraph>>(
-        (events) => answered(socialGraphFromEvents(request.pubkey, toFeedEvents(events))),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      // A contact list is its author's: a list signed by anyone else, or by
+      // nobody, is not this person's follows.
+      const events = await verifier.authentic(result.value, { authors: [request.pubkey] });
+      return answered(socialGraphFromEvents(request.pubkey, toFeedEvents(events)));
     },
 
     // NOTE: the relay floor deliberately does NOT implement getProfileStats.
@@ -168,10 +175,10 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
         signal: request.signal,
         timeoutMs: request.timeoutMs,
       });
-      return result.match<TierOutcome<ProfilesBundle>>(
-        (events) => answered({ profiles: profilesFromKind0(events) }),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      // Only a kind-0 signed by one of the people asked for is their profile.
+      const events = await verifier.authentic(result.value, { authors: request.pubkeys, kinds: [0] });
+      return answered(latestKind0(events));
     },
 
     async searchProfiles(request: SearchRequest): Promise<TierOutcome<ProfileSearchBundle>> {
@@ -186,10 +193,11 @@ export function createRelayTier(config: RelayTierConfig): NostrTierStrategy {
         signal: request.signal,
         timeoutMs: request.timeoutMs,
       });
-      return result.match<TierOutcome<ProfileSearchBundle>>(
-        (events) => answered({ hits: profileSearchHitsFromKind0(events) }),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      // A hit is keyed by the pubkey that signed it: nobody was asked for by
+      // name, so the signature is what says whose profile it is.
+      const events = await verifier.authentic(result.value, { kinds: [0] });
+      return answered({ hits: profileSearchHitsFromKind0(events) });
     },
   };
 }

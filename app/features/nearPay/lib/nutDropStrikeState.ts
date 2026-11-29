@@ -40,6 +40,9 @@ export interface StrikeState {
   unit?: string;
   /** Token hashes whose amounts are included in `redeemedAmount`. */
   redeemedHashes?: readonly string[];
+  /** Every tracked (non-baseline) token hash behind this strike: the payments
+   *  whose outcome haptic the ceremony announces. */
+  tokenHashes?: readonly string[];
 }
 
 export type StrikeQueueEntry = Pick<
@@ -123,6 +126,7 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
       redeemedAmount: number;
       unit: string | null;
       redeemedHashes: string[];
+      hashes: string[];
     }
   >();
   for (const [hash, entry] of Object.entries(entries)) {
@@ -137,7 +141,9 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
       redeemedAmount: 0,
       unit: null,
       redeemedHashes: [],
+      hashes: [],
     };
+    bucket.hashes.push(hash);
     switch (strikeBucket(entry, now)) {
       case 'waiting':
         bucket.waiting += 1;
@@ -181,13 +187,26 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
     const activatedAt = previous?.activatedAt ?? now;
     const entrance = previous?.entrance ?? (bucket.ambient ? 'ambient' : 'strike');
     const activeFor = now - activatedAt;
+    const tokenHashes = bucket.hashes;
 
     if (bucket.live > 0) {
       if (activeFor >= STRIKE_MAX_ACTIVE_MS) {
-        map.set(peerID, { status: 'fading', activatedAt, entrance, statusChangedAt: now });
+        map.set(peerID, {
+          status: 'fading',
+          activatedAt,
+          entrance,
+          statusChangedAt: now,
+          tokenHashes,
+        });
         propose(now + STRIKE_FADE_LINGER_MS);
       } else {
-        map.set(peerID, { status: 'active', activatedAt, entrance, statusChangedAt: activatedAt });
+        map.set(peerID, {
+          status: 'active',
+          activatedAt,
+          entrance,
+          statusChangedAt: activatedAt,
+          tokenHashes,
+        });
         propose(activatedAt + STRIKE_MAX_ACTIVE_MS);
       }
       continue;
@@ -197,7 +216,13 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
       if (!previous) continue; // already terminal or waiting before this screen tracked it
       if (activeFor < STRIKE_MIN_VISIBLE_MS) {
         // Hold the crackle until the minimum beat has played.
-        map.set(peerID, { status: 'active', activatedAt, entrance, statusChangedAt: activatedAt });
+        map.set(peerID, {
+          status: 'active',
+          activatedAt,
+          entrance,
+          statusChangedAt: activatedAt,
+          tokenHashes,
+        });
         propose(activatedAt + STRIKE_MIN_VISIBLE_MS);
       } else if (bucket.redeemed > 0) {
         map.set(peerID, {
@@ -207,18 +232,31 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
           statusChangedAt: now,
           redeemedAmount: bucket.redeemedAmount,
           redeemedHashes: bucket.redeemedHashes,
+          tokenHashes,
           ...(bucket.unit !== null ? { unit: bucket.unit } : {}),
         });
         propose(now + STRIKE_SUCCESS_LINGER_MS);
       } else {
-        map.set(peerID, { status: 'waiting', activatedAt, entrance, statusChangedAt: now });
+        map.set(peerID, {
+          status: 'waiting',
+          activatedAt,
+          entrance,
+          statusChangedAt: now,
+          tokenHashes,
+        });
         propose(now + STRIKE_WAITING_LINGER_MS);
       }
       continue;
     }
 
     if (bucket.failed > 0 && previous) {
-      map.set(peerID, { status: 'fading', activatedAt, entrance, statusChangedAt: now });
+      map.set(peerID, {
+        status: 'fading',
+        activatedAt,
+        entrance,
+        statusChangedAt: now,
+        tokenHashes,
+      });
       propose(now + STRIKE_FADE_LINGER_MS);
     }
   }
