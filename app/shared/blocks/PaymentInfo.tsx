@@ -47,8 +47,6 @@ interface PaymentInfoProps {
   /** The data just arrived from a lazy fetch: play the QR decode once. The
    * block also reveals on its own when it showed the placeholder first. */
   reveal?: boolean;
-  /** Density hint for the placeholder; defaults to the copy target's estimate. */
-  expectedLength?: number;
 }
 
 export function PaymentInfo({
@@ -59,7 +57,6 @@ export function PaymentInfo({
   animated = false,
   variant = 'primary',
   reveal = false,
-  expectedLength,
 }: PaymentInfoProps): React.ReactElement {
   const selectedValue = useMemo(() => {
     if (Array.isArray(data) && data.length > 0) return data[0].value;
@@ -143,7 +140,7 @@ export function PaymentInfo({
       <PaymentQRCodePlaceholder
         testID="payment-info-qr-placeholder"
         unit={unit}
-        expectedLength={expectedLength ?? expectedQrPayloadLength(copyTarget)}
+        expectedLength={expectedQrPayloadLength(copyTarget)}
       />
     );
 

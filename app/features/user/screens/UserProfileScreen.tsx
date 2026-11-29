@@ -557,8 +557,6 @@ function BannerWithAvatar({
   onSendMoney,
   onShareQr,
   onEditProfile,
-  hasStories,
-  onAvatarPress,
   tier,
   identityStyle,
   onIdentityLayout,
@@ -587,8 +585,6 @@ function BannerWithAvatar({
   onShareQr: () => void;
   /** Own profile only: opens the kind-0 editor where the Follow pill would be. */
   onEditProfile?: () => void;
-  hasStories?: boolean;
-  onAvatarPress?: () => void;
   identityStyle?: React.ComponentProps<typeof Animated.View>['style'];
   onIdentityLayout?: (event: LayoutChangeEvent) => void;
   /** The picture's own box within this header — what the handoff waits for. */
@@ -732,18 +728,7 @@ function BannerWithAvatar({
           avatarSettled ? styles.settledReveal : avatarStyle,
           identityStyle,
         ]}>
-        {hasStories && onAvatarPress ? (
-          <Pressable
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="View stories"
-            testID="profile-avatar-stories"
-            onPress={onAvatarPress}>
-            {avatarContent}
-          </Pressable>
-        ) : (
-          avatarContent
-        )}
+        {avatarContent}
       </Animated.View>
 
       {/* Name and NIP-05 */}

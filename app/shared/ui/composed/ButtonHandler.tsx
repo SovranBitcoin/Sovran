@@ -56,16 +56,14 @@ interface ButtonHandlerButton {
   prefersOverflow?: boolean;
 }
 
-type ButtonHandlerActionButton = ButtonHandlerButton;
-
-function buttonLabel(button: ButtonHandlerActionButton): string | undefined {
+function buttonLabel(button: ButtonHandlerButton): string | undefined {
   return button.accessibilityLabel ?? (typeof button.text === 'string' ? button.text : undefined);
 }
 
 // Keep async action failures contained so overflow actions do not surface as
 // unhandled promise rejections on Android. The sheet has closed by the time a
 // slow action fails, so the failure reaches the user as the error popup.
-async function runMenuItemAction(button: ButtonHandlerActionButton): Promise<void> {
+async function runMenuItemAction(button: ButtonHandlerButton): Promise<void> {
   if (button.disabled) return;
   try {
     await button.onPress?.();
@@ -83,7 +81,7 @@ async function runMenuItemAction(button: ButtonHandlerActionButton): Promise<voi
 // this wrapper. We track the in-flight button by its visible-array index
 // so siblings keep their own visual state while one action runs.
 async function runButtonAction(
-  button: ButtonHandlerActionButton,
+  button: ButtonHandlerButton,
   idx: number,
   setLoadingIdx: React.Dispatch<React.SetStateAction<number | null>>
 ): Promise<void> {
@@ -102,10 +100,8 @@ async function runButtonAction(
 }
 
 export interface ButtonHandlerProps {
-  /** Context for styling adjustments ('tab' or 'sheet') */
-  context?: 'tab' | 'sheet';
   /** Array of button configurations */
-  buttons: ButtonHandlerActionButton[];
+  buttons: ButtonHandlerButton[];
   /** Additional style overrides */
   style?: StyleProp<ViewStyle>;
   /** Additional CSS classes */
@@ -116,12 +112,7 @@ export interface ButtonHandlerProps {
  * A footer's actions: the first two side by side, a third as an icon, and the
  * rest behind a three-dots menu.
  */
-export function ButtonHandler({
-  context: _context,
-  buttons,
-  style,
-  className,
-}: ButtonHandlerProps) {
+export function ButtonHandler({ buttons, style, className }: ButtonHandlerProps) {
   const [loadingIdx, setLoadingIdx] = useState<number | null>(null);
 
   // Filter buttons based on condition
@@ -168,7 +159,7 @@ export function ButtonHandler({
     });
   };
 
-  const handleButtonPress = (button: ButtonHandlerActionButton, idx: number) =>
+  const handleButtonPress = (button: ButtonHandlerButton, idx: number) =>
     runButtonAction(button, idx, setLoadingIdx);
 
   return (

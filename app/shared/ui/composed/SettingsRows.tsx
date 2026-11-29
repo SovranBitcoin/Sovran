@@ -23,7 +23,6 @@ import { View } from '@/shared/ui/primitives/View/View';
 type SettingsListActionItemProps = {
   title: string;
   description?: string;
-  descriptionNumberOfLines?: number;
   onPress: () => void;
   isDanger?: boolean;
   testID?: string;
@@ -32,7 +31,6 @@ type SettingsListActionItemProps = {
 export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
   title,
   description,
-  descriptionNumberOfLines,
   onPress,
   isDanger,
   testID,
@@ -58,9 +56,7 @@ export const SettingsListActionItem: React.FC<SettingsListActionItemProps> = ({
               {isDanger ? <Text color={danger}>{title}</Text> : title}
             </ListGroup.ItemTitle>
             {description ? (
-              <ListGroup.ItemDescription numberOfLines={descriptionNumberOfLines}>
-                {description}
-              </ListGroup.ItemDescription>
+              <ListGroup.ItemDescription>{description}</ListGroup.ItemDescription>
             ) : null}
           </ListGroup.ItemContent>
           <ListGroup.ItemSuffix />

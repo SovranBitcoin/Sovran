@@ -622,7 +622,7 @@
     "inline-style": 1
   },
   "shared/ui/composed/GroupedTable.tsx": {
-    "inline-style": 10
+    "inline-style": 9
   },
   "shared/ui/composed/HeaderGlassCircle.ios.tsx": {
     "stylesheet-create": 1
@@ -680,7 +680,7 @@
     "content-container-style": 1
   },
   "shared/ui/composed/ScreenStates.tsx": {
-    "inline-style": 3
+    "inline-style": 1
   },
   "shared/ui/composed/ScrollEdgeFade.tsx": {
     "inline-style": 1

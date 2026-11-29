@@ -32,12 +32,10 @@ export function GroupedTable({ children }: { children: ReactNode }) {
 
 interface SectionProps {
   title?: string;
-  /** A sentence under the group, explaining it. */
-  footer?: string;
   children: ReactNode;
 }
 
-function Section({ title, footer, children }: SectionProps) {
+function Section({ title, children }: SectionProps) {
   const paint = useStylePaint();
   const { pad, related } = paint.style.space;
   const rows = Children.toArray(children).filter(isValidElement);
@@ -70,11 +68,6 @@ function Section({ title, footer, children }: SectionProps) {
           </View>
         ))}
       </View>
-      {footer ? (
-        <Text size={13} color={paint.text.secondary} style={{ paddingHorizontal: pad }}>
-          {footer}
-        </Text>
-      ) : null}
     </View>
   );
 }

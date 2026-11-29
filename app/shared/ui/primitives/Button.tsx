@@ -97,13 +97,6 @@ const SIZES: Record<
   },
 };
 
-interface BlurConfig {
-  /** Intensity of the blur effect (default: 75) */
-  intensity?: number;
-  /** Tint color for the blur effect */
-  tint?: 'light' | 'dark' | 'default' | 'prominent';
-}
-
 interface ButtonProps {
   /** Test identifier for automated testing */
   testID?: string;
@@ -123,13 +116,11 @@ interface ButtonProps {
   icon?: React.ReactNode;
   /** Additional style overrides */
   style?: StyleProp<ViewStyle>;
-  /** Blur effect configuration (boolean or config object) */
-  blur?: boolean | BlurConfig;
+  /** Frosted fill in place of the variant's colour. */
+  blur?: boolean;
   /** Haptic feedback. Defaults from `variant`; `false` opts out; an object
    *  overrides fields of the variant default. */
   haptics?: PressHaptics;
-  /** Label and spinner colour override, for a button seated on a coloured panel. */
-  contentColor?: string;
   /** VoiceOver/TalkBack label. Defaults to `text` when `text` is a string;
    *  required for icon-only buttons since the glyph carries no name. */
   accessibilityLabel?: string;
@@ -157,7 +148,6 @@ export const Button = ({
   testID,
   blur = false,
   haptics,
-  contentColor,
   accessibilityLabel,
   accessibilityHint,
   accessibilityRole = 'button',
@@ -212,11 +202,7 @@ export const Button = ({
     'danger',
   ] as const);
 
-  // Blur config
-  const blurConfig = typeof blur === 'object' ? blur : {};
-  const { intensity = 75, tint = 'dark' } = blurConfig;
-
-  const shouldUseBlur = variant === 'underline' ? false : blur !== false;
+  const shouldUseBlur = blur && variant !== 'underline';
 
   const getButtonStyles = () => {
     const isAndroid = Platform.OS === 'android';
@@ -270,7 +256,6 @@ export const Button = ({
   };
 
   const getTextColor = () => {
-    if (contentColor) return contentColor;
     if (variant === 'primary') return paint.primary.content;
     if (variant === 'secondary') return paint.secondary.content;
     return variant === 'underline' ? foregroundSecondary : foreground;
@@ -308,10 +293,10 @@ export const Button = ({
               style,
             ]}
             blur={shouldUseBlur}
-            blurIntensity={intensity}
-            blurTint={tint}>
+            blurIntensity={75}
+            blurTint="dark">
             {/* Loading spinner or icon content */}
-            {loading ? <Spinner size={16} color={contentColor} /> : layoutIcon}
+            {loading ? <Spinner size={16} /> : layoutIcon}
           </View>
         </PressScale>
       </Pressable>
@@ -339,8 +324,8 @@ export const Button = ({
         <View
           style={[getButtonStyles(), { minHeight: sz.minHeight }, style]}
           blur={shouldUseBlur}
-          blurIntensity={intensity}
-          blurTint={tint}>
+          blurIntensity={75}
+          blurTint="dark">
           <HStack
             collapsable={false}
             align="center"
@@ -381,7 +366,7 @@ export const Button = ({
           </HStack>
           {loading ? (
             <View pointerEvents="none" style={styles.loadingOverlay}>
-              <Spinner size={16} color={contentColor ?? getTextColor()} />
+              <Spinner size={16} color={getTextColor()} />
             </View>
           ) : null}
         </View>

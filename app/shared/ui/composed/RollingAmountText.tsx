@@ -44,8 +44,6 @@ interface RollingAmountTextProps {
   formatKey?: string;
   /** Text style; `fontSize` (and `lineHeight` when set) size the columns. */
   style?: StyleProp<TextStyle>;
-  /** Turn the roll off: renders the same slots, always snapping. */
-  animated?: boolean;
   testID?: string;
 }
 
@@ -54,7 +52,6 @@ export function RollingAmountText({
   numericValue,
   formatKey = '',
   style,
-  animated = true,
   testID,
 }: RollingAmountTextProps) {
   const reducedMotion = useReducedMotion();
@@ -84,7 +81,7 @@ export function RollingAmountText({
               slot={slot}
               value={numericValue}
               formatKey={formatKey}
-              animate={animated && !reducedMotion}
+              animate={!reducedMotion}
               travel={travel}
               textStyle={textStyle}
             />

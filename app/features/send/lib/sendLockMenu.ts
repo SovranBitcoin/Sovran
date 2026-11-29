@@ -84,8 +84,6 @@ interface SendLockMenuParams {
   allowOff: boolean;
   /** False when this wallet has no keyring key to name as the refund key. */
   hasRefundKey: boolean;
-  /** Whether "Reclaim after…" is on offer at all. Defaults to the wallet's gate. */
-  timedLocks?: boolean;
   nowMs: number;
   onPick: (option: SendLockDurationOption) => void;
 }
@@ -94,13 +92,12 @@ const NO_REFUND_KEY_REASON = 'Add a P2PK key in Settings to reclaim later';
 
 export function buildSendLockMenuItems(params: SendLockMenuParams): ActionMenuItem[] {
   const { recipientName, current, allowOff, hasRefundKey, nowMs, onPick } = params;
-  const timedLocks = params.timedLocks ?? P2PK_RECLAIM_ENABLED;
   const items: ActionMenuItem[] = [];
   for (const option of SEND_LOCK_DURATIONS) {
     if (option.id === 'off' && !allowOff) continue;
     // Not listed rather than listed and disabled: a row promising "reclaim
     // after 1 day" is a promise whether or not it can be tapped.
-    if (option.offsetSec !== null && !timedLocks) continue;
+    if (option.offsetSec !== null && !P2PK_RECLAIM_ENABLED) continue;
     // A timed lock we cannot sign the refund for would be unreclaimable by us
     // and, once it opened, spendable by anyone. Offer only the permanent lock
     // until this wallet has a key to reclaim with.

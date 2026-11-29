@@ -19,8 +19,6 @@ interface UnderlineTabsProps {
    *  carry, so it is the tab's identity. Pass this when the values are
    *  translated or otherwise unstable display strings. */
   testIDFor?: (tab: string) => string;
-  /** Override the active underline color. Defaults to the theme `accent` token. */
-  accentColor?: string;
 }
 
 /** Slightly under body size — keeps 4–5 short tabs on-bar on phone widths
@@ -46,14 +44,8 @@ export function UnderlineTabs({
   selectedTab,
   testIDFor = defaultTestIDFor,
   handleTabPress,
-  accentColor,
 }: UnderlineTabsProps) {
-  const [foreground, muted, themeAccent] = useThemeColor([
-    'foreground',
-    'muted',
-    'accent',
-  ] as const);
-  const underline = accentColor ?? themeAccent;
+  const [foreground, muted, underline] = useThemeColor(['foreground', 'muted', 'accent'] as const);
 
   const [containerWidth, setContainerWidth] = useState(0);
   const [labelWidths, setLabelWidths] = useState<Record<string, number>>({});

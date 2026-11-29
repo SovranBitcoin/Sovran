@@ -15,11 +15,12 @@ import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect'
 import { computeMarqueeAnimation } from '@/shared/lib/marquee';
 import { Text } from './Text';
 
+const SPEED_PX_PER_SECOND = 30;
+const DELAY_MS = 1500;
+const GAP_PX = 48;
+
 type MarqueeTextProps = Pick<React.ComponentProps<typeof Text>, 'style' | 'size' | 'weight'> & {
   text: string;
-  speedPxPerSecond?: number;
-  delayMs?: number;
-  gapPx?: number;
   active?: boolean;
   testID?: string;
   accessibilityLabel?: string;
@@ -27,9 +28,6 @@ type MarqueeTextProps = Pick<React.ComponentProps<typeof Text>, 'style' | 'size'
 
 export function MarqueeText({
   text,
-  speedPxPerSecond = 30,
-  delayMs = 1500,
-  gapPx = 48,
   active = true,
   testID,
   accessibilityLabel = text,
@@ -40,12 +38,11 @@ export function MarqueeText({
   const { fontScale } = useWindowDimensions();
   const textWidth =
     measurement.text === text && measurement.fontScale === fontScale ? measurement.width : 0;
-  const gap = Math.max(0, gapPx);
   const { overflowing, distancePx, durationMs } = computeMarqueeAnimation({
     textWidth,
     containerWidth,
-    speedPxPerSecond,
-    gapPx: gap,
+    speedPxPerSecond: SPEED_PX_PER_SECOND,
+    gapPx: GAP_PX,
   });
   const reducedMotion = useReducedMotion();
   const translateX = useSharedValue(0);
@@ -58,7 +55,7 @@ export function MarqueeText({
         withRepeat(
           withSequence(
             withDelay(
-              delayMs,
+              DELAY_MS,
               withTiming(-distancePx, { duration: durationMs, easing: Easing.linear })
             ),
             withTiming(0, { duration: 0 })
@@ -71,7 +68,7 @@ export function MarqueeText({
     active && overflowing && !reducedMotion
   );
 
-  const trackStyle = { width: textWidth * 2 + gap, gap };
+  const trackStyle = { width: textWidth * 2 + GAP_PX, gap: GAP_PX };
   const copyStyle = [textProps.style, { width: textWidth }];
 
   return (
