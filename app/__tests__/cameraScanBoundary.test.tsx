@@ -117,7 +117,7 @@ jest.mock('@/features/camera/screens/CameraScreen/CameraLayout', () => ({
 // Only platform files (index.ios / index.android) exist, which the node preset cannot
 // resolve, so the buttons are registered virtually.
 jest.mock(
-  '@/features/camera/screens/CameraScreen/CameraActionButtons',
+  '../features/camera/screens/CameraScreen/CameraActionButtons',
   () => ({
     CameraActionButtons: (props: Record<string, unknown>) => {
       mockButtons.current = props;

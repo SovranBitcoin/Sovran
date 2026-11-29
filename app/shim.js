@@ -1,4 +1,3 @@
-import '@bacons/text-decoder/install';
 import './polyfills';
 
 // Import RN core before wrapping fetch/Response so `new Response(stream)` keeps

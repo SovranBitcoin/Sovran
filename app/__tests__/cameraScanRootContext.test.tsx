@@ -95,7 +95,7 @@ jest.mock('@/features/camera/screens/CameraScreen/CameraLayout', () => ({
 }));
 // Platform files only (.ios / .android), so Jest resolves no module here.
 jest.mock(
-  '@/features/camera/screens/CameraScreen/CameraActionButtons',
+  '../features/camera/screens/CameraScreen/CameraActionButtons',
   () => ({ CameraActionButtons: () => null }),
   { virtual: true }
 );
