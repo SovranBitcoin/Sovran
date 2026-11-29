@@ -345,9 +345,7 @@ export function createScreenActionSession<S extends ScreenType>(
     });
     if (parsed != null) {
       manager.setEntry(
-        screenType === 'meltQuote'
-          ? withPreparedMelt(subscriptionBus, getExtraContext?.().paymentMachine as never, parsed)
-          : parsed,
+        screenType === 'meltQuote' ? withPreparedMelt(subscriptionBus, parsed) : parsed,
       );
       subscribeToEntryUpdates();
       return;

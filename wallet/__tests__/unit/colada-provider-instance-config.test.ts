@@ -137,7 +137,7 @@ describe("ColadaProvider reads its settings from the instance", () => {
       quoteId: "quote-1",
       amount: 21,
       state: "prepared",
-    }, Promise.resolve());
+    });
     expect(updates).toMatchObject([
       { id: "op-1", type: "melt", quoteId: "quote-1", localPreviewId: "melt-preview-1" },
     ]);

@@ -14,6 +14,7 @@ import { describeTimelineSurfaces, TIMELINE_SPACES } from 'wallet/timeline-space
 
 import { LightningSendScreen } from '@/features/send/screens/LightningSendScreen';
 
+import { KEPT_PAID_MELTS } from '../../wallet/src/screen-actions/preparedMelts';
 import {
   createMeltScreenWallet,
   MELT_MINT,
@@ -564,14 +565,11 @@ describe('LightningSendScreen quote expiry', () => {
           finish();
           await paying;
         });
-        // A payment already over is let go once its Pay returned.
-        expect(mockWallet.linked()).toBe(state === 'PAID' ? 0 : 1);
         await deliver({ ...own, state: 'PENDING' });
         await deliver({ ...own, state: 'PAID' });
         expect(shows(renderer).state).toBe('PAID');
         for (const commit of mockCommits) expect(commit.pay).toBeNull();
         expect(paid()).toBe(1);
-        expect(mockWallet.linked()).toBe(0);
         act(() => renderer.unmount());
       }
     );
@@ -602,46 +600,75 @@ describe('LightningSendScreen quote expiry', () => {
       }
     );
 
-    it('reopened once settled and no longer linked, shows it paid and offers no Pay', async () => {
+    it.each([
+      ['the machine still on it', () => {}],
+      ['the machine on no payment', () => mockWallet.machine.reset()],
+      ['the machine on another payment', () => unquoted()],
+    ])('reopened after Pay said pending and coco said paid, with %s', async (_name, move) => {
       const entry = await unquoted();
       const first = await open(entry);
       mockWallet.coco.ops.melt.execute.mockResolvedValueOnce(
-        mockWallet.operation({ state: 'finalized' }) as never
+        mockWallet.operation({ state: 'pending' })
       );
       await pressPay(first);
-      await deliver({ ...own, state: 'PAID' });
       act(() => first.unmount());
-      expect(mockWallet.linked()).toBe(0);
+      await deliver({ ...own, state: 'PENDING' });
+      await deliver({ ...own, state: 'PAID' });
+      await act(async () => void (await move()));
       mockCommits.length = 0;
       const renderer = await open(entry);
-      expect(shows(renderer)).toMatchObject({ id: 'op-1', state: 'PAID' });
+      expect(shows(renderer)).toMatchObject({ id: 'op-1', quoteId: 'quote-1', state: 'PAID' });
+      expect(shows(renderer).localPreviewId).toBe(entry.id);
       for (const commit of mockCommits) expect(commit.pay).toBeNull();
+      expect(paid()).toBe(1);
       act(() => renderer.unmount());
     });
 
-    it('links each payment only until it ends', async () => {
-      const ids = ['op-1', 'op-2', 'op-3', 'op-4'];
-      for (const id of ids) {
-        const renderer = await open(await unquoted());
-        const prepared = mockWallet.operation({ id, quoteId: `quote-${id}` });
-        mockWallet.coco.ops.melt.prepare.mockResolvedValueOnce(prepared);
+    it('links every payment that is out, and only the newest of those paid', async () => {
+      const count = KEPT_PAID_MELTS + 3;
+      const entries: MeltEntry[] = [];
+      for (let id = 0; id < count; id += 1) {
+        const entry = await unquoted();
+        entries.push(entry);
+        const melt = { id: `op-${id}`, quoteId: `quote-${id}` };
+        mockWallet.coco.ops.melt.prepare.mockResolvedValueOnce(mockWallet.operation(melt));
         mockWallet.coco.ops.melt.execute.mockResolvedValueOnce(
-          mockWallet.operation({ id, quoteId: `quote-${id}`, state: 'pending' })
+          mockWallet.operation({ ...melt, state: 'pending' })
         );
-        await pressPay(renderer);
-        act(() => renderer.unmount());
+        await act(async () =>
+          mockWallet.machine.confirmMelt({
+            localPreviewId: entry.id,
+            mintUrl: MELT_MINT,
+            quoteIds: [],
+          })
+        );
       }
-      expect(mockWallet.linked()).toBe(4);
-      const ends = ['PAID', 'rolledBack', 'failed', 'PAID'];
-      for (const [index, id] of ids.entries()) {
-        const of = { id, quoteId: `quote-${id}`, metadata: { operationId: id } };
-        await deliver({ ...of, state: 'PENDING' });
-        // Being reversed is not yet unpaid.
-        if (ends[index] === 'rolledBack') await deliver({ ...of, state: 'rolling_back' });
-        expect(mockWallet.linked()).toBe(4 - index);
-        await deliver({ ...of, state: ends[index] });
-        expect(mockWallet.linked()).toBe(3 - index);
+      expect(mockWallet.linked()).toBe(count);
+      const update = (id: number, state: string) =>
+        deliver({
+          id: `op-${id}`,
+          quoteId: `quote-${id}`,
+          metadata: { operationId: `op-${id}` },
+          state,
+        });
+      // Being reversed is not yet unpaid; unpaid is let go at once.
+      await update(0, 'rolling_back');
+      expect(mockWallet.linked()).toBe(count);
+      await update(0, 'rolledBack');
+      expect(mockWallet.linked()).toBe(count - 1);
+      // The first one out is the last one paid.
+      for (let id = count - 1; id > 0; id -= 1) {
+        await update(id, 'PAID');
+        expect(mockWallet.linked()).toBeLessThanOrEqual(count - 1);
       }
+      expect(mockWallet.linked()).toBe(KEPT_PAID_MELTS);
+      const newest = await open(entries[1]);
+      expect(shows(newest)).toMatchObject({ id: 'op-1', state: 'PAID' });
+      act(() => newest.unmount());
+      // Forgotten, and still never offered for payment.
+      const oldest = await open(entries[count - 1]);
+      expect(mockCommits.at(-1)?.pay).toBeNull();
+      act(() => oldest.unmount());
     });
 
     it('a preview that has not been paid is not given the payment of another', async () => {

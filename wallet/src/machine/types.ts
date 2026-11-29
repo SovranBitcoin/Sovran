@@ -1384,11 +1384,10 @@ export interface CreateMachineConfig {
    * option choice) without user prompts, then writes the token back to the tag.
    */
   nfcAdapter?: NfcIOAdapter;
-  /** The operation a Pay tap made, from which preview, and the end of that tap. */
+  /** The operation a Pay tap made, and the preview it was made from. */
   onMeltPrepared?: (
     localPreviewId: string,
     operation: MeltOperationLike,
-    paid: { then: (done: () => void) => unknown },
   ) => void;
 }
 
@@ -1526,8 +1525,6 @@ export interface PaymentMachine {
    * other payment, and once this one is being sent or went out.
    */
   canConfirmMelt: (target: MeltPayTarget) => boolean;
-  /** The history entry of the preview the machine is on, once it settled. */
-  settledMelt: (localPreviewId: string) => string | undefined;
   /**
    * Confirm and execute a payment request from the preview screen.
    * Requires `operations.executePaymentRequest` to be provided. On success,

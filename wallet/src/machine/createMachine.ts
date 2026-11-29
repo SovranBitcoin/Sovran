@@ -1324,19 +1324,18 @@ export function createPaymentMachine(
       beginCommit(sendGeneration);
       let effect: Awaited<ReturnType<typeof runConfirmMeltEffect>>;
       try {
-        const paid = runConfirmMeltEffect({
+        effect = await runConfirmMeltEffect({
           data,
           operation: operations.executeMelt,
           ...(onMeltPrepared
             ? {
                 onPrepared: (operation) =>
-                  tell("onMeltPrepared", () => onMeltPrepared(data.localPreviewId, operation, paid)),
+                  tell("onMeltPrepared", () => onMeltPrepared(data.localPreviewId, operation)),
               }
             : {}),
           context: flowCtx,
           isStale: stale,
         });
-        effect = await paid;
       } finally {
         endCommit(sendGeneration);
       }
@@ -2683,11 +2682,6 @@ export function createPaymentMachine(
     showReceiveQr,
     reviewMint,
     confirmMelt,
-    settledMelt: (localPreviewId) => {
-      const on = stepData as Partial<StepDataMap["navigateToMeltPreview"]>;
-      if (on.localPreviewId !== localPreviewId || on.phase?.kind !== "settled") return undefined;
-      return on.phase.historyEntry;
-    },
     // Not once its payment is being sent, or went out: a screen opened then
     // must not offer the Pay the settled guard would drop.
     canConfirmMelt: (target) =>
