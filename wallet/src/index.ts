@@ -30,7 +30,6 @@ export {
   buildOnchainConfirmationProgressFromTx,
   accelerationTotalSats,
   createAccelerationInvoice,
-  createMempoolSpaceChainAdapter,
   defaultAccelerationBidSats,
   defaultChainAdapter,
   fetchAccelerationEstimate,

@@ -1,10 +1,8 @@
 import { z } from "zod";
 
 import type {
-  ChainAdapter,
   ChainAddressStats,
   ChainAddressSummary,
-  ChainFeeEstimate,
   ChainTransactionStatus,
 } from "../adapters";
 import { errField, logger } from "../logger";
@@ -94,12 +92,6 @@ const MempoolTxSchema = z
 
 const MempoolTxsSchema = z.array(MempoolTxSchema).max(MAX_TXS_PER_PAGE);
 const MempoolTipHeightSchema = z.number().int().nonnegative();
-const MempoolFeeEstimateSchema = z.object({
-  fastestFee: z.number().nonnegative(),
-  halfHourFee: z.number().nonnegative(),
-  hourFee: z.number().nonnegative(),
-  minimumFee: z.number().nonnegative(),
-});
 const MempoolTxStatusSchema = z
   .object({
     confirmed: z.boolean(),
@@ -124,6 +116,43 @@ function summarizeAddress(address: string): Record<string, unknown> {
   return { addressLength: address.length };
 }
 
+async function fetchOk(
+  url: string,
+  where: string,
+  accept: string,
+  controls: RequestControls,
+  init: RequestInit = {},
+): Promise<Response> {
+  const startedAt = Date.now();
+  const method = init.method ?? "GET";
+  let response: Response;
+  try {
+    response = await safeFetch(
+      url,
+      { timeoutMs: MEMPOOL_TIMEOUT_MS, ...controls },
+      { headers: { Accept: accept, ...init.headers }, ...init },
+    );
+  } catch (error) {
+    logger.warn("chain.mempool.fetch.failed", {
+      where,
+      method,
+      durationMs: Date.now() - startedAt,
+      error: errField(error),
+    });
+    throw error;
+  }
+  if (!response.ok) {
+    logger.warn("chain.mempool.fetch.httpError", {
+      where,
+      method,
+      status: response.status,
+      durationMs: Date.now() - startedAt,
+    });
+    throw new MempoolHttpError(where, response.status);
+  }
+  return response;
+}
+
 // Shared with sibling chain modules (mempoolAccelerator) — not part of the
 // package surface.
 export async function fetchJson<T>(
@@ -133,41 +162,13 @@ export async function fetchJson<T>(
   controls: RequestControls = {},
   init: RequestInit = {},
 ): Promise<T> {
-  const startedAt = Date.now();
-  const method = init.method ?? "GET";
-  let response: Response;
-  try {
-    response = await safeFetch(
-      url,
-      { timeoutMs: MEMPOOL_TIMEOUT_MS, ...controls },
-      { headers: { Accept: "application/json", ...init.headers }, ...init },
-    );
-  } catch (error) {
-    logger.warn("chain.mempool.fetchJson.failed", {
-      where,
-      method,
-      durationMs: Date.now() - startedAt,
-      error: errField(error),
-    });
-    throw error;
-  }
-  if (!response.ok) {
-    logger.warn("chain.mempool.fetchJson.httpError", {
-      where,
-      method,
-      status: response.status,
-      durationMs: Date.now() - startedAt,
-    });
-    throw new MempoolHttpError(where, response.status);
-  }
+  const response = await fetchOk(url, where, "application/json", controls, init);
   let json: unknown;
   try {
     json = await response.json();
   } catch (error) {
     logger.warn("chain.mempool.fetchJson.invalidJson", {
       where,
-      method,
-      durationMs: Date.now() - startedAt,
       error: errField(error),
     });
     throw new Error(`${where} response was not valid JSON`, { cause: error });
@@ -176,49 +177,11 @@ export async function fetchJson<T>(
   if (!parsed.success) {
     logger.warn("chain.mempool.fetchJson.invalidShape", {
       where,
-      method,
-      durationMs: Date.now() - startedAt,
       issues: loggableIssues(parsed.error),
     });
     throw new Error(`${where} response did not match expected schema`);
   }
   return parsed.data;
-}
-
-async function fetchText(
-  url: string,
-  where: string,
-  controls: RequestControls = {},
-  init: RequestInit = {},
-): Promise<string> {
-  const startedAt = Date.now();
-  const method = init.method ?? "GET";
-  let response: Response;
-  try {
-    response = await safeFetch(
-      url,
-      { timeoutMs: MEMPOOL_TIMEOUT_MS, ...controls },
-      { headers: { Accept: "text/plain", ...init.headers }, ...init },
-    );
-  } catch (error) {
-    logger.warn("chain.mempool.fetchText.failed", {
-      where,
-      method,
-      durationMs: Date.now() - startedAt,
-      error: errField(error),
-    });
-    throw error;
-  }
-  if (!response.ok) {
-    logger.warn("chain.mempool.fetchText.httpError", {
-      where,
-      method,
-      status: response.status,
-      durationMs: Date.now() - startedAt,
-    });
-    throw new MempoolHttpError(where, response.status);
-  }
-  return await response.text();
 }
 
 async function fetchMempoolAddressTxs(
@@ -245,9 +208,8 @@ export interface AddressOutpointCandidateTx {
 }
 
 /**
- * Fetch the transactions touching `address` with their outputs intact —
- * `ChainAdapter.getAddressTransactions` drops vout data, which outpoint
- * discovery (matching an exact payment to a destination) needs.
+ * Fetch the transactions touching `address` with their outputs intact, for
+ * outpoint discovery (matching an exact payment to a destination).
  */
 export async function fetchAddressOutpointCandidates(
   address: string,
@@ -272,12 +234,13 @@ export async function fetchAddressOutpointCandidates(
 async function fetchMempoolTipHeight(
   controls: RequestControls = {},
 ): Promise<number> {
-  const text = await fetchText(
+  const response = await fetchOk(
     `${MEMPOOL_API_BASE_URL}/blocks/tip/height`,
     "mempool/blocks/tip/height",
+    "text/plain",
     controls,
   );
-  const parsed = MempoolTipHeightSchema.safeParse(Number(text));
+  const parsed = MempoolTipHeightSchema.safeParse(Number(await response.text()));
   if (!parsed.success) {
     throw new Error(
       "mempool/blocks/tip/height response did not match expected schema",
@@ -312,25 +275,6 @@ function getFundingTxs(
     );
 
   return fundingTxs.length > 0 ? fundingTxs : undefined;
-}
-
-function toChainTransactionStatus(
-  tx: MempoolTx,
-  tipHeight: number | null,
-): ChainTransactionStatus {
-  const blockHeight = tx.status.block_height;
-  const confirmations =
-    tx.status.confirmed && blockHeight != null && tipHeight != null
-      ? Math.max(1, tipHeight - blockHeight + 1)
-      : 0;
-
-  return {
-    txid: tx.txid,
-    confirmed: tx.status.confirmed,
-    ...(blockHeight != null ? { blockHeight } : {}),
-    ...(tx.status.block_hash ? { blockHash: tx.status.block_hash } : {}),
-    confirmations,
-  };
 }
 
 export async function fetchMempoolAddressStats(
@@ -409,86 +353,41 @@ export function summarizeMempoolAddress(
   };
 }
 
-interface MempoolSpaceChainAdapterOptions {
-  network?: ChainAdapter["network"];
-}
-
-export function createMempoolSpaceChainAdapter(
-  options: MempoolSpaceChainAdapterOptions = {},
-): ChainAdapter {
-  const network = options.network ?? "mainnet";
-  return {
-    network,
-    estimateFees: async (): Promise<ChainFeeEstimate> => {
-      return await fetchJson(
-        `${MEMPOOL_API_BASE_URL}/v1/fees/recommended`,
-        MempoolFeeEstimateSchema,
-        "mempool/fees",
+export const defaultChainAdapter = {
+  network: "mainnet" as string,
+  getTransactionStatus: async (
+    txid: string,
+  ): Promise<ChainTransactionStatus | null> => {
+    let status: z.infer<typeof MempoolTxStatusSchema>;
+    try {
+      status = await fetchJson(
+        `${MEMPOOL_API_BASE_URL}/tx/${encodeURIComponent(txid)}/status`,
+        MempoolTxStatusSchema,
+        "mempool/tx/status",
       );
-    },
-    getAddressTransactions: async (
-      address,
-    ): Promise<ChainTransactionStatus[]> => {
-      const [txs, tipHeight] = await Promise.all([
-        fetchMempoolAddressTxs(address),
-        fetchMempoolTipHeight().catch(() => null),
-      ]);
-      return txs.map((tx) => toChainTransactionStatus(tx, tipHeight));
-    },
-    getAddressStats: (address): Promise<ChainAddressStats> =>
-      fetchMempoolAddressStats(address),
-    getAddressSummary: async (address): Promise<ChainAddressSummary> =>
-      summarizeMempoolAddress(await fetchMempoolAddressStats(address)),
-    getTransactionStatus: async (
-      txid,
-    ): Promise<ChainTransactionStatus | null> => {
-      let status: z.infer<typeof MempoolTxStatusSchema>;
-      try {
-        status = await fetchJson(
-          `${MEMPOOL_API_BASE_URL}/tx/${encodeURIComponent(txid)}/status`,
-          MempoolTxStatusSchema,
-          "mempool/tx/status",
-        );
-      } catch (error) {
-        // A just-broadcast txid is legitimately unindexed for a short window;
-        // report "not found" as null instead of an error the caller retries as
-        // a failure.
-        if (error instanceof MempoolHttpError && error.status === 404) {
-          return null;
-        }
-        throw error;
+    } catch (error) {
+      // A just-broadcast txid is legitimately unindexed for a short window;
+      // report "not found" as null instead of an error the caller retries as
+      // a failure.
+      if (error instanceof MempoolHttpError && error.status === 404) {
+        return null;
       }
-      const tipHeight = status.confirmed
-        ? await fetchMempoolTipHeight().catch(() => null)
-        : null;
-      const blockHeight = status.block_height;
-      const confirmations =
-        status.confirmed && blockHeight != null && tipHeight != null
-          ? Math.max(1, tipHeight - blockHeight + 1)
-          : 0;
-      return {
-        txid,
-        confirmed: status.confirmed,
-        ...(blockHeight != null ? { blockHeight } : {}),
-        ...(status.block_hash ? { blockHash: status.block_hash } : {}),
-        confirmations,
-      };
-    },
-    broadcastTransaction: async (rawTxHex): Promise<{ txid: string }> => {
-      const txid = await fetchText(
-        `${MEMPOOL_API_BASE_URL}/tx`,
-        "mempool/tx",
-        {},
-        {
-          method: "POST",
-          body: rawTxHex,
-          headers: { "Content-Type": "text/plain" },
-        },
-      );
-      const trimmed = txid.trim();
-      return { txid: trimmed };
-    },
-  };
-}
-
-export const defaultChainAdapter = createMempoolSpaceChainAdapter();
+      throw error;
+    }
+    const tipHeight = status.confirmed
+      ? await fetchMempoolTipHeight().catch(() => null)
+      : null;
+    const blockHeight = status.block_height;
+    const confirmations =
+      status.confirmed && blockHeight != null && tipHeight != null
+        ? Math.max(1, tipHeight - blockHeight + 1)
+        : 0;
+    return {
+      txid,
+      confirmed: status.confirmed,
+      ...(blockHeight != null ? { blockHeight } : {}),
+      ...(status.block_hash ? { blockHash: status.block_hash } : {}),
+      confirmations,
+    };
+  },
+};

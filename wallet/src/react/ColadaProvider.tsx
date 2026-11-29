@@ -30,12 +30,10 @@ import {
 import { errField, logger } from "../logger";
 import { createPaymentMachine } from "../machine/createMachine";
 import type {
-  ChainAdapter,
   ClipboardAdapter,
   NfcAdapter,
   QrDecoderAdapter,
   ShareAdapter,
-  ColadaAdapters,
 } from "../adapters/types";
 import type { Manager } from "@cashu/coco-core";
 import type {
@@ -133,7 +131,6 @@ export interface ColadaProviderProps {
   clipboardAdapter?: ClipboardAdapter;
   shareAdapter?: ShareAdapter;
   nfcAdapter?: NfcAdapter;
-  chainAdapter?: ChainAdapter;
   qrDecoderAdapter?: QrDecoderAdapter;
   /** Where `machine.scan()` reads clipboard, gallery and NFC input from. */
   scanSources?: ScanSources;
@@ -185,7 +182,6 @@ interface ColadaContextValue {
   getDisplayCurrencyRef: React.MutableRefObject<
     (() => { code: string; symbol: string } | null) | undefined
   >;
-  adaptersRef: React.MutableRefObject<ColadaAdapters>;
   getManagerRef: React.MutableRefObject<() => Manager | null>;
   annotationStoreRef: React.MutableRefObject<AnnotationStoreAdapter>;
   subscriptionBusRef: React.MutableRefObject<ColadaSubscriptionBus>;
@@ -348,23 +344,11 @@ export function ColadaProvider({
   clipboardAdapter,
   shareAdapter,
   nfcAdapter,
-  chainAdapter,
   qrDecoderAdapter,
   scanSources,
   deepLinks,
   navigation,
 }: ColadaProviderProps) {
-  const adapters = useMemo<ColadaAdapters>(
-    () => ({
-      clipboardAdapter,
-      shareAdapter,
-      nfcAdapter,
-      chainAdapter,
-      qrDecoderAdapter,
-    }),
-    [clipboardAdapter, shareAdapter, nfcAdapter, chainAdapter, qrDecoderAdapter],
-  );
-
   const { config } = instance;
   const writeClipboard = clipboardAdapter?.writeText;
   const shareContent = shareAdapter
@@ -376,7 +360,6 @@ export function ColadaProvider({
   const operations = operationsProp ?? instance.operations;
 
   const getLocaleRef = useLatestRef(config.getLocale);
-  const adaptersRef = useLatestRef(adapters);
   const getManagerRef = useLatestRef<() => Manager | null>(
     () => config.manager ?? null,
   );
@@ -612,7 +595,6 @@ export function ColadaProvider({
       getOfflineRef,
       getBtcPriceRef,
       getDisplayCurrencyRef,
-      adaptersRef,
       getManagerRef,
       annotationStoreRef,
       subscriptionBusRef,
@@ -628,7 +610,6 @@ export function ColadaProvider({
     // does not name is one the compiler cannot preserve, and that alone kept
     // the whole provider uncompiled.
     [
-      adaptersRef,
       annotationStoreRef,
       bindings,
       getBtcPriceRef,

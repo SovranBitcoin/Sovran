@@ -157,7 +157,6 @@ function buildExtraContextGetter(refs: {
   machineRef: MutableRefObject<ColadaRefs['machine']>;
   writeClipboardRef: ColadaRefs['writeClipboardRef'];
   shareContentRef: ColadaRefs['shareContentRef'];
-  adaptersRef: ColadaRefs['adaptersRef'];
   notificationsRef: ColadaRefs['notificationsRef'];
 }): () => Record<string, unknown> {
   const notify = notifyThrough(refs.notificationsRef);
@@ -165,7 +164,6 @@ function buildExtraContextGetter(refs: {
     paymentMachine: refs.machineRef.current,
     writeClipboard: refs.writeClipboardRef.current,
     shareContent: refs.shareContentRef.current,
-    adapters: refs.adaptersRef.current,
     notify,
   });
 }
@@ -390,7 +388,6 @@ export function useScreenActions(
     getOfflineRef,
     getBtcPriceRef,
     getDisplayCurrencyRef,
-    adaptersRef,
     subscriptionBusRef,
     notificationsRef,
     operationsRef,
@@ -412,7 +409,6 @@ export function useScreenActions(
       machineRef,
       writeClipboardRef,
       shareContentRef,
-      adaptersRef,
       notificationsRef,
     }),
   );

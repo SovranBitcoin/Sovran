@@ -1,9 +1,4 @@
-import type { CocoLogger } from "../logger";
-import type {
-  RecipientProfile,
-  ScanSourceResult,
-  URDecoderLike,
-} from "../machine/types";
+import type { URDecoderLike } from "../machine/types";
 
 type JsonPrimitive = string | number | boolean | null;
 export type JsonValue =
@@ -39,30 +34,6 @@ export interface ShareAdapter {
 }
 
 /**
- * Gallery/image-picker adapter.
- *
- * JSON-shaped contract: one pick attempt returns a ScanSourceResult. Image
- * handles, file URIs, and decoder implementation details stay in the app.
- */
-export interface ImagePickerAdapter {
-  pickQrImage: () => Promise<ScanSourceResult>;
-}
-
-/**
- * Nostr adapter.
- *
- * JSON-shaped contract: nprofile/message strings and compact profile data.
- * Relay pools, NDK, nostr-tools, and cache writes remain app concerns.
- */
-export interface NostrAdapter {
-  sendDirectMessage?: (dm: { nprofile: string; message: string }) => Promise<void>;
-  resolveProfile?: (
-    pubkey: string,
-    signal?: AbortSignal,
-  ) => Promise<RecipientProfile | null>;
-}
-
-/**
  * NFC adapter.
  *
  * JSON-shaped contract: encoded payment payloads only. Session ownership and
@@ -73,15 +44,6 @@ export interface NfcAdapter {
   writeToken: (token: string) => Promise<void>;
   releaseSession: () => Promise<void>;
   isAvailable: () => Promise<boolean>;
-}
-
-export type ChainNetwork = "mainnet" | "testnet" | "signet" | "regtest";
-
-export interface ChainFeeEstimate {
-  fastestFee: number;
-  halfHourFee: number;
-  hourFee: number;
-  minimumFee: number;
 }
 
 export interface ChainTransactionStatus {
@@ -135,31 +97,6 @@ export interface ChainAddressSummary {
 }
 
 /**
- * Chain adapter.
- *
- * JSON-shaped contract: addresses, transaction ids, raw transaction hex, and
- * fee/status records. mempool.space, Esplora, Electrum, or local nodes can all
- * implement this shape.
- */
-export interface ChainAdapter {
-  network: ChainNetwork;
-  estimateFees: () => Promise<ChainFeeEstimate>;
-  getAddressTransactions: (
-    address: string,
-  ) => Promise<ChainTransactionStatus[]>;
-  getAddressStats?: (address: string) => Promise<ChainAddressStats>;
-  getAddressSummary?: (address: string) => Promise<ChainAddressSummary>;
-  getTransactionStatus: (
-    txid: string,
-  ) => Promise<ChainTransactionStatus | null>;
-  broadcastTransaction: (rawTxHex: string) => Promise<{ txid: string }>;
-  subscribeAddress?: (
-    address: string,
-    listener: (status: ChainTransactionStatus) => void,
-  ) => () => void;
-}
-
-/**
  * QR decoder adapter.
  *
  * JSON-shaped contract: callers provide a URI/data payload and receive text or
@@ -172,17 +109,4 @@ export interface QrDecoderAdapter {
     bytesBase64?: string;
   }) => Promise<string | null>;
   createUrDecoder?: () => URDecoderLike;
-}
-
-export type LoggerAdapter = CocoLogger;
-
-export interface ColadaAdapters {
-  clipboardAdapter?: ClipboardAdapter;
-  shareAdapter?: ShareAdapter;
-  imagePickerAdapter?: ImagePickerAdapter;
-  nostrAdapter?: NostrAdapter;
-  nfcAdapter?: NfcAdapter;
-  chainAdapter?: ChainAdapter;
-  qrDecoderAdapter?: QrDecoderAdapter;
-  loggerAdapter?: LoggerAdapter;
 }

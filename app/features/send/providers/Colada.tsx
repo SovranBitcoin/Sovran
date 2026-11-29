@@ -29,7 +29,6 @@ import { requirePreparedOfflineReceiveDleq } from '@/shared/lib/cashu/offlineRec
 import { RECEIVE_PENDING_TOAST_COPY } from '@/shared/lib/popup/paymentStatusCopy';
 import {
   createColada,
-  createMempoolSpaceChainAdapter,
   decodeUrlOrAddress,
   ACCOUNT_UNITS,
   FIAT_UNITS,
@@ -177,7 +176,6 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
   const identity = useColadaIdentity(client, keys);
 
   const [nfcAdapter] = useState(() => createNfcAdapter());
-  const chainAdapter = useMemo(() => createMempoolSpaceChainAdapter(), []);
   const scanSources = useMemo(() => createSovranScanSources(nfcAdapter), [nfcAdapter]);
   const clipboardAdapter = useMemo<NonNullable<ColadaProviderProps['clipboardAdapter']>>(
     () => ({
@@ -605,7 +603,6 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
       clipboardAdapter={clipboardAdapter}
       shareAdapter={shareAdapter}
       nfcAdapter={nfcAdapter}
-      chainAdapter={chainAdapter}
       scanSources={scanSources}
       qrDecoderAdapter={qrDecoderAdapter}
       deepLinks={deepLinks}
