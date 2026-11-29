@@ -39,6 +39,7 @@ const mockNative = {
   },
   removeListeners: () => undefined,
 };
+const mockPublish = jest.fn(async () => undefined);
 const mockPrepare = jest.fn(async (): Promise<unknown> => Promise.reject(new Error('offline')));
 let mockWriting: Promise<void> | undefined;
 let mockScope = 'scope-a';
@@ -125,7 +126,7 @@ jest.mock('@/shared/lib/nostr/sendDirectMessage', () => ({
   ...jest.requireActual('@/shared/lib/nostr/sendDirectMessage'),
   sendDirectMessageToRelays: {
     prepare: () => mockPrepare(),
-    publish: async () => Promise.reject(new Error('offline')),
+    publish: () => mockPublish(),
   },
 }));
 jest.mock('@/shared/lib/nostr/useEntityCache', () => ({ readProfileRecord: () => null }));
@@ -449,6 +450,20 @@ const TOKEN = {
   unit: 'sat',
   proofs: [{ id: '00'.repeat(8), amount: Amount.from(1), secret: 's', C: '02' + 'cd'.repeat(32) }],
 };
+const ENVELOPE = {
+  event: {
+    id: '1'.repeat(64),
+    pubkey: '2'.repeat(64),
+    sig: '3'.repeat(128),
+    kind: 1059,
+    created_at: 1,
+    tags: [],
+    content: 'x',
+  },
+  relays: ['wss://relay.example'],
+};
+const journal = () =>
+  JSON.parse(mockVault.get('scope-a:nearby-payment-journal')!).outbound['send-a'];
 /** The payments that reached native, and when. */
 const sentPayments = () =>
   mockNative.sendBLEPrivateMessage.mock.calls.filter((args) =>
@@ -857,171 +872,80 @@ describe('the first delivery attempt', () => {
   );
 
   it.each(['before', 'after'])(
-    'waits out a background that began %s the token, and is made on return',
+    'ends with a background that began %s the token: the payment keeps its ordinary schedule',
     async (when) => {
+      mockPrepare.mockResolvedValue(ENVELOPE);
       const step = await pickNearby('the peer list');
       await flush(GRACE * 2);
       await bind();
       step.blur();
-      if (when === 'after') await tokenWhileBackgrounded();
-      else {
-        moveApp('background');
-        await flush(2_000);
-        moveApp('active');
-        await tokenMade();
-      }
-      // Back, with the mesh up again but nobody verified on it yet.
-      await flush(2_000);
-      expect(isNearbyRadioHeld()).toBe(true);
-      expect(sentPayments()).toHaveLength(0);
-
-      verify();
-      await flush();
-      expect(sentPayments()).toHaveLength(1);
-      verify();
-      await flush();
-      expect(sentPayments()).toHaveLength(1);
-      await answer('delivered');
+      moveApp('background');
       expect(isNearbyRadioHeld()).toBe(false);
-      expect(meshes()).toEqual(['wallet', 'wallet']);
+      await flush();
+      expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+      if (when === 'after') moveApp('active');
+      await tokenMade();
+      // Nostr took it at once; nothing waits for Bluetooth.
+      expect(mockPublish).toHaveBeenCalledTimes(1);
+      expect(journal()).toMatchObject({ nostrAccepted: true, bleAccepted: false });
+      moveApp('active');
+      await flush(1_000);
+      expect(isNearbyRadioHeld()).toBe(false);
+
+      // A view that holds the mesh does not bring the attempt forward.
+      open(createElement(Radar));
+      await flush();
+      verify();
+      await flush(20_000);
+      expect(sentPayments()).toHaveLength(0);
+      verify();
+      await flush(15_000);
+      expect(sentPayments()).toHaveLength(1);
+      expect(mockPublish).toHaveBeenCalledTimes(1);
     }
   );
 
-  /** The app is in the background as the token is made, and comes back. */
-  async function tokenWhileBackgrounded() {
-    moveApp('background');
-    await flush();
-    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
-    await tokenMade();
-    const polls = mockNative.getBLEPeers.mock.calls.length;
-    await flush(3_000);
-    // Nothing runs there; Nostr was tried as ever.
-    expect(isNearbyRadioHeld()).toBe(false);
-    expect(mockNative.getBLEPeers).toHaveBeenCalledTimes(polls);
-    expect(sentPayments()).toHaveLength(0);
-    expect(mockPrepare).toHaveBeenCalledTimes(1);
-    moveApp('active');
-  }
-
-  it('that waited out a background sends nothing to another wallet, and ends at its bound', async () => {
+  it('that a background ends does not hold back another payment’s Nostr publication', async () => {
+    mockPrepare.mockResolvedValue(ENVELOPE);
     const step = await pickNearby('the peer list');
     await flush(GRACE * 2);
     await bind();
-    step.blur();
-    await tokenWhileBackgrounded();
-    await flush(11_999);
-    expect(isNearbyRadioHeld()).toBe(true);
-    await flush(1);
-    expect(isNearbyRadioHeld()).toBe(false);
-    await flush(GRACE);
-    expect(mockNative.stopBLE).toHaveBeenCalledTimes(2);
-    verify();
-    await flush(60_000);
-    expect(sentPayments()).toHaveLength(0);
-  });
-
-  it('that waited out a background in vain leaves the next attempt to its schedule', async () => {
-    const step = await pickNearby('the peer list');
-    await flush(GRACE * 2);
-    await bind();
-    step.blur();
-    let watching = 0;
-    const subscribe = useBLEPeerDirectory.subscribe;
-    const watched = jest.spyOn(useBLEPeerDirectory, 'subscribe').mockImplementation((listener) => {
-      const stop = subscribe(listener);
-      watching += 1;
-      return () => {
-        watching -= 1;
-        stop();
-      };
-    });
-    await tokenWhileBackgrounded();
-    const during = watching;
-    await flush(12_000);
-    expect(watching).toBe(during - 1);
-    watched.mockRestore();
-
-    open(createElement(Radar));
-    await flush();
-    verify();
-    await flush(10_000);
-    expect(sentPayments()).toHaveLength(0);
-    await flush(10_000);
-    expect(sentPayments()).toHaveLength(1);
-  });
-
-  it('interrupted, but verified again before the token, is made as the token is', async () => {
-    const step = await pickNearby('the peer list');
-    await flush(GRACE * 2);
-    await bind();
+    const take = capture()!;
+    await act(async () => take('send-b'));
     step.blur();
     moveApp('background');
     await flush();
+    mockSend = { state: 'pending', token: TOKEN };
     moveApp('active');
-    await flush();
-    verify();
-    await tokenMade();
-    expect(sentPayments()).toHaveLength(1);
+    await flush(0);
+    expect(mockPublish).toHaveBeenCalledTimes(2);
   });
 
-  it('recorded while inactive, with the mesh stopped meanwhile, waits for the recipient too', async () => {
+  it('is not captured with a hold in the background, nor taken up on return', async () => {
     const step = await pickNearby('the peer list');
     await flush(GRACE * 2);
     const take = capture()!;
+    moveApp('background');
+    await act(async () => take('send-a'));
+    step.blur();
+    moveApp('active');
+    expect(isNearbyRadioHeld()).toBe(false);
+  });
+
+  it('goes over Bluetooth in a brief inactive while Nostr takes it too', async () => {
+    mockPrepare.mockResolvedValue(ENVELOPE);
+    const step = await pickNearby('the peer list');
+    await flush(GRACE * 2);
+    await bind();
+    step.blur();
     moveApp('inactive');
-    step.blur();
-    await flush(GRACE);
-    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
-    await act(async () => take('send-a'));
-    expect(isNearbyRadioHeld()).toBe(true);
-    moveApp('active');
+    await flush(GRACE * 3);
     await tokenMade();
-    expect(sentPayments()).toHaveLength(0);
-    verify();
-    await flush();
     expect(sentPayments()).toHaveLength(1);
-  });
-
-  it('is not taken up after its bound, however late the timer is', async () => {
-    const step = await pickNearby('the peer list');
-    await flush(GRACE * 2);
-    await bind();
-    step.blur();
-    moveApp('background');
-    await flush();
-    jest.setSystemTime(Date.now() + 15_000);
-    moveApp('active');
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+    await answer('delivered');
+    expect(journal()).toMatchObject({ nostrAccepted: true, bleAccepted: true });
     expect(isNearbyRadioHeld()).toBe(false);
-  });
-
-  it('captured in the background holds nothing there, and waits for the foreground', async () => {
-    const step = await pickNearby('the peer list');
-    await flush(GRACE * 2);
-    const take = capture()!;
-    moveApp('background');
-    await act(async () => take('send-a'));
-    step.blur();
-    expect(isNearbyRadioHeld()).toBe(false);
-    await flush();
-    moveApp('active');
-    expect(isNearbyRadioHeld()).toBe(true);
-    await tokenMade();
-    expect(sentPayments()).toHaveLength(0);
-    verify();
-    await flush();
-    expect(sentPayments()).toHaveLength(1);
-  });
-
-  it('that waits for the foreground ends with its account', async () => {
-    const step = await pickNearby('the peer list');
-    await flush(GRACE * 2);
-    await bind();
-    step.blur();
-    await tokenWhileBackgrounded();
-    owner.unmount();
-    expect(isNearbyRadioHeld()).toBe(false);
-    await flush(60_000);
-    expect(sentPayments()).toHaveLength(0);
   });
 
   it('is made once when a drain and the new token meet, whichever is first', async () => {
@@ -1050,6 +974,17 @@ describe('the first delivery attempt', () => {
     looked.mockRestore();
     await flush(6_000);
     expect(sentPayments()).toHaveLength(1);
+  });
+
+  it('leaves no timer and no listener behind in the background', async () => {
+    moveApp('inactive');
+    const timers = jest.getTimerCount();
+    const listeners = appListeners.size;
+    holdForDelivery();
+    moveApp('background');
+    await flush();
+    expect(jest.getTimerCount()).toBe(timers);
+    expect(appListeners.size).toBe(listeners);
   });
 
   it('leaves no timer and no listener behind, however often it is ended or renewed', async () => {

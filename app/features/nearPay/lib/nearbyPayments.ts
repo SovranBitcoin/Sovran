@@ -355,15 +355,16 @@ class NearbyPayments {
       }
       if (!this.isCurrent()) return;
       // A peer id says nothing on another mesh, or after another handshake.
-      const nearby = () => isVerifiedWalletNearby(delivery.peerID, delivery.pubkey);
-      const overBluetooth = async () => {
-        if (!nearby()) await this.captured.get(operationId)?.until(nearby);
-        if (!nearby()) throw new Error('Recipient is not a verified wallet nearby');
-        const id = `pay-${operationId}-${Date.now()}`;
-        await sendWithBluetoothAck(delivery.peerID, NEARBY_PAYMENT_PREFIX + payload, nickname, id);
-      };
+      const bluetooth = isVerifiedWalletNearby(delivery.peerID, delivery.pubkey)
+        ? sendWithBluetoothAck(
+            delivery.peerID,
+            NEARBY_PAYMENT_PREFIX + payload,
+            nickname,
+            `pay-${operationId}-${Date.now()}`
+          )
+        : Promise.reject(new Error('Recipient is not a verified wallet nearby'));
       const results = await Promise.allSettled([
-        overBluetooth().finally(() => this.letGo(operationId)),
+        bluetooth.finally(() => this.letGo(operationId)),
         delivery.nostrAccepted
           ? Promise.resolve()
           : envelope
