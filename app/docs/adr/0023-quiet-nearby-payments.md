@@ -27,9 +27,11 @@ front and in the foreground only, until the flow closes, the recipient is no
 longer a nearby person, or the delivery journal has the payment. Also 2026-11-29
 (owner decision): the journal then holds the wallet mesh itself, whatever is in
 front, for that payment's first Bluetooth delivery, which is made as soon as the
-token exists. That hold ends when the attempt settles or is skipped, in the
-background, or after 15 s: from capture, and once more from the attempt's start,
-so at most 30 s. Later attempts hold nothing. The
+token exists. That hold ends when the attempt settles or is skipped, or after 15 s:
+from capture, and once more from the attempt's start, so at most 30 s. It lasts
+through `inactive`, where a view's hold does not. The background lets go of it, and
+within the same bound the foreground takes it up and the attempt, if skipped for
+that, waits for the recipient to be verified again. Later attempts hold nothing. The
 paragraph below describes the earlier behaviour. Payment identity, the journal
 and delivery over Nostr are unchanged.
 

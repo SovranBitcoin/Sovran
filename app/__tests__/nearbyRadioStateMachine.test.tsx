@@ -325,6 +325,8 @@ async function play(sequence: readonly string[], burst: boolean, idleTimers: num
     const passing = EVENTS[name]!.run();
     if (passing) await passing;
     else if (!burst) await flush();
+    if (!active && !publicHeld && isNearbyRadioHeld())
+      mockFake.broken.push('held in the background');
   }
   const next = Object.keys(EVENTS).filter((name) => EVENTS[name]!.can());
   await flush();

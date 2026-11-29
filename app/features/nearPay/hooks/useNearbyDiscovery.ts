@@ -128,27 +128,22 @@ function tearDown(): void {
       () => {
         pending = false;
         if (repeat) return attempt();
-        holds.remove();
+        holds();
         appStates.remove();
         radio.teardown = null;
         radio.mesh = null;
       }
     );
   };
-  const teardown = {
-    failures: 0,
-    again: () => {
-      // The stop in flight may have run before what asks for another.
-      if (pending) repeat = true;
-      else attempt();
-    },
-  };
+  // The stop in flight may have run before what asks for another.
+  const again = () => (pending ? void (repeat = true) : attempt());
+  const teardown = { failures: 0, again };
   const changed = () => {
     if (pending) return;
     teardown.failures = 0;
     attempt();
   };
-  const holds = { remove: subscribeNearbyRadio(changed) };
+  const holds = subscribeNearbyRadio(changed);
   const appStates = AppState.addEventListener('change', changed);
   radio.teardown = teardown;
   attempt();
@@ -303,11 +298,13 @@ export function useNearbyDiscovery(): void {
       return;
     }
     const ourPeerID = nearbyNoiseIdentity(identityMaterial.noisePrivateKeyHex).peerID;
-    // Desired state: Bluetooth runs exactly while a view holds the radio and the
-    // app is active, on the public mesh exactly while a hold asks for it.
+    // Desired state: Bluetooth runs exactly while the radio is held and the app is
+    // not in the background, on the public mesh exactly while a hold asks for it.
     let appState: AppStateStatus = AppState.currentState;
+    // Views let go when `inactive`; a payment's first delivery does not (ADR 0023).
+    const awake = () => appState === 'active' || appState === 'inactive';
     const wanted = () =>
-      isNearbyRadioHeld() && appState === 'active' && getBitchatProfileScope() === profileScope;
+      isNearbyRadioHeld() && awake() && getBitchatProfileScope() === profileScope;
     /** Bluetooth powered on, so native is asked to start again. */
     let startAgain = false;
     /** Ends what runs alongside the mesh: its listeners and the poll. */
