@@ -50,6 +50,16 @@ patch, which is unchanged here. Exact bearer sends take this local path even
 when the mint is reachable (ADR 0020): nothing the mint could add changes the
 token, and a send that cannot be made locally still goes to the mint.
 
+Amended 2026-11-29 (fourth review): the check of what Coco selected is made
+where a prepared send becomes a token, not in the offline branch, so it also
+covers the online send that follows a local refusal: any bearer send that
+hands notes over as they are, whichever path prepared it. A send that swaps is
+not checked. Withheld notes are left out of the amount screen's search before
+it starts, so with one held the screen can call exact an amount for which Coco
+selects the withheld note; that send is declined at the check. If the cancel
+after a failed check itself fails, the send stays prepared and the person is
+told the ecash is held until they cancel it in History.
+
 Amends [ADR 0017](0017-the-wallet-core-ships-unmodified.md): the wallet core
 carries one patch, named here. Everything else in 0017 stands.
 
