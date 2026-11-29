@@ -116,6 +116,12 @@ type ConfirmSendContextPatch = Partial<
   Pick<FlowContext, 'mintUnreachableConfirmed'>
 >;
 
+type Stale = { kind: 'stale' };
+
+type EffectFailure = { kind: 'failed'; cause: unknown };
+
+type EffectErrorStep = EffectFailure & { data: StepDataMap['error'] };
+
 type MintQuoteEffectSuccess =
   | {
       kind: 'completed';
@@ -123,13 +129,7 @@ type MintQuoteEffectSuccess =
       data: StepDataMap['mintQuoteCreated'];
       notifications: MachineEffectNotification[];
     }
-  | { kind: 'stale' };
-
-type MintQuoteEffectError = {
-  kind: 'failed';
-  cause: unknown;
-  data: StepDataMap['error'];
-};
+  | Stale;
 
 type PaymentRequestReceiveEffectSuccess =
   | {
@@ -137,13 +137,7 @@ type PaymentRequestReceiveEffectSuccess =
       step: 'paymentRequestReceived';
       data: StepDataMap['paymentRequestReceived'];
     }
-  | { kind: 'stale' };
-
-type PaymentRequestReceiveEffectError = {
-  kind: 'failed';
-  cause: unknown;
-  data: StepDataMap['error'];
-};
+  | Stale;
 
 type ConfirmSendEffectSuccess =
   | {
@@ -160,7 +154,7 @@ type ConfirmSendEffectSuccess =
       data: StepDataMap['chooseProofs'];
       context?: ConfirmSendContextPatch;
     }
-  | { kind: 'stale' };
+  | Stale;
 
 type ConfirmSendEffectError = {
   kind: 'failed';
@@ -178,28 +172,14 @@ type ConfirmMeltEffectSuccess =
       links: MachineEffectLink[];
       notifications: MachineEffectNotification[];
     }
-  | {
-      kind: 'stale';
-    };
-
-type ConfirmMeltEffectError = {
-  kind: 'failed';
-  cause: unknown;
-};
+  | Stale;
 
 type MeltQuotePreviewEffectSuccess =
   | {
       kind: 'completed';
       quote: MeltQuotePreview;
     }
-  | {
-      kind: 'stale';
-    };
-
-type MeltQuotePreviewEffectError = {
-  kind: 'failed';
-  cause: unknown;
-};
+  | Stale;
 
 type ConfirmPaymentRequestEffectSuccess =
   | {
@@ -222,14 +202,7 @@ type ConfirmPaymentRequestEffectSuccess =
       cause: Error;
       errorMessage?: string;
     }
-  | {
-      kind: 'stale';
-    };
-
-type ConfirmPaymentRequestEffectError = {
-  kind: 'failed';
-  cause: unknown;
-};
+  | Stale;
 
 type MintReviewInfoEffectSuccess =
   | {
@@ -242,29 +215,14 @@ type MintReviewInfoEffectSuccess =
       step: 'openMint';
       data: StepDataMap['openMint'];
     }
-  | {
-      kind: 'stale';
-    };
-
-type MintReviewInfoEffectError = {
-  kind: 'failed';
-  cause: unknown;
-  data: StepDataMap['error'];
-};
+  | Stale;
 
 type MintListEnrichmentEffectSuccess =
   | {
       kind: 'completed';
       items: MintListItems;
     }
-  | {
-      kind: 'stale';
-    };
-
-type MintListEnrichmentEffectError = {
-  kind: 'failed';
-  cause: unknown;
-};
+  | Stale;
 
 type NfcWriteBackEffectSuccess =
   | {
@@ -446,7 +404,7 @@ function toMintQuoteEffectError(
   cause: unknown,
   data: StepDataMap['createMintQuote'],
   locale: string,
-): MintQuoteEffectError {
+): EffectErrorStep {
   const mintUnreachable = isMintOfflineError(cause);
   logger.warn('effects.mintQuote.error', {
     ...mintUrlFields(data.mintUrl),
@@ -474,7 +432,7 @@ function toMintQuoteEffectError(
 function toMintReviewInfoEffectError(
   cause: unknown,
   locale: string,
-): MintReviewInfoEffectError {
+): EffectErrorStep {
   logger.warn('effects.mintReviewInfo.error', {
     error: errField(cause),
   });
@@ -1253,6 +1211,31 @@ function notesAfterRefusal(
     });
 }
 
+/**
+ * Run one operation to its effect. A turn the machine has left meanwhile
+ * (`isStale`) ends as `stale`, whether the operation finished or failed.
+ */
+function runOperation<R, S, E>(args: {
+  /** Names the operation to `isStale`; its failure is asked about as `<op>.catch`. */
+  op: string;
+  isStale: (op: string) => boolean;
+  run: () => Promise<R>;
+  done: (result: R) => S;
+  failed: (cause: unknown) => E;
+}): ResultAsync<S | Stale, E> {
+  return ResultAsync.fromThrowable(args.run, args.failed)()
+    .andThen((result) =>
+      okAsync<S | Stale, E>(
+        args.isStale(args.op) ? { kind: 'stale' } : args.done(result),
+      ),
+    )
+    .orElse((failure) =>
+      args.isStale(`${args.op}.catch`)
+        ? okAsync<S | Stale, E>({ kind: 'stale' })
+        : errAsync<S | Stale, E>(failure),
+    );
+}
+
 export function runMintQuoteEffect({
   data,
   operations,
@@ -1262,7 +1245,7 @@ export function runMintQuoteEffect({
   isStale,
 }: RunMintQuoteEffectConfig): ResultAsync<
   MintQuoteEffectSuccess,
-  MintQuoteEffectError
+  EffectErrorStep
 > {
   const locale = getLocale();
 
@@ -1282,20 +1265,17 @@ export function runMintQuoteEffect({
     );
   }
 
-  return ResultAsync.fromThrowable(
-    () =>
+  return runOperation({
+    op: 'executeMintQuote',
+    isStale,
+    run: () =>
       operations.executeMintQuote({
         mintUrl: data.mintUrl,
         amount: data.amount,
         unit: data.unit,
         method: data.method,
       }),
-    (cause) => toMintQuoteEffectError(cause, data, locale),
-  )()
-    .andThen((result) => {
-      if (isStale('executeMintQuote')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
+    done: (result) => {
       logger.info('effects.mintQuote.completed', {
         ...mintUrlFields(data.mintUrl),
         amount: data.amount,
@@ -1303,26 +1283,15 @@ export function runMintQuoteEffect({
         method: data.method ?? 'bolt11',
         ...summarizeHistoryEntry(result.historyEntry),
       });
-      return okAsync({
+      return {
         kind: 'completed' as const,
         step: 'mintQuoteCreated' as const,
         data: { historyEntry: result.historyEntry, unit: data.unit },
         notifications: buildMintQuoteNotifications(result, data, context),
-      });
-    })
-    .orElse((failure) => {
-      if (isStale('executeMintQuote.catch')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      logger.warn('effects.mintQuote.failed', {
-        ...mintUrlFields(data.mintUrl),
-        amount: data.amount,
-        unit: data.unit,
-        method: data.method ?? 'bolt11',
-        error: errField(failure.cause),
-      });
-      return errAsync(failure);
-    });
+      };
+    },
+    failed: (cause) => toMintQuoteEffectError(cause, data, locale),
+  });
 }
 
 /**
@@ -1338,7 +1307,7 @@ export function runPaymentRequestReceiveEffect({
   isStale,
 }: RunPaymentRequestReceiveEffectConfig): ResultAsync<
   PaymentRequestReceiveEffectSuccess,
-  PaymentRequestReceiveEffectError
+  EffectErrorStep
 > {
   const create = operations.createPaymentRequestReceive;
   if (!create) {
@@ -1353,9 +1322,24 @@ export function runPaymentRequestReceiveEffect({
     });
   }
 
-  return ResultAsync.fromThrowable(
-    () => create({ amount: data.amount, unit: data.unit }),
-    (cause): PaymentRequestReceiveEffectError => {
+  return runOperation({
+    op: 'createPaymentRequestReceive',
+    isStale,
+    run: () => create({ amount: data.amount, unit: data.unit }),
+    done: (created) => {
+      logger.info('effects.paymentRequestReceive.completed', {
+        operationId: created.operationId,
+        amount: created.amount,
+        unit: created.unit,
+        encodedLength: created.encodedRequest.length,
+      });
+      return {
+        kind: 'completed' as const,
+        step: 'paymentRequestReceived' as const,
+        data: { entry: JSON.stringify(created), unit: created.unit },
+      };
+    },
+    failed: (cause): EffectErrorStep => {
       logger.warn('effects.paymentRequestReceive.threw', {
         amount: data.amount,
         unit: data.unit,
@@ -1373,29 +1357,7 @@ export function runPaymentRequestReceiveEffect({
         },
       };
     },
-  )()
-    .andThen((created) => {
-      if (isStale('createPaymentRequestReceive')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      logger.info('effects.paymentRequestReceive.completed', {
-        operationId: created.operationId,
-        amount: created.amount,
-        unit: created.unit,
-        encodedLength: created.encodedRequest.length,
-      });
-      return okAsync({
-        kind: 'completed' as const,
-        step: 'paymentRequestReceived' as const,
-        data: { entry: JSON.stringify(created), unit: created.unit },
-      });
-    })
-    .orElse((failure) => {
-      if (isStale('createPaymentRequestReceive.catch')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      return errAsync(failure);
-    });
+  });
 }
 
 export function runConfirmMeltEffect({
@@ -1406,11 +1368,13 @@ export function runConfirmMeltEffect({
   isStale,
 }: RunConfirmMeltEffectConfig): ResultAsync<
   ConfirmMeltEffectSuccess,
-  ConfirmMeltEffectError
+  EffectFailure
 > {
-  return ResultAsync.fromThrowable(
+  return runOperation({
+    op: 'executeMelt',
+    isStale,
     // No `quoteId` field when no pre-created quote exists.
-    () =>
+    run: () =>
       operation({
         mintUrl: data.mintUrl,
         meltTarget: data.meltTarget,
@@ -1419,37 +1383,17 @@ export function runConfirmMeltEffect({
         ...(data.meltQuote ? { quoteId: data.meltQuote.quoteId } : {}),
         ...(onPrepared ? { onPrepared } : {}),
       }),
-    (cause): ConfirmMeltEffectError => {
+    done: (result) => buildConfirmMeltResult(result, data, context),
+    failed: (cause): EffectFailure => {
       logger.warn('effects.confirmMelt.threw', {
         ...mintUrlFields(data.mintUrl),
         amount: data.amount,
         unit: data.unit,
         error: errField(cause),
       });
-      return {
-        kind: 'failed',
-        cause,
-      };
+      return { kind: 'failed', cause };
     },
-  )()
-    .andThen((result) => {
-      if (isStale('executeMelt')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      return okAsync(buildConfirmMeltResult(result, data, context));
-    })
-    .orElse((failure) => {
-      if (isStale('executeMelt.catch')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      logger.warn('effects.confirmMelt.failed', {
-        ...mintUrlFields(data.mintUrl),
-        amount: data.amount,
-        unit: data.unit,
-        error: errField(failure.cause),
-      });
-      return errAsync(failure);
-    });
+  });
 }
 
 /**
@@ -1465,30 +1409,19 @@ export function runMeltQuotePreviewEffect({
   isStale,
 }: RunMeltQuotePreviewEffectConfig): ResultAsync<
   MeltQuotePreviewEffectSuccess,
-  MeltQuotePreviewEffectError
+  EffectFailure
 > {
-  return ResultAsync.fromThrowable(
-    () =>
+  return runOperation({
+    op: 'quoteMelt',
+    isStale,
+    run: () =>
       operation({
         mintUrl: data.mintUrl,
         meltTarget: data.meltTarget,
         amount: data.amount,
         unit: data.unit,
       }),
-    (cause): MeltQuotePreviewEffectError => {
-      logger.warn('effects.meltQuotePreview.threw', {
-        ...mintUrlFields(data.mintUrl),
-        amount: data.amount,
-        unit: data.unit,
-        error: errField(cause),
-      });
-      return { kind: 'failed', cause };
-    },
-  )()
-    .andThen((quote) => {
-      if (isStale('quoteMelt')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
+    done: (quote) => {
       logger.info('effects.meltQuotePreview.completed', {
         ...mintUrlFields(data.mintUrl),
         quoteId: quote.quoteId,
@@ -1497,18 +1430,18 @@ export function runMeltQuotePreviewEffect({
         unit: quote.unit,
         method: quote.method,
       });
-      return okAsync({ kind: 'completed' as const, quote });
-    })
-    .orElse((failure) => {
-      if (isStale('quoteMelt.catch')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      logger.warn('effects.meltQuotePreview.failed', {
+      return { kind: 'completed' as const, quote };
+    },
+    failed: (cause): EffectFailure => {
+      logger.warn('effects.meltQuotePreview.threw', {
         ...mintUrlFields(data.mintUrl),
-        error: errField(failure.cause),
+        amount: data.amount,
+        unit: data.unit,
+        error: errField(cause),
       });
-      return errAsync(failure);
-    });
+      return { kind: 'failed', cause };
+    },
+  });
 }
 
 export function runConfirmPaymentRequestEffect({
@@ -1518,69 +1451,51 @@ export function runConfirmPaymentRequestEffect({
   isStale,
 }: RunConfirmPaymentRequestEffectConfig): ResultAsync<
   ConfirmPaymentRequestEffectSuccess,
-  ConfirmPaymentRequestEffectError
+  EffectFailure
 > {
-  return ResultAsync.fromThrowable(
-    () =>
+  return runOperation({
+    op: 'executePaymentRequest',
+    isStale,
+    run: () =>
       operation({
         mintUrl: data.mintUrl,
         paymentRequest: data.paymentRequest,
         amount: data.amount,
         unit: data.unit,
       }),
-    (cause): ConfirmPaymentRequestEffectError => {
+    done: (result) => {
+      if (!result.rolledBack) {
+        return buildConfirmPaymentRequestResult(result, data, context);
+      }
+      logger.warn('effects.paymentRequest.rolledBack', {
+        ...mintUrlFields(data.mintUrl),
+        amount: data.amount,
+        unit: data.unit,
+        hasErrorMessage: !!result.errorMessage,
+        ...summarizeHistoryEntry(result.historyEntry),
+      });
+      // The send was created and taken back: its failure names it.
+      const cause = new Error(result.errorMessage ?? 'Delivery failed');
+      const operationId = parseHistoryEntryOnce(result.historyEntry)?.operationId;
+      if (typeof operationId === 'string') {
+        tagFailedOperation(cause, { mintUrl: data.mintUrl, operationId });
+      }
+      return {
+        kind: 'rolledBack' as const,
+        cause,
+        ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
+      };
+    },
+    failed: (cause): EffectFailure => {
       logger.warn('effects.paymentRequest.threw', {
         ...mintUrlFields(data.mintUrl),
         amount: data.amount,
         unit: data.unit,
         error: errField(cause),
       });
-      return {
-        kind: 'failed',
-        cause,
-      };
+      return { kind: 'failed', cause };
     },
-  )()
-    .andThen((result) => {
-      if (isStale('executePaymentRequest')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-
-      if (result.rolledBack) {
-        logger.warn('effects.paymentRequest.rolledBack', {
-          ...mintUrlFields(data.mintUrl),
-          amount: data.amount,
-          unit: data.unit,
-          hasErrorMessage: !!result.errorMessage,
-          ...summarizeHistoryEntry(result.historyEntry),
-        });
-        // The send was created and taken back: its failure names it.
-        const cause = new Error(result.errorMessage ?? 'Delivery failed');
-        const operationId = parseHistoryEntryOnce(result.historyEntry)?.operationId;
-        if (typeof operationId === 'string') {
-          tagFailedOperation(cause, { mintUrl: data.mintUrl, operationId });
-        }
-        return okAsync({
-          kind: 'rolledBack' as const,
-          cause,
-          ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
-        });
-      }
-
-      return okAsync(buildConfirmPaymentRequestResult(result, data, context));
-    })
-    .orElse((failure) => {
-      if (isStale('executePaymentRequest.catch')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      logger.warn('effects.paymentRequest.failed', {
-        ...mintUrlFields(data.mintUrl),
-        amount: data.amount,
-        unit: data.unit,
-        error: errField(failure.cause),
-      });
-      return errAsync(failure);
-    });
+  });
 }
 
 export function runMintReviewInfoEffect({
@@ -1591,7 +1506,7 @@ export function runMintReviewInfoEffect({
   isStale,
 }: RunMintReviewInfoEffectConfig): ResultAsync<
   MintReviewInfoEffectSuccess,
-  MintReviewInfoEffectError
+  EffectErrorStep
 > {
   const locale = getLocale();
   const mintUrl =
@@ -1599,52 +1514,24 @@ export function runMintReviewInfoEffect({
       ? (data as StepDataMap['reviewMint']).mintUrl
       : (data as StepDataMap['openMint']).url;
 
-  return ResultAsync.fromThrowable(
-    () => operation(mintUrl),
-    (cause) => toMintReviewInfoEffectError(cause, locale),
-  )()
-    .andThen((info) => {
-      if (isStale('buildMintReviewInfo')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-
-      logger.info('effects.mintReviewInfo.completed', {
-        step,
-        ...mintUrlFields(mintUrl),
-        hasMintInfo: !!info,
-      });
-
-      if (step === 'reviewMint') {
-        return okAsync({
-          kind: 'completed' as const,
-          step: 'reviewMint' as const,
-          data: {
-            ...(data as StepDataMap['reviewMint']),
-            mintInfo: info,
+  return runOperation({
+    op: 'buildMintReviewInfo',
+    isStale,
+    run: () => operation(mintUrl),
+    done: (info): MintReviewInfoEffectSuccess =>
+      step === 'reviewMint'
+        ? {
+            kind: 'completed',
+            step: 'reviewMint',
+            data: { ...(data as StepDataMap['reviewMint']), mintInfo: info },
+          }
+        : {
+            kind: 'completed',
+            step: 'openMint',
+            data: { ...(data as StepDataMap['openMint']), mintInfo: info },
           },
-        });
-      }
-
-      return okAsync({
-        kind: 'completed' as const,
-        step: 'openMint' as const,
-        data: {
-          ...(data as StepDataMap['openMint']),
-          mintInfo: info,
-        },
-      });
-    })
-    .orElse((failure) => {
-      if (isStale('buildMintReviewInfo.catch')) {
-        return okAsync({ kind: 'stale' } as const);
-      }
-      logger.warn('effects.mintReviewInfo.failed', {
-        step,
-        ...mintUrlFields(mintUrl),
-        error: errField(failure.cause),
-      });
-      return errAsync(failure);
-    });
+    failed: (cause) => toMintReviewInfoEffectError(cause, locale),
+  });
 }
 
 export function runMintListEnrichmentEffect({
@@ -1653,7 +1540,7 @@ export function runMintListEnrichmentEffect({
   isStale,
 }: RunMintListEnrichmentEffectConfig): ResultAsync<
   MintListEnrichmentEffectSuccess,
-  MintListEnrichmentEffectError
+  EffectFailure
 > {
   return ResultAsync.fromThrowable(
     async () => {
@@ -1667,7 +1554,7 @@ export function runMintListEnrichmentEffect({
       });
       return { kind: 'completed' as const, items };
     },
-    (cause): MintListEnrichmentEffectError => {
+    (cause): EffectFailure => {
       logger.warn('effects.mintListEnrichment.threw', {
         candidateCount: data.candidates.length,
         error: errField(cause),
@@ -1681,10 +1568,6 @@ export function runMintListEnrichmentEffect({
     if (isStale('buildMintListItems.catch')) {
       return okAsync({ kind: 'stale' } as const);
     }
-    logger.warn('effects.mintListEnrichment.failed', {
-      candidateCount: data.candidates.length,
-      error: errField(failure.cause),
-    });
     return errAsync(failure);
   });
 }
@@ -1942,10 +1825,6 @@ export function runRecipientPubkeyEffect({
     if (isStale('resolveRecipientPubkey.catch')) {
       return okAsync({ kind: 'stale' as const, target });
     }
-    logger.warn('effects.recipientPubkey.failed', {
-      targetLength: target.length,
-      error: errField(failure.cause),
-    });
     return errAsync(failure);
   });
 }
@@ -1993,10 +1872,6 @@ export function runRecipientProfileEffect({
     if (isStale('resolveRecipientProfile.catch')) {
       return okAsync({ kind: 'stale' as const, pubkey });
     }
-    logger.warn('effects.recipientProfile.failed', {
-      pubkeyLength: pubkey.length,
-      error: errField(failure.cause),
-    });
     return errAsync(failure);
   });
 }
