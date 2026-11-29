@@ -583,8 +583,8 @@
     "stack-layout-props": 1
   },
   "shared/ui/composed/ContactRow.tsx": {
-    "inline-style": 5,
-    "stack-layout-props": 2
+    "inline-style": 3,
+    "stack-layout-props": 1
   },
   "shared/ui/composed/CopyableValue.tsx": {
     "inline-style": 1,
