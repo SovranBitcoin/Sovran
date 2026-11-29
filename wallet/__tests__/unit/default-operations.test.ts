@@ -48,8 +48,34 @@ function createMockManager(overrides: MockManagerOverrides = {}) {
   const mockToken = {
     proofs: [{ id: "proof-1", amount: Amount.from(100), C: "abc", secret: "def" }],
   };
+  // Changed on 2026-11-29 with the owner's approval: a prepared send was
+  // `{ id: "prepared-send-1" }`. Coco's lists the proofs it selected, and the
+  // wallet now reads them back before a token is made, so the stand-in lists
+  // one stored proof of the requested amount and unit, and can be read.
+  const selected: unknown[] = [];
+  const prepareSend = async (request: {
+    mintUrl: string;
+    amount: number;
+    unit: string;
+  }) => {
+    selected.splice(0, selected.length, {
+      id: `${request.unit}-keyset`,
+      amount: Amount.from(request.amount),
+      unit: request.unit,
+      secret: "def",
+    });
+    return {
+      id: "prepared-send-1",
+      mintUrl: request.mintUrl,
+      unit: request.unit,
+      inputProofSecrets: ["def"],
+    };
+  };
 
   return {
+    proofRepository: {
+      getProofsBySecrets: vi.fn(async () => selected),
+    },
     mintService: {
       keysetRepo: {
         getKeysetsByMintUrl: vi.fn().mockResolvedValue([
@@ -90,7 +116,7 @@ function createMockManager(overrides: MockManagerOverrides = {}) {
     },
     ops: {
       send: {
-        prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1" }),
+        prepare: vi.fn(prepareSend),
         execute: vi.fn().mockResolvedValue({
           operation: { id: "op-1", createdAt: Date.now() },
           token: mockToken,

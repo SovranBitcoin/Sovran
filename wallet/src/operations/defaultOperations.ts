@@ -893,23 +893,12 @@ export function createDefaultOperations(
       });
       // Coco chose by face value from what was free at this moment, which may
       // not be what the amount screen approved. Nothing has left the wallet.
-      // A check that cannot be made is a refusal; an operation that lists no
-      // selection (not Coco's) is the one thing let through, and said loudly.
-      const operationId = prepared.id;
-      const sendable = await preparedSendIsSendable(mgr, prepared, amount).catch(
-        (error: unknown) => {
-          logger.error("operations.executeOfflineSend.checkFailed", {
-            operationId,
-            error: errField(error),
-          });
-          return false;
-        },
-      );
-      if (sendable === undefined) {
-        logger.error("operations.executeOfflineSend.unverified", { operationId });
-      } else if (!sendable) {
-        logger.warn("operations.executeOfflineSend.refused", { operationId, amount });
-        await mgr.ops.send.cancel(operationId);
+      if (!(await preparedSendIsSendable(mgr, prepared, amount))) {
+        logger.warn("operations.executeOfflineSend.refused", {
+          operationId: prepared.id,
+          amount,
+        });
+        await mgr.ops.send.cancel(prepared.id);
         throw new OfflineSendRefused();
       }
 

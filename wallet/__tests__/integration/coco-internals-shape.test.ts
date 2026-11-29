@@ -15,6 +15,7 @@ import {
   getProofsBySecrets,
 } from "../../src/core/cocoInternals";
 import { preparedSendIsSendable } from "../../src/heldNotes";
+import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
   createWalletContextTracker,
   type WalletContextTracker,
@@ -88,10 +89,39 @@ describe("Coco internals the wallet reads", () => {
       const selected = await getProofsBySecrets(manager, MINT_URL, prepared.inputProofSecrets);
       expect(selected.map((proof) => Number(proof.amount.toString()))).toEqual([4]);
       expect(await preparedSendIsSendable(manager, prepared, 4)).toBe(true);
-      expect(await preparedSendIsSendable(manager, { ...prepared, inputProofSecrets: undefined }, 4)).toBeUndefined();
+      // A selection that is not listed cannot be checked, so it does not pass.
+      expect(
+        await preparedSendIsSendable(manager, { ...prepared, inputProofSecrets: undefined }, 4),
+      ).toBe(false);
       await expect(getProofsBySecrets({} as Manager, MINT_URL, [])).rejects.toThrow(
         "proofRepository.getProofsBySecrets",
       );
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("a prepared send that does not list its selection is cancelled, not sent unchecked", async () => {
+    const { manager } = await seeded();
+    const error = vi.fn();
+    setLogger({ debug() {}, info() {}, warn() {}, error });
+    // As if an upgrade dropped the field.
+    const prepare = manager.ops.send.prepare.bind(manager.ops.send);
+    vi.spyOn(manager.ops.send, "prepare").mockImplementation(async (request) => {
+      const { inputProofSecrets: _dropped, ...unlisted } = await prepare(request);
+      return unlisted as Awaited<ReturnType<typeof prepare>>;
+    });
+    try {
+      const operations = createDefaultOperations({ getManager: () => manager });
+
+      await expect(
+        operations.executeOfflineSend!({ mintUrl: MINT_URL, amount: 4, unit: "sat" }),
+      ).rejects.toMatchObject({ name: "OfflineSendError", reason: "no_exact_match" });
+      // Nothing left the wallet, and nothing is held for it.
+      expect(await manager.ops.send.listPrepared()).toEqual([]);
+      expect(
+        (await getAvailableProofs(manager, MINT_URL, { unit: "sat" })).length,
+      ).toBe(2);
     } finally {
       await manager.dispose();
     }

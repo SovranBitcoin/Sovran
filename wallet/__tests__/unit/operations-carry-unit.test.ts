@@ -65,8 +65,23 @@ function cocoSpy() {
     state: "pending",
     amount: 4,
   };
+  const selected: unknown[] = [];
   const calls = {
-    sendPrepare: vi.fn(async (_input: unknown) => ({ id: "send-op" })),
+    // As Coco's prepared send does: it says which proofs it selected.
+    sendPrepare: vi.fn(async (input: { amount: number; unit: string }) => {
+      selected.splice(0, selected.length, {
+        id: `${input.unit}-keyset`,
+        amount: Amount.from(input.amount),
+        unit: input.unit,
+        secret: "selected",
+      });
+      return {
+        id: "send-op",
+        mintUrl: MINT,
+        unit: input.unit,
+        inputProofSecrets: ["selected"],
+      };
+    }),
     requestPrepare: vi.fn(async (_request: unknown, _options: unknown) => ({
       sendOperation,
     })),
@@ -80,6 +95,7 @@ function cocoSpy() {
     })),
   };
   const manager = {
+    proofRepository: { getProofsBySecrets: vi.fn(async () => selected) },
     mintService: {
       keysetRepo: {
         getKeysetsByMintUrl: vi.fn(async () => [

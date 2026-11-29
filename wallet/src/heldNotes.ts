@@ -5,6 +5,7 @@
 import type { Manager } from '@cashu/coco-core';
 
 import {
+  CocoInternalsError,
   getAvailableProofs,
   getMintKeysets,
   getProofsBySecrets,
@@ -131,24 +132,30 @@ export function notesUnavailableAt(
  * Whether the notes a prepared send selected may leave as a token, by the
  * amount screen's own rule. The screen approved the amount from a snapshot;
  * Coco selects at Send from what is free then, by face value only, so its
- * choice is held to the same rule before a token exists. `undefined` when the
- * operation does not say what it selected, which Coco's always does
- * (`coco-internals-shape.test.ts`).
+ * choice is held to the same rule before a token exists. A selection that is
+ * not listed, or cannot be read, does not pass.
  */
 export async function preparedSendIsSendable(
   manager: Manager,
   prepared: { mintUrl: string; unit: string; inputProofSecrets?: string[] },
   amount: number,
-): Promise<boolean | undefined> {
-  const secrets = prepared.inputProofSecrets;
-  if (!Array.isArray(secrets)) return undefined;
-  const [proofs, keysets] = await Promise.all([
-    getProofsBySecrets(manager, prepared.mintUrl, secrets),
-    getMintKeysets(manager, prepared.mintUrl),
-  ]);
-  if (proofs.length !== secrets.length) return false;
-  // Reserved by this very send: not a reason to leave them out here.
-  const selected = proofs.map((proof) => ({ ...proof, usedByOperationId: undefined }));
-  const notes = groupNotesByUnit(selected, keysets)[prepared.unit.toLowerCase()];
-  return !!notes && composeSatoshis(notes, amount).exactMatch;
+): Promise<boolean> {
+  try {
+    const secrets = prepared.inputProofSecrets;
+    if (!Array.isArray(secrets)) {
+      throw new CocoInternalsError('PreparedSendOperation.inputProofSecrets');
+    }
+    const [proofs, keysets] = await Promise.all([
+      getProofsBySecrets(manager, prepared.mintUrl, secrets),
+      getMintKeysets(manager, prepared.mintUrl),
+    ]);
+    if (proofs.length !== secrets.length) return false;
+    // Reserved by this very send: not a reason to leave them out here.
+    const selected = proofs.map((proof) => ({ ...proof, usedByOperationId: undefined }));
+    const notes = groupNotesByUnit(selected, keysets)[prepared.unit.toLowerCase()];
+    return !!notes && composeSatoshis(notes, amount).exactMatch;
+  } catch (error) {
+    logger.error('heldNotes.preparedSend.unreadable', { error: errField(error) });
+    return false;
+  }
 }
