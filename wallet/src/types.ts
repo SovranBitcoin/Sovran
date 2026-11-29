@@ -599,21 +599,11 @@ export interface MintCandidate {
   reason?: import('./formatting/locales').LocalizedReason | null;
 }
 
-// ---------------------------------------------------------------------------
-// Guards
-// ---------------------------------------------------------------------------
-
 export interface GuardResult {
   guard: string;
   passed: boolean;
   reason?: import('./formatting/locales').LocalizedReason;
 }
-
-// ---------------------------------------------------------------------------
-// Wallet Capabilities — used for completeness checking.
-// The wallet declares what it supports; the library checks whether all
-// required capabilities for a given intent are covered.
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Proof Composition — which amounts the held proofs make as they are, by the

@@ -7,29 +7,9 @@
 import { Amount, getDecodedToken, getEncodedToken } from "@cashu/cashu-ts";
 import { describe, expect, it } from "vitest";
 
-import { encodeTokenChecked, isEvenHex, isFixedHex } from "../../src";
+import { encodeTokenChecked, isEvenHex } from "../../src";
 
 const MALFORMED = ["error", "false", "12345"];
-
-describe("isFixedHex", () => {
-  it("accepts hex of exactly the byte length, either case", () => {
-    expect(isFixedHex("ab".repeat(32), 32)).toBe(true);
-    expect(isFixedHex("AB".repeat(32), 32)).toBe(true);
-    expect(isFixedHex(`02${"cd".repeat(32)}`, 33)).toBe(true);
-  });
-
-  it.each(MALFORMED)("rejects %s", (value) => {
-    expect(isFixedHex(value, 32)).toBe(false);
-  });
-
-  it("rejects the wrong length, non-strings and non-hex", () => {
-    expect(isFixedHex("ab".repeat(31), 32)).toBe(false);
-    expect(isFixedHex(`${"ab".repeat(32)}a`, 32)).toBe(false);
-    expect(isFixedHex("zz".repeat(32), 32)).toBe(false);
-    expect(isFixedHex(undefined, 32)).toBe(false);
-    expect(isFixedHex(42, 32)).toBe(false);
-  });
-});
 
 describe("isEvenHex", () => {
   it("accepts non-empty even-length hex", () => {

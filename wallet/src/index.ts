@@ -199,7 +199,7 @@ export {
   isValidEcashToken,
   isWellFormedEcashToken,
 } from "./ecash";
-export { isEvenHex, isFixedHex } from "./hex";
+export { isEvenHex } from "./hex";
 export {
   decodePaymentRequestInfo,
   lockableMintsFromRequest,
