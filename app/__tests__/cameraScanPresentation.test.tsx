@@ -62,7 +62,7 @@ jest.mock('@/features/camera/screens/CameraScreen/CameraLayout', () => ({
   },
 }));
 jest.mock(
-  '@/features/camera/screens/CameraScreen/CameraActionButtons',
+  '../features/camera/screens/CameraScreen/CameraActionButtons',
   () => ({ CameraActionButtons: () => null }),
   { virtual: true }
 );

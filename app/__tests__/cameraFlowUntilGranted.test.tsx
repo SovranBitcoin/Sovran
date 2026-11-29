@@ -52,7 +52,7 @@ jest.mock('@/features/camera/screens/CameraScreen/CameraLayout', () => ({
   CameraLayout: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock(
-  '@/features/camera/screens/CameraScreen/CameraActionButtons',
+  '../features/camera/screens/CameraScreen/CameraActionButtons',
   () => ({ CameraActionButtons: () => null }),
   { virtual: true }
 );

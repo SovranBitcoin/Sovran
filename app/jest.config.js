@@ -13,6 +13,8 @@ module.exports = {
     '<rootDir>/jest.webGlobals.js',
     '<rootDir>/jest.staticAssets.js',
   ],
+  // tsconfig's `baseUrl`: `assets/…`, `config/…` and `global.css` from the app root.
+  modulePaths: ['<rootDir>'],
   moduleNameMapper: {
     '^bitchat-module$': '<rootDir>/modules/bitchat-module/index.ts',
     '^nostr$': '<rootDir>/../nostr/src/index.ts',
@@ -64,8 +66,10 @@ module.exports = {
       '<rootDir>/node_modules/@cashu/coco-react/dist/index.js',
       '<rootDir>/../node_modules/@cashu/coco-react/dist/index.js',
     ],
-    '^@/shared/(.*)$': '<rootDir>/shared/$1',
-    '^@/features/(.*)$': '<rootDir>/features/$1',
+    // A platform-split directory has no web entry; tests replace it whole with
+    // a virtual mock, which still needs a file to map to.
+    '^@/shared/(.*)$': ['<rootDir>/shared/$1', '<rootDir>/shared/$1/index.ios.ts'],
+    '^@/features/(.*)$': ['<rootDir>/features/$1', '<rootDir>/features/$1/index.ios.ts'],
     '^@/sheets/(.*)$': '<rootDir>/shared/lib/popup/sheets/$1',
     '^@/navigation/(.*)$': '<rootDir>/navigation/$1',
     '^@/config/(.*)$': '<rootDir>/config/$1',
