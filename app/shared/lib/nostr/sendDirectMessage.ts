@@ -30,9 +30,8 @@
 
 import { z } from 'zod';
 import { SimplePool } from 'nostr-tools/pool';
-import * as nip19 from 'nostr-tools/nip19';
 
-import { withTimeout } from 'wallet';
+import { parseNostrRecipient, withTimeout } from 'wallet';
 
 import { nostrLog } from '@/shared/lib/logger';
 import { createDmRelayResolver } from '@/shared/lib/nostr/dmRelayDiscovery';
@@ -100,16 +99,14 @@ interface SendDirectMessageParams {
  * A payment request's nostr target is normally an nprofile, but payers also
  * meet a bare npub or hex key (NUT-26 can carry the key without relays, and
  * Macadamia accepts both). Those carry no hints, so `kind:10050` decides.
+ * Read by the wallet's own parser, the one that chose this transport and
+ * named its payee, so the three cannot disagree about a target.
  */
 function recipientOf(target: string): { pubkey: string; relays?: string[] } {
-  const trimmed = target.trim();
-  if (/^[0-9a-f]{64}$/i.test(trimmed)) return { pubkey: trimmed.toLowerCase() };
-  const decoded = nip19.decode(trimmed);
-  if (decoded.type === 'nprofile') return decoded.data;
-  if (decoded.type === 'npub') return { pubkey: decoded.data };
+  const recipient = parseNostrRecipient(target);
+  if (recipient) return recipient;
   nostrLog.warn('nostr.sendDirectMessage.invalidNprofile', {
-    decodedType: decoded.type,
-    inputPreview: trimmed.slice(0, 30),
+    inputPreview: target.trim().slice(0, 30),
   });
   throw new Error('Invalid nprofile format');
 }

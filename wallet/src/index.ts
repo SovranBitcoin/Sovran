@@ -274,7 +274,7 @@ export {
   verifyNip05,
   type Nip05Verification,
 } from "./nip05";
-export { normalizeNostrPubkey } from "./recipient";
+export { normalizeNostrPubkey, parseNostrRecipient } from "./recipient";
 
 // Cancellable-fetch primitives (timeout + AbortSignal). Hermes lacks
 // `DOMException`, so callers must duck-type aborts via `isAbortError`

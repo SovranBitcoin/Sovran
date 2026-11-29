@@ -572,6 +572,18 @@ describe("what a scanned request shows and records is where its ecash goes", () 
     expect(w.coco.tokensCreated()).toBe(1);
   });
 
+  // A `nostr:` prefix is spelling, not a different target: the screen names
+  // that payee, so the send goes to them (the app's sender reads it the same).
+  it("a `nostr:`-prefixed target is named and paid like the bare one", async () => {
+    const w = wallet();
+    const target = `nostr:${nip19.npubEncode(A)}`;
+    const encoded = encode([{ type: PaymentRequestTransportType.NOSTR, target }]);
+    await w.tm.machine.scan!(encoded, { source: "qr" });
+    expect(w.tm.machine.getContext().recipientPubkey).toBe(A);
+    expect(await w.tm.machine.confirmPaymentRequest()).toEqual({ kind: "delivered" });
+    expect(w.published().map(({ to }) => to)).toEqual([target]);
+  });
+
   it("[unreadable A] alone: declined before anything is reserved", async () => {
     const w = wallet();
     const encoded = encode([unreadable]);
