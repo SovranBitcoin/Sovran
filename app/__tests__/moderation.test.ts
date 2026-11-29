@@ -1,7 +1,6 @@
 import {
   changeMute,
   isNewerMuteList,
-  moderateFeedItems,
   mutedValues,
   normalizeDmWords,
   reconcileBlockedPeople,
@@ -9,7 +8,6 @@ import {
   shouldCensorDm,
   type MuteList,
 } from '../shared/lib/nostr/moderationHelpers';
-import type { FeedEvent, FeedItem } from '../shared/lib/nostr/nostrEventTypes';
 import {
   asNostrPubkeyHex,
   NostrEventIdSchema,
@@ -133,34 +131,4 @@ describe('optional DM word filter', () => {
     ).toHaveLength(100);
     expect(normalizeDmWords('a'.repeat(200))[0]).toHaveLength(100);
   });
-});
-
-it('removes blocked authors, reposted originals and parent context before video navigation is built', () => {
-  const event = (pubkey: string, id: string): FeedEvent => ({
-    pubkey,
-    id,
-    kind: 1,
-    created_at: 1,
-    tags: [],
-    content: 'https://example.com/video.mp4',
-  });
-  const blocked = event(person, post);
-  const allowed = event(other, 'e'.repeat(64));
-  const items: FeedItem[] = [
-    { type: 'note', event: blocked, timestamp: 1 },
-    { type: 'note', event: allowed, rootEvent: blocked, timestamp: 1 },
-    {
-      type: 'repost',
-      repostEvent: allowed,
-      originalEvent: blocked,
-      originalEventId: post,
-      timestamp: 1,
-    },
-    { type: 'note', event: allowed, replyPreviewEvents: [blocked], timestamp: 1 },
-  ];
-  expect(moderateFeedItems(items, [person], [])).toEqual([
-    { type: 'note', event: allowed, replyPreviewEvents: [], timestamp: 1 },
-  ]);
-  expect(moderateFeedItems(items, [], [post])).toHaveLength(1);
-  expect(moderateFeedItems(items, [], [])).toBe(items);
 });

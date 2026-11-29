@@ -385,7 +385,9 @@ describe('useFollowSync', () => {
         .setContactsFromRelay({ tags: [['p', F2]], content: '', createdAtSec: 500, eventId: 'e1' })
     );
     expect(mockRequestFollowSync).toHaveBeenCalledTimes(2);
-    act(() => useNostrSocialStore.getState().markDeleteRequested('note-1'));
+    act(() => {
+      useNostrSocialStore.setState({ deletedNoteIds: { 'note-1': 1 } });
+    });
     expect(mockRequestFollowSync).toHaveBeenCalledTimes(2);
   });
 

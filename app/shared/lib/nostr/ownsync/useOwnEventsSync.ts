@@ -1,21 +1,11 @@
 /**
  * @fileoverview `useOwnEventsSync` — one long-lived, app-level relay
  * subscription for our own profile and follow list (kind 0/3), hydrating the
- * canonical own-state stores so they're authoritative everywhere. The other
- * own kinds (1/5/6/7) are no longer requested now that no build ships a feed;
- * the dispatch below still routes them if a batch carries any.
+ * canonical own-state stores so they're authoritative everywhere. It does NOT
+ * use nagg — own state is relay-direct (see ADR 0002).
  *
- * This is the single owner of "keep my own state synced from relays". It
- * replaces the previously-scattered fetches (per-screen engagement subs, the
- * profile-screen contact sub, the boot kind:0 sync) and does NOT use nagg —
- * viewer-state (liked/reposted/replied/followed) is relay-direct (see ADR 0002).
- *
- * Dispatch (via the pure `partitionOwnEvents`):
  *   kind 0 → profileStore metadata
  *   kind 3 → nostrSocialStore.setContactsFromRelay (follows)
- *   kind 1 → ownContentStore.ingestSeen + reply e-tags → nostrSocialStore.ingestOwnReplies
- *   kind 6/7 → nostrSocialStore.ingestOwnReposts/ingestOwnLikes (global upsert)
- *   kind 5 → nostrSocialStore.applyOwnDeletions
  */
 import {
   ingestOwnProfileMetadata,
@@ -34,11 +24,8 @@ import { useNostrClient } from '@/runtime/nostrClient';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import { selectActivePubkey, useProfileStore } from '@/shared/stores/global/profileStore';
 import { useNostrSocialStore } from '@/shared/stores/profile/nostrSocialStore';
-import { useOwnContentStore } from '@/shared/stores/profile/ownContentStore';
 import { useOwnProfileMetadataStore } from '@/shared/stores/profile/ownProfileMetadataStore';
-import { ingestOwnMediaBlobs } from '@/shared/stores/profile/ownedMediaStore';
 
-import { partitionOwnEvents, type OwnSyncEvent } from './partitionOwnEvents';
 import { Contacts, Metadata } from 'nostr-tools/kinds';
 import { supersedes } from 'nostr';
 
@@ -76,6 +63,23 @@ function subscribeEveryRelay(
     for (const handle of open.values()) handle.stop();
     open.clear();
   };
+}
+
+interface OwnSyncEvent {
+  id: string;
+  kind: number;
+  pubkey: string;
+  content: string;
+  tags: string[][];
+  created_at: number;
+}
+
+/** The newest event of `kind` in the batch. */
+function newestOfKind(events: readonly OwnSyncEvent[], kind: number): OwnSyncEvent | undefined {
+  let newest: OwnSyncEvent | undefined;
+  for (const event of events)
+    if (event.kind === kind && (!newest || supersedes(event, newest))) newest = event;
+  return newest;
 }
 
 function toOwnSyncEvent(raw: {
@@ -198,27 +202,18 @@ export function useOwnEventsSync(): void {
     }
     if (fresh.length === 0) return;
 
-    const part = partitionOwnEvents(fresh);
-    const social = useNostrSocialStore.getState();
-    social.ingestOwnLikes(part.likes);
-    social.ingestOwnReposts(part.reposts);
-    social.ingestOwnReplies(part.replies);
-    social.applyOwnDeletions(part.deletedEventIds);
-    if (part.ownNotes.length > 0) {
-      const own = useOwnContentStore.getState();
-      for (const note of part.ownNotes) own.ingestSeen(note);
-      ingestOwnMediaBlobs(part.ownNotes, session.owner);
-    }
-    if (part.latestContacts) {
+    const contacts = newestOfKind(fresh, Contacts);
+    if (contacts) {
+      const social = useNostrSocialStore.getState();
       social.setContactsFromRelay({
-        tags: part.latestContacts.tags,
-        content: part.latestContacts.content,
-        createdAtSec: part.latestContacts.created_at,
-        eventId: part.latestContacts.id,
+        tags: contacts.tags,
+        content: contacts.content,
+        createdAtSec: contacts.created_at,
+        eventId: contacts.id,
       });
       social.clearSettledFollowOptimistic();
     }
-    const profile = part.latestProfile;
+    const profile = newestOfKind(fresh, Metadata);
     // A new session starts from the saved profile, so it never replaces it
     // with one it would not have chosen had both arrived together.
     if (!session.profileNewest) session.profileNewest = savedProfileNewest();
@@ -230,13 +225,6 @@ export function useOwnEventsSync(): void {
       }
     }
 
-    nostrLog.debug('nostr.ownsync.ingested', {
-      fresh: fresh.length,
-      likes: part.likes.length,
-      reposts: part.reposts.length,
-      replies: part.replies.length,
-      notes: part.ownNotes.length,
-      deletions: part.deletedEventIds.length,
-    });
+    nostrLog.debug('nostr.ownsync.ingested', { fresh: fresh.length });
   }, [events, pubkey, activePubkey]);
 }

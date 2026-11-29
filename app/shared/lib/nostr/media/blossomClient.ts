@@ -27,40 +27,6 @@ export type BlossomError =
   | { type: 'too-large'; size: number }
   | { type: 'canceled' };
 
-type BlossomDeleteError =
-  { type: 'sign-failed' } | { type: 'delete-failed'; status?: number } | { type: 'canceled' };
-
-// Primal's DELETE runs a synchronous server-side media purge that can take
-// >15s; too short a cap aborts a delete that actually succeeds (the client logs
-// failure while the blob is really gone). 30s gives the purge room to return a
-// clean 2xx.
-const DELETE_TIMEOUT_MS = 30_000;
-/** Existence probe timeout (settings refresh / post-delete verification). */
-const CHECK_TIMEOUT_MS = 10_000;
-
-/**
- * Checks whether a blob still exists at `url` (BUD-01 HEAD existence check).
- * `true` = present (2xx), `false` = gone (404/410), `null` = indeterminate
- * (HEAD unsupported, network error, timeout) so the caller can leave state
- * unchanged. Unauthenticated — used to verify a deletion actually took, and to
- * disambiguate Primal's 404 (which means "gone" OR "not owned").
- */
-export async function checkBlobExists(url: string): Promise<boolean | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
-  try {
-    // eslint-disable-next-line no-restricted-globals -- Blossom HEAD existence check (BUD-01); bare status, no JSON envelope.
-    const res = await fetch(url, { method: 'HEAD', signal: controller.signal });
-    if (res.status === 404 || res.status === 410) return false;
-    if (res.status >= 200 && res.status < 300) return true;
-    return null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Hard ceiling on upload size; photos are re-encoded well under this. */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 /** Per-attempt upload timeout. */
@@ -226,84 +192,6 @@ async function putOnce(
     return err({ type: 'upload-failed' });
   } finally {
     if (timer) clearTimeout(timer);
-    opts.signal?.removeEventListener('abort', onAbort);
-  }
-}
-
-interface DeleteOptions {
-  client: NostrClient;
-  /**
-   * Origin the blob lives on (scheme + host of the blob URL), e.g.
-   * `https://blossom.primal.net`. A blob can only be deleted from the server it
-   * was uploaded to, so this is derived from the URL host — NOT from the
-   * currently-configured media server (which may since have changed).
-   */
-  server: string;
-  /** Blob content address; `DELETE /<sha256>` per BUD-11. */
-  sha256: string;
-  signal?: AbortSignal;
-}
-
-/**
- * Deletes a blob from its Blossom server (BUD-11): signs a fresh `kind:24242`
- * authorization event with `["t","delete"]` + `["x",<sha256>]` and sends
- * `DELETE /<sha256>` with `Authorization: Nostr …` and `X-SHA-256`.
- *
- * The auth event is signed per call (not reused) so its short expiration can't
- * lapse partway through a slow multi-image delete. The server only honours the
- * delete when the signer owns the blob; a 401/403/404 is therefore expected and
- * left non-fatal for the caller to fold into its progress UI.
- */
-export function deleteFromBlossom(opts: DeleteOptions): ResultAsync<void, BlossomDeleteError> {
-  return new ResultAsync(runDelete(opts));
-}
-
-async function runDelete(opts: DeleteOptions): Promise<Result<void, BlossomDeleteError>> {
-  if (opts.signal?.aborted) return err({ type: 'canceled' });
-
-  // Fresh delete auth (5-min expiry) signed for THIS blob.
-  let authHeader: string;
-  try {
-    authHeader = await signAuthHeader(opts.client, 'delete', opts.sha256);
-  } catch {
-    nostrLog.warn('nostr.media.delete_auth_sign_failed');
-    return err({ type: 'sign-failed' });
-  }
-
-  const controller = new AbortController();
-  const onAbort = (): void => controller.abort();
-  opts.signal?.addEventListener('abort', onAbort);
-  const timer = setTimeout(() => controller.abort(), DELETE_TIMEOUT_MS);
-  try {
-    // eslint-disable-next-line no-restricted-globals -- Blossom DELETE returns a bare status (BUD-11), not a JSON envelope; needs raw fetch + AbortSignal.
-    const response = await fetch(`${opts.server}/${opts.sha256}`, {
-      method: 'DELETE',
-      headers: { Authorization: authHeader, 'X-SHA-256': opts.sha256 },
-      signal: controller.signal,
-    });
-    if (response.status >= 200 && response.status < 300) {
-      nostrLog.info('nostr.media.deleted', {
-        server: opts.server,
-        sha256: opts.sha256.slice(0, 12),
-        status: response.status,
-      });
-      return ok(undefined);
-    }
-    nostrLog.warn('nostr.media.delete_failed', {
-      server: opts.server,
-      sha256: opts.sha256.slice(0, 12),
-      status: response.status,
-    });
-    return err({ type: 'delete-failed', status: response.status });
-  } catch {
-    if (opts.signal?.aborted) return err({ type: 'canceled' });
-    nostrLog.warn('nostr.media.delete_failed', {
-      server: opts.server,
-      sha256: opts.sha256.slice(0, 12),
-    });
-    return err({ type: 'delete-failed' });
-  } finally {
-    clearTimeout(timer);
     opts.signal?.removeEventListener('abort', onAbort);
   }
 }

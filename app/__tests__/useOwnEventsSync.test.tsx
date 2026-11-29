@@ -95,8 +95,8 @@ function profileEvent(eventId: string, createdAt: number, name: string, pubkey =
   };
 }
 
-function likeEvent(eventId: string, target: string, pubkey = A): RawEvent {
-  return { id: eventId, kind: 7, pubkey, content: '+', tags: [['e', target]], created_at: T };
+function followsEvent(eventId: string, followee: string, pubkey = A): RawEvent {
+  return { id: eventId, kind: 3, pubkey, content: '', tags: [['p', followee]], created_at: T };
 }
 
 function activate(pubkey: string, accountIndex: number) {
@@ -127,8 +127,8 @@ function cachedName(accountIndex: number): string | undefined {
     ?.cachedDisplayName;
 }
 
-function liked(target: string): string | undefined {
-  return useNostrSocialStore.getState().engagementByEventId[target]?.liked?.ownEventId;
+function followed(): string[][] {
+  return useNostrSocialStore.getState().contactsTags;
 }
 
 function mount() {
@@ -350,38 +350,15 @@ describe('useOwnEventsSync', () => {
 
   it('dispatches an event id only once, even when relays deliver it again', () => {
     const { rerender, unmount } = mount();
-    const like = likeEvent(id(10), 'target-1');
+    const follows = followsEvent(id(10), B);
 
-    deliver(rerender, [like]);
-    expect(liked('target-1')).toBe(id(10));
+    deliver(rerender, [follows]);
+    expect(followed()).toEqual([['p', B]]);
 
-    useNostrSocialStore.setState({ engagementByEventId: {} });
-    deliver(rerender, [like]);
+    useNostrSocialStore.setState(useNostrSocialStore.getInitialState());
+    deliver(rerender, [follows]);
 
-    expect(liked('target-1')).toBeUndefined();
-    unmount();
-  });
-
-  it('records own notes and applies own deletions', () => {
-    const { rerender, unmount } = mount();
-    const note: RawEvent = {
-      id: id(20),
-      kind: 1,
-      pubkey: A,
-      content: 'hello',
-      tags: [],
-      created_at: T,
-    };
-
-    deliver(rerender, [note, likeEvent(id(21), 'target-2')]);
-    expect(useOwnContentStore.getState().byId[id(20)]).toBeDefined();
-    expect(liked('target-2')).toBe(id(21));
-
-    deliver(rerender, [
-      note,
-      { id: id(22), kind: 5, pubkey: A, content: '', tags: [['e', id(21)]], created_at: T + 1 },
-    ]);
-    expect(liked('target-2')).toBeUndefined();
+    expect(followed()).toEqual([]);
     unmount();
   });
 
@@ -401,20 +378,17 @@ describe('useOwnEventsSync', () => {
     useProfileStore.setState({ activeAccountIndex: 1 });
 
     deliver(rerender, [
-      likeEvent(id(60), 'target-4'),
       profileEvent(id(61), T, 'Alice'),
       { id: id(62), kind: 3, pubkey: A, content: '', tags: [['p', B]], created_at: T },
     ]);
 
     // The loaded stores are B's: none of A's events go into them.
-    expect(liked('target-4')).toBeUndefined();
     expect(latestProfileId()).toBeUndefined();
     expect(useNostrSocialStore.getState().contactsTags).toEqual([]);
 
     // The switch is rolled back to A: the same batch is written now, once.
     useProfileStore.setState({ activeAccountIndex: 0 });
     act(() => rerender());
-    expect(liked('target-4')).toBe(id(60));
     expect(latestProfileId()).toBe(id(61));
     expect(useNostrSocialStore.getState().contactsTags).toEqual([['p', B]]);
     unmount();
@@ -455,16 +429,15 @@ describe('useOwnEventsSync', () => {
 
   it('starts over for a new account, and leaves the previous account events out of it', () => {
     const { rerender, unmount } = mount();
-    const like = likeEvent(id(40), 'target-3');
-    deliver(rerender, [like]);
+    const follows = followsEvent(id(40), B);
+    deliver(rerender, [follows]);
 
-    useNostrSocialStore.setState({ engagementByEventId: {} });
+    useNostrSocialStore.setState(useNostrSocialStore.getInitialState());
     activate(B, 1);
-    // The subscription still holds A's like when B's first own event arrives.
-    deliver(rerender, [like, likeEvent(id(41), 'target-5', B)]);
+    // The subscription still holds A's list when B's own arrives.
+    deliver(rerender, [follows, followsEvent(id(41), A, B)]);
 
-    expect(liked('target-3')).toBeUndefined();
-    expect(liked('target-5')).toBe(id(41));
+    expect(followed()).toEqual([['p', A]]);
     unmount();
   });
 });

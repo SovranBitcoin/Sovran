@@ -2,41 +2,12 @@
  * Pure media-pipeline logic: imeta tag construction, Blossom auth event shape,
  * sha256 content addressing, and Authorization header encoding.
  */
-import { buildImetaTag } from '@/shared/lib/nostr/media/imeta';
 import {
   BLOSSOM_AUTH_KIND,
   buildBlossomAuthEvent,
   encodeAuthHeader,
   sha256Hex,
 } from '@/shared/lib/nostr/media/blossomAuth';
-import type { MediaDescriptor } from '@/shared/lib/nostr/media/types';
-
-const FULL: MediaDescriptor = {
-  url: 'https://cdn.example/abc.jpg',
-  sha256: 'deadbeef',
-  mimeType: 'image/jpeg',
-  width: 800,
-  height: 600,
-  alt: 'a cat',
-};
-
-describe('imeta', () => {
-  it('builds a full imeta tag in NIP-92 order', () => {
-    expect(buildImetaTag(FULL)).toEqual([
-      'imeta',
-      'url https://cdn.example/abc.jpg',
-      'm image/jpeg',
-      'dim 800x600',
-      'x deadbeef',
-      'alt a cat',
-    ]);
-  });
-
-  it('omits absent fields', () => {
-    const tag = buildImetaTag({ url: 'https://x/y.png', sha256: '', mimeType: 'image/png' });
-    expect(tag).toEqual(['imeta', 'url https://x/y.png', 'm image/png']);
-  });
-});
 
 describe('blossom auth', () => {
   it('builds a kind:24242 upload auth with t/x/expiration tags', () => {

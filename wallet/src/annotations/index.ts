@@ -8,7 +8,6 @@ export type {
   TransactionAnnotation,
   ScanMethod,
   DistributionSource,
-  ZapReceiptKind,
 } from "./model";
 
 export {

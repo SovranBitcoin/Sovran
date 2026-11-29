@@ -76,7 +76,6 @@ jest.mock('@/shared/lib/logger', () => {
     bitchatLog: noop,
     wnLog: noop,
     paymentLog: noop,
-    aiLog: noop,
     walletLog: noop,
     initLog: jest.fn(),
     applyFileLogging: jest.fn(),
@@ -294,17 +293,6 @@ it('canary resets every registered profile/session store and invokes every reach
   // Owner-bound budget instances are tested separately without mutating the schema canary.
   const entries = env.liveStores.filter((entry) => entry.scope !== 'global');
   const sentinel = 'ACCOUNT_A_CANARY_5d71';
-  const zaps = require('@/shared/stores/runtime/pendingZapStore');
-  zaps.registerPendingZap({
-    meltTarget: sentinel,
-    eventId: sentinel,
-    eventKind: 1,
-    authorPubkey: sentinel,
-    contentPreview: sentinel,
-    emoji: sentinel,
-    comment: sentinel,
-    createdAt: Date.now(),
-  });
   const { nip04Cache } = require('@/shared/lib/nostr/nip04Cache');
   nip04Cache.put('a'.repeat(64), sentinel, sentinel);
   const { giftWrapCache } = require('@/shared/lib/nostr/giftWrapCache');
@@ -409,7 +397,6 @@ it('canary resets every registered profile/session store and invokes every reach
   paymentToasts.report('receive:parked-of-a', 'done', toastOfA('of account B'));
   expect(JSON.stringify(paymentToasts.tracked())).not.toContain(sentinel);
   paymentToasts.dismissAll();
-  expect(zaps.peekPendingZap(sentinel)).toBeUndefined();
   expect(nip04Cache.get('a'.repeat(64), sentinel)).toBeUndefined();
   expect(giftWrapCache.cache.get('a'.repeat(64), sentinel)).toBeUndefined();
   expect(theme.getState().mode).toBe('light');
@@ -417,7 +404,7 @@ it('canary resets every registered profile/session store and invokes every reach
     JSON.stringify({
       stores: entries.length,
       holders: env.accountHolders.length,
-      seededHolders: 8,
+      seededHolders: 7,
       inspectedHolders: holders.filter((holder) => holder.inspect).length,
       inspectedNames: holders.filter((holder) => holder.inspect).map((holder) => holder.name),
       uninspectable: Object.keys(uninspectable),

@@ -13,19 +13,16 @@
  * two Blossom servers are two independent blobs — deleting from one must not
  * mark the copy on the other as gone (deleteState is per-host).
  *
- * Blobs arrive from: the create hook (`recordBlobs` in publishComposed) and the
- * passive ingest seams (`ingestOwnMediaBlobs`, mirroring `ingestOwnContent`).
- * Deletion writes `deleteState` here but NEVER removes the entry, so the
- * settings "Uploaded media" page can show ✓ deleted / ✗ live and re-verify on demand.
+ * Blobs arrive from a profile picture upload (`recordBlobs`). `deleteState` and
+ * `lastCheckedAt` were written by feed builds and are kept as they were saved.
  */
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
 import { persist } from 'zustand/middleware';
 import { z } from 'zod';
 
-import type { FeedEvent } from '@/shared/lib/nostr/nostrEventTypes';
 import { createProfileScopedStorage } from '@/shared/lib/cashu/profileScopedStorage';
 import { storeLog } from '@/shared/lib/logger';
-import { extractOwnedBlobs, type OwnedBlob } from '@/shared/lib/nostr/media/ownedBlobs';
+import { type OwnedBlob } from '@/shared/lib/nostr/media/ownedBlobs';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { tolerantRecord } from '@/shared/lib/persist/tolerant';
 
@@ -56,10 +53,6 @@ interface OwnedMediaStore {
   byBlob: Record<string, OwnedBlobEntry>;
   /** Upsert blobs; merges note ids + refreshes lastSeen, never downgrades deleteState. */
   recordBlobs: (blobs: OwnedBlob[], sourceNoteId?: string, purpose?: 'avatar' | 'post') => void;
-  setDeleteState: (host: string, sha256: string, state: BlobDeleteState) => void;
-  /** Fold an on-demand existence probe: gone → deleted; still-there after a
-   *  delete attempt → delete-failed; a live blob stays live. */
-  markChecked: (host: string, sha256: string, exists: boolean) => void;
 }
 
 const INITIAL: { byBlob: Record<string, OwnedBlobEntry> } = { byBlob: {} };
@@ -139,34 +132,6 @@ export const useOwnedMediaStore = create<OwnedMediaStore>({
           return { byBlob };
         });
       },
-
-      setDeleteState: (host, sha256, deleteState) =>
-        set((state) => {
-          const key = blobKey(host, sha256);
-          const cur = state.byBlob[key];
-          if (!cur) return state;
-          storeLog.info('ownedmedia.delete_state', { sha256: sha256.slice(0, 12), deleteState });
-          return { byBlob: { ...state.byBlob, [key]: { ...cur, deleteState } } };
-        }),
-
-      markChecked: (host, sha256, exists) =>
-        set((state) => {
-          const key = blobKey(host, sha256);
-          const cur = state.byBlob[key];
-          if (!cur) return state;
-          const deleteState: BlobDeleteState = exists
-            ? cur.deleteState === 'live'
-              ? 'live'
-              : 'delete-failed'
-            : 'deleted';
-          storeLog.info('ownedmedia.check', { sha256: sha256.slice(0, 12), exists, deleteState });
-          return {
-            byBlob: {
-              ...state.byBlob,
-              [key]: { ...cur, deleteState, lastCheckedAt: Date.now() },
-            },
-          };
-        }),
     }),
     persistConfig({
       name: 'owned-media-store',
@@ -177,26 +142,3 @@ export const useOwnedMediaStore = create<OwnedMediaStore>({
     })
   )
 );
-
-/**
- * Passive-ingest seam mirroring `ingestOwnContent`: record the blobs of any
- * own-authored kind:1 notes the app encounters (feed/thread/own-events sync),
- * so posts made on other clients with our key are captured too. No-op for
- * events that aren't ours.
- */
-export function ingestOwnMediaBlobs(
-  events: Iterable<FeedEvent>,
-  viewerPubkey: string | undefined
-): void {
-  if (!viewerPubkey) return;
-  const { recordBlobs } = useOwnedMediaStore.getState();
-  for (const event of events) {
-    if (event.kind !== 1 || event.pubkey !== viewerPubkey) continue;
-    const blobs = extractOwnedBlobs(event);
-    if (blobs.length > 0) recordBlobs(blobs, event.id);
-  }
-}
-
-/** All owned blobs, newest-seen first — backs the settings "Uploaded media" page. */
-export const selectOwnedBlobs = (state: OwnedMediaStore): OwnedBlobEntry[] =>
-  Object.values(state.byBlob).sort((a, b) => b.lastSeen - a.lastSeen);
