@@ -17,8 +17,8 @@ import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import type { MempoolAddressStats } from 'wallet';
 
 const MAX_ENTRIES = 100;
-// A read that succeeded this recently is not repeated: its answer is current.
-// A failed read leaves nothing current, so it never spaces the next one.
+// A read that finished this recently, failed or not, is not repeated: its
+// answer is current, or the server is struggling and a refocus must not hammer it.
 const MIN_READ_SPACING_MS = 5_000;
 
 interface MempoolAddressCacheEntry {
@@ -129,7 +129,7 @@ const inflightReads = new Map<string, SharedRead>();
 // Bumped by every read started and every read abandoned: only the read whose
 // number is still current may write its answer.
 const readSeq = new Map<string, number>();
-const lastReadFinishedAt = new Map<string, number>();
+const lastRead = new Map<string, { at: number; failed: boolean }>();
 
 function abandonRead(key: string, read: SharedRead): void {
   if (inflightReads.get(key) !== read) return;
@@ -140,13 +140,13 @@ function abandonRead(key: string, read: SharedRead): void {
 
 function abandonAllReads(): void {
   inflightReads.forEach((read, key) => abandonRead(key, read));
-  lastReadFinishedAt.clear();
+  lastRead.clear();
 }
 
 /**
  * Join the one read of `address` in flight, or start it. Every consumer of an
  * address shares that read; the last to `leave` abandons it. Returns null when
- * a read succeeded less than a few seconds ago, whose answer is already cached.
+ * a read finished less than a few seconds ago (see `mempoolReadRetryDelayMs`).
  * A read abandoned or replaced meanwhile never writes the cache.
  */
 export function joinMempoolAddressRead(
@@ -156,14 +156,15 @@ export function joinMempoolAddressRead(
   const key = normalizeAddressKey(address);
   let read = inflightReads.get(key);
   if (!read) {
-    const finishedAt = lastReadFinishedAt.get(key);
-    if (finishedAt != null && Date.now() - finishedAt < MIN_READ_SPACING_MS) {
+    const finished = lastRead.get(key);
+    if (finished && Date.now() - finished.at < MIN_READ_SPACING_MS) {
       storeLog.debug('store.mempool_address.read.spaced', summarizeAddress(address));
       return null;
     }
     const seq = (readSeq.get(key) ?? 0) + 1;
     readSeq.set(key, seq);
     const controller = new AbortController();
+    let succeeded = false;
     const done = fetcher(key, { signal: controller.signal })
       .then((stats) => {
         if (readSeq.get(key) !== seq) {
@@ -171,12 +172,13 @@ export function joinMempoolAddressRead(
           throw new Error('mempool address read abandoned');
         }
         useMempoolAddressCache.getState().setAddressStats(key, stats);
-        if (inflightReads.get(key) === started) lastReadFinishedAt.set(key, Date.now());
+        succeeded = true;
         return stats;
       })
       .finally(() => {
         if (inflightReads.get(key) !== started) return;
         inflightReads.delete(key);
+        lastRead.set(key, { at: Date.now(), failed: !succeeded });
       });
     // Consumers that left no longer listen; the failure is theirs to report.
     done.catch(() => undefined);
@@ -196,4 +198,16 @@ export function joinMempoolAddressRead(
       if (joined.users === 0) abandonRead(key, joined);
     },
   };
+}
+
+/**
+ * How long until a read skipped for spacing should be retried: the rest of the
+ * window when the last read failed, else null (a successful read's answer is
+ * already cached).
+ */
+export function mempoolReadRetryDelayMs(address: string): number | null {
+  const finished = lastRead.get(normalizeAddressKey(address));
+  if (!finished?.failed) return null;
+  const remaining = MIN_READ_SPACING_MS - (Date.now() - finished.at);
+  return remaining > 0 ? remaining : null;
 }

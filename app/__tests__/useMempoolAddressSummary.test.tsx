@@ -255,4 +255,64 @@ describe('useMempoolAddressSummary', () => {
     expect(result.current.summary).toMatchObject({ unconfirmedTxCount: 0 });
     unmount();
   });
+
+  describe('after a failed read', () => {
+    const setup = async () => {
+      fetchStats.mockRejectedValueOnce(new Error('503'));
+      const view = renderHook(
+        ({ enabled }: { enabled: boolean }) => useMempoolAddressSummary(ADDRESS, { enabled }),
+        { initialProps: { enabled: true } }
+      );
+      await flush();
+      expect(fetchStats).toHaveBeenCalledTimes(1);
+      const refocus = async (afterMs: number) => {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(afterMs);
+        });
+        view.rerender({ enabled: false });
+        view.rerender({ enabled: true });
+        await flush();
+      };
+      return { ...view, refocus };
+    };
+
+    it('does not read at once on refocus, but once when the spacing window ends', async () => {
+      const { refocus, unmount } = await setup();
+      await refocus(2_000);
+      expect(fetchStats).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2_900);
+      });
+      expect(fetchStats).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(200);
+      });
+      expect(fetchStats).toHaveBeenCalledTimes(2);
+      unmount();
+    });
+
+    it('schedules one retry however often it is refocused inside the window', async () => {
+      const { refocus, unmount } = await setup();
+      await refocus(1_000);
+      await refocus(500);
+      await refocus(500);
+      expect(fetchStats).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4_000);
+      });
+      expect(fetchStats).toHaveBeenCalledTimes(2);
+      unmount();
+    });
+
+    it('schedules nothing when blurred before the window ends', async () => {
+      const { refocus, rerender, unmount } = await setup();
+      await refocus(2_000);
+      rerender({ enabled: false });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+      expect(fetchStats).toHaveBeenCalledTimes(1);
+      unmount();
+    });
+  });
 });

@@ -9,6 +9,7 @@ import {
 } from 'wallet';
 import {
   joinMempoolAddressRead,
+  mempoolReadRetryDelayMs,
   useMempoolAddressCache,
 } from '@/shared/stores/global/mempoolAddressCache';
 import { log } from '@/shared/lib/logger';
@@ -113,9 +114,21 @@ export function useMempoolAddressSummary(
     // address only rotates once it sees one. The cache only keeps the last
     // summary on screen meanwhile. Consumers of one address share a read,
     // and one that finished a few seconds ago is not repeated.
-    const refresh = (reason: 'shown' | 'poll') => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = (reason: 'shown' | 'poll' | 'retry') => {
       const read = joinMempoolAddressRead(normalizedAddress, fetchMempoolAddressStats);
-      if (!read) return;
+      if (!read) {
+        // Skipped for spacing after a failed read: try once when it ends,
+        // rather than at the next poll tick.
+        const wait = mempoolReadRetryDelayMs(normalizedAddress);
+        if (wait != null && !retryTimer) {
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            refresh('retry');
+          }, wait);
+        }
+        return;
+      }
       leaves.add(read.leave);
       setIsRefreshing(true);
       setError(null);
@@ -165,6 +178,7 @@ export function useMempoolAddressSummary(
     return () => {
       mounted = false;
       clearInterval(interval);
+      clearTimeout(retryTimer);
       log.info('mempool.address.summary.unsubscribe', {
         ...summarizeAddress(normalizedAddress),
         activeRequests: leaves.size,

@@ -1,6 +1,7 @@
 import type { MempoolAddressStats } from 'wallet';
 import {
   joinMempoolAddressRead,
+  mempoolReadRetryDelayMs,
   useMempoolAddressCache,
 } from '@/shared/stores/global/mempoolAddressCache';
 
@@ -48,17 +49,28 @@ describe('joinMempoolAddressRead spacing', () => {
     expect(joinMempoolAddressRead(ADDRESS, fetcher)).not.toBeNull();
   });
 
-  it('reads again on a refocus 2 s after a failed read', async () => {
+  it('spaces a failed read too, and says how long until the retry', async () => {
     const fetcher = jest.fn<Promise<MempoolAddressStats>, []>();
-    fetcher.mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce(STATS);
+    fetcher.mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce(STATS);
     const first = joinMempoolAddressRead(ADDRESS, fetcher)!;
-    await expect(first.done).rejects.toThrow('network down');
+    await expect(first.done).rejects.toThrow('503');
     first.leave();
     jest.advanceTimersByTime(2_000);
-    const refocus = joinMempoolAddressRead(ADDRESS, fetcher);
-    expect(refocus).not.toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    await refocus!.done;
-    refocus!.leave();
+    expect(joinMempoolAddressRead(ADDRESS, fetcher)).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(mempoolReadRetryDelayMs(ADDRESS)).toBe(3_000);
+    jest.advanceTimersByTime(3_000);
+    expect(mempoolReadRetryDelayMs(ADDRESS)).toBeNull();
+    expect(joinMempoolAddressRead(ADDRESS, fetcher)).not.toBeNull();
+  });
+
+  it('has no retry to schedule after a successful read', async () => {
+    const first = joinMempoolAddressRead(
+      ADDRESS,
+      jest.fn(async () => STATS)
+    )!;
+    await first.done;
+    first.leave();
+    expect(mempoolReadRetryDelayMs(ADDRESS)).toBeNull();
   });
 });
