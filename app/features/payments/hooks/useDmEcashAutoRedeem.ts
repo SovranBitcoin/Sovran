@@ -48,6 +48,8 @@ import {
 } from '../lib/parkedMessageEcash';
 
 const PAGE_LIMIT = 50;
+/** How long messages are opened before the JS thread is handed back. */
+const TURN_MS = 8;
 /**
  * Upper bound on pages read in one pass, so a pathological inbox is not read
  * without end. Hitting it is logged: an unread tail is never silent.
@@ -139,22 +141,33 @@ function useDmEcashAutoRedeem(): void {
     /** Returns how many tokens the page added to the queue. */
     const ingest = async (page: DmEnvelopePage): Promise<number> => {
       let queued = 0;
-      for (const dm of decryptDmEnvelopes(page.envelopes, pubkey, privateKey)) {
-        if (disposed) return queued;
-        // One message at a time, each on its own: what a message holds is the
-        // sender's choice, and a token naming a malformed mint must not stop
-        // the messages after it, or the pages behind it, from being read.
-        const outcome = await intakeDmEcash(dm, {
-          myPubkey33,
-          queue: queuePort,
-          isTrustedMint: probeTrusted,
-          isSpent: probeSpent,
-          stillCurrent,
-        }).catch((error: unknown) => {
-          paymentLog.warn('payment.dm_ecash.intake_failed', { error: redactError(error) });
-          return 'failed' as const;
-        });
-        if (outcome === 'queued') queued += 1;
+      let turnStarted = performance.now();
+      for (const envelope of page.envelopes) {
+        // Opening a message for the first time is tens of milliseconds of
+        // curve work, several times that on a phone, and the relay tier hands
+        // over the whole inbox as one page. Touches and frames get a turn
+        // between messages.
+        if (performance.now() - turnStarted > TURN_MS) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          turnStarted = performance.now();
+        }
+        if (!stillCurrent()) return queued;
+        for (const dm of decryptDmEnvelopes([envelope], pubkey, privateKey)) {
+          // One message at a time, each on its own: what a message holds is the
+          // sender's choice, and a token naming a malformed mint must not stop
+          // the messages after it, or the pages behind it, from being read.
+          const outcome = await intakeDmEcash(dm, {
+            myPubkey33,
+            queue: queuePort,
+            isTrustedMint: probeTrusted,
+            isSpent: probeSpent,
+            stillCurrent,
+          }).catch((error: unknown) => {
+            paymentLog.warn('payment.dm_ecash.intake_failed', { error: redactError(error) });
+            return 'failed' as const;
+          });
+          if (outcome === 'queued') queued += 1;
+        }
       }
       return queued;
     };
@@ -192,7 +205,7 @@ function useDmEcashAutoRedeem(): void {
     };
 
     const drainIfNeeded = async (force: boolean) => {
-      if (disposed) return;
+      if (!stillCurrent()) return;
       if (force || hasDrainableMessageEcash(queueEntries())) await drainNutDropRedeemQueue();
       armRetry();
     };
@@ -222,7 +235,7 @@ function useDmEcashAutoRedeem(): void {
       // Redeem what this page brought before asking for the next one: a
       // later page failing must not hold back money already in hand.
       await ingestAndDrain(page);
-      if (disposed) return false;
+      if (!stillCurrent()) return false;
       for (const envelope of page.envelopes) examined.add(envelope.id);
       // A page that repeats the walk so far is a transport that ignores the
       // cursor (the relay tier returns the whole inbox every time).
@@ -248,7 +261,7 @@ function useDmEcashAutoRedeem(): void {
     const walk = (cursor: DmEnvelopeCursor, pageIndex: number) => {
       walking = true;
       const page = async () => {
-        if (disposed) return false;
+        if (!stillCurrent()) return false;
         if (pageIndex === 0) {
           await hydrateDmDecryptCaches(pubkey);
         }
