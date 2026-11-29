@@ -54,7 +54,7 @@ export async function resolveRecipientProfileFromRelays(
     // stands is chosen only from those that passed. The same call writes it
     // to the entity cache at the event's own time, for every other surface.
     const events = reads.flatMap((read) => read.events);
-    const standing = wanted() ? await ingestProfileEvents(events, [pubkey], sameAccount) : null;
+    const standing = wanted() ? await ingestProfileEvents(events, [pubkey], wanted) : null;
     const parsed = standing && wanted() ? standing.profiles[pubkey] : undefined;
     if (!parsed) {
       paymentLog.debug('colada.adapter.resolve_recipient_profile.skipped', {

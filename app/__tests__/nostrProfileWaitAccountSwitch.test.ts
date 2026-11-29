@@ -240,4 +240,24 @@ describe('the recipient lookup on Send, read from relays across an account switc
     await expect(looking).resolves.toMatchObject({ displayName: 'erin' });
     expect(rebuilt.cache.profiles.peek(contact.pubkey)).toMatchObject({ name: 'erin' });
   });
+
+  it('aborted while the signatures were being checked: nothing is cached and nothing returned', async () => {
+    const layerA = layer();
+    // More events than one chunk of checks, so the verifier stands aside midway.
+    const many = Array.from({ length: 9 }, (_, index) =>
+      kind0(contact, { name: `erin-${index}` }, 1_700_000_000 + index)
+    );
+    const relay = slowRelay(many);
+    const abort = new AbortController();
+    const looking = resolveRecipientProfileFromRelays(relay.client, contact.pubkey, abort.signal);
+    relay.answer();
+    await settle();
+    abort.abort();
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(10);
+      await settle();
+    }
+    await expect(looking).resolves.toBeNull();
+    expect(layerA.cache.profiles.peek(contact.pubkey)).toBeUndefined();
+  });
 });
