@@ -4,6 +4,7 @@
 
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import * as nip19 from 'nostr-tools/nip19';
+import { parseNostrRecipient } from 'wallet';
 
 import {
   createDirectMessageSender,
@@ -99,6 +100,10 @@ describe('sendDirectMessageToRelays', () => {
   it.each([
     ['npub', () => nip19.npubEncode(recipient)],
     ['hex key', () => recipient],
+    // The screens name a `nostr:`-prefixed target's payee, so the sender
+    // must reach the same person, not reject the prefix.
+    ['nostr:-prefixed npub', () => `nostr:${nip19.npubEncode(recipient)}`],
+    ['NOSTR:-prefixed hex key', () => `NOSTR:${recipient}`],
   ])("resolves a bare %s target through the recipient's kind:10050", async (_label, target) => {
     const dmRelays = ['wss://inbox.example'];
     const { send, publishMock, resolveDmRelays } = fakePool(
@@ -110,6 +115,40 @@ describe('sendDirectMessageToRelays', () => {
 
     expect(resolveDmRelays).toHaveBeenCalledWith(recipient);
     expect(publishMock.mock.calls[0][0]).toEqual(dmRelays);
+  });
+
+  // One reading of a target for the transport choice, the payee shown and
+  // the sender: whatever the wallet's parser names, the sender addresses, and
+  // whatever it does not, the sender refuses.
+  it.each([
+    nip19.npubEncode(recipient),
+    `nostr:${nip19.nprofileEncode({ pubkey: recipient, relays: ['wss://r.example'] })}`,
+    ` ${recipient.toUpperCase()} `,
+    'nprofile1notakey',
+    // Decodes, and names no one: one byte, and 32 bytes off the curve.
+    'npub14vcr2qpt',
+    'cd'.repeat(32),
+    `nostr:${nip19.noteEncode('a'.repeat(64))}`,
+    '',
+  ])('addresses %p exactly when the wallet reads it as a recipient', async (target) => {
+    const { send, publishMock } = fakePool(
+      (urls) => urls.map(() => Promise.resolve('ok')),
+      ['wss://inbox.example']
+    );
+    const named = parseNostrRecipient(target)?.pubkey;
+    const sent = await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: target,
+      message: 'hello',
+    }).then(
+      () => true,
+      () => false
+    );
+    expect(sent).toBe(named !== undefined);
+    if (named) {
+      expect(named).toBe(recipient);
+      expect(publishMock.mock.calls[0][1].tags).toEqual([['p', recipient]]);
+    }
   });
 
   it('rejects a non-recipient input before publishing', async () => {

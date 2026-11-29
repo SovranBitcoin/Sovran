@@ -133,6 +133,8 @@ interface StartBLERequest {
   identityMaterial: BitchatBLEIdentityMaterial;
   /** Our standing NUT-18 payment request; null or absent until mints load. */
   creq?: string | null;
+  /** Join the public mesh, or only wallet discovery; asked as native is called. */
+  publicMesh: () => boolean;
 }
 
 function startNativeBLE({
@@ -140,6 +142,7 @@ function startNativeBLE({
   profileScope,
   identityMaterial,
   creq,
+  publicMesh,
 }: StartBLERequest): Promise<void> {
   try {
     validateBLEIdentityMaterial(identityMaterial);
@@ -158,17 +161,35 @@ function startNativeBLE({
         // Our standing NUT-18 payment request (accepted mints + P2PK lock key),
         // built in JS from the user's trusted mints. null until mints load.
         creq ?? null,
-        publicMeshLeases.size === 0
+        !publicMesh()
       )
     : unavailable();
 }
 
-// Serialize ownership changes. A profile teardown cannot stop a newer start.
+/** How long a native start or stop may take before it counts as failed. */
+export const BLE_COMMAND_DEADLINE_MS = 15_000;
+
+/** A start or stop that missed its deadline. `landed` settles if native ever answers it. */
+export class BLEDeadlineError extends Error {
+  override name = 'BLEDeadlineError';
+  constructor(readonly landed: Promise<void>) {
+    super('BitChat native command did not answer');
+  }
+}
+
+function withDeadline(command: Promise<void>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new BLEDeadlineError(command)), BLE_COMMAND_DEADLINE_MS);
+    command.finally(() => clearTimeout(timer)).then(resolve, reject);
+  });
+}
+
+// Serialize ownership changes. A profile teardown cannot stop a newer start, and
+// a command native never answers does not hold back the one behind it for ever.
 let lifecycle: Promise<void> = Promise.resolve();
 let currentStart: StartBLERequest | null = null;
-const publicMeshLeases = new Set<symbol>();
 function enqueueLifecycle(action: () => Promise<void>): Promise<void> {
-  const next = lifecycle.catch(() => undefined).then(action);
+  const next = lifecycle.catch(() => undefined).then(() => withDeadline(action()));
   lifecycle = next;
   return next;
 }
@@ -179,19 +200,6 @@ export function startBLE(request: StartBLERequest): Promise<void> {
 export function stopBLE(): Promise<void> {
   currentStart = null;
   return enqueueLifecycle(() => NativeModule?.stopBLE() ?? Promise.resolve());
-}
-export function isPublicBLEMesh(): boolean {
-  return publicMeshLeases.size > 0;
-}
-/** Public chat is an explicit lease; ordinary wallet discovery never joins it. */
-export function acquirePublicBLEMesh(): () => void {
-  const lease = Symbol('public mesh');
-  publicMeshLeases.add(lease);
-  if (currentStart) void startBLE(currentStart).catch(() => undefined);
-  return () => {
-    publicMeshLeases.delete(lease);
-    if (currentStart) void startBLE(currentStart).catch(() => undefined);
-  };
 }
 
 export function sendBLEMessage(content: string): Promise<void> {

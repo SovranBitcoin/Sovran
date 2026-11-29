@@ -170,7 +170,7 @@ describe('Operations — real Manager', () => {
     });
 
     it('executeSend creates a send history entry', async () => {
-      const result = await instance.operations.executeSend!({ mintUrl: TEST_MINT, amount: 10 });
+      const result = await instance.operations.executeSend!({ mintUrl: TEST_MINT, amount: 10, unit: 'sat' });
       expect(result.historyEntry).toBeDefined();
       const entry = JSON.parse(result.historyEntry);
       expect(entry.type).toBe('send');

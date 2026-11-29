@@ -34,6 +34,8 @@ import {
 } from './profile-stats';
 import type { ProfileSearchBundle, ProfileSearchHit, SearchRequest, ResolvedProfileSearch } from './search';
 import type { NostrTierStrategy } from './strategy';
+import { createBatcher, type Batcher } from './batcher';
+import { stampSupersedes } from '../replaceable';
 import {
   createNostrEntityCache,
   type NostrEntityCache,
@@ -68,7 +70,14 @@ export type NostrDataLayerConfig = {
    */
   cache?: NostrEntityCache;
   cacheLimits?: EntityCacheLimits;
+  /** How long a profile load waits for others to join its request. Default 16 ms. */
+  profileBatchWindowMs?: number;
+  /** Most pubkeys in one profile request. Default 100. */
+  profileBatchMaxKeys?: number;
 };
+
+/** A cached profile older than this is revalidated in the background. */
+const DEFAULT_PROFILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface NostrDataLayer {
   /** The shared additive entity cache this layer populates. Read/subscribe from a binding. */
@@ -95,6 +104,21 @@ export interface NostrDataLayer {
     onEnvelope: (envelope: DmEnvelope) => void,
   ): () => void;
   getProfiles(request: ProfilesRequest): Promise<Result<ResolvedProfiles, TierResolutionError>>;
+  /**
+   * Fetch profiles through the per-frame batcher: every pubkey asked for
+   * within one frame, by any caller, goes out as one request per source, and
+   * a pubkey already being fetched is not asked for again. Always asks the
+   * sources. Resolves with the pubkeys that have a real kind-0; never rejects.
+   */
+  loadProfiles(pubkeys: readonly string[]): Promise<Record<string, ProfileMetadata>>;
+  /**
+   * Make sure these profiles are loaded, without waiting: schedules a batched
+   * fetch for each pubkey that has no cached record or one older than
+   * `maxAgeMs` (default 24 h), is not within a recorded miss, and is not
+   * already queued or in flight. Returns the pubkeys it scheduled. Callers
+   * read the result from `cache.profiles` (per-key subscription).
+   */
+  ensureProfiles(pubkeys: readonly string[], options?: { maxAgeMs?: number }): string[];
   getProfileStats(
     request: ProfileStatsRequest,
   ): Promise<Result<ResolvedProfileStats, TierResolutionError>>;
@@ -109,6 +133,113 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
   const cache = config.cache ?? createNostrEntityCache(config.cacheLimits);
 
   const dmLiveTier = config.tiers.find((t) => typeof t.dmLiveSubscribe === 'function');
+
+  /**
+   * One aggregate profile fetch: every tier that serves profiles is asked at
+   * once, each answer is merged into the cache newest-event-wins, and the
+   * promise resolves at the first-paint gate. `onSettled` fires once every
+   * source has settled (or the read failed), after the cache has recorded
+   * which pubkeys nobody returned. It is told whether any source answered and
+   * which pubkeys a source returned a verified kind-0 for.
+   */
+  async function fetchProfiles(
+    request: ProfilesRequest,
+    onSettled?: (outcome: 'answered' | 'failed', returned: ReadonlySet<string>) => void,
+  ): Promise<Result<ResolvedProfiles, TierResolutionError>> {
+    return runRead(
+      'profiles',
+      request,
+      { pubkeys: request.pubkeys.length },
+      async (ctx) => {
+        // Cache-first: split into what we already hold vs what to fetch.
+        const { profiles: cached, missing } = cache.readProfiles(request.pubkeys);
+        const cachedMeta = metadataMapOf(cached);
+        // Everything already cached → serve instantly, no network round-trip.
+        if (missing.length === 0 && !request.refresh) {
+          onSettled?.('answered', new Set());
+          return ok<ResolvedProfiles, TierResolutionError>({ tier: 'cache', profiles: cachedMeta });
+        }
+        // Otherwise fan out for the missing (or all, on refresh) and merge.
+        // Mark those pubkeys pending so a binding shows a skeleton (not a
+        // fallback) until every tier has settled — a slower tier may still
+        // fill a gap, or hold a newer event than, the first one.
+        const toFetch = request.refresh ? request.pubkeys : missing;
+        const fetchReq = request.refresh ? request : { ...request, pubkeys: missing };
+        cache.pendingProfiles.begin(toFetch);
+        let ended = false;
+        const returned = new Set<string>();
+        /** Every source has settled: record the misses, then stop the skeletons. */
+        const settle = (outcome: 'answered' | 'failed') => {
+          if (ended) return;
+          ended = true;
+          cache.clearProfileMisses([...returned]);
+          cache.recordProfileMisses(
+            toFetch.filter((pubkey) => !returned.has(pubkey)),
+            outcome,
+          );
+          cache.pendingProfiles.end(toFetch);
+          onSettled?.(outcome, returned);
+        };
+        const candidates = candidatesFor<ProfilesBundle>(config.tiers, 'getProfiles', (t) => () => t.getProfiles!(fetchReq));
+        const first = await resolveAllTiers<ProfilesBundle>(candidates, {
+          ...ctx,
+          gate: { minItems: toFetch.length, capMs: AGGREGATE_CAP_MS.profiles },
+          count: (bundle) => Object.keys(bundle.profiles).length,
+          merge: (acc, next, tier) => {
+            // Each answer is cached with its own event times: the cache keeps the newest kind-0.
+            ingestProfiles(cache, { tier, profiles: next.profiles, createdAt: next.createdAt, eventId: next.eventId });
+            for (const pubkey of Object.keys(next.profiles)) {
+              // Counted as returned only with a verified event behind it.
+              if ((next.createdAt?.[pubkey] ?? 0) > 0) returned.add(pubkey);
+            }
+            return mergeProfileBundles(acc, next, tier);
+          },
+          onUpdate: (agg) => {
+            if (agg.complete) settle('answered');
+          },
+        });
+        if (first.isErr()) {
+          settle('failed');
+          return err(first.error);
+        }
+        if (first.value.complete) settle('answered');
+        return ok<ResolvedProfiles, TierResolutionError>({
+          tier: first.value.tier,
+          profiles: { ...cachedMeta, ...first.value.value.profiles },
+          provenance: provenanceOf(ctx.readId, first.value),
+        });
+      },
+      (r) => ({ profiles: Object.keys(r.profiles).length, ...describeProvenance(r.provenance) }),
+    );
+  }
+
+  /**
+   * Every profile asked for within one frame goes out as ONE fetch per source
+   * (D1). A key resolves as soon as a source returned it; a key nobody has
+   * returned yet waits for the last source, so a slow tier can still fill it.
+   */
+  const profileBatcher: Batcher<ProfileMetadata | undefined> = createBatcher({
+    windowMs: config.profileBatchWindowMs,
+    maxKeys: config.profileBatchMaxKeys,
+    fetch(keys) {
+      let markSettled!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        markSettled = resolve;
+      });
+      const painted = fetchProfiles({ pubkeys: keys, refresh: true }, () => markSettled());
+      const held = (key: string) => {
+        const record = cache.profiles.peek(key);
+        return record && record.seenAt > 0 ? metadataOf(record) : undefined;
+      };
+      const resolveKey = (key: string) =>
+        painted.then(async (result) => {
+          if (result.isOk() && Object.hasOwn(result.value.profiles, key)) return held(key);
+          await settled;
+          return held(key);
+        });
+      return Object.assign(resolveKey, { settled });
+    },
+  });
 
   return {
     cache,
@@ -177,8 +308,10 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
               gate: { minItems: 1, capMs: AGGREGATE_CAP_MS.socialGraph },
               count: (graph) => graph.follows.length,
               merge: (acc, next, tier) => {
-                // Every answer's profiles are cached under their own tier's rank.
-                ingestSocialGraph(cache, { tier, ...next });
+                // Every answer's profiles are cached under their own tier's rank,
+                // unless the caller asked for the lists alone: a stranger's
+                // followees must not crowd the viewer's contacts out of the LRU.
+                if (request.withProfiles !== false) ingestSocialGraph(cache, { tier, ...next });
                 return mergeSocialGraph(acc, next, tier);
               },
               onUpdate: (agg) => request.onUpdate?.(resolvedOf(agg)),
@@ -212,52 +345,31 @@ export function createNostrDataLayer(config: NostrDataLayerConfig): NostrDataLay
     },
 
     async getProfiles(request) {
-      return runRead(
-        'profiles',
-        request,
-        { pubkeys: request.pubkeys.length },
-        async (ctx) => {
-          // Cache-first: split into what we already hold vs what to fetch.
-          const { profiles: cached, missing } = cache.readProfiles(request.pubkeys);
-          const cachedMeta = metadataMapOf(cached);
-          // Everything already cached → serve instantly, no network round-trip.
-          if (missing.length === 0 && !request.refresh) {
-            return ok<ResolvedProfiles, TierResolutionError>({ tier: 'cache', profiles: cachedMeta });
-          }
-          // Otherwise fan out for the missing (or all, on refresh) and merge:
-          // Primal answers most, relays fill the rest. Mark those pubkeys pending
-          // so a binding shows a skeleton (not a fallback) until every tier has
-          // settled — a slower tier may still fill a gap the first one left.
-          const toFetch = request.refresh ? request.pubkeys : missing;
-          const fetchReq = request.refresh ? request : { ...request, pubkeys: missing };
-          cache.pendingProfiles.begin(toFetch);
-          const candidates = candidatesFor<ProfilesBundle>(config.tiers, 'getProfiles', (t) => () => t.getProfiles!(fetchReq));
-          const first = await resolveAllTiers<ProfilesBundle>(candidates, {
-            ...ctx,
-            gate: { minItems: toFetch.length, capMs: AGGREGATE_CAP_MS.profiles },
-            count: (bundle) => Object.keys(bundle.profiles).length,
-            merge: (acc, next, tier) => {
-              // Cache each answer under ITS tier's rank (srcRank merge keeps the best fields).
-              ingestProfiles(cache, { tier, profiles: next.profiles });
-              return mergeProfileBundles(acc, next, tier);
-            },
-            onUpdate: (agg) => {
-              if (agg.complete) cache.pendingProfiles.end(toFetch);
-            },
-          });
-          if (first.isErr()) {
-            cache.pendingProfiles.end(toFetch);
-            return err(first.error);
-          }
-          if (first.value.complete) cache.pendingProfiles.end(toFetch);
-          return ok<ResolvedProfiles, TierResolutionError>({
-            tier: first.value.tier,
-            profiles: { ...cachedMeta, ...first.value.value.profiles },
-            provenance: provenanceOf(ctx.readId, first.value),
-          });
-        },
-        (r) => ({ profiles: Object.keys(r.profiles).length, ...describeProvenance(r.provenance) }),
+      return fetchProfiles(request);
+    },
+
+    async loadProfiles(pubkeys) {
+      const unique = [...new Set(pubkeys)];
+      const loaded = await Promise.all(
+        unique.map(async (pubkey) => [pubkey, await profileBatcher.load(pubkey)] as const),
       );
+      const out: Record<string, ProfileMetadata> = {};
+      for (const [pubkey, metadata] of loaded) if (metadata) out[pubkey] = metadata;
+      return out;
+    },
+
+    ensureProfiles(pubkeys, options) {
+      const maxAgeMs = options?.maxAgeMs ?? DEFAULT_PROFILE_MAX_AGE_MS;
+      const now = Date.now();
+      const scheduled: string[] = [];
+      for (const pubkey of new Set(pubkeys)) {
+        if (!pubkey || profileBatcher.has(pubkey) || cache.isProfileMissed(pubkey, now)) continue;
+        const record = cache.profiles.peek(pubkey);
+        if (record && now - (record.fetchedAt ?? 0) <= maxAgeMs) continue;
+        scheduled.push(pubkey);
+        void profileBatcher.load(pubkey);
+      }
+      return scheduled;
     },
 
     async getProfileStats(request) {
@@ -437,7 +549,12 @@ function describeProvenance(provenance: ReadProvenance | undefined): NostrLogDat
   };
 }
 
-/** Union by pubkey; a better-ranked tier's metadata replaces a worse one's in place. */
+/**
+ * Union by pubkey; the kind-0 that stands under NIP-01 wins: the newer event,
+ * and of two made in the same second the one with the lowest id, whichever
+ * tier answered first. An answer that does not know its event time (a hint)
+ * ranks below any that does; between two hints the better-ranked tier's stays.
+ */
 function mergeProfileBundles(
   acc: ProfilesBundle | undefined,
   next: ProfilesBundle,
@@ -445,20 +562,32 @@ function mergeProfileBundles(
 ): ProfilesBundle {
   if (!acc) {
     for (const metadata of Object.values(next.profiles)) rankOwners.set(metadata, tier);
-    return { profiles: { ...next.profiles } };
+    return { profiles: { ...next.profiles }, createdAt: { ...next.createdAt }, eventId: { ...next.eventId } };
   }
   const profiles = { ...acc.profiles };
+  const createdAt = { ...acc.createdAt };
+  const eventId = { ...acc.eventId };
   for (const [pubkey, metadata] of Object.entries(next.profiles)) {
     const existing = profiles[pubkey];
-    if (!existing || tierRank(tier) <= tierRank(rankOwner(existing))) {
-      profiles[pubkey] = metadata;
-      rankOwners.set(metadata, tier);
-    }
+    const nextAt = next.createdAt?.[pubkey] ?? 0;
+    const heldAt = createdAt[pubkey] ?? 0;
+    const nextId = next.eventId?.[pubkey];
+    const wins =
+      !existing ||
+      (nextAt === 0 && heldAt === 0
+        ? tierRank(tier) <= tierRank(rankOwner(existing))
+        : stampSupersedes({ createdAt: nextAt, id: nextId }, { createdAt: heldAt, id: eventId[pubkey] }));
+    if (!wins) continue;
+    profiles[pubkey] = metadata;
+    if (nextAt > 0) createdAt[pubkey] = nextAt;
+    if (nextAt > 0 && nextId !== undefined) eventId[pubkey] = nextId;
+    else delete eventId[pubkey];
+    rankOwners.set(metadata, tier);
   }
-  return { profiles };
+  return { profiles, createdAt, eventId };
 }
-// Which tier supplied a metadata object, so a later worse-ranked answer cannot
-// overwrite it. Keyed weakly on the object itself: no ids, no leaks.
+// Which tier supplied a metadata object, to rank two hints (answers with no
+// event behind them). Keyed weakly on the object itself: no ids, no leaks.
 const rankOwners = new WeakMap<object, NostrTier>();
 function rankOwner(metadata: object): NostrTier {
   return rankOwners.get(metadata) ?? 'relay';
@@ -470,7 +599,8 @@ function mergeProfileStats(acc: ProfileStats | undefined, next: ProfileStats): P
   if (!acc) return { ...next };
   return {
     pubkey: acc.pubkey,
-    metadata: acc.metadata ?? next.metadata,
+    // The kind-0 is a replaceable event: the one that stands (NIP-01) is the header's.
+    ...newerMetadata(acc, next),
     followersCount: acc.followersCount ?? next.followersCount,
     followingCount: acc.followingCount ?? next.followingCount,
     noteCount: acc.noteCount ?? next.noteCount,
@@ -480,6 +610,26 @@ function mergeProfileStats(acc: ProfileStats | undefined, next: ProfileStats): P
     vertexFetchedAt: acc.vertexFetchedAt ?? next.vertexFetchedAt,
     operatesMints: acc.operatesMints ?? next.operatesMints,
     operatesAiProviders: acc.operatesAiProviders ?? next.operatesAiProviders,
+  };
+}
+
+function newerMetadata(
+  acc: ProfileStats,
+  next: ProfileStats,
+): Pick<ProfileStats, 'metadata' | 'metadataCreatedAt' | 'metadataEventId'> {
+  const from =
+    next.metadata &&
+    (!acc.metadata ||
+      stampSupersedes(
+        { createdAt: next.metadataCreatedAt ?? 0, id: next.metadataEventId },
+        { createdAt: acc.metadataCreatedAt ?? 0, id: acc.metadataEventId },
+      ))
+      ? next
+      : acc;
+  return {
+    metadata: from.metadata,
+    metadataCreatedAt: from.metadataCreatedAt,
+    metadataEventId: from.metadataEventId,
   };
 }
 
@@ -574,7 +724,11 @@ function mergeMintReviews(): (
   };
 }
 
-/** The newest kind-3 wins the follows/relays/mutes (rank breaks ties); profiles union. */
+/**
+ * The kind-3 that stands under NIP-01 (newest, then lowest id) wins the
+ * follows/relays/mutes; two tiers holding the same list, or lists whose ids
+ * are not both known, are told apart by rank. Profiles union.
+ */
 function mergeSocialGraph(acc: SocialGraph | undefined, next: SocialGraph, tier: NostrTier): SocialGraph {
   if (!acc) {
     const first: SocialGraph = { ...next, profiles: { ...next.profiles } };
@@ -582,9 +736,16 @@ function mergeSocialGraph(acc: SocialGraph | undefined, next: SocialGraph, tier:
     return first;
   }
   const accTier = rankOwner(acc);
+  const sameSecond = next.contactsUpdatedAt === acc.contactsUpdatedAt;
+  const twoLists =
+    sameSecond &&
+    next.contactsEventId !== undefined &&
+    acc.contactsEventId !== undefined &&
+    next.contactsEventId !== acc.contactsEventId;
   const nextWins =
     next.contactsUpdatedAt > acc.contactsUpdatedAt ||
-    (next.contactsUpdatedAt === acc.contactsUpdatedAt && tierRank(tier) < tierRank(accTier));
+    (twoLists && next.contactsEventId! < acc.contactsEventId!) ||
+    (sameSecond && !twoLists && tierRank(tier) < tierRank(accTier));
   const base = nextWins ? next : acc;
   const merged: SocialGraph = {
     pubkey: base.pubkey,
@@ -592,6 +753,7 @@ function mergeSocialGraph(acc: SocialGraph | undefined, next: SocialGraph, tier:
     relayList: [...base.relayList],
     mutes: [...base.mutes],
     contactsUpdatedAt: base.contactsUpdatedAt,
+    ...(base.contactsEventId !== undefined ? { contactsEventId: base.contactsEventId } : {}),
     profiles: { ...next.profiles, ...acc.profiles, ...(nextWins ? next.profiles : {}) },
   };
   rankOwners.set(merged, nextWins ? tier : accTier);
@@ -602,9 +764,9 @@ function short(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
 
-/** Strip a cached profile down to the contract `ProfileMetadata` (drop pubkey/seenAt/srcRank). */
+/** Strip a cached profile down to the contract `ProfileMetadata` (drop the bookkeeping fields). */
 function metadataOf(cached: CachedProfile): ProfileMetadata {
-  const { pubkey: _pubkey, seenAt: _seenAt, srcRank: _srcRank, ...metadata } = cached;
+  const { pubkey: _pubkey, seenAt: _seenAt, srcRank: _srcRank, fetchedAt: _fetchedAt, verified: _verified, eventId: _eventId, ...metadata } = cached;
   return metadata;
 }
 

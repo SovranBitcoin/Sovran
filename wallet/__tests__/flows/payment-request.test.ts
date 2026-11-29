@@ -354,6 +354,10 @@ describe('payment request — confirm after delivery', () => {
     expect((await tm.machine.confirmPaymentRequest()).kind).toBe('undelivered');
 
     tm.assertStep('navigateToPaymentRequest');
+    // The recipient may still claim it, so it is not reported as a plain failure.
+    expect(tm.notificationCalls.find((c) => c.key === 'onPaymentFailed')?.data).toMatchObject({
+      outcomeUnknown: true,
+    });
   });
 
   it('does not send again, from the same mint or another, once ecash left and could not be taken back', async () => {
@@ -393,5 +397,71 @@ describe('payment request — confirm after delivery', () => {
 
     expect((await tm.machine.confirmPaymentRequest()).kind).toBe('delivered');
     expect(attempts).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A request without a transport: the token is handed over in person
+// ---------------------------------------------------------------------------
+
+describe('payment request — no transport', () => {
+  it('shows the token to hand over instead of reporting a delivery', async () => {
+    const historyEntry = JSON.stringify({
+      id: 'send:op-1',
+      type: 'send',
+      state: 'pending',
+      operationId: 'op-1',
+      token: { mint: MINT1, unit: 'sat', proofs: [] },
+    });
+    const tm = createTestMachine({
+      operations: {
+        executePaymentRequest: async () => ({ historyEntry, handOver: true }),
+      },
+    });
+    await tm.machine.execute(INPUTS.paymentRequestBasic, { reset: true });
+    tm.assertStep('navigateToPaymentRequest');
+
+    const outcome = await tm.machine.confirmPaymentRequest();
+
+    expect(outcome).toEqual({ kind: 'handOver' });
+    // Its own completion, never the generic `sendComplete`: that step's
+    // handler routes a finished send to whoever it was addressed to (a
+    // contact's DM), and this token is addressed to nobody.
+    tm.assertStep('paymentRequestHandOver');
+    expect(tm.handlerCalls.at(-1)).toEqual({
+      step: 'paymentRequestHandOver',
+      data: { historyEntry },
+    });
+    expect(tm.handlerCalls.some((c) => c.step === 'sendComplete')).toBe(false);
+    // Pay opened a processing indicator as a payment request. The hand-over
+    // closes that same indicator (same variant, mint, amount and unit),
+    // without a success: nothing was delivered, the token screen says what to
+    // do. It is never reported as confirmed, under any variant.
+    const said = (key: string) => tm.notificationCalls.filter((c) => c.key === key);
+    const [opened] = said('onPaymentProcessing').map((c) => c.data as { previewId: string });
+    const identity = {
+      previewId: opened!.previewId,
+      variant: 'paymentRequest',
+      mintUrl: MINT1,
+      amount: 100,
+      unit: 'sat',
+    };
+    expect(said('onPaymentProcessing').map((c) => c.data)).toEqual([identity]);
+    expect(said('onPaymentHandedOver').map((c) => c.data)).toEqual([identity]);
+    expect(said('onPaymentCancelled').map((c) => c.data)).toEqual([identity]);
+    expect(said('onPaymentConfirmed')).toEqual([]);
+    expect(said('onPaymentFailed')).toEqual([]);
+    // The send is still announced as a transaction, for its scan provenance.
+    expect(said('onTransactionCreated').map((c) => c.data)).toMatchObject([
+      { transactionId: 'send:op-1', type: 'send' },
+    ]);
+    // The token is out: a second Pay does nothing.
+    expect(await tm.machine.confirmPaymentRequest()).toEqual({ kind: 'ignored' });
+    expect(tm.operationCalls.filter((c) => c.name === 'executePaymentRequest')).toHaveLength(1);
+    // Nor does an amount entered on a screen left underneath carry this
+    // flow on: the token is made, and only another flow leaves it.
+    await tm.machine.enterAmount({ value: 5, unit: 'sat' }, MINT1);
+    tm.assertStep('paymentRequestHandOver');
+    expect(tm.handlerCalls.at(-1)?.step).toBe('paymentRequestHandOver');
   });
 });

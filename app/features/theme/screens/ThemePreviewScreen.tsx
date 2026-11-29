@@ -22,7 +22,8 @@ import { Screen } from '@/shared/ui/composed/Screen';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { useLifecycleLogger, log } from '@/shared/lib/logger';
+import { useLifecycleLogger, log, redactError } from '@/shared/lib/logger';
+import { staticPopup } from '@/shared/lib/popup';
 import { UnitPreviewCard } from '@/features/theme/components/UnitPreviewCard';
 import { useThemeDraft } from '@/features/theme/lib/themeDraft';
 import { useAlbumList } from '@/features/theme/lib/useAlbumList';
@@ -32,6 +33,7 @@ import {
   unitDefinition,
   type SwitchableUnit,
 } from 'wallet/units';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 // Preview unit list — broader than the wallet's live ACCOUNTS so users can
 // theme units that don't exist yet.
@@ -95,7 +97,6 @@ export function ThemePreviewScreen() {
   const cardWidth = Math.min(CARD_MAX_WIDTH, screenWidth * CARD_SCREEN_RATIO);
   const cardHeight = cardWidth * CARD_RATIO;
 
-  const draftActive = useThemeDraft((s) => s.active);
   const activeAlbumSlug = useThemeDraft((s) => s.activeAlbumSlug);
   const beginDraft = useThemeDraft((s) => s.beginDraft);
   const discard = useThemeDraft((s) => s.discard);
@@ -110,9 +111,11 @@ export function ThemePreviewScreen() {
   const { getAlbum } = useAlbumList();
   const album = activeAlbumSlug ? getAlbum(activeAlbumSlug) : undefined;
 
+  // On open only: Apply and Cancel end the draft while this screen is still
+  // closing, and that must not start another.
   useEffect(() => {
-    if (!draftActive) beginDraft();
-  }, [draftActive, beginDraft]);
+    if (!useThemeDraft.getState().active) beginDraft();
+  }, [beginDraft]);
 
   const handleCancel = useCallback(async () => {
     log.info('theme.preview.cancel');
@@ -120,10 +123,15 @@ export function ThemePreviewScreen() {
     router.back();
   }, [discard]);
 
-  const handleApply = useCallback(async () => {
+  // Close at once; the theme is saved once its primary wallpaper is on the
+  // phone, and a failed download says so with a Try again.
+  const handleApply = useCallback(() => {
     log.info('theme.preview.apply', { albumSlug: activeAlbumSlug });
-    // A Cancel during the download already closed the editor.
-    if (await commit()) router.back();
+    router.back();
+    void commit().catch((error: unknown) => {
+      log.error('theme.preview.apply_failed', { error: redactError(error) });
+      staticPopup('general-error');
+    });
   }, [commit, activeAlbumSlug]);
 
   const handleUnitPress = useCallback((unitId: string) => {
@@ -171,18 +179,20 @@ export function ThemePreviewScreen() {
             </BottomButtons>
           ) : null
         }>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          snapToInterval={cardWidth + CARD_GUTTER}
-          decelerationRate="fast"
-          contentContainerStyle={{
-            paddingHorizontal: (screenWidth - cardWidth) / 2,
-            gap: CARD_GUTTER,
-            paddingVertical: 16,
-          }}>
-          {cards}
-        </ScrollView>
+        <ScrollHapticsBoundary>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={cardWidth + CARD_GUTTER}
+            decelerationRate="fast"
+            contentContainerStyle={{
+              paddingHorizontal: (screenWidth - cardWidth) / 2,
+              gap: CARD_GUTTER,
+              paddingVertical: 16,
+            }}>
+            {cards}
+          </ScrollView>
+        </ScrollHapticsBoundary>
 
         <Text
           size={14}

@@ -13,7 +13,6 @@ describe("divisible proof denominations", () => {
         exactMatch: false,
         nearestLower: 16,
         nearestUpper: 18,
-        strategy: "denomination-greedy",
       });
     },
   );
@@ -28,7 +27,6 @@ describe("divisible proof denominations", () => {
       exactMatch: false,
       nearestLower: 1_999_998,
       nearestUpper: 2_000_000,
-      strategy: "denomination-greedy",
     });
   });
 
@@ -63,12 +61,12 @@ describe("divisible proof denominations", () => {
     );
   });
 
-  it("retains subset search for nondivisible denominations where greedy would miss the exact sum", () => {
+  it("with nondivisible denominations, offers only what the largest-first walk lands on", () => {
+    // 3 + 3 = 6 exists, but Coco's offline send takes the 4 and refuses.
     expect(composeSatoshis([4, 3, 3], 6)).toMatchObject({
-      exactMatch: true,
-      nearestLower: 6,
-      nearestUpper: 6,
-      strategy: "exhaustive",
+      exactMatch: false,
+      nearestLower: 4,
+      nearestUpper: 7,
     });
   });
 });

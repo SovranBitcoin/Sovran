@@ -24,7 +24,7 @@ jest.mock('@/shared/stores/global/profileStore', () => ({
 const mockUpdate = jest.fn();
 jest.mock('@/shared/lib/nostr/buildNostrDataLayer', () => ({
   buildNostrDataLayer: () => ({
-    cache: { profiles: { delete: mockDelete }, ingestProfileMetadata: mockIngest },
+    cache: { profiles: { delete: mockDelete }, ingestVerifiedProfiles: mockIngest },
   }),
 }));
 const mockIngest = jest.fn();

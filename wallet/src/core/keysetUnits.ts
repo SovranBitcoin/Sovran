@@ -1,30 +1,11 @@
-// ---------------------------------------------------------------------------
-// Keyset-units reach-in — the units a mint can actually issue
-//
-// Reaches past coco's mint service to the persisted keysets for one mint —
-// local DB read, no network. A mint can only issue units it holds keys for;
-// some mints advertise NUT-04/05 method-units without keysets (coco throws
-// "No valid keysets found" on attempt), so unit support must gate on the
-// real keyset units, mirroring coco's own WalletService validKeysets filter
-// (keypairs present + unit match). Shared by the wallet-context tracker and
-// the mint-list builder.
-// ---------------------------------------------------------------------------
+// The units a mint can actually issue: those it holds keys for. Some mints
+// advertise NUT-04/05 method-units without keysets (coco throws "No valid
+// keysets found" on attempt), so unit support gates on the stored keysets,
+// like coco's own WalletService validKeysets filter.
 
-import type { Keyset, Manager } from "@cashu/coco-core";
+import type { Manager } from "@cashu/coco-core";
 
-/** Shared local keyset read for unit availability and payment-request fees. */
-export async function getMintKeysets(
-  manager: Manager,
-  mintUrl: string,
-): Promise<Keyset[]> {
-  return (
-    manager as unknown as {
-      mintService: {
-        keysetRepo: { getKeysetsByMintUrl(mintUrl: string): Promise<Keyset[]> };
-      };
-    }
-  ).mintService.keysetRepo.getKeysetsByMintUrl(mintUrl);
-}
+import { getMintKeysets } from "./cocoInternals";
 
 export async function getKeysetUnits(
   manager: Manager,

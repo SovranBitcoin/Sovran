@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AccessibilityActionEvent } from 'react-native';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
-import * as Clipboard from 'expo-clipboard';
 import {
   AnimatedQRCode,
   QRSpeedControls,
@@ -12,8 +11,7 @@ import {
 } from '@/shared/ui/composed/QRCode';
 import { View } from '@/shared/ui/primitives/View/View';
 import { PAYMENT_QR_PADDING, PaymentQRCodePlaceholder } from '@/shared/ui/composed/QRCodeFrame';
-import { copyPopup, type CopyTarget } from '@/shared/lib/popup';
-import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
+import { copyToClipboard, type CopyTarget } from '@/shared/lib/popup';
 import { Log, paymentLog } from '@/shared/lib/logger';
 
 import {
@@ -103,9 +101,7 @@ export function PaymentInfo({
       copyTarget,
       valueLength: selectedValue.length,
     });
-    await EnhancedHaptics.copyHaptic();
-    await Clipboard.setStringAsync(selectedValue);
-    copyPopup(copyTarget);
+    await copyToClipboard(selectedValue, copyTarget);
   }, [selectedValue, copyTarget]);
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
@@ -187,7 +183,7 @@ export function PaymentInfo({
           onAccessibilityAction={handleAccessibilityAction}
           importantForAccessibility="yes"
           collapsable={false}>
-          <Pressable accessible={false} onPress={handleCopyPress}>
+          <Pressable accessible={false} haptics={false} onPress={handleCopyPress}>
             <AnimatedQRCode
               padding={PAYMENT_QR_PADDING}
               unit={unit}

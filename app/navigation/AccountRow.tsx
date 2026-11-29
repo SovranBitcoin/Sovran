@@ -108,6 +108,9 @@ export function AccountRow({
         accessibilityState={{ selected: isActive, disabled: locked, busy: isPending }}
         disabled={locked}
         activeOpacity={1}
+        // The drawer ticks (selection) once it takes the switch or opens the
+        // menu; a press-in tap as well would double it.
+        haptics={false}
         onPress={() => onPress(profile)}
         onLongPress={() => onOpenMenu(profile, name)}
         className="min-w-0 flex-1">
@@ -176,6 +179,7 @@ export function AccountRow({
         accessibilityState={{ disabled: locked }}
         disabled={locked}
         hitSlop={4}
+        haptics={false}
         onPress={() => onOpenMenu(profile, name)}
         // The switching row stays bright, but its menu is locked: dim the button.
         className={`h-11 w-11 shrink-0 items-center justify-center rounded-full ${

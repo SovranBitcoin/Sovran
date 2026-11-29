@@ -26,6 +26,7 @@ let mockBalances: { byMintAndUnit: Record<string, Record<string, { total: number
 };
 let mockMints = [{ mintUrl: 'mint' }];
 const mockGetReadyProofs = jest.fn();
+const mockLogError = jest.fn();
 jest.mock('@cashu/coco-react', () => ({
   useManager: () => mockManager,
   useBalanceContext: () => ({ balances: mockBalances }),
@@ -36,12 +37,18 @@ jest.mock('wallet', () => ({
   deriveSupportedUnitsFromInfo: () => ['sat', 'usd'],
   pickHighestBalanceUnit: () => 'sat',
   toAccountUnit: (unit: string, testnut: boolean) => (testnut ? `t${unit}` : unit),
+  // The wallet's own grouping, over the proofs each test hands back.
+  readNotesByUnit: async (...args: unknown[]) =>
+    jest.requireActual('../../wallet/src/heldNotes').groupNotesByUnit(
+      (await mockGetReadyProofs(...args)).map((proof: { amount: number }) => ({
+        id: 'k',
+        ...proof,
+      })),
+      []
+    ),
 }));
 jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
   useIsTestnutMint: () => (mintUrl: string) => mintUrl.includes('testnut'),
-}));
-jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getReadyProofs: (...args: unknown[]) => mockGetReadyProofs(...args),
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => ({
   useMintStore: (selector: (state: { selectedMint?: string }) => unknown) => selector({}),
@@ -56,7 +63,12 @@ jest.mock('@/features/wallet/hooks/useActiveUnit', () => ({
 }));
 jest.mock('@/features/wallet/hooks/useMintKeysetUnits', () => ({ useMintKeysetUnits: () => ({}) }));
 jest.mock('@/shared/lib/logger', () => ({
-  walletLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn() },
+  walletLog: {
+    debug: jest.fn(),
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: (...args: unknown[]) => mockLogError(...args),
+  },
   initLog: jest.fn(),
   useInitMount: jest.fn(),
   mintUrlLogFields: () => ({}),
@@ -263,3 +275,32 @@ it.each([
     expect(result.current.unitBalances).toEqual(unitBalances);
   }
 );
+
+it('reports a mint whose notes cannot be read as unavailable, at error level, never as none', async () => {
+  mockLogError.mockClear();
+  mockGetReadyProofs.mockRejectedValue(new Error('database is locked'));
+  const { result } = renderHook(useWalletContext, { wrapper });
+  await act(async () => {});
+  expect(result.current.notesUnavailable).toEqual(['mint']);
+  // No entry at all: an empty list would read as "holds no notes".
+  expect(result.current.proofAmounts).toEqual({});
+  expect(mockLogError).toHaveBeenCalledWith(
+    'provider.wallet_context.notes_unavailable',
+    expect.objectContaining({ error: expect.any(Error) })
+  );
+});
+
+it("keeps every unit's notes beside the active unit's", async () => {
+  mockGetReadyProofs.mockResolvedValue([
+    { amount: 8 },
+    { amount: 2, unit: 'usd' },
+    { amount: 4, unit: 'sat' },
+  ]);
+  const { result } = renderHook(useWalletContext, { wrapper });
+  await act(async () => {});
+  expect(result.current.proofAmountsByUnit).toEqual({
+    sat: { mint: [4, 8] },
+    usd: { mint: [2] },
+  });
+  expect(result.current.notesUnavailable).toEqual([]);
+});

@@ -259,3 +259,59 @@ describe('AmountSelector lock', () => {
     expect(amountEntry.props.extraButtons).toEqual([]);
   });
 });
+
+describe('AmountSelector npub.cash fallback wording', () => {
+  const FALLBACK =
+    "Pay npub1ex@npub.cash. They haven't published a Lightning address. npub.cash accepts payments for any Nostr key, but only they can claim it, so check they use it.";
+  const lightningDescription = async (recipientAddressUnsettled: boolean) => {
+    const actions: React.ComponentProps<typeof AmountSelector>['actions'] = {
+      setInput: action(true),
+      toggle: action(true),
+      next: {
+        ...action(true),
+        variants: [
+          { id: 'ecash', label: 'as Ecash', available: true },
+          {
+            id: 'lightning',
+            label: 'as Lightning (npub.cash)',
+            description: FALLBACK,
+            isCaution: true,
+            available: true,
+          },
+        ],
+      },
+      paste: action(),
+      scanQr: action(),
+      cancel: action(),
+      back: action(),
+    };
+    let renderer: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <AmountSelector
+          entry={{ destination: 'sendEcash', rawInput: '40', numericValue: 40 }}
+          actions={actions}
+          transactionType="send"
+          recipientAddressUnsettled={recipientAddressUnsettled}
+        />
+      );
+    });
+    const lightning = renderer!.root
+      .findByType('div')
+      .props.nextVariants.find((v: { id: string }) => v.id === 'lightning');
+    expect(lightning).toMatchObject({ label: 'as Lightning (npub.cash)', isCaution: true });
+    return lightning.description as string;
+  };
+
+  it('a contact whose saved profile awaits re-validation is not said to have no address', async () => {
+    const description = await lightningDescription(true);
+    expect(description).not.toContain("haven't published");
+    expect(description).toBe(
+      'Pay npub1ex@npub.cash. npub.cash accepts payments for any Nostr key, but only they can claim it, so check they use it.'
+    );
+  });
+
+  it('a contact whose verified profile has no address keeps the wallet wording', async () => {
+    expect(await lightningDescription(false)).toBe(FALLBACK);
+  });
+});

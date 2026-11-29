@@ -18,7 +18,7 @@ import { ownProfileStatsCache } from '@/shared/lib/profile/ownProfileStatsStore'
 import { useProfileStore } from '@/shared/stores/global/profileStore';
 
 const mockFetchNostrProfile = jest.fn();
-const mockIngestResolvedProfiles = jest.fn();
+const mockIngestProfileHints = jest.fn();
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -32,7 +32,7 @@ jest.mock('@/shared/lib/apiClient', () => ({
   fetchNostrProfile: (...args: unknown[]) => mockFetchNostrProfile(...args),
 }));
 jest.mock('@/shared/lib/nostr/useEntityCache', () => ({
-  ingestResolvedProfiles: (...args: unknown[]) => mockIngestResolvedProfiles(...args),
+  ingestProfileHints: (...args: unknown[]) => mockIngestProfileHints(...args),
 }));
 
 const A = 'a1'.repeat(32);
@@ -46,7 +46,7 @@ beforeEach(() => {
     jest.spyOn(console, level).mockImplementation(() => undefined);
   }
   mockFetchNostrProfile.mockReset();
-  mockIngestResolvedProfiles.mockReset();
+  mockIngestProfileHints.mockReset();
   useProfileStore.setState({
     profiles: [
       {
@@ -92,8 +92,8 @@ describe('syncOwnProfiles', () => {
     expect(account(B)?.cachedPicture).toBeUndefined();
     expect(ownProfileStatsCache.getEntry(A)?.data).toEqual({ followers: 10, follows: 3 });
     expect(ownProfileStatsCache.getEntry(B)?.data).toEqual({ followers: 1, follows: 2 });
-    expect(mockIngestResolvedProfiles).toHaveBeenCalledTimes(1);
-    expect(mockIngestResolvedProfiles).toHaveBeenCalledWith({
+    expect(mockIngestProfileHints).toHaveBeenCalledTimes(1);
+    expect(mockIngestProfileHints).toHaveBeenCalledWith({
       [A]: { displayName: 'Alice', name: 'alice', picture: 'https://p/a1' },
       [B]: { displayName: 'bob', name: 'bob', picture: undefined },
     });
@@ -121,7 +121,7 @@ describe('syncOwnProfiles', () => {
     expect(account(A)).toMatchObject({ cachedDisplayName: 'old A', cachedPicture: 'https://p/a0' });
     expect(account(B)).toMatchObject({ cachedDisplayName: 'bob' });
     expect(ownProfileStatsCache.getEntry(A)).toBeUndefined();
-    expect(Object.keys(mockIngestResolvedProfiles.mock.calls[0][0])).toEqual([B]);
+    expect(Object.keys(mockIngestProfileHints.mock.calls[0][0])).toEqual([B]);
   });
 
   it('writes no counts unless both followers and follows are numbers', async () => {
@@ -143,6 +143,6 @@ describe('syncOwnProfiles', () => {
     useProfileStore.setState({ profiles: [] });
     await syncOwnProfiles();
     expect(mockFetchNostrProfile).not.toHaveBeenCalled();
-    expect(mockIngestResolvedProfiles).not.toHaveBeenCalled();
+    expect(mockIngestProfileHints).not.toHaveBeenCalled();
   });
 });

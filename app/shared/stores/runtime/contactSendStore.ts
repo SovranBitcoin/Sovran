@@ -15,7 +15,10 @@ import { storeLog } from '@/shared/lib/logger';
  * over the BLE mesh). It carries no funds-routing risk on its own — delivery is
  * an encrypted DM to the contact's own npub — but it is still payment ROUTING
  * context, so it MUST be cleared at every payment root via
- * `clearPaymentContext`.
+ * `clearPaymentContext`, and it is dropped whenever another destination
+ * resolves (`onScanResolved`). It only ARMS the delivery: the token goes to
+ * the recipient the finished send names, and only when that is this contact
+ * (`sendRouteOf`).
  */
 export interface ContactSendTarget {
   /** Recipient Nostr pubkey (hex). */

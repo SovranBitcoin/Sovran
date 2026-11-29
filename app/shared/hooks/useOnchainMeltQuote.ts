@@ -48,6 +48,8 @@ interface MeltQuoteWatchCtx {
   setOffchainSettled: (settled: boolean) => void;
   persistedVerdictRef: MutableRefObject<boolean>;
   entrySettledRef: MutableRefObject<boolean>;
+  /** The page is focused and the app in the foreground; the poll skips ticks otherwise. */
+  activeRef: MutableRefObject<boolean>;
   annotatedOutpointForQuoteRef: MutableRefObject<string | null>;
   annotatedVerdictForQuoteRef: MutableRefObject<string | null>;
   annotatedDestinationForQuoteRef: MutableRefObject<string | null>;
@@ -65,6 +67,7 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
     setOffchainSettled,
     persistedVerdictRef,
     entrySettledRef,
+    activeRef,
     annotatedOutpointForQuoteRef,
     annotatedVerdictForQuoteRef,
     annotatedDestinationForQuoteRef,
@@ -78,6 +81,9 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
   // fails nothing else is scheduled, so it has to be tried again.
   let awaitingVerdict = false;
   let failedVerdictReads = 0;
+  // One read at a time: a tick that lands while a slow read is still out is
+  // skipped, so an older answer can never be applied over a newer one.
+  let inFlight = false;
   // Captured once per quote: an entry that was already finalized needs only
   // one fresh PAID-no-outpoint read (coco's finalize check was the other).
   const requiredVerdictReads = entrySettledRef.current ? 1 : 2;
@@ -98,6 +104,7 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
     }
   };
   const fetchQuote = async () => {
+    inFlight = true;
     setIsLoading(true);
     try {
       const result = await manager.quotes.melt.refresh({ mintUrl, quoteId });
@@ -207,6 +214,7 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
         }, wait);
       }
     } finally {
+      inFlight = false;
       if (mounted) setIsLoading(false);
     }
   };
@@ -214,7 +222,9 @@ function watchOnchainMeltQuote(ctx: MeltQuoteWatchCtx): () => void {
   // A persisted settled-off-chain verdict is terminal: one self-heal refresh
   // (in case the mint published the outpoint late) instead of polling.
   if (!persistedVerdictRef.current) {
-    interval = setInterval(() => void fetchQuote(), MELT_QUOTE_POLL_MS);
+    interval = setInterval(() => {
+      if (activeRef.current && !inFlight) void fetchQuote();
+    }, MELT_QUOTE_POLL_MS);
   }
   return () => {
     mounted = false;
@@ -254,6 +264,12 @@ export function useOnchainMeltQuote(
      * 3s-refetch debounce reserved for melts settling live.
      */
     entrySettledAtMount?: boolean;
+    /**
+     * The page is focused and the app is in the foreground (default true).
+     * While false the 12 s poll skips its ticks; it picks up again at the
+     * next tick, without restarting the watch.
+     */
+    active?: boolean;
   }
 ): {
   outpoint: string | null;
@@ -290,6 +306,7 @@ export function useOnchainMeltQuote(
   // lands mid-session (e.g. the melt-op:finalized writer fires while open).
   const persistedVerdictRef = useLatestRef(persistedVerdict);
   const entrySettledRef = useLatestRef(opts?.entrySettledAtMount === true);
+  const activeRef = useLatestRef(opts?.active !== false);
 
   useEffect(() => {
     if (!manager || !mintUrl || !quoteId) {
@@ -308,11 +325,12 @@ export function useOnchainMeltQuote(
       setOffchainSettled,
       persistedVerdictRef,
       entrySettledRef,
+      activeRef,
       annotatedOutpointForQuoteRef,
       annotatedVerdictForQuoteRef,
       annotatedDestinationForQuoteRef,
     });
-  }, [manager, mintUrl, quoteId, persistedVerdictRef, entrySettledRef]);
+  }, [manager, mintUrl, quoteId, persistedVerdictRef, entrySettledRef, activeRef]);
 
   const readString = (key: string): string | null => {
     const value = quote?.[key];

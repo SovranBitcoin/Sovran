@@ -8,6 +8,7 @@ import { useStylePaint } from '@/shared/styles/appStyle';
 import { Button } from '@/shared/ui/primitives/Button';
 import { Switch as HeroSwitch } from '@/shared/ui/primitives/Switch';
 import * as Clipboard from 'expo-clipboard';
+import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import {
   log,
   useLifecycleLogger,
@@ -135,6 +136,7 @@ async function shareStorageDumpAction(io: {
 async function copyCocoReportAction(setError: SetError): Promise<void> {
   try {
     await Clipboard.setStringAsync(buildCocoFeedbackReport());
+    void EnhancedHaptics.copyHaptic();
     Alert.alert('Copied', 'coco v2 feedback report copied — paste into a cashubtc/coco issue.');
   } catch (copyError) {
     setError(copyError instanceof Error ? copyError.message : 'Copy failed');
@@ -148,6 +150,7 @@ async function copyDebugLogsAction(io: {
   io.setIsCopyingLogs(true);
   try {
     await Clipboard.setStringAsync(log.dumpForLLM());
+    void EnhancedHaptics.copyHaptic();
     Alert.alert('Copied', 'Debug logs copied to clipboard.');
   } catch (copyError) {
     io.setError(copyError instanceof Error ? copyError.message : 'Copy failed');
@@ -441,6 +444,8 @@ export const SettingsStorageScreen = () => {
                 testID="settings-storage-copy-debug-logs"
                 accessibilityLabel="Copy Debug Logs"
                 accessibilityState={{ disabled: isCopyingLogs, busy: isCopyingLogs }}
+                // The copy's success is this button's one haptic.
+                haptics={false}
                 onPress={handleCopyDebugLogs}>
                 <PillButton.Label>
                   {isCopyingLogs ? 'Copying...' : 'Copy Debug Logs'}
@@ -451,6 +456,7 @@ export const SettingsStorageScreen = () => {
                 size="compact"
                 text="Copy coco v2 Report"
                 testID="settings-storage-copy-coco-report"
+                haptics={false}
                 onPress={handleCopyCocoReport}
               />
             </View>

@@ -1,7 +1,7 @@
 /**
  * The BitChat bridge (`bitchat-module`'s TypeScript facade) and the account
  * provider that listens to it: how a BLE start and stop are checked and
- * queued, how a public-mesh lease restarts the mesh, how native events reach
+ * queued, how it joins the public mesh, how native events reach
  * JS listeners (and which are dropped), what changes when another account
  * starts, and what `useBitchatAccountServices` mounts and removes.
  *
@@ -64,11 +64,9 @@ const JEST_PLATFORM = Platform.OS;
 Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
 /* eslint-disable @typescript-eslint/no-require-imports */
 const {
-  acquirePublicBLEMesh,
   addBLEDeliveryStatusListener,
   addBLEMessageListener,
   addBLEPrivateMessageListener,
-  isPublicBLEMesh,
   startBLE,
   stopBLE,
 } = require('bitchat-module') as typeof import('bitchat-module');
@@ -89,7 +87,12 @@ const IDENTITY = {
   noisePrivateKeyHex: HEX('b'),
   signingPrivateKeyHex: HEX('c'),
 };
-const REQUEST = { nickname: 'Tester', profileScope: 'profile-0', identityMaterial: IDENTITY };
+const REQUEST = {
+  nickname: 'Tester',
+  profileScope: 'profile-0',
+  identityMaterial: IDENTITY,
+  publicMesh: () => false,
+};
 const PEER = '0123456789abcdef';
 
 function deferred<T = void>() {
@@ -124,9 +127,7 @@ beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
 
-const leases: (() => void)[] = [];
 beforeEach(async () => {
-  while (leases.length) leases.pop()!();
   await stopBLE();
   jest.clearAllMocks();
   useBitchatDmMessagesStore.setState({ byPeer: {} });
@@ -209,53 +210,20 @@ describe('starting and stopping the mesh', () => {
   });
 });
 
-describe('public mesh leases', () => {
-  it('a lease restarts the running mesh with wallet discovery off; its release restarts it with discovery on', async () => {
-    await startBLE(REQUEST);
-    expect(isPublicBLEMesh()).toBe(false);
-
-    const release = acquirePublicBLEMesh();
-    await stopQueueSettled();
-    expect(isPublicBLEMesh()).toBe(true);
-
-    release();
-    await stopQueueSettled();
-    expect(isPublicBLEMesh()).toBe(false);
-    expect(walletDiscoveryArgs()).toEqual([true, false, true]);
-  });
-
-  it('stays public until the last of two leases is released', async () => {
-    await startBLE(REQUEST);
-    const first = acquirePublicBLEMesh();
-    const second = acquirePublicBLEMesh();
-    first();
-    await stopQueueSettled();
-    expect(isPublicBLEMesh()).toBe(true);
-
-    second();
-    await stopQueueSettled();
-    expect(walletDiscoveryArgs()).toEqual([true, false, false, false, true]);
-  });
-
-  it('after a stop, a lease neither starts the mesh nor restarts it on release', async () => {
-    await startBLE(REQUEST);
-    await stopBLE();
-    mockNative.startBLE.mockClear();
-
-    const release = acquirePublicBLEMesh();
-    leases.push(release);
-    await stopQueueSettled();
-
-    expect(isPublicBLEMesh()).toBe(true);
-    expect(mockNative.startBLE).not.toHaveBeenCalled();
-  });
-
-  it('a start made while a lease is held starts with wallet discovery off', async () => {
-    leases.push(acquirePublicBLEMesh());
-
-    await startBLE(REQUEST);
+describe('the public mesh', () => {
+  it('starts with wallet discovery off when asked to join the public mesh', async () => {
+    await startBLE({ ...REQUEST, publicMesh: () => true });
 
     expect(walletDiscoveryArgs()).toEqual([false]);
+  });
+
+  it('asks when native is called, not when the start is queued', async () => {
+    let publicMesh = true;
+    const started = startBLE({ ...REQUEST, publicMesh: () => publicMesh });
+    publicMesh = false;
+    await started;
+
+    expect(walletDiscoveryArgs()).toEqual([true]);
   });
 });
 
@@ -445,7 +413,3 @@ describe('without the native module', () => {
     });
   });
 });
-
-async function stopQueueSettled() {
-  for (let i = 0; i < 10; i += 1) await Promise.resolve();
-}

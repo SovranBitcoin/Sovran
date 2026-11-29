@@ -3,7 +3,7 @@ import { useNip05Verification } from '@/shared/hooks/useNip05Verification';
 import { loadNpcIdentity } from '@/shared/lib/cashu/npcIdentity';
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { errAsync, okAsync } from 'neverthrow';
+import { err, errAsync, okAsync, ResultAsync } from 'neverthrow';
 import { SettingsEditProfileScreen } from '@/features/settings/screens/SettingsEditProfileScreen';
 import {
   loadOwnProfileMetadata,
@@ -190,6 +190,44 @@ it('shows save-time base failure inline and retries the shared loader without lo
     })
   );
   expect(guardedRouter.back).toHaveBeenCalledTimes(1);
+});
+
+it('stays open while the save is sending, and keeps the edits with the failure when it is refused', async () => {
+  let refuse!: () => void;
+  jest.mocked(publishOwnProfileMetadata).mockImplementation((args) => {
+    // A caller that asks to hear of signing must not close on it: not saved yet.
+    const { onCommitted } = args as { onCommitted?: () => void };
+    onCommitted?.();
+    return new ResultAsync(
+      new Promise((resolve) => {
+        refuse = () => resolve(err({ type: 'all-failed', relayResults: [] }));
+      })
+    );
+  });
+  const control = (testID: string) => renderer.root.findByProps({ testID });
+  jest.mocked(loadOwnProfileMetadata).mockResolvedValue({
+    status: 'found',
+    snapshot: { content: { name: 'Old' }, createdAt: 10, eventId: 'b'.repeat(64) },
+  });
+  await act(async () => {
+    renderer = TestRenderer.create(<SettingsEditProfileScreen />);
+  });
+  act(() => void control('edit-profile-name').props.onChangeText('Renamed'));
+  let saving!: Promise<unknown>;
+  act(() => {
+    saving = control('edit-profile-save').props.onPress();
+  });
+  expect(control('edit-profile-save').props.loading).toBe(true);
+  expect(guardedRouter.back).not.toHaveBeenCalled();
+
+  await act(async () => {
+    refuse();
+    await saving;
+  });
+  expect(guardedRouter.back).not.toHaveBeenCalled();
+  expect(control('edit-profile-name').props.value).toBe('Renamed');
+  expect(control('edit-profile-save').props.disabled).toBe(false);
+  expect(paramPopup).toHaveBeenCalledWith('engagement-update-failed', 'profile', expect.anything());
 });
 
 it('validates the addresses, fills npub.cash in one tap, and publishes normalised values', async () => {

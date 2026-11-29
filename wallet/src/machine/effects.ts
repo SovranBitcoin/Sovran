@@ -1,9 +1,21 @@
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 
-import { failureText, isMintOfflineError } from '../errors';
+import { getPaymentCopy } from '../copy';
+import {
+  failureText,
+  isMintOfflineError,
+  offlineSendRefusal,
+  SendHeldError,
+  type OfflineSendRefusal,
+  heldOperationIdOf,
+  RESERVATION_HELD,
+  failedOperationOf,
+  tagFailedOperation,
+} from '../errors';
 import { t } from '../formatting/locales';
 import { errField, logger, mintUrlFields } from '../logger';
 import { parseHistoryEntryOnce } from '../operations/historyEntry';
+import { withRollbackIntent } from '../operations/rollbackIntent';
 import { isLockedSend, type P2pkLockSpec } from '../p2pk';
 import { buildChooseProofsData, buildProofSuggestions } from './amountFallback';
 import type {
@@ -22,6 +34,9 @@ type TransactionCreatedNotificationData = Parameters<
 type PaymentConfirmedNotificationData = Parameters<
   NonNullable<NotificationHandlerMap['onPaymentConfirmed']>
 >[0];
+type PaymentCancelledNotificationData = Parameters<
+  NonNullable<NotificationHandlerMap['onPaymentCancelled']>
+>[0];
 type MeltQuoteCreatedNotificationData = Parameters<
   NonNullable<NotificationHandlerMap['onMeltQuoteCreated']>
 >[0];
@@ -32,10 +47,36 @@ type NfcWriteFailedNotificationData = Parameters<
   NonNullable<NotificationHandlerMap['onNfcWriteFailed']>
 >[0];
 
+const previewIds = new WeakMap<object, string>();
+let previewCount = 0;
+
+/**
+ * The identity of one preview: the step data a payment is confirmed from.
+ * Every payment notification of that confirm carries it. A refreshed quote
+ * is new step data, and so another preview.
+ */
+export function previewIdOf(stepData: object): string {
+  let id = previewIds.get(stepData);
+  if (!id) {
+    previewCount += 1;
+    id = `preview-${previewCount}`;
+    previewIds.set(stepData, id);
+  }
+  return id;
+}
+
 export type MachineEffectNotification =
   | {
       type: 'onPaymentConfirmed';
       data: PaymentConfirmedNotificationData;
+    }
+  | {
+      type: 'onPaymentCancelled';
+      data: PaymentCancelledNotificationData;
+    }
+  | {
+      type: 'onPaymentHandedOver';
+      data: Parameters<NonNullable<NotificationHandlerMap['onPaymentHandedOver']>>[0];
     }
   | {
       type: 'onTransactionCreated';
@@ -68,6 +109,7 @@ type PaymentRequestOperationResult = {
   historyEntry: string;
   rolledBack?: boolean;
   errorMessage?: string;
+  handOver?: boolean;
 };
 type ConfirmSendEffectPath = 'localFirst' | 'online' | 'offlineFallback';
 type ConfirmSendContextPatch = Partial<
@@ -168,6 +210,14 @@ type ConfirmPaymentRequestEffectSuccess =
       notifications: MachineEffectNotification[];
     }
   | {
+      /** No transport took the ecash: its token is shown to hand over. */
+      kind: 'handOver';
+      step: 'paymentRequestHandOver';
+      data: StepDataMap['paymentRequestHandOver'];
+      links: MachineEffectLink[];
+      notifications: MachineEffectNotification[];
+    }
+  | {
       kind: 'rolledBack';
       cause: Error;
       errorMessage?: string;
@@ -232,6 +282,13 @@ type NfcWriteBackEffectSuccess =
        * back either: the terminal may hold it.
        */
       delivered: boolean;
+      /**
+       * Set when the overtaken tap left ecash it could not release (a
+       * reservation that would not cancel, a token that could not be taken
+       * back). The machine belongs to another flow by now, so this is all
+       * that is left to do: tell the person.
+       */
+      notifications?: MachineEffectNotification[];
     };
 
 type NfcWriteBackEffectError = {
@@ -306,7 +363,10 @@ interface RunPaymentRequestReceiveEffectConfig {
 
 interface RunConfirmSendEffectConfig {
   data: StepDataMap['confirmSend'];
-  operations: Pick<MachineOperations, 'executeSend' | 'executeOfflineSend'>;
+  operations: Pick<
+    MachineOperations,
+    'executeSend' | 'executeOfflineSend' | 'readHeldNotes'
+  >;
   context: FlowContext;
   proofAmounts: number[];
   getOffline: () => boolean;
@@ -576,6 +636,7 @@ function buildConfirmMeltResult(
     {
       type: 'onPaymentConfirmed',
       data: {
+        previewId: previewIdOf(data),
         variant: 'melt',
         mintUrl: data.mintUrl,
         amount: data.amount,
@@ -641,6 +702,15 @@ function buildConfirmPaymentRequestResult(
   context: FlowContext,
 ): ConfirmPaymentRequestEffectSuccess {
   const parsed = parseHistoryEntryOnce(result.historyEntry);
+  // Pay opened the processing indicator as this payment: a payment request
+  // for this mint, amount and unit. Whatever closes it is reported the same.
+  const payment = {
+    previewId: previewIdOf(data),
+    variant: 'paymentRequest' as const,
+    mintUrl: data.mintUrl,
+    amount: data.amount,
+    unit: data.unit,
+  };
   const links: MachineEffectLink[] = parsed?.id
     ? [
         {
@@ -650,18 +720,22 @@ function buildConfirmPaymentRequestResult(
         },
       ]
     : [];
-  const notifications: MachineEffectNotification[] = [
-    {
-      type: 'onPaymentConfirmed',
-      data: {
-        variant: 'paymentRequest',
-        mintUrl: data.mintUrl,
-        amount: data.amount,
-        unit: data.unit,
-        historyEntry: result.historyEntry,
-      },
-    },
-  ];
+  const notifications: MachineEffectNotification[] = result.handOver
+    ? // Nothing was delivered, so there is no success to show: the
+      // indicator is closed, and the token screen that follows says the
+      // token is the payer's to hand over. Not `onPaymentConfirmed`: the
+      // host reads that as a delivery ("Sent"), and records the send as one.
+      // Named for what it is first, so the close is not read as a cancel.
+      [
+        { type: 'onPaymentHandedOver', data: payment },
+        { type: 'onPaymentCancelled', data: payment },
+      ]
+    : [
+        {
+          type: 'onPaymentConfirmed',
+          data: { ...payment, historyEntry: result.historyEntry },
+        },
+      ];
 
   if (parsed?.id) {
     notifications.push({
@@ -688,6 +762,16 @@ function buildConfirmPaymentRequestResult(
     notifications: summarizeNotifications(notifications),
     context: summarizeContext(context),
   });
+
+  if (result.handOver) {
+    return {
+      kind: 'handOver',
+      step: 'paymentRequestHandOver',
+      data: { historyEntry: result.historyEntry },
+      links,
+      notifications,
+    };
+  }
 
   return {
     kind: 'completed',
@@ -721,6 +805,7 @@ function buildNfcWriteBackResult(
     {
       type: 'onPaymentConfirmed',
       data: {
+        previewId: previewIdOf(data),
         variant: 'send',
         mintUrl: data.mintUrl,
         amount: data.amount,
@@ -774,6 +859,10 @@ function buildNfcWriteBackError(args: {
   rolledBack: boolean;
   stage: 'prepare' | 'write';
   locale: string;
+  /** The send that may still hold ecash, for the notice to open. */
+  operationId?: string;
+  /** The send Coco had created, when one was. */
+  failed?: { mintUrl: string; operationId: string };
 }): NfcWriteBackEffectError {
   const tokenOutstanding = args.stage === 'write' && !args.rolledBack;
   // The cause is logged below; what the person needs is that the payment
@@ -807,6 +896,8 @@ function buildNfcWriteBackError(args: {
           authored,
           rolledBack: args.rolledBack,
           stage: args.stage,
+          ...(args.operationId ? { operationId: args.operationId } : {}),
+          ...(args.failed ? { failed: args.failed } : {}),
         },
       },
     ],
@@ -873,6 +964,8 @@ function buildSendCompleteResult(args: {
 function executeSendOperation(
   operation: SendOperation,
   data: StepDataMap['confirmSend'],
+  /** The flow's unit: the one the amount and the proofs it was checked against are in. */
+  unit: string,
   options?: { p2pkLockPubkey?: string; p2pkLock?: P2pkLockSpec },
   path: ConfirmSendEffectPath = 'online',
 ): ResultAsync<SendOperationResult, unknown> {
@@ -880,6 +973,7 @@ function executeSendOperation(
     path,
     ...mintUrlFields(data.mintUrl),
     amount: data.amount,
+    unit,
     hasMemo: !!data.memo,
     p2pkLocked: isLockedSend(options ?? {}),
     hasLocktime: !!options?.p2pkLock?.locktimeSec,
@@ -892,6 +986,7 @@ function executeSendOperation(
       operation({
         mintUrl: data.mintUrl,
         amount: data.amount,
+        unit,
         ...(data.memo ? { memo: data.memo } : {}),
         ...(isLockedSend(options ?? {}) ? options : {}),
       }),
@@ -908,15 +1003,38 @@ function executeSendOperation(
   )();
 }
 
+/** What the person is told when Coco will not make the send from stored proofs. */
+const OFFLINE_REFUSAL_COPY = {
+  no_exact_match: {
+    title: 'send.offlineRefused.noExactMatch.title',
+    description: 'send.offlineRefused.noExactMatch.description',
+  },
+  unsupported_option: {
+    title: 'send.offlineRefused.unsupportedOption.title',
+    description: 'send.offlineRefused.unsupportedOption.description',
+  },
+} as const satisfies Record<OfflineSendRefusal, unknown>;
+
 function toConfirmSendEffectError(args: {
   cause: unknown;
   locale: string;
   contextPatch?: ConfirmSendContextPatch;
+  /** What the local send threw, when it ran. */
+  localFailure?: unknown;
   fallbackFailure?: unknown;
 }): ConfirmSendEffectError {
   const mintUnreachable = isMintOfflineError(args.cause);
+  // Coco's refusal to make the amount from its notes is why the send stopped,
+  // where the ordinary send could not ask the mint: "mint unreachable" alone
+  // leaves out that the amount is the problem. Where the mint did answer, its
+  // reason is told: "once the mint can be reached" would not be true.
+  const localOnly = mintUnreachable || args.cause === args.localFailure;
+  const refusal = args.localFailure && localOnly
+    ? offlineSendRefusal(args.localFailure, true)
+    : offlineSendRefusal(args.cause);
   logger.warn('effects.confirmSend.error', {
     mintUnreachable,
+    offlineSendRefusal: refusal,
     contextPatched: !!args.contextPatch,
     fallbackFailed: !!args.fallbackFailure,
     error: errField(args.cause),
@@ -924,20 +1042,47 @@ function toConfirmSendEffectError(args: {
       ? errField(args.fallbackFailure)
       : undefined,
   });
-  const failure = mintUnreachable
-    ? { message: t('MINT_UNREACHABLE', args.locale), authored: true }
-    : failureText(args.cause, t('SEND_FAILED', args.locale));
+  const copy = refusal ? OFFLINE_REFUSAL_COPY[refusal] : null;
+  const failure = copy
+    ? {
+        message: getPaymentCopy(copy.description, undefined, {
+          locale: args.locale,
+        }),
+        authored: true,
+      }
+    : mintUnreachable
+      ? { message: t('MINT_UNREACHABLE', args.locale), authored: true }
+      : failureText(args.cause, t('SEND_FAILED', args.locale));
+  const failed = failedOperationOf(args.cause);
   return {
     kind: 'failed',
     cause: args.cause,
     data: {
       code: 'SEND_FAILED',
       message: failure.message,
-      ...(mintUnreachable || failure.authored
+      ...(mintUnreachable || failure.authored || failed
         ? {
             data: {
               ...(mintUnreachable ? { mintUnreachable: true } : {}),
               ...(failure.authored ? { authored: true } : {}),
+              ...(args.cause instanceof SendHeldError
+                ? {
+                    heldOperationId: args.cause.operationId,
+                    title: args.cause.title,
+                  }
+                : {}),
+              ...(copy && refusal
+                ? {
+                    offlineSendRefusal: refusal,
+                    title: getPaymentCopy(copy.title, undefined, {
+                      locale: args.locale,
+                    }),
+                  }
+                : {}),
+              // The send Coco had prepared: its rollback is told under it.
+              ...(failed
+                ? { mintUrl: failed.mintUrl, operationId: failed.operationId }
+                : {}),
             },
           }
         : {}),
@@ -981,8 +1126,20 @@ function handleConfirmSendFailure(args: {
   locale: string;
   forceLocalSend: boolean;
   shouldCreateLocalTokenFirst: boolean;
+  /**
+   * Coco already refused to make this amount from stored proofs, and the
+   * ordinary send was tried in its place: neither is tried again.
+   */
+  localRefused?: boolean;
+  /** What the local send threw. Kept through the online fallback: if that fails too, the refusal is still what the person is told. */
+  localFailure?: unknown;
+  /** The same error, when the local send ran as the fallback for an unreachable mint. */
+  fallbackFailure?: unknown;
 }): ResultAsync<ConfirmSendEffectSuccess, ConfirmSendEffectError> {
   const { config } = args;
+  const localRefusal = args.localFailure
+    ? offlineSendRefusal(args.localFailure, true)
+    : null;
   logger.warn('effects.confirmSend.failure', {
     ...mintUrlFields(config.data.mintUrl),
     amount: config.data.amount,
@@ -997,6 +1154,13 @@ function handleConfirmSendFailure(args: {
   if (config.isStale('executeSend.catch')) {
     logger.info('effects.confirmSend.stale', { op: 'executeSend.catch' });
     return okAsync({ kind: 'stale' } as const);
+  }
+  // The refused send is still prepared and holds its notes: nothing else is
+  // tried over it, and the person is told where to release them.
+  if (args.cause instanceof SendHeldError) {
+    return errAsync(
+      toConfirmSendEffectError({ cause: args.cause, locale: args.locale }),
+    );
   }
 
   const contextPatch = buildMintUnreachableContextPatch({
@@ -1025,7 +1189,61 @@ function handleConfirmSendFailure(args: {
     );
   }
 
+  // The screen called the amount exact, and Coco, which holds the proofs,
+  // did not: the screen's copy of them was out of date. Nothing was reserved,
+  // so with a mint to ask the ordinary send makes the amount, by swap if it
+  // has to. With none, the refusal is what the person is told.
+  const appOffline = config.getOffline() || config.context.offline === true;
   if (
+    !args.localRefused &&
+    args.shouldCreateLocalTokenFirst &&
+    localRefusal === 'no_exact_match' &&
+    !appOffline &&
+    config.context.mintUnreachableConfirmed !== true
+  ) {
+    logger.info('effects.confirmSend.localRefused.onlineFallback', {
+      ...mintUrlFields(config.data.mintUrl),
+      amount: config.data.amount,
+      unit: config.context.unit,
+    });
+    return executeSendOperation(
+      config.operations.executeSend,
+      config.data,
+      config.context.unit,
+      undefined,
+      'online',
+    )
+      .andThen((result) => {
+        if (config.isStale('executeSend.afterLocalRefusal')) {
+          logger.info('effects.confirmSend.stale', {
+            op: 'executeSend.afterLocalRefusal',
+            path: 'online',
+          });
+          return okAsync({ kind: 'stale' } as const);
+        }
+        return okAsync(
+          buildSendCompleteResult({
+            path: 'online',
+            result,
+            data: config.data,
+            context: config.context,
+            createdOffline: false,
+            mintWasOffline: false,
+          }),
+        );
+      })
+      .orElse((cause) =>
+        handleConfirmSendFailure({
+          ...args,
+          cause,
+          shouldCreateLocalTokenFirst: false,
+          localRefused: true,
+        }),
+      );
+  }
+
+  if (
+    !args.localRefused &&
     !args.shouldCreateLocalTokenFirst &&
     isMintOfflineError(args.cause) &&
     config.operations.executeOfflineSend &&
@@ -1047,6 +1265,7 @@ function handleConfirmSendFailure(args: {
       return executeSendOperation(
         config.operations.executeOfflineSend,
         config.data,
+        config.context.unit,
         undefined,
         'offlineFallback',
       )
@@ -1081,54 +1300,88 @@ function handleConfirmSendFailure(args: {
             return okAsync({ kind: 'stale' } as const);
           }
 
-          return errAsync(
-            toConfirmSendEffectError({
-              cause: args.cause,
-              locale: args.locale,
-              contextPatch,
-              fallbackFailure,
-            }),
-          );
+          // Refused: the tail below reads the notes again and says so, or
+          // that this send could not be cancelled and still holds them.
+          return handleConfirmSendFailure({
+            ...args,
+            cause: fallbackFailure instanceof SendHeldError ? fallbackFailure : args.cause,
+            localRefused: true,
+            localFailure: fallbackFailure,
+            fallbackFailure,
+          });
         });
     }
   }
 
-  if (config.proofAmounts.length > 0) {
-    const built = buildProofSuggestions(
-      config.proofAmounts,
-      config.data.amount,
-    );
-    if (!built.exactMatch && built.hasSuggestion) {
-      logger.info('effects.confirmSend.chooseProofs', {
-        ...mintUrlFields(config.data.mintUrl),
-        amount: config.data.amount,
-        unit: effectiveContext.unit,
-        proofCount: config.proofAmounts.length,
-        contextPatched: !!contextPatch,
-      });
-      return okAsync({
-        kind: 'chooseProofs' as const,
-        step: 'chooseProofs' as const,
-        data: buildChooseProofsData({
-          mintUrl: config.data.mintUrl,
+  return notesAfterRefusal(config, localRefusal).andThen((notes) => {
+    if (notes === 'stale') return okAsync({ kind: 'stale' } as const);
+    if (notes.length > 0) {
+      const built = buildProofSuggestions(notes, config.data.amount);
+      if (!built.exactMatch && built.hasSuggestion) {
+        logger.info('effects.confirmSend.chooseProofs', {
+          ...mintUrlFields(config.data.mintUrl),
           amount: config.data.amount,
           unit: effectiveContext.unit,
-          proofAmounts: config.proofAmounts,
-          suggestions: built.suggestions,
-          ctx: effectiveContext,
-        }),
-        ...(contextPatch ? { context: contextPatch } : {}),
-      });
+          proofCount: notes.length,
+          contextPatched: !!contextPatch,
+          localRefusal,
+        });
+        return okAsync({
+          kind: 'chooseProofs' as const,
+          step: 'chooseProofs' as const,
+          data: buildChooseProofsData({
+            mintUrl: config.data.mintUrl,
+            amount: config.data.amount,
+            unit: effectiveContext.unit,
+            proofAmounts: notes,
+            suggestions: built.suggestions,
+            ctx: effectiveContext,
+          }),
+          ...(contextPatch ? { context: contextPatch } : {}),
+        });
+      }
     }
-  }
 
-  return errAsync(
-    toConfirmSendEffectError({
-      cause: args.cause,
-      locale: args.locale,
-      contextPatch,
-    }),
-  );
+    return errAsync(
+      toConfirmSendEffectError({
+        cause: args.cause,
+        locale: args.locale,
+        contextPatch,
+        localFailure: args.localFailure,
+        fallbackFailure: args.fallbackFailure,
+      }),
+    );
+  });
+}
+
+/**
+ * The notes to build suggestions from once a send has failed: read again from
+ * the wallet's store after Coco refused the local send, since the screen's
+ * were then out of date; the screen's where there is no such read or it fails.
+ */
+function notesAfterRefusal(
+  config: RunConfirmSendEffectConfig,
+  localRefusal: OfflineSendRefusal | null,
+): ResultAsync<number[] | 'stale', never> {
+  const read = config.operations.readHeldNotes;
+  if (localRefusal !== 'no_exact_match' || !read) {
+    return okAsync(config.proofAmounts);
+  }
+  return ResultAsync.fromPromise(
+    read({ mintUrl: config.data.mintUrl, unit: config.context.unit }),
+    (cause) => cause,
+  )
+    .map((notes): number[] | 'stale' =>
+      config.isStale('readHeldNotes') ? 'stale' : notes,
+    )
+    .orElse((cause) => {
+      logger.error('effects.confirmSend.readHeldNotes.failed', {
+        ...mintUrlFields(config.data.mintUrl),
+        unit: config.context.unit,
+        error: errField(cause),
+      });
+      return okAsync<number[] | 'stale', never>(config.proofAmounts);
+    });
 }
 
 export function runMintQuoteEffect({
@@ -1485,9 +1738,15 @@ export function runConfirmPaymentRequestEffect({
           hasErrorMessage: !!result.errorMessage,
           ...summarizeHistoryEntry(result.historyEntry),
         });
+        // The send was created and taken back: its failure names it.
+        const cause = new Error(result.errorMessage ?? 'Delivery failed');
+        const operationId = parseHistoryEntryOnce(result.historyEntry)?.operationId;
+        if (typeof operationId === 'string') {
+          tagFailedOperation(cause, { mintUrl: data.mintUrl, operationId });
+        }
         return okAsync({
           kind: 'rolledBack' as const,
-          cause: new Error(result.errorMessage ?? 'Delivery failed'),
+          cause,
           ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
         });
       }
@@ -1696,7 +1955,12 @@ export function runNfcWriteBackEffect({
   ): Promise<boolean> => {
     if (!rollbackSend) return false;
     try {
-      const result = await rollbackSend(operationId);
+      const take = () => rollbackSend(operationId);
+      // An overtaken tap's token taken back is the wallet's own step, and the
+      // person has moved on: not a failed payment to tell them about.
+      const result = stale
+        ? await withRollbackIntent(operationId, 'internal', take)
+        : await take();
       logger.info('effects.nfcWriteBack.rollback.completed', {
         stale,
         operationIdPresent: operationId.length > 0,
@@ -1714,6 +1978,33 @@ export function runNfcWriteBackEffect({
     }
   };
 
+  // How an overtaken tap ends. Nothing else on screen is about this tap now,
+  // so what it left behind is said aloud. `held`: ecash it set aside is still
+  // held, and the send is in history under Pending with its Cancel.
+  // `unknown`: a write that began and failed may have reached the terminal.
+  const staleEnd = (left: 'nothing' | 'held' | 'unknown', operationId?: string) => {
+    if (left === 'nothing') return { kind: 'stale', delivered: false } as const;
+    logger.warn(`effects.nfcWriteBack.stale.${left}`);
+    return {
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: {
+            ...(left === 'held'
+              ? { message: RESERVATION_HELD, stage: 'prepare' as const }
+              : { message: t('NFC_WRITE_OUTCOME_UNKNOWN', locale), stage: 'write' as const }),
+            authored: true,
+            rolledBack: false,
+            // The send is in history: the notice can open it.
+            ...(operationId ? { operationId } : {}),
+          },
+        },
+      ] satisfies MachineEffectNotification[],
+    } as const;
+  };
+
   return ResultAsync.fromPromise(
     (async () => {
       let nfcSendResult: NfcSendOperationResult | null = null;
@@ -1727,6 +2018,11 @@ export function runNfcWriteBackEffect({
           mintUrl: data.mintUrl,
           amount: data.amount,
           unit: data.unit,
+          // The send is told which request it answers, so it refuses one it
+          // cannot honour (a lock, supported methods the mint does not meet),
+          // and it reserves nothing once this tap is no longer the machine's.
+          paymentRequest: data.paymentRequest,
+          isCurrent: () => !isStale('executeNfcSend.beforeReserve'),
         });
         logger.info('effects.nfcWriteBack.tokenCreated', {
           operationIdPresent: nfcSendResult.operationId.length > 0,
@@ -1736,9 +2032,9 @@ export function runNfcWriteBackEffect({
         // failed write does, and leave the machine to whoever overtook it.
         if (isStale('executeNfcSend')) {
           logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend' });
-          await rollBack(nfcSendResult.operationId, true);
+          const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
-          return { kind: 'stale', delivered: false } as const;
+          return released ? staleEnd('nothing') : staleEnd('held', nfcSendResult.operationId);
         }
 
         logger.info('effects.nfcWriteBack.progress', { phase: 'writing' });
@@ -1747,9 +2043,9 @@ export function runNfcWriteBackEffect({
         // listener may have reset the flow before native write I/O begins.
         if (isStale('nfc.beforeWrite')) {
           logger.info('effects.nfcWriteBack.stale', { op: 'nfc.beforeWrite' });
-          await rollBack(nfcSendResult.operationId, true);
+          const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
-          return { kind: 'stale', delivered: false } as const;
+          return released ? staleEnd('nothing') : staleEnd('held', nfcSendResult.operationId);
         }
         // Check session ownership BEFORE marking writeStarted = true so a
         // refused pre-write never prevents rollback.
@@ -1768,14 +2064,21 @@ export function runNfcWriteBackEffect({
           // terminal (its last acknowledgement can be lost): the outcome is
           // unknown, and taking the token back could undo a payment made.
           // The reset that overtook the tap already left nothing that could
-          // rebuild it.
-          if (nfcSendResult && !writeStarted) {
-            await rollBack(nfcSendResult.operationId, true);
-          } else if (writeStarted) {
-            logger.warn('effects.nfcWriteBack.outcomeUnknown', { stale: true });
+          // rebuild it, so the person is told to look before paying again.
+          if (writeStarted) {
+            await releaseSession(true);
+            return staleEnd('unknown', nfcSendResult?.operationId);
           }
+          // Otherwise a token that never reached the tag is taken back; with
+          // no token, the send says whether it left a reservation it could
+          // not cancel (it stopped itself, or it failed and its rescue did).
+          const held = nfcSendResult
+            ? (await rollBack(nfcSendResult.operationId, true))
+              ? undefined
+              : nfcSendResult.operationId
+            : heldOperationIdOf(cause);
           await releaseSession(true);
-          return { kind: 'stale', delivered: false } as const;
+          return held ? staleEnd('held', held) : staleEnd('nothing');
         }
 
         logger.warn('effects.nfcWriteBack.failed', {
@@ -1791,11 +2094,31 @@ export function runNfcWriteBackEffect({
 
         await releaseSession(true);
 
+        // The send that may still hold ecash: a token not taken back, or a
+        // reservation the failed send could not cancel.
+        const left = rolledBack
+          ? undefined
+          : (nfcSendResult?.operationId ?? heldOperationIdOf(cause));
+        // Overtaken during the cleanup: the failure is no longer this
+        // machine's to show as a step, but what was left still is the payer's
+        // to know, once, with the send it is about.
+        if (isStale('executeNfcSend.cleanup')) {
+          logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend.cleanup' });
+          return left
+            ? staleEnd(writeStarted ? 'unknown' : 'held', left)
+            : staleEnd('nothing');
+        }
+
+        const failed = nfcSendResult
+          ? { mintUrl: data.mintUrl, operationId: nfcSendResult.operationId }
+          : failedOperationOf(cause);
         throw buildNfcWriteBackError({
           cause,
           rolledBack,
           stage: nfcSendResult ? 'write' : 'prepare',
           locale,
+          operationId: left,
+          ...(failed ? { failed } : {}),
         });
       }
 
@@ -1964,7 +2287,8 @@ export function runConfirmSendEffect({
     (appOffline ||
       context.localProofSend === true ||
       context.mintUnreachableConfirmed === true);
-  // Exact bearer proofs need no mint request. Locked sends must still swap.
+  // Exact bearer proofs become a token with nothing from the mint. Locked
+  // sends must still swap.
   const shouldCreateLocalTokenFirst =
     !p2pkLocked && hasExactLocalProofs && !!operations.executeOfflineSend;
   const config: RunConfirmSendEffectConfig = {
@@ -2016,6 +2340,7 @@ export function runConfirmSendEffect({
     return executeSendOperation(
       operations.executeOfflineSend,
       data,
+      context.unit,
       undefined,
       'localFirst',
     )
@@ -2046,6 +2371,7 @@ export function runConfirmSendEffect({
           locale,
           forceLocalSend,
           shouldCreateLocalTokenFirst,
+          localFailure: cause,
         }),
       );
   }
@@ -2070,6 +2396,7 @@ export function runConfirmSendEffect({
   return executeSendOperation(
     operations.executeSend,
     data,
+    context.unit,
     p2pkLocked
       ? {
           ...(context.p2pkLockPubkey

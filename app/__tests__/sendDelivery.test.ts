@@ -5,6 +5,7 @@
 import {
   describeSendDelivery,
   requestCarrierOf,
+  scanHandOverSentence,
   type SendCarrier,
 } from '@/features/send/lib/sendDelivery';
 
@@ -45,6 +46,36 @@ describe('describeSendDelivery', () => {
         expect(delivery.network).toBe(offline ? 'not-needed' : unknown ? 'unknown' : 'needed');
       });
     });
+  });
+
+  it('says the notes are unavailable instead of guessing whether the mint is needed', () => {
+    // Even with a stale "exact" from the keypad: nothing is known about the notes.
+    const delivery = describeSendDelivery({
+      ...base,
+      canSendOffline: true,
+      notesUnavailable: true,
+    })!;
+    expect(delivery.headline).toBe('Notes unavailable');
+    expect(delivery.needsMint).toBe(null);
+    expect(delivery.network).toBe('unknown');
+    expect(delivery.caution).toBe(
+      'Notes unavailable. The wallet could not read its notes at this mint.'
+    );
+    expect(delivery.detail).toBe(
+      'The wallet could not read its notes at this mint. Alice scans the QR code or taps by NFC.'
+    );
+  });
+
+  it('has no caution when the notes were read, or when a lock makes them beside the point', () => {
+    expect(describeSendDelivery({ ...base, canSendOffline: true })!.caution).toBeUndefined();
+    const locked = describeSendDelivery({
+      ...base,
+      lockMode: 'required',
+      locked: true,
+      notesUnavailable: true,
+    })!;
+    expect(locked.caution).toBeUndefined();
+    expect(locked.headline).toBe('Locked to Alice · needs internet');
   });
 
   it('is never offline when locked, even over Bluetooth with exact proofs', () => {
@@ -92,12 +123,26 @@ describe('describeSendDelivery', () => {
 });
 
 describe('requestCarrierOf', () => {
-  it('reads no transport as in-band, and a listed server ahead of Nostr', () => {
-    expect(requestCarrierOf(undefined)).toBe('scan');
-    expect(requestCarrierOf([])).toBe('scan');
-    // The wallet posts whenever a server is listed; Nostr only when alone.
-    expect(requestCarrierOf([{ type: 'nostr' }, { type: 'post' }])).toBe('server');
-    expect(requestCarrierOf([{ type: 'nostr' }])).toBe('nostr');
-    expect(requestCarrierOf([{ type: 'post' }])).toBe('server');
+  it('follows where the wallet says the request is delivered', () => {
+    expect(requestCarrierOf({ via: 'handOver' })).toBe('scan');
+    expect(requestCarrierOf({ via: 'post', host: 'pay.example.com' })).toBe('server');
+    expect(requestCarrierOf({ via: 'nostr', transport: { type: 'nostr', target: 'npub1x' } })).toBe(
+      'nostr'
+    );
+  });
+
+  it('names the host a request is posted to', () => {
+    const posted = { ...base, destination: 'paymentRequest', carrier: 'server' } as const;
+    expect(describeSendDelivery({ ...posted, serverHost: 'pay.example.com' })!.detail).toBe(
+      'Sent to pay.example.com.'
+    );
+    expect(describeSendDelivery(posted)!.detail).toBe("Sent to the requester's server.");
+  });
+});
+
+describe('scanHandOverSentence', () => {
+  it('is the sentence the amount screen uses for a token shown on screen', () => {
+    expect(scanHandOverSentence(null)).toBe('They scan the QR code or tap by NFC.');
+    expect(scanHandOverSentence('Alice')).toBe('Alice scans the QR code or taps by NFC.');
   });
 });

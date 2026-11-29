@@ -15,7 +15,7 @@
  *     a `CircleActionButton` circle as its leading icon — liquid glass on
  *     supported devices, flat otherwise. On focus they collapse into a compact
  *     row of the SAME buttons, clearing room for contact search results — nearby
- *     Nut Drop peers, then nagg/primal. The icon never changes type across the
+ *     Nut Drop peers still in the directory, then nagg/primal. The icon never changes type across the
  *     fade.
  *
  * Tapping a searched contact seeds `recipientPubkey` (+ `meltTarget` when they
@@ -42,7 +42,6 @@ import Animated, {
 import { withAlpha } from '@/shared/lib/color';
 
 import { useWalletContext } from '@/runtime/WalletProjection';
-import { useHandleCameraPermission } from '@/features/camera';
 import { useFreshNearbyPeers } from '@/features/nearPay/hooks/useFreshNearbyPeers';
 import { useStartNearbySend } from '@/features/nearPay/hooks/useStartNearbySend';
 
@@ -53,7 +52,7 @@ import { CONTACT_SEARCH_MIN_LENGTH } from '@/shared/lib/contactSearch';
 import { useOverlaidContactSearch } from '@/features/search/hooks/useOverlaidContactSearch';
 import { useQuickPayPeople, type QuickPayPerson } from '@/features/send/hooks/useQuickPayPeople';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
-import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
 import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 import {
   startContactSend as startContactSendTo,
@@ -122,7 +121,6 @@ function resultDisplayName(profile: NostrSearchResult): string {
 export function SendScreen({ unit }: { unit: string }) {
   const walletContext = useWalletContext();
   const machine = usePaymentFlowMachine({ walletContext, unit });
-  const { handlePermission } = useHandleCameraPermission();
 
   const [foreground, surfaceSecondary, accent, overlay] = useThemeColor([
     'foreground',
@@ -134,7 +132,9 @@ export function SendScreen({ unit }: { unit: string }) {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
 
-  // ── Nearby Nut Drop peers (passive BLE discovery) ────────────────────────
+  // ── Nearby Nut Drop peers ─────────────────────────────────────────────────
+  // Send never turns the radio on (ADR 0023): the Nut Drop method opens the
+  // screen that does, and its peers show here only until discovery stops.
   const freshPeers = useFreshNearbyPeers();
   useRememberPeers(freshPeers);
   const startNearbySend = useStartNearbySend(unit);
@@ -240,7 +240,8 @@ export function SendScreen({ unit }: { unit: string }) {
   // synchronously, unlike the Paste button's async clipboard read — returns
   // early before dispatching anything (the "tap does nothing" bug). resetInternal
   // clears both guards and stale-aborts any in-flight send; `unit` survives (it's
-  // re-derived from getUnit) and the contact target lives in a separate store.
+  // re-derived from getUnit). A contact armed by an earlier tap is dropped when
+  // the scan resolves (`onScanResolved`): this destination is not theirs.
   const runDestinationScan = useCallback(
     (input: string) => {
       paymentLog.info('send.destination.scan', { length: input.length });
@@ -258,12 +259,9 @@ export function SendScreen({ unit }: { unit: string }) {
   }, [runDestinationScan, trimmed]);
 
   // ── Method handlers ──────────────────────────────────────────────────────
-  const handleQrScan = useCallback(async () => {
-    const granted = await handlePermission();
-    if (!granted) return;
-    clearPaymentContext('send.scan_qr');
-    router.navigate({ pathname: '/camera', params: { to: 'sendToken', unit } });
-  }, [handlePermission, unit]);
+  const handleQrScan = useCallback(() => {
+    router.navigate({ pathname: '/camera', params: { root: scanRootToken(), unit } });
+  }, [unit]);
 
   const handleCreateEcash = useCallback(() => {
     paymentLog.info('send.method.create_ecash');
@@ -531,8 +529,8 @@ export function SendScreen({ unit }: { unit: string }) {
           />
         ) : null}
 
-        {/* Nearby: live Nut Drop peers, pinned above. Shown whenever peers are in
-          range — at rest, focused, or searching. */}
+        {/* Nearby: live Nut Drop peers, pinned above. Shown while the nearby
+          directory holds any — at rest, focused, or searching. */}
         {freshPeers.length > 0 ? (
           <VStack gap={0}>
             <SectionLabel text="Nearby" color={withAlpha(foreground, 0.5)} />

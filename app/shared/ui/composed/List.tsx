@@ -20,6 +20,7 @@ import {
   type FlashListRef,
 } from '@shopify/flash-list';
 import { withUniwind } from 'uniwind';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 /**
  * Uniwind patches `className` onto React Native's own components, but not onto
@@ -74,20 +75,22 @@ export function List<T>({
     bottomSpacing
   );
   return (
-    <FlashList
-      showsVerticalScrollIndicator={showsVerticalScrollIndicator}
-      drawDistance={drawDistance}
-      nestedScrollEnabled={nestedScrollEnabled}
-      {...props}
-      contentContainerStyle={
-        screen ? [contentContainerStyle, contentPadding] : contentContainerStyle
-      }
-      contentInsetAdjustmentBehavior={screen ? 'never' : contentInsetAdjustmentBehavior}
-      scrollIndicatorInsets={
-        screen
-          ? { top: headerPadding, ...scrollIndicatorInsets, bottom: contentPadding.paddingBottom }
-          : scrollIndicatorInsets
-      }
-    />
+    <ScrollHapticsBoundary>
+      <FlashList
+        showsVerticalScrollIndicator={showsVerticalScrollIndicator}
+        drawDistance={drawDistance}
+        nestedScrollEnabled={nestedScrollEnabled}
+        {...props}
+        contentContainerStyle={
+          screen ? [contentContainerStyle, contentPadding] : contentContainerStyle
+        }
+        contentInsetAdjustmentBehavior={screen ? 'never' : contentInsetAdjustmentBehavior}
+        scrollIndicatorInsets={
+          screen
+            ? { top: headerPadding, ...scrollIndicatorInsets, bottom: contentPadding.paddingBottom }
+            : scrollIndicatorInsets
+        }
+      />
+    </ScrollHapticsBoundary>
   );
 }

@@ -1,3 +1,4 @@
+import type { HeldNotes } from './heldNotes';
 import type { RequestControls } from './safeFetch';
 
 // ---------------------------------------------------------------------------
@@ -70,11 +71,41 @@ export interface PaymentRequestInfo {
    * when it locks to a key. Null when the request carries no P2PK lock.
    */
   lockP2pkPubkey?: string | null;
+  /**
+   * NUT-18 `sm`: the payee only takes ecash from a mint that can melt by one
+   * of these. Absent when the request has no `sm`; an empty list is a
+   * constraint no mint meets. See `supportedMethodsRefusal` for what a payer
+   * owes them.
+   */
+  supportedMethods?: PaymentRequestSupportedMethod[];
+  /**
+   * Why no mint can honour this request's `sm` as written (no unit, a method
+   * named twice). Such a request is refused, never paid as if it had no
+   * constraint.
+   */
+  supportedMethodsInvalid?: string;
+}
+
+/** A NUT-05 melt method a mint offers for a unit, with its limits. */
+export interface MeltMethodOffer {
+  method: string;
+  /** NUT-05 `min_amount` / `max_amount`; null when the mint states none. */
+  minAmount: number | null;
+  maxAmount: number | null;
+}
+
+/** One NUT-18 `SupportedMethod`: `mn`, and `mf` (0 when omitted). */
+export interface PaymentRequestSupportedMethod {
+  method: string;
+  /** Extra fee in the request unit for a payment the payee must melt out of. */
+  fee: number;
 }
 
 export interface PaymentRequestTransport {
   type: string;
   target: string;
+  /** NUT-18 `g`: `[tag, value, ...]` tuples, e.g. `["n", "17"]`. */
+  tags?: string[][];
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +134,10 @@ export interface WalletContext {
    * `selectProofs` step when it isn't.
    */
   proofAmounts: Record<string, number[]>;
+  /** The same notes by unit, then mint. A payment reads its own unit (`heldNotes`). */
+  proofAmountsByUnit?: Record<string, Record<string, HeldNotes>>;
+  /** Mints whose notes could not be read: unknown, not none, and absent above. */
+  notesUnavailable?: string[];
 }
 
 export type MintPaymentMethod = 'bolt11' | 'bolt12' | 'onchain';
@@ -581,8 +616,9 @@ export interface GuardResult {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Proof Composition — pure math primitives for subset-sum analysis.
-// The wallet uses these to power its own proof selection UX.
+// Proof Composition — which amounts the held proofs make as they are, by the
+// rule Coco's offline send selects with. The wallet uses these to power its
+// own proof selection UX.
 // ---------------------------------------------------------------------------
 
 export interface ExactOfflineAmountIndex {
@@ -595,7 +631,6 @@ export interface CompositionResult {
   target: number;
   nearestLower: number | null;
   nearestUpper: number | null;
-  strategy: 'exhaustive' | 'meet-in-the-middle' | 'bitset-dp' | 'denomination-greedy';
   elapsedMs: number;
 }
 

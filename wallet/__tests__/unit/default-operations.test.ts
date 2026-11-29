@@ -23,9 +23,20 @@ import {
 } from "@cashu/cashu-ts";
 import type { Manager } from "@cashu/coco-core";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
-import { PaymentRequestUndeliveredError } from "../../src/errors";
+import {
+  failedOperationOf,
+  PaymentRequestUndeliveredError,
+  PaymentSupersededError,
+} from "../../src/errors";
 
 import { defaultDetectors } from "../../src/detectors";
+
+// Changed 2026-11-29 with the owner's approval: the Nostr recipients these
+// tests pay were the placeholders "nprofile1abc" and "nprofile1nip17", which
+// are not decodable nprofiles. A request's Nostr target must now name a real
+// key before anything is reserved, so each is the nprofile (no relays) of a
+// key on the curve: the public keys of the secret keys 1 and 2. Only those
+// two values changed; no assertion did.
 
 const MINT1 = "https://mint1.example.com";
 const MINT2 = "https://mint2.example.com";
@@ -49,8 +60,34 @@ function createMockManager(overrides: MockManagerOverrides = {}) {
   const mockToken = {
     proofs: [{ id: "proof-1", amount: Amount.from(100), C: "abc", secret: "def" }],
   };
+  // Changed on 2026-11-29 with the owner's approval: a prepared send was
+  // `{ id: "prepared-send-1" }`. Coco's lists the proofs it selected, and the
+  // wallet now reads them back before a token is made, so the stand-in lists
+  // one stored proof of the requested amount and unit, and can be read.
+  const selected: unknown[] = [];
+  const prepareSend = async (request: {
+    mintUrl: string;
+    amount: number;
+    unit: string;
+  }) => {
+    selected.splice(0, selected.length, {
+      id: `${request.unit}-keyset`,
+      amount: Amount.from(request.amount),
+      unit: request.unit,
+      secret: "def",
+    });
+    return {
+      id: "prepared-send-1",
+      mintUrl: request.mintUrl,
+      unit: request.unit,
+      inputProofSecrets: ["def"],
+    };
+  };
 
   return {
+    proofRepository: {
+      getProofsBySecrets: vi.fn(async () => selected),
+    },
     mintService: {
       keysetRepo: {
         getKeysetsByMintUrl: vi.fn().mockResolvedValue([
@@ -91,7 +128,7 @@ function createMockManager(overrides: MockManagerOverrides = {}) {
     },
     ops: {
       send: {
-        prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1" }),
+        prepare: vi.fn(prepareSend),
         execute: vi.fn().mockResolvedValue({
           operation: { id: "op-1", createdAt: Date.now() },
           token: mockToken,
@@ -216,14 +253,17 @@ describe("payment request recipient fees", () => {
   it("ignores redemption fees in unrelated units", async () => {
     const manager = createMockManager();
     manager.mintService.keysetRepo.getKeysetsByMintUrl.mockResolvedValue([
-      { id: "sat-free", unit: "sat", feePpk: 0 },
+      // Changed on 2026-11-29 with the owner's approval: was `sat-free`. The
+      // stand-in's selected proof is of `sat-keyset`, and the keyset of a note
+      // that leaves as it is must be stored.
+      { id: "sat-keyset", unit: "sat", feePpk: 0 },
       { id: "usd-charged", unit: "usd", feePpk: 100 },
     ]);
     mockGetPRInfo.mockReturnValue({
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -239,6 +279,77 @@ describe("payment request recipient fees", () => {
 });
 
 describe("executePaymentRequest — Nostr transport", () => {
+  // NUT-18 (nuts/18.md:132): the transport's `n` tag names the NIPs the payee
+  // reads. A NIP-17 message to a payee that reads only NIP-04 is ecash it
+  // never sees.
+  it.each([
+    ["names NIP-04 only", [["n", "4"]]],
+    ["names NIP-04 and NIP-44 only", [["n", "4", "44"]]],
+  ])("refuses a Nostr transport that %s, before reserving anything", async (_name, tags) => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu", tags }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+    });
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqNip04", amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/Nostr message type this wallet cannot send/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+    expect(sendNostrDM).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["declares NIP-17 (minibits, cashu.me, cashu-wallet, Numo)", [["n", "17"]]],
+    ["declares NIP-17 among others", [["n", "4", "17"]]],
+    ["carries no tags at all (macadamia)", undefined],
+  ])("pays over a Nostr transport that %s", async (_name, tags) => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu", ...(tags ? { tags } : {}) }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+    });
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqNip17", amount: 100, unit: "sat" });
+    expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
+    expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    expect(sendNostrDM.mock.calls[0][0].nprofile).toBe("nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu");
+  });
+
+  it("sends to the NIP-17 transport when the request also lists one it cannot use", async () => {
+    const sendNostrDM = vi.fn().mockResolvedValue(undefined);
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [
+        { type: "nostr", target: "nprofile1nip04", tags: [["n", "4"]] },
+        { type: "nostr", target: "nprofile1qqsvvprlj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaeg6hkryv", tags: [["n", "17"]] },
+      ],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => manager as unknown as Manager,
+      sendNostrDM,
+    });
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqBoth", amount: 100, unit: "sat" });
+    expect(sendNostrDM.mock.calls.map(([dm]) => dm.nprofile)).toEqual(["nprofile1qqsvvprlj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaeg6hkryv"]);
+  });
+
   it("prepares fiat proofs in the request unit and omits an absent request id", async () => {
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
     const manager = createMockManager();
@@ -246,7 +357,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "usd",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -273,7 +384,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 8,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -291,7 +402,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [`${MINT1.toUpperCase()}/`],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -309,7 +420,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       amount: 100,
       unit: "sat",
       hasSpendingCondition: true,
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -324,14 +435,14 @@ describe("executePaymentRequest — Nostr transport", () => {
   it.each([false, true])("preserves plain P2PK and refuses extra conditions (tags=%s)", async (tagged) => {
     const pubkey = `02${"ab".repeat(32)}`;
     const request = new PaymentRequest(
-      [{ type: PaymentRequestTransportType.NOSTR, target: "nprofile1abc" }],
+      [{ type: PaymentRequestTransportType.NOSTR, target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
       "locked-request", 100, "sat", [MINT1], undefined, undefined,
       { kind: "P2PK", data: pubkey, tags: tagged ? [["sigflag", "SIG_ALL"]] : [] },
     ).toEncodedRequest();
     mockGetPRInfo.mockReturnValue({
       requestId: "locked-request", mints: [MINT1], amount: 100, unit: "sat",
       hasSpendingCondition: true, lockP2pkPubkey: pubkey,
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const manager = createMockManager();
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
@@ -358,7 +469,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -378,7 +489,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     );
     expect(sendNostrDM).toHaveBeenCalledOnce();
     const [{ nprofile: target, message: payloadStr }] = sendNostrDM.mock.calls[0];
-    expect(target).toBe("nprofile1abc");
+    expect(target).toBe("nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu");
 
     const payload = JSON.parse(payloadStr);
     expect(payload).toMatchObject({
@@ -402,7 +513,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
@@ -425,7 +536,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
     const ops = createDefaultOperations({
@@ -442,6 +553,39 @@ describe("executePaymentRequest — Nostr transport", () => {
     expect(sendNostrDM).not.toHaveBeenCalled();
   });
 
+  it("names the send it had to cancel, so the cancel Coco reports is told as this failure", async () => {
+    const mockManager = createMockManager();
+    mockManager.ops.send.prepare = vi
+      .fn()
+      .mockResolvedValue({ id: "prepared-send-1", mintUrl: MINT1, needsSwap: true });
+    mockManager.ops.send.execute = vi
+      .fn()
+      .mockRejectedValue(new Error("network drop mid-flight"));
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      sendNostrDM: vi.fn(),
+    });
+
+    const thrown = await ops.executePaymentRequest!({
+      mintUrl: MINT1,
+      paymentRequest: "creqABC",
+      amount: 100,
+      unit: "sat",
+    }).catch((error: unknown) => error);
+
+    expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
+    expect(failedOperationOf(thrown)).toEqual({
+      mintUrl: MINT1,
+      operationId: "prepared-send-1",
+    });
+  });
+
   it("keeps the execute error when the cancel after it fails", async () => {
     const mockManager = createMockManager();
     mockManager.ops.send.execute = vi
@@ -454,7 +598,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
@@ -473,7 +617,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
     const ops = createDefaultOperations({
@@ -494,7 +638,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -518,7 +662,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 500.5,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -544,7 +688,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     mockGetPRInfo.mockReturnValue({
       amount: 100,
       unit: "sat",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
       ...request,
     });
     const ops = createDefaultOperations({
@@ -569,7 +713,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mockGetPRInfo.mockReturnValue({
         amount: 100,
         unit: "sat",
-        transports: [{ type: "nostr", target: "nprofile1abc" }],
+        transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
         ...request,
       });
       const ops = createDefaultOperations({
@@ -589,7 +733,7 @@ describe("executePaymentRequest — Nostr transport", () => {
       mints: [MINT1],
       amount: 500,
       unit: "usd",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
 
     const ops = createDefaultOperations({
@@ -634,7 +778,7 @@ describe("executePaymentRequest — HTTP transport", () => {
     expect(mockManager.paymentRequests.parse).toHaveBeenCalledWith("creqHTTP");
     expect(mockManager.paymentRequests.prepare).toHaveBeenCalledWith(
       { id: "parsed-creq" },
-      { mintUrl: MINT1, amount: 100 },
+      { mintUrl: MINT1, amount: { amount: 100, unit: "sat" } },
     );
     expect(mockManager.paymentRequests.execute).toHaveBeenCalledOnce();
   });
@@ -647,7 +791,16 @@ describe("executePaymentRequest — HTTP transport", () => {
 describe("executePaymentRequest — inband fallback", () => {
   it("executes through paymentRequests API when no explicit transport matches", async () => {
     const sendNostrDM = vi.fn().mockResolvedValue(undefined);
-    const mockManager = createMockManager();
+    // What Coco's `execute` resolves with for a request without a transport.
+    const mockManager = createMockManager({
+      paymentRequests: {
+        execute: vi.fn().mockResolvedValue({
+          type: "inband",
+          token: { mint: MINT1, unit: "sat", proofs: [] },
+          operation: { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 },
+        }),
+      },
+    });
 
     mockGetPRInfo.mockReturnValue({
       mints: [MINT1],
@@ -669,7 +822,7 @@ describe("executePaymentRequest — inband fallback", () => {
     );
     expect(mockManager.paymentRequests.prepare).toHaveBeenCalledWith(
       { id: "parsed-creq" },
-      { mintUrl: MINT1, amount: 100 },
+      { mintUrl: MINT1, amount: { amount: 100, unit: "sat" } },
     );
     expect(mockManager.paymentRequests.execute).toHaveBeenCalledOnce();
   });
@@ -1121,7 +1274,49 @@ describe("executeMelt — onchain (coco v2)", () => {
     expect(cancel).toHaveBeenCalledWith("melt-op-1", "Execute failed");
   });
 
-  it("converts fiat-unit cents to sats for onchain amountSats", async () => {
+  it("names the melt a failed execute was of, so its rollback and this failure are told as one", async () => {
+    const { create } = onchainMocks();
+    const failure = new Error("mint 500");
+    const mockManager = createMockManager({
+      quotes: { melt: { create } },
+      ops: {
+        melt: {
+          prepare: vi.fn().mockResolvedValue({
+            id: "melt-op-1",
+            quoteId: "omq-1",
+            mintUrl: MINT1,
+          }),
+          execute: vi.fn().mockRejectedValue(failure),
+          cancel: vi.fn().mockResolvedValue(undefined),
+          get: vi.fn().mockResolvedValue({ state: "prepared" }),
+        },
+      },
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      selectOnchainFeeIndex: vi.fn().mockResolvedValue(0),
+    });
+
+    const thrown = await ops.executeMelt!({
+      mintUrl: MINT1,
+      meltTarget: ADDRESS,
+      amount: 500,
+      unit: "sat",
+    }).catch((error: unknown) => error);
+    expect(thrown).toBe(failure);
+    expect(failedOperationOf(thrown)).toEqual({
+      mintUrl: MINT1,
+      operationId: "melt-op-1",
+      quoteId: "omq-1",
+    });
+    // An error that is not the failure of an operation names none.
+    expect(failedOperationOf(new Error("unrelated"))).toBeUndefined();
+    expect(failedOperationOf("mint 500")).toBeUndefined();
+  });
+
+  // Renamed on 2026-11-28 with the owner's approval, from "converts fiat-unit
+  // cents to sats for onchain amountSats": it now pins the opposite.
+  it("sends fiat-unit cents onchain as cents, not converted to sats", async () => {
     const { create, prepare, execute } = onchainMocks();
     const mockManager = createMockManager({
       quotes: { melt: { create } },
@@ -1140,12 +1335,20 @@ describe("executeMelt — onchain (coco v2)", () => {
     expect(create).toHaveBeenCalledWith({
       mintUrl: MINT1,
       method: "onchain",
-      methodData: { address: ADDRESS, amountSats: 5000 },
+      // Changed on 2026-11-28 with the owner's approval, from `amountSats:
+      // 5000`. NUT-30 reads a melt quote's amount in the request's unit, and
+      // Coco sends this field as that amount: 500 cents must go as 500 in usd,
+      // not as the 5000 sats they are worth.
+      methodData: { address: ADDRESS, amountSats: 500 },
       unit: "usd",
     });
   });
 
-  it("throws UnitRateUnavailableError instead of booking cents as sats", async () => {
+  // Changed on 2026-11-28 with the owner's approval, from "throws
+  // UnitRateUnavailableError instead of booking cents as sats", which expected
+  // a rejection and no quote. The amount now goes to the mint in cents, so no
+  // rate is needed and a missing one must not block the send.
+  it("needs no rate to send cents onchain: the quote asks for the entered amount and unit", async () => {
     const { create, prepare, execute } = onchainMocks();
     const mockManager = createMockManager({
       quotes: { melt: { create } },
@@ -1158,12 +1361,14 @@ describe("executeMelt — onchain (coco v2)", () => {
       getSatsPerUnitMinor: () => null,
     });
 
-    await expect(
-      ops.executeMelt!({ mintUrl: MINT1, meltTarget: ADDRESS, amount: 500, unit: "usd" }),
-    ).rejects.toMatchObject({
-      name: "UnitRateUnavailableError",
+    await ops.executeMelt!({ mintUrl: MINT1, meltTarget: ADDRESS, amount: 500, unit: "usd" });
+
+    expect(create).toHaveBeenCalledWith({
+      mintUrl: MINT1,
+      method: "onchain",
+      methodData: { address: ADDRESS, amountSats: 500 },
+      unit: "usd",
     });
-    expect(create).not.toHaveBeenCalled();
   });
 });
 
@@ -1404,7 +1609,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => manager as unknown as Manager,
     });
 
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, p2pkLock: { pubkey: `02${"ab".repeat(32)}`, locktimeSec: 1_800_003_600 } })).rejects.toThrow("Invalid P2PK lock");
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat", p2pkLock: { pubkey: `02${"ab".repeat(32)}`, locktimeSec: 1_800_003_600 } })).rejects.toThrow("Invalid P2PK lock");
     expect(manager.ops.send.prepare).not.toHaveBeenCalled();
     expect(manager.ops.send.execute).not.toHaveBeenCalled();
   });
@@ -1428,7 +1633,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       const ops = createDefaultOperations({
         getManager: () => manager as unknown as Manager,
       });
-      const result = await ops.executeSend!({ mintUrl: MINT1, amount: 100, memo: "memo retained" });
+      const result = await ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat", memo: "memo retained" });
       expect(JSON.parse(result.historyEntry)).toMatchObject({
         operationId: "op-1",
         mintUrl: MINT1,
@@ -1464,6 +1669,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       const result = await ops[method]!({
         mintUrl: MINT1,
         amount: 100,
+        unit: "usd",
         memo: "memo retained",
       });
       expect(manager.history.getHistoryEntryById).toHaveBeenCalledWith(
@@ -1491,7 +1697,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "network drop mid-flight",
     );
     // The prepared op's reservation must be released, not abandoned.
@@ -1506,7 +1712,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
         throw new Error("storage unavailable");
       },
     });
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "storage unavailable",
     );
     expect(mockManager.ops.send.execute).not.toHaveBeenCalled();
@@ -1524,7 +1730,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
         throw new Error("storage unavailable");
       },
     });
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "storage unavailable",
     );
     expect(mockManager.ops.send.execute).not.toHaveBeenCalled();
@@ -1538,7 +1744,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await ops.executeSend!({ mintUrl: MINT1, amount: 100 });
+    await ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
     expect(mockManager.ops.send.cancel).not.toHaveBeenCalled();
   });
 
@@ -1555,7 +1761,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "network drop mid-flight",
     );
     expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
@@ -1571,7 +1777,7 @@ describe("executeSend — reservation rescue (BTC-07)", () => {
       getManager: () => mockManager as unknown as Manager,
     });
 
-    await expect(ops.executeOfflineSend!({ mintUrl: MINT1, amount: 100 })).rejects.toThrow(
+    await expect(ops.executeOfflineSend!({ mintUrl: MINT1, amount: 100, unit: "sat" })).rejects.toThrow(
       "local failure",
     );
     expect(mockManager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
@@ -1584,7 +1790,12 @@ it.each(["sat", "usd"])(
     const mockManager = createMockManager({
       ops: {
         send: {
-          prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1" }),
+          prepare: vi.fn().mockResolvedValue({
+            id: "prepared-send-1",
+            mintUrl: MINT1,
+            unit,
+            inputProofSecrets: ["def"],
+          }),
           execute: vi.fn().mockResolvedValue({
             operation: { id: "op-1", createdAt: Date.now() },
             token: {
@@ -1603,6 +1814,12 @@ it.each(["sat", "usd"])(
         },
       },
     });
+    // Changed on 2026-11-29 with the owner's approval: the prepared send was
+    // `{ id }` alone. Coco's lists the proofs it selected, and they are now
+    // read back before a token is made for a terminal too.
+    mockManager.proofRepository.getProofsBySecrets.mockResolvedValue([
+      { id: `${unit}-keyset`, amount: Amount.from(100), unit, secret: "def" },
+    ]);
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
     });
@@ -1658,7 +1875,7 @@ describe("executePaymentRequest preferred mint adapter", () => {
       if (!mintsPreferred) expect(input).toBe(encoded);
       expect(manager.paymentRequests.prepare).toHaveBeenCalledWith(
         { id: "parsed-creq" },
-        { mintUrl: MINT1, amount: 100 },
+        { mintUrl: MINT1, amount: { amount: 100, unit: "sat" } },
       );
     },
   );
@@ -1830,7 +2047,7 @@ describe("synthetic history entries keep the operation's unit", () => {
       mints: [MINT1],
       amount: 100,
       unit: "usd",
-      transports: [{ type: "nostr", target: "nprofile1abc" }],
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
     });
     const ops = createDefaultOperations({
       getManager: () => manager as unknown as Manager,
@@ -2004,5 +2221,487 @@ describe("rollbackSend", () => {
       reason: "notInvalidated",
     });
     expect(stateListeners.size).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// No transport — the token exists only in the payer's wallet
+// ---------------------------------------------------------------------------
+
+describe("executePaymentRequest — request without a transport", () => {
+  // nutshell `cashu request` and cocod emit these: the payee expects the
+  // token handed over in person (cashubtc/nutshell cashu/wallet/cli/cli.py,
+  // coco PaymentRequestService.execute `inband`).
+  it("returns the created token for the payer to hand over", async () => {
+    const sendNostrDM = vi.fn();
+    const token = {
+      mint: MINT1,
+      unit: "sat",
+      proofs: [{ id: "proof-1", amount: Amount.from(100), C: "abc", secret: "def" }],
+    };
+    const operation = { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 };
+    const execute = vi.fn().mockResolvedValue({ type: "inband", token, operation });
+    const mockManager = createMockManager({ paymentRequests: { execute } });
+    mockGetPRInfo.mockReturnValue({ mints: [MINT1], amount: 100, unit: "sat" });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      sendNostrDM,
+    });
+
+    const result = await ops.executePaymentRequest!({
+      mintUrl: MINT1,
+      paymentRequest: "creqInband",
+      amount: 100,
+      unit: "sat",
+    });
+
+    expect(execute).toHaveBeenCalledOnce();
+    expect(sendNostrDM).not.toHaveBeenCalled();
+    expect(result.handOver).toBe(true);
+    const entry = JSON.parse(result.historyEntry);
+    expect(entry.type).toBe("send");
+    expect(entry.token.proofs).toHaveLength(1);
+    // Not reported as delivered over a transport it never used.
+    expect(entry.metadata?.transportType).toBeUndefined();
+    expect(entry.metadata?.phase).toBeUndefined();
+  });
+
+  it("keeps reporting an HTTP request as delivered, with no token to hand over", async () => {
+    const mockManager = createMockManager({
+      paymentRequests: { execute: vi.fn().mockResolvedValue({ type: "http" }) },
+    });
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "post", target: "https://receiver.example.com/pay" }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+    });
+    const result = await ops.executePaymentRequest!({
+      mintUrl: MINT1,
+      paymentRequest: "creqHTTP",
+      amount: 100,
+      unit: "sat",
+    });
+    expect(result.handOver).toBeUndefined();
+    expect(JSON.parse(result.historyEntry).metadata.transportType).toBe("http");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NFC write-back for a request that locks the ecash: refused, as on main
+// ---------------------------------------------------------------------------
+
+describe("executeNfcSend — request with a NUT-10 lock", () => {
+  const key = `02${"a".repeat(64)}`;
+  const token = {
+    mint: MINT1,
+    unit: "sat",
+    proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "s" }],
+  };
+  const operation = { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 };
+
+  // The swap for a locked token makes ecash only the payee can spend, and
+  // Coco does not take back an executed P2PK send
+  // (coco packages/core/operations/send/SendOperationService.ts:633). A tag
+  // write that then fails would strand it, so nothing is reserved.
+  it.each([
+    ["a P2PK lock", { hasSpendingCondition: true, lockP2pkPubkey: key }],
+    ["a condition that is not P2PK", { hasSpendingCondition: true }],
+    ["a P2PK lock on a request with a Nostr transport", {
+      hasSpendingCondition: true,
+      lockP2pkPubkey: key,
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu", tags: [["n", "17"]] }],
+    }],
+  ])("refuses %s before reserving any ecash", async (_name, lock) => {
+    const manager = createMockManager();
+    mockGetPRInfo.mockReturnValue({ mints: [MINT1], amount: 100, unit: "sat", ...lock });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+    await expect(
+      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqLocked" }),
+    ).rejects.toThrow("This request requires locked ecash, which NFC payments do not support yet.");
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("keeps the plain send for a request without a lock", async () => {
+    const manager = createMockManager({
+      ops: {
+        send: {
+          prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1", needsSwap: true }),
+          execute: vi.fn().mockResolvedValue({ operation, token }),
+        },
+      },
+    });
+    mockGetPRInfo.mockReturnValue({ mints: [MINT1], amount: 100, unit: "sat" });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+    await ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
+    expect(manager.ops.send.prepare).toHaveBeenCalledWith({ mintUrl: MINT1, amount: 100, unit: "sat" });
+    expect(manager.paymentRequests.parse).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A tap that no longer owns the flow makes no token
+// ---------------------------------------------------------------------------
+
+describe("executeNfcSend — a tap that was overtaken", () => {
+  const info = { requestId: "sale-1", mints: [MINT1], amount: 100, unit: "sat" };
+  const setup = () => {
+    const manager = createMockManager({
+      ops: {
+        send: {
+          prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1", needsSwap: true }),
+          execute: vi.fn().mockResolvedValue({
+            operation: { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 },
+            token: {
+              mint: MINT1,
+              unit: "sat",
+              proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "new" }],
+            },
+          }),
+          get: vi.fn().mockResolvedValue({ id: "prepared-send-1", state: "prepared" }),
+          cancel: vi.fn(),
+          reclaim: vi.fn(),
+        },
+      },
+    });
+    mockGetPRInfo.mockReturnValue(info);
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+    const pay = (isCurrent: () => boolean) =>
+      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: "creqTapped", isCurrent });
+    return { manager, pay };
+  };
+
+  it("reserves nothing when it is overtaken before it reserves", async () => {
+    const { manager, pay } = setup();
+    await expect(pay(() => false)).rejects.toThrow(/superseded/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("cancels the reservation, making no token, when it is overtaken while reserving", async () => {
+    const { manager, pay } = setup();
+    let current = true;
+    (manager.ops.send.prepare as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      current = false;
+      return { id: "prepared-send-1" };
+    });
+    await expect(pay(() => current)).rejects.toThrow(/superseded/);
+    expect(manager.ops.send.cancel).toHaveBeenCalledWith("prepared-send-1");
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  // A reservation that will not cancel leaves ecash set aside. That is never
+  // silent: the cancel is tried again, and when it still fails the error names
+  // the send that holds the ecash, for the caller to tell the payer.
+  const overtakenWhileReserving = () => {
+    const { manager, pay } = setup();
+    let current = true;
+    (manager.ops.send.prepare as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      current = false;
+      return { id: "prepared-send-1" };
+    });
+    return { manager, paid: pay(() => current).catch((error: unknown) => error) };
+  };
+
+  it("tries the cancel again when it fails, and holds nothing once it lands", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.cancel as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error("database is locked"))
+      .mockResolvedValueOnce(undefined);
+
+    const error = await paid;
+
+    expect(error).toBeInstanceOf(PaymentSupersededError);
+    expect((error as PaymentSupersededError).heldOperationId).toBeUndefined();
+    expect(manager.ops.send.cancel).toHaveBeenCalledTimes(2);
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("names the send that still holds the ecash when the cancel keeps failing", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.cancel as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("database is locked"));
+
+    const error = await paid;
+
+    expect(error).toBeInstanceOf(PaymentSupersededError);
+    expect((error as PaymentSupersededError).heldOperationId).toBe("prepared-send-1");
+    // Bounded: a few tries, not a loop.
+    expect(manager.ops.send.cancel).toHaveBeenCalledTimes(3);
+    expect(manager.ops.send.execute).not.toHaveBeenCalled();
+  });
+
+  it("names the send when the reservation cannot even be looked up", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.get as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("database is locked"));
+
+    const error = await paid;
+
+    expect((error as PaymentSupersededError).heldOperationId).toBe("prepared-send-1");
+    expect(manager.ops.send.cancel).not.toHaveBeenCalled();
+  });
+
+  it("holds nothing when a cancel that reported failure did land", async () => {
+    const { manager, paid } = overtakenWhileReserving();
+    (manager.ops.send.cancel as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      (manager.ops.send.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: "prepared-send-1",
+        state: "rolled_back",
+      });
+      throw new Error("listener threw after the cancel was saved");
+    });
+
+    const error = await paid;
+
+    expect((error as PaymentSupersededError).heldOperationId).toBeUndefined();
+    expect(manager.ops.send.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes one token for the tap that still owns the flow", async () => {
+    const { manager, pay } = setup();
+    const result = await pay(() => true);
+    expect(result.operationId).toBe("op-1");
+    expect(manager.ops.send.prepare).toHaveBeenCalledWith({ mintUrl: MINT1, amount: 100, unit: "sat" });
+    expect(manager.ops.send.execute).toHaveBeenCalledTimes(1);
+    expect(manager.ops.send.cancel).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// After the token exists, a history read must never lose the send
+// ---------------------------------------------------------------------------
+
+describe("executeNfcSend — the send is never lost once its token exists", () => {
+  const token = {
+    mint: MINT1,
+    unit: "sat",
+    proofs: [{ id: "00aa", amount: Amount.from(100), C: `02${"b".repeat(64)}`, secret: "s" }],
+  };
+  const operation = { id: "op-nfc", createdAt: 1, mintUrl: MINT1, amount: 100, unit: "sat" };
+  const send = () => ({
+    prepare: vi.fn().mockResolvedValue({ id: "op-nfc", needsSwap: true }),
+    execute: vi.fn().mockResolvedValue({ operation, token }),
+  });
+
+  it.each([
+    ["finds no row", () => vi.fn().mockResolvedValue(null)],
+    ["throws", () => vi.fn().mockRejectedValue(new Error("database is locked"))],
+  ])("still returns the token and its operation id when the history read %s", async (_name, read) => {
+    const getHistoryEntryById = read();
+    const manager = createMockManager({ ops: { send: send() }, history: { getHistoryEntryById } });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    const result = await ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
+
+    // The caller can still take the token back, or say which send it was.
+    expect(result.operationId).toBe("op-nfc");
+    expect(result.token).toBe(getEncodedToken(token as never));
+    const entry = JSON.parse(result.historyEntry);
+    expect(entry).toMatchObject({ type: "send", operationId: "op-nfc", state: "pending" });
+    // The id the real row will have, read by the canonical operation history id.
+    expect(getHistoryEntryById).toHaveBeenCalledWith(entry.id);
+    // Bounded: tried again, not forever.
+    expect(getHistoryEntryById.mock.calls.length).toBeGreaterThan(1);
+    expect(getHistoryEntryById.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("uses the row once a retried read finds it", async () => {
+    const row = { id: "send:op-nfc", type: "send", operationId: "op-nfc", state: "pending" };
+    const getHistoryEntryById = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("database is locked"))
+      .mockResolvedValue(row);
+    const manager = createMockManager({ ops: { send: send() }, history: { getHistoryEntryById } });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    const result = await ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat" });
+
+    expect(getHistoryEntryById).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(result.historyEntry)).toMatchObject({ id: "send:op-nfc", operationId: "op-nfc" });
+    expect(JSON.parse(result.historyEntry).token.proofs).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NUT-18 supported methods (`sm`): honoured, or refused before any ecash moves
+// ---------------------------------------------------------------------------
+
+describe("payment request supported methods", () => {
+  // cashubtc/nuts tests/18-tests.md: Preferred Mint List with Supported Methods.
+  const SM_REQUEST =
+    "creqApmFpdXByZWZlcnJlZF9mZWVfbWV0aG9kc2FhGGRhdWNzYXRhbYF4GGh0dHBzOi8vbWludC5leGFtcGxlLmNvbWJtcPVic22CoWJtbmZib2x0MTGiYm1uZmJvbHQxMmJtZgU=";
+  const info = (mints: string[]) => ({
+    requestId: "preferred_fee_methods",
+    mints,
+    mintsPreferred: true,
+    amount: 100,
+    unit: "sat",
+    supportedMethods: [
+      { method: "bolt11", fee: 0 },
+      { method: "bolt12", fee: 5 },
+    ],
+  });
+  const melts = (...methods: string[]) => ({
+    getMintInfo: vi.fn().mockResolvedValue({
+      nuts: { "5": { methods: methods.map((method) => ({ method, unit: "sat" })) } },
+    }),
+  });
+  const inband = {
+    execute: vi.fn().mockResolvedValue({
+      type: "inband",
+      token: { mint: MINT1, unit: "sat", proofs: [] },
+      operation: { id: "op-1", createdAt: 1, mintUrl: MINT1, amount: 100 },
+    }),
+  };
+
+  it("pays from a listed mint that melts by a listed method, giving Coco the request without `sm`", async () => {
+    const manager = createMockManager({ mint: melts("bolt11"), paymentRequests: inband });
+    mockGetPRInfo.mockReturnValue(info([MINT1]));
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" });
+
+    const given = manager.paymentRequests.parse.mock.calls[0][0] as string;
+    expect(given).not.toBe(SM_REQUEST);
+    // The patched SDK decodes it: the methods are gone, the rest is intact.
+    expect(decodePaymentRequest(given).id).toBe("preferred_fee_methods");
+    expect(decodePaymentRequest(given).amount?.toNumber()).toBe(100);
+  });
+
+  it.each([
+    ["cannot melt by any listed method", [MINT1], ["onchain"], /pay out by bolt11 or bolt12/],
+    ["is outside the list and owes a method fee", ["https://other.example"], ["bolt12"], /extra fee/],
+  ] as const)(
+    "refuses a mint that %s before preparing or delivering",
+    async (_name, mints, methods, message) => {
+      const sendNostrDM = vi.fn();
+      const manager = createMockManager({ mint: melts(...methods) });
+      mockGetPRInfo.mockReturnValue({
+        ...info([...mints]),
+        transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
+      });
+      const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager, sendNostrDM });
+
+      await expect(
+        ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+      ).rejects.toThrow(message);
+      expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+      expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+      expect(sendNostrDM).not.toHaveBeenCalled();
+      // The NFC paths apply the same rule.
+      expect(
+        await ops.paymentRequestPayabilityFrom!({ mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST }),
+      ).toEqual({ payable: false, reason: expect.stringMatching(message) });
+      await expect(
+        ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: SM_REQUEST }),
+      ).rejects.toThrow(message);
+      expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    },
+  );
+
+  // NUT-05 limits: the payee has to melt what it is paid by a listed method.
+  it("refuses a mint whose limits for the listed method exclude the amount", async () => {
+    const manager = createMockManager({
+      mint: {
+        getMintInfo: vi.fn().mockResolvedValue({
+          nuts: { "5": { methods: [{ method: "bolt11", unit: "sat", max_amount: 50 }] } },
+        }),
+      },
+    });
+    mockGetPRInfo.mockReturnValue(info([MINT1]));
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/cannot pay out this amount/);
+    expect(
+      await ops.paymentRequestPayabilityFrom!({
+        mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST, amount: 100,
+      }),
+    ).toEqual({ payable: false, reason: expect.stringMatching(/cannot pay out this amount/) });
+    // Inside the limit the same mint pays.
+    expect(
+      await ops.paymentRequestPayabilityFrom!({
+        mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST, amount: 50,
+      }),
+    ).toEqual({ payable: true });
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
+  // NUT-05 (nuts/05.md:266): the limits are `<int|null>`. Null or absent is
+  // "none stated"; zero is a number, and a maximum of zero melts nothing.
+  it.each([
+    ["zero", 0],
+    ["zero as a string", "0"],
+    ["zero as a bigint", 0n],
+  ])("refuses a mint whose maximum for the listed method is %s", async (_name, max) => {
+    const manager = createMockManager({
+      mint: {
+        getMintInfo: vi.fn().mockResolvedValue({
+          nuts: { "5": { methods: [{ method: "bolt11", unit: "sat", max_amount: max }] } },
+        }),
+      },
+    });
+    mockGetPRInfo.mockReturnValue(info([MINT1]));
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    expect(
+      await ops.paymentRequestPayabilityFrom!({
+        mintUrl: MINT1, unit: "sat", paymentRequest: SM_REQUEST, amount: 100,
+      }),
+    ).toEqual({ payable: false, reason: expect.stringMatching(/cannot pay out this amount/) });
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/cannot pay out this amount/);
+    await expect(
+      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: SM_REQUEST }),
+    ).rejects.toThrow(/cannot pay out this amount/);
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty list", { supportedMethods: [], supportedMethodsInvalid: "This request accepts no payout method, so no mint can pay it." }],
+    ["a list that cannot be enforced", { supportedMethodsInvalid: "This request names payout methods without a unit, so it cannot be paid safely." }],
+  ])("refuses %s before asking the mint or reserving anything", async (_name, malformed) => {
+    const manager = createMockManager({ mint: melts("bolt11", "bolt12"), paymentRequests: inband });
+    mockGetPRInfo.mockReturnValue({ ...info([MINT1]), ...malformed });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(malformed.supportedMethodsInvalid);
+    await expect(
+      ops.executeNfcSend!({ mintUrl: MINT1, amount: 100, unit: "sat", paymentRequest: SM_REQUEST }),
+    ).rejects.toThrow(malformed.supportedMethodsInvalid);
+    expect(manager.mint.getMintInfo).not.toHaveBeenCalled();
+    expect(manager.ops.send.prepare).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the mint's methods cannot be read", async () => {
+    const manager = createMockManager({
+      mint: { getMintInfo: vi.fn().mockRejectedValue(new Error("offline")) },
+    });
+    mockGetPRInfo.mockReturnValue(info([MINT1]));
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+    await expect(
+      ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: SM_REQUEST, amount: 100, unit: "sat" }),
+    ).rejects.toThrow(/pay out by/);
+    expect(manager.paymentRequests.prepare).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing of the mint for a request without supported methods", async () => {
+    const manager = createMockManager({ paymentRequests: inband });
+    mockGetPRInfo.mockReturnValue({ mints: [MINT1], amount: 100, unit: "sat" });
+    const ops = createDefaultOperations({ getManager: () => manager as unknown as Manager });
+    await ops.executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqInband", amount: 100, unit: "sat" });
+    expect(manager.mint.getMintInfo).not.toHaveBeenCalled();
+    expect(manager.paymentRequests.parse).toHaveBeenCalledWith("creqInband");
   });
 });

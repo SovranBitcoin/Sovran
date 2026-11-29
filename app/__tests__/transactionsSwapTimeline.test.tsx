@@ -119,6 +119,7 @@ jest.mock('@/shared/lib/logger', () => {
   };
   log.child = () => log;
   const named: Record<string, unknown> = {
+    SHOW_LOGS: true,
     redactError: (e: unknown) => e,
     timedDerive: (_opts: unknown, derive: () => unknown) => derive(),
     Log: ({ children }: { children: React.ReactNode }) =>
@@ -441,4 +442,25 @@ describe('the wallet home and the embedded list', () => {
       [day(OCT_20), '2026-10', ['rx-oct']],
     ]);
   });
+});
+
+it.each([
+  [true, 1],
+  [false, 0],
+])('builds the render-order diagnostic only when logs are shown (%s)', async (shown, builds) => {
+  const logger = jest.requireMock('@/shared/lib/logger');
+  logger.SHOW_LOGS = shown;
+  const logInfo = logger.log.info as jest.Mock;
+  logInfo.mockClear();
+  // The only ISO date this list builds is the diagnostic's, one per row.
+  const toISOString = jest.spyOn(Date.prototype, 'toISOString');
+  try {
+    await render({ history: [entry('rx', NOV_3)] });
+    const logged = logInfo.mock.calls.filter(([event]) => event === 'transactions.render.order');
+    expect(logged).toHaveLength(builds);
+    expect(toISOString).toHaveBeenCalledTimes(builds);
+  } finally {
+    toISOString.mockRestore();
+    logger.SHOW_LOGS = true;
+  }
 });

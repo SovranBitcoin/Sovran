@@ -14,6 +14,7 @@ import {
   preselectMintForSend,
   selectMint,
 } from "../mint-selection";
+import { heldNotes } from "../heldNotes";
 import type {
   MintCandidate,
   MintMethodRequirement,
@@ -923,7 +924,7 @@ export function resolveFromContext(
     // Locked sends skip local-proof routing entirely — local proofs cannot
     // carry a P2PK lock, so the flow proceeds to confirmSend where the
     // offline case fails fast instead of degrading to a bearer token.
-    const proofAmounts = walletCtx.proofAmounts[effectiveMintUrl] ?? [];
+    const proofAmounts = heldNotes(walletCtx, effectiveMintUrl, ctx.unit);
     if (proofAmounts.length > 0 && ctx.offline) {
       const built = buildProofSuggestions(proofAmounts, amount);
       if (!built.exactMatch && built.hasSuggestion) {

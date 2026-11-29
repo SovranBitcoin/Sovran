@@ -88,7 +88,10 @@ jest.mock('@/features/transactions/lib/transactionIdentity', () => ({
   transactionIdentitySnapshot: () => mockCounterparty ?? undefined,
   useTransactionIdentity: () => undefined,
 }));
-jest.mock('expo-router', () => ({ useNavigation: () => ({ setOptions: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useNavigation: () => ({ setOptions: jest.fn() }),
+  useFocusEffect: jest.fn(),
+}));
 jest.mock('expo-router/react-navigation', () => ({
   NavigationContext: jest.requireActual<typeof import('react')>('react').createContext(null),
   HeaderHeightContext: jest.requireActual<typeof import('react')>('react').createContext(80),
@@ -139,7 +142,12 @@ jest.mock('@/shared/lib/logger', () => ({
 }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 jest.mock('@/shared/lib/popup', () => ({ copyPopup: jest.fn() }));
-jest.mock('@/shared/ui/primitives/Haptics', () => ({ EnhancedHaptics: { copyHaptic: jest.fn() } }));
+jest.mock('@/shared/ui/primitives/Haptics', () => ({
+  ...jest.requireActual<typeof import('@/shared/ui/primitives/Haptics')>(
+    '@/shared/ui/primitives/Haptics'
+  ),
+  EnhancedHaptics: { copyHaptic: jest.fn() },
+}));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({
   Pressable: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));

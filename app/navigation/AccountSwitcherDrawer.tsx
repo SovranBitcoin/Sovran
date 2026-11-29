@@ -46,6 +46,7 @@ import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
 import { accountNpub } from './accountSwitcher';
 import { AccountRow, PRESS_SCALE, type AccountRowProps } from './AccountRow';
+import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 type DrawerNavigation = DrawerContentComponentProps['navigation'];
 
@@ -137,6 +138,8 @@ function FooterAction({
       accessibilityState={{ disabled: locked, busy: pending }}
       disabled={locked}
       activeOpacity={1}
+      // Add/Import tick (selection) once the action is taken.
+      haptics={false}
       onPress={onPress}>
       <PressScale target={locked ? 1 : PRESS_SCALE}>
         <View
@@ -289,43 +292,47 @@ export function AccountSwitcherDrawer({ navigation }: { navigation: DrawerNaviga
 
   return (
     <View className="bg-surface flex-1">
-      <ScrollView
-        className="flex-1"
-        contentContainerClassName={`grow pb-safe-offset-4 ${isOffline ? 'pt-3' : 'pt-safe-offset-3'}`}
-        showsVerticalScrollIndicator={false}>
-        {profiles.map((profile) => (
-          <CachedAccountRow
-            key={profile.accountIndex}
-            profile={profile}
-            isActive={profile.accountIndex === activeAccountIndex}
-            isPending={pending?.kind === 'switch' && pending.accountIndex === profile.accountIndex}
-            locked={locked}
-            displayBtc={displayBtc}
-            onPress={(p) => void handleSwitch(p)}
-            onOpenMenu={(p, name) => void openAccountMenu(p, name)}
-          />
-        ))}
-        {/* Same mx-3 inset as the rows, so highlight and buttons share edges. */}
-        <View className="bg-separator h-hairline mx-5 my-4" />
-        <View className="mx-3 gap-2">
-          <FooterAction
-            icon="la:user-plus"
-            label="Add account"
-            testID="drawer-add-account"
-            pending={pending?.kind === 'create'}
-            locked={locked}
-            onPress={() => void handleCreate()}
-          />
-          <FooterAction
-            icon="mdi:key-variant"
-            label="Import account"
-            testID="drawer-import-account"
-            pending={pending?.kind === 'import'}
-            locked={locked}
-            onPress={() => void handleImport()}
-          />
-        </View>
-      </ScrollView>
+      <ScrollHapticsBoundary>
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName={`grow pb-safe-offset-4 ${isOffline ? 'pt-3' : 'pt-safe-offset-3'}`}
+          showsVerticalScrollIndicator={false}>
+          {profiles.map((profile) => (
+            <CachedAccountRow
+              key={profile.accountIndex}
+              profile={profile}
+              isActive={profile.accountIndex === activeAccountIndex}
+              isPending={
+                pending?.kind === 'switch' && pending.accountIndex === profile.accountIndex
+              }
+              locked={locked}
+              displayBtc={displayBtc}
+              onPress={(p) => void handleSwitch(p)}
+              onOpenMenu={(p, name) => void openAccountMenu(p, name)}
+            />
+          ))}
+          {/* Same mx-3 inset as the rows, so highlight and buttons share edges. */}
+          <View className="bg-separator h-hairline mx-5 my-4" />
+          <View className="mx-3 gap-2">
+            <FooterAction
+              icon="la:user-plus"
+              label="Add account"
+              testID="drawer-add-account"
+              pending={pending?.kind === 'create'}
+              locked={locked}
+              onPress={() => void handleCreate()}
+            />
+            <FooterAction
+              icon="mdi:key-variant"
+              label="Import account"
+              testID="drawer-import-account"
+              pending={pending?.kind === 'import'}
+              locked={locked}
+              onPress={() => void handleImport()}
+            />
+          </View>
+        </ScrollView>
+      </ScrollHapticsBoundary>
     </View>
   );
 }

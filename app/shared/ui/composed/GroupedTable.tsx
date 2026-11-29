@@ -187,6 +187,8 @@ function Row({
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${text ?? toCopy}`}
       accessibilityHint={copied ? 'Copied' : 'Copies the value'}
+      // The copy's success is the row's one haptic, not a tap before it.
+      haptics={false}
       onPress={async () => {
         await Clipboard.setStringAsync(toCopy);
         void EnhancedHaptics.copyHaptic();

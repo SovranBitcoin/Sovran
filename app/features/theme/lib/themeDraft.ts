@@ -22,16 +22,22 @@ import {
 } from '@/shared/lib/theme/resolveUnitWallpaper';
 import { useWallpaperStore } from '@/shared/stores/global/wallpaperStore';
 import { log } from '@/shared/lib/logger';
+import { popup } from '@/shared/lib/popup/popups/engine';
+
+/** What one Apply saves, fixed when it was tapped. */
+type ThemeSnapshot = Pick<ThemeDraftState, 'activeAlbumSlug' | 'unitWallpapers' | 'mode'>;
 
 interface ThemeDraftState {
   active: boolean;
   activeAlbumSlug: string | null;
   unitWallpapers: Record<UnitId, string>;
   mode: ThemeMode;
+  /** The newest Apply still downloading its primary wallpaper, if any. */
+  pendingApply: ThemeSnapshot | null;
 }
 
 interface ThemeDraftActions {
-  /** Start a draft, snapshotting the current themeStore state. */
+  /** Start a draft from the theme being applied, else the saved theme. */
   beginDraft: () => void;
   /** Replace the album and re-randomise unit wallpapers from its pool. */
   setAlbum: (albumSlug: string, unitIds: UnitId[]) => void;
@@ -49,18 +55,19 @@ interface ThemeDraftActions {
   /** Whether the current draft differs from the committed store state. */
   isDirty: () => boolean;
   /**
-   * Commit the draft. Awaits the primary-unit wallpaper download (so the
-   * chrome can apply the correct CSS vars before returning), then
-   * fire-and-forget the other unit downloads. Resolves `false` without
-   * saving anything when the draft was discarded (or a new one begun)
-   * while the download ran.
+   * Apply the draft: it ends now and the theme it held is saved once the
+   * primary wallpaper is on the phone (the others download after). Only the
+   * newest Apply saves; one that finishes after a newer one, or whose
+   * download failed, saves nothing and resolves `false`. With no draft (a
+   * second tap: the first ended it) nothing is applied, and the Apply still
+   * downloading, if any, answers.
    */
   commit: () => Promise<boolean>;
 }
 
 type ThemeDraftStore = ThemeDraftState & ThemeDraftActions;
 
-function snapshotFromStore(): Pick<ThemeDraftState, 'activeAlbumSlug' | 'unitWallpapers' | 'mode'> {
+function snapshotFromStore(): ThemeSnapshot {
   const s = useThemeStore.getState();
   return {
     activeAlbumSlug: s.activeAlbumSlug,
@@ -110,9 +117,16 @@ function distributeFromAlbum(albumSlug: string, unitIds: UnitId[]): Record<UnitI
   return assigned;
 }
 
-// Bumped whenever a draft begins or is discarded: an Apply still waiting on
-// its download when that happens belongs to a draft that no longer exists.
-let draftRevision = 0;
+// Bumped by every Apply: one still downloading saves only while it is newest.
+let applyToken = 0;
+/** The newest Apply; still running while the draft's `pendingApply` is set. */
+let applying = Promise.resolve(false);
+const NO_DRAFT = {
+  active: false,
+  activeAlbumSlug: null,
+  unitWallpapers: {},
+  mode: 'dark',
+} as const;
 
 function equalRecords(a: Record<string, string>, b: Record<string, string>): boolean {
   const ak = Object.keys(a);
@@ -127,6 +141,7 @@ export const useThemeDraft = create<ThemeDraftStore>({ name: 'useThemeDraft', sc
     activeAlbumSlug: null,
     unitWallpapers: {},
     mode: 'dark',
+    pendingApply: null,
 
     beginDraft: () => {
       // Snapshot verbatim from the store. Do NOT pre-fill resolved defaults
@@ -134,8 +149,11 @@ export const useThemeDraft = create<ThemeDraftStore>({ name: 'useThemeDraft', sc
       // (every unit would differ from the store's empty map). Instead, the
       // renderer falls back to the resolver for unset units, and only actual
       // user edits populate the draft.
-      const snap = snapshotFromStore();
-      draftRevision += 1;
+      // Reopened while an Apply downloads: edit on top of what it will save.
+      const pending = get().pendingApply;
+      const snap = pending
+        ? { ...pending, unitWallpapers: { ...pending.unitWallpapers } }
+        : snapshotFromStore();
       set({
         active: true,
         activeAlbumSlug: snap.activeAlbumSlug,
@@ -170,13 +188,10 @@ export const useThemeDraft = create<ThemeDraftStore>({ name: 'useThemeDraft', sc
       return resolveUnitWallpaper(unitId, themeState, catalog);
     },
 
-    discard: () => {
-      draftRevision += 1;
-      set({ active: false, activeAlbumSlug: null, unitWallpapers: {}, mode: 'dark' });
-    },
+    discard: () => set(NO_DRAFT),
 
     isDirty: () => {
-      const snap = snapshotFromStore();
+      const snap = get().pendingApply ?? snapshotFromStore();
       const { activeAlbumSlug, unitWallpapers, mode } = get();
       return (
         activeAlbumSlug !== snap.activeAlbumSlug ||
@@ -185,60 +200,90 @@ export const useThemeDraft = create<ThemeDraftStore>({ name: 'useThemeDraft', sc
       );
     },
 
-    commit: async () => {
-      const { activeAlbumSlug, unitWallpapers, mode } = get();
-      const revision = draftRevision;
-      const wallpaperState = useWallpaperStore.getState();
-      const primary = unitWallpapers[PROFILE_PRIMARY_UNIT_ID];
-
-      // Await the primary wallpaper download BEFORE writing to themeStore.
-      // ThemeProvider's `applyCSSVars` effect keys off `currentTheme` (the
-      // string), and bails if `THEMES[currentTheme]` isn't registered yet.
-      // If we flip themeStore first, the effect fires against an
-      // unregistered name, bails, and never re-runs once the download
-      // registers the theme — leaving the chrome on the previous palette.
-      if (primary && !wallpaperState.downloaded[primary]) {
-        const entry = wallpaperState.catalog.find((w) => w.themeName === primary);
-        if (entry) {
-          log.info('theme.commit.primary_download_start', { theme: primary });
-          await wallpaperState.downloadWallpaper(entry);
-          log.info('theme.commit.primary_download_done', { theme: primary });
-        }
-      }
-      if (revision !== draftRevision) {
-        log.info('theme.commit.cancelled', { theme: primary });
-        return false;
-      }
-
-      useThemeStore.setState({
-        activeAlbumSlug,
-        unitWallpapers,
-        mode,
-      });
-
-      // Fire-and-forget downloads for the other unit wallpapers — they
-      // show via the catalog thumb URL until their local files are ready.
-      const enqueued = new Set<string>();
-      for (const theme of Object.values(unitWallpapers)) {
-        if (!theme || theme === primary || enqueued.has(theme)) continue;
-        if (wallpaperState.downloaded[theme]) continue;
-        const entry = wallpaperState.catalog.find((w) => w.themeName === theme);
-        if (!entry) continue;
-        enqueued.add(theme);
-        void wallpaperState.downloadWallpaper(entry);
-      }
-      if (enqueued.size > 0) {
-        log.info('theme.commit.downloads_enqueued', {
-          count: enqueued.size,
-          themes: [...enqueued],
-        });
-      }
-
-      // ThemeProvider now subscribes directly to themeStore — the setState
-      // above propagates the new primary wallpaper through the resolver and
-      // re-applies CSS vars. No legacy bridge needed.
-      set({ active: false, activeAlbumSlug: null, unitWallpapers: {}, mode: 'dark' });
-      return true;
+    commit: () => {
+      const { active, pendingApply, activeAlbumSlug, unitWallpapers, mode } = get();
+      if (!active) return pendingApply ? applying : Promise.resolve(false);
+      // The draft ends with the tap; nothing below touches a later one.
+      set(NO_DRAFT);
+      applying = applyTheme({ activeAlbumSlug, unitWallpapers: { ...unitWallpapers }, mode });
+      return applying;
     },
   })
 );
+
+async function applyTheme(snapshot: ThemeSnapshot): Promise<boolean> {
+  const token = ++applyToken;
+  const current = () => token === applyToken;
+  const wallpaperState = useWallpaperStore.getState();
+  const { unitWallpapers } = snapshot;
+  const primary = unitWallpapers[PROFILE_PRIMARY_UNIT_ID];
+
+  // Await the primary wallpaper download BEFORE writing to themeStore.
+  // ThemeProvider's `applyCSSVars` effect keys off `currentTheme` (the
+  // string), and bails if `THEMES[currentTheme]` isn't registered yet.
+  // If we flip themeStore first, the effect fires against an
+  // unregistered name, bails, and never re-runs once the download
+  // registers the theme — leaving the chrome on the previous palette.
+  const entry =
+    primary && !wallpaperState.downloaded[primary]
+      ? wallpaperState.catalog.find((w) => w.themeName === primary)
+      : undefined;
+  // The newest Apply is what a reopened editor starts from.
+  useThemeDraft.setState({ pendingApply: entry ? snapshot : null });
+  if (entry) {
+    // The editor has closed: say the change is on its way.
+    popup({ message: 'Applying your theme', text: 'Downloading the wallpaper…', type: 'info' });
+    log.info('theme.commit.primary_download_start', { theme: primary });
+    const downloaded = await wallpaperState.downloadWallpaper(entry);
+    log.info('theme.commit.primary_download_done', { theme: primary, downloaded });
+    if (current()) useThemeDraft.setState({ pendingApply: null });
+    if (!downloaded) {
+      // Saving now would point the theme at a wallpaper never registered.
+      if (current()) reportApplyFailed(token, snapshot);
+      return false;
+    }
+  }
+  if (!current()) {
+    log.info('theme.commit.superseded', { theme: primary });
+    return false;
+  }
+
+  useThemeStore.setState(snapshot);
+
+  // Fire-and-forget downloads for the other unit wallpapers — they
+  // show via the catalog thumb URL until their local files are ready.
+  const enqueued = new Set<string>();
+  for (const theme of Object.values(unitWallpapers)) {
+    if (!theme || theme === primary || enqueued.has(theme)) continue;
+    if (wallpaperState.downloaded[theme]) continue;
+    const other = wallpaperState.catalog.find((w) => w.themeName === theme);
+    if (!other) continue;
+    enqueued.add(theme);
+    void wallpaperState.downloadWallpaper(other);
+  }
+  if (enqueued.size > 0) {
+    log.info('theme.commit.downloads_enqueued', { count: enqueued.size, themes: [...enqueued] });
+  }
+  return true;
+}
+
+/** The theme stayed as it was; Try again applies the same choice, unless a
+ *  newer Apply has been made since. */
+function reportApplyFailed(token: number, snapshot: ThemeSnapshot) {
+  popup({
+    message: 'Couldn’t apply your theme',
+    text: 'The wallpaper didn’t download, so your theme stayed as it was.',
+    icon: 'icon:mdi:alert-circle',
+    type: 'error',
+    buttons: [
+      {
+        text: 'Try again',
+        testID: 'theme-apply-retry',
+        onPress: () => {
+          if (token === applyToken) applying = applyTheme(snapshot);
+        },
+      },
+      { text: 'Not now', testID: 'theme-apply-later' },
+    ],
+  });
+}

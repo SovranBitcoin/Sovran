@@ -13,8 +13,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLatestRef } from '@/shared/hooks/useLatestRef';
 
-import { setStringAsync } from 'expo-clipboard';
-
 import { buildUnifiedBip321Uri } from 'wallet';
 import { useReusableMintQuote, type UseStandingPaymentRequestResult } from 'wallet/react';
 import { paymentLog } from '@/shared/lib/logger';
@@ -26,10 +24,9 @@ import type { useBip321RailSelection } from '@/features/receive/hooks/useBip321R
 import type { Bip321RailId } from '@/shared/stores/profile/mintStore';
 import { PaymentQRCodePlaceholder } from '@/shared/ui/composed/QRCodeFrame';
 import type { OnReceiveQrPayload } from '@/features/receive/lib/qrPayload';
-import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
-import { copyPopup, type CopyTarget } from '@/shared/lib/popup';
+import { copyToClipboard, type CopyTarget } from '@/shared/lib/popup';
 import { standingQuoteIdentityStore } from '@/features/receive/lib/standingQuoteIdentityStore';
 import Icon from 'assets/icons';
 
@@ -165,16 +162,12 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
   }, [settled, uriRef]);
 
   const handleCopyUri = useCallback(async (value: string) => {
-    await EnhancedHaptics.copyHaptic();
-    await setStringAsync(value);
-    copyPopup('bip321');
+    if (!(await copyToClipboard(value, 'bip321'))) return;
     paymentLog.info('receive.bip321.copied', { uriLength: value.length });
   }, []);
 
   const handleCopyRail = useCallback(async (id: Bip321RailId, value: string) => {
-    await EnhancedHaptics.copyHaptic();
-    await setStringAsync(value);
-    copyPopup(RAIL_COPY_TARGET[id]);
+    if (!(await copyToClipboard(value, RAIL_COPY_TARGET[id]))) return;
     paymentLog.info('receive.unified.rail_copied', { rail: id, valueLength: value.length });
   }, []);
 

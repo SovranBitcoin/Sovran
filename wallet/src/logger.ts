@@ -17,6 +17,8 @@ export interface CocoLogger {
   info(event: string, fields?: Record<string, unknown>): void;
   warn(event: string, fields?: Record<string, unknown>): void;
   error(event: string, fields?: Record<string, unknown>): void;
+  /** False when calls at `level` are dropped (a release build), so callers can skip building fields. */
+  isLevelEnabled?(level: 'debug' | 'info' | 'warn' | 'error'): boolean;
 }
 
 const noopLogger: CocoLogger = {
@@ -63,6 +65,11 @@ export const logger: CocoLogger = {
   error: (event, fields) => current.error(event, fields),
 };
 
+/** Whether a call at `level` is recorded; guard costly log fields with it. */
+export function isLogLevelEnabled(level: 'debug' | 'info' | 'warn' | 'error'): boolean {
+  return current !== noopLogger && (current.isLevelEnabled?.(level) ?? true);
+}
+
 /**
  * Normalize an unknown thrown value into a logger field. Errors keep
  * their message; everything else is coerced to a string. Use this in
@@ -75,6 +82,26 @@ export function errField(e: unknown): string {
     return String(e);
   } catch {
     return '<unloggable>';
+  }
+}
+
+/**
+ * Call a notification handler the host supplied. A handler only hears what
+ * has happened: whatever it throws, at once or from the promise it returns,
+ * is logged as `event` and goes no further, so no handler can change a
+ * payment or keep a later notification from being sent.
+ */
+export function notifyQuietly(
+  event: string,
+  fields: Record<string, unknown>,
+  call: () => unknown,
+): void {
+  const failed = (error: unknown) =>
+    logger.warn(event, { ...fields, error: errField(error) });
+  try {
+    Promise.resolve(call()).catch(failed);
+  } catch (error) {
+    failed(error);
   }
 }
 

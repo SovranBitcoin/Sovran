@@ -10,6 +10,7 @@
  *                  to [Open Settings] when the dialog can't be shown again
  *                  ("don't ask again").
  * - unsupported  → text only (emulators / BLE-less hardware).
+ * - startFailed  → text only: the discovery owner keeps trying by itself.
  */
 import { useCallback, type ReactNode } from 'react';
 import { Platform } from 'react-native';
@@ -74,6 +75,10 @@ const COPY: Record<UseBluetoothStateResult['status'], NoticeCopy | null> = {
   unsupported: {
     title: 'Bluetooth unavailable',
     subtitle: "This device doesn't support Bluetooth LE, so nearby features stay quiet here.",
+  },
+  startFailed: {
+    title: 'Bluetooth unavailable',
+    subtitle: 'Nearby payments and chat need Bluetooth to find people around you.',
   },
 };
 

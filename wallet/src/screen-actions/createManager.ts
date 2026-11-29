@@ -37,6 +37,7 @@ import { encodeTokenChecked, type TokenEncodeResult } from "../ecash";
 import { FormattedString } from "../formatting/FormattedString";
 import { FormattedTimestamp } from "../formatting/FormattedTimestamp";
 import { errField, logger } from "../logger";
+import { paymentRequestDelivery } from "../payment-request";
 import type { PaymentRequestInfo } from "../types";
 import { isMeltPreviewId, meltPayTarget } from "../machine/meltPayTarget";
 import type { PaymentMachine } from "../machine/types";
@@ -872,12 +873,19 @@ export function mergeEntryUpdate(
   return merged;
 }
 
+/** The Details "Transport" row: where `paymentRequestDelivery` says it goes. */
 function resolveTransportLabel(info: PaymentRequestInfo): string {
-  const transports = info.transports;
-  if (!transports?.length) return "Inband";
-  if (transports.find((t) => t.type === "nostr")) return "Nostr";
-  if (transports.find((t) => t.type === "post")) return "HTTP POST";
-  return transports[0].type;
+  const delivery = paymentRequestDelivery(info);
+  switch (delivery.via) {
+    case "post":
+      return `HTTP POST to ${delivery.host}`;
+    case "nostr":
+      return "Nostr";
+    case "handOver":
+      return "Inband";
+    case "none":
+      return "Not supported";
+  }
 }
 
 export function decorateEntry(

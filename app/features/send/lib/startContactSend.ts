@@ -15,6 +15,7 @@ import { hasFeature } from '@/shared/config/features';
 import { extractLightningTarget } from 'wallet';
 
 import { npcAddressForPubkey } from '@/shared/lib/cashu/npc';
+import { peekNostrDataLayer } from '@/shared/lib/nostr/dataLayerRegistry';
 import { peekCachedLightningTarget } from '@/shared/lib/nostr/profileLightningTarget';
 import { prefetchNutzapProfile } from '@/shared/lib/nostr/nutzapProfileDiscovery';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
@@ -78,6 +79,9 @@ export function startContactSend(
   // screen. Start it here, where the recipient first becomes known, so the
   // answer is usually already cached by the time the menu asks.
   prefetchNutzapProfile(pubkey);
+  // Their profile too (batched; nothing is sent when it is verified and
+  // fresh): a saved copy's address is withheld until its kind-0 is verified.
+  peekNostrDataLayer()?.ensureProfiles([pubkey]);
   // A row from local search may not carry their address; the entity cache
   // often does. Only when neither has one fall back to npub.cash, which can
   // receive for any Nostr key. That fallback is one we chose, not one they

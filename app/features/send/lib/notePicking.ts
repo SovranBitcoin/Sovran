@@ -1,7 +1,9 @@
 /**
  * The arithmetic of picking notes: which denominations the wallet holds, how
  * many of each are picked, and what they add up to. A picked set is always an
- * amount the wallet holds exactly, which is what lets it leave with no mint.
+ * amount the wallet holds exactly. Whether it leaves with no mint is the
+ * wallet's to say (`leavesWithNoMint`): the send is given the total, not the
+ * notes, and chooses them itself.
  *
  * Pure: no hooks, no I/O.
  */
@@ -81,17 +83,33 @@ export function pickFor(denominations: readonly NoteDenomination[], amount: numb
   return search(0, amount) ? pick : {};
 }
 
+/** What the wallet says of an amount (`composeSatoshis`), handed in so this stays pure. */
+type Nearest = (target: number) => {
+  exactMatch: boolean;
+  lower: number | null;
+  upper: number | null;
+};
+
 /**
- * The next amount the held notes can make, below or above `total`, with the
- * notes that make it. Null at either end: nothing below nothing, nothing
- * above everything. `nearest` is the wallet's own subset-sum search
- * (`composeSatoshis`), handed in so this stays pure.
+ * Whether the picked total can be sent with no mint. The wallet's offline
+ * send takes the largest note that fits, then the next, so two 4s picked by
+ * hand beside a 6 add up to an 8 it will not make: it takes the 6 and stops.
+ */
+export function leavesWithNoMint(pick: NotePick, nearest: Nearest): boolean {
+  const total = pickTotal(pick);
+  return total > 0 && nearest(total).exactMatch;
+}
+
+/**
+ * The next amount the wallet can send from the held notes with no mint, below
+ * or above `total`, with notes that make it. Null at either end: nothing
+ * below nothing, nothing above everything.
  */
 export function stepTotal(
   denominations: readonly NoteDenomination[],
   total: number,
   direction: 1 | -1,
-  nearest: (target: number) => { exactMatch: boolean; lower: number | null; upper: number | null }
+  nearest: Nearest
 ): { total: number; pick: NotePick } | null {
   const held = denominations.reduce((sum, { value, held: count }) => sum + value * count, 0);
   const target = total + direction;

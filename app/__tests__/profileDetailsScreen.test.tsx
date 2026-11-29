@@ -20,7 +20,20 @@ jest.mock('@/shared/lib/color', () => ({
   ...jest.requireActual('@/shared/lib/color'),
   withAlpha: (value: string) => value,
 }));
-jest.mock('@/shared/lib/popup', () => ({ copyPopup: jest.fn() }));
+jest.mock('@/shared/lib/popup', () => {
+  const copyPopup = jest.fn();
+  return {
+    copyPopup,
+    copyToClipboard: async (text: string, target: string, overrides?: unknown) => {
+      await jest
+        .requireMock<{ setStringAsync: (value: string) => Promise<unknown> }>('expo-clipboard')
+        .setStringAsync(text);
+      if (overrides) copyPopup(target, overrides);
+      else copyPopup(target);
+      return true;
+    },
+  };
+});
 jest.mock('@/shared/lib/logger', () => ({ log: { info: jest.fn(), debug: jest.fn() } }));
 jest.mock('@/shared/lib/nostr/keyDerivation', () => ({ pubkeyToAccountNumber: jest.fn() }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn().mockResolvedValue(undefined) }));

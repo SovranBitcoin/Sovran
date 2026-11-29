@@ -26,7 +26,6 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
   CocoManager: {},
 }));
 jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getReadyProofs: async () => [],
   getWallet: async () => ({
     getFeesForProofs: () => 0,
     createMeltQuoteBolt11: async () => ({ fee_reserve: 0 }),
@@ -44,7 +43,6 @@ jest.mock('@/shared/lib/logger', () => {
   };
   return new Proxy(named, { get: (target, key: string) => (key in target ? target[key] : log) });
 });
-jest.mock('@/shared/lib/popup', () => ({ swapStatusPopup: jest.fn() }));
 jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
   setTransactionAnnotation: jest.fn(),
 }));
@@ -91,6 +89,8 @@ function makeSwapOp(id: string, state: string) {
 
 function createManager() {
   return {
+    // Notes are read from the proof repository, as on the pinned Coco.
+    proofRepository: { getAvailableProofs: async () => [] },
     wallet: {
       balances: {
         byMint: jest.fn(async () => ({

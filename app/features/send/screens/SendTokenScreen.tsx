@@ -28,6 +28,7 @@ import {
   stateDetailItem,
   mintDetailItem,
   entryDetailItems,
+  TransactionDetailSkeleton,
 } from '@/features/transactions';
 import { MiddleEllipsisValue } from '@/shared/ui/composed/MiddleEllipsisValue';
 import { PaymentInfo } from '@/shared/blocks/PaymentInfo';
@@ -35,7 +36,7 @@ import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { DetailsSection } from '@/shared/ui/composed/DetailsSection';
 import { Surface } from '@/shared/ui/composed/Surface';
-import { ScreenErrorState, ScreenLoadingState } from '@/shared/ui/composed/ScreenStates';
+import { ScreenErrorState } from '@/shared/ui/composed/ScreenStates';
 import { View } from '@/shared/ui/primitives/View/View';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { Text } from '@/shared/ui/primitives/Text';
@@ -58,11 +59,24 @@ import { resolveIdentityName } from '@/shared/lib/identity';
 import { useSpendingConditions } from '../hooks/useSpendingConditions';
 import { spendingConditionDetailItems } from '../components/SpendingConditionsCard';
 import { hasFeature } from '@/shared/config/features';
+import { useTokenReceiveFee } from '@/features/receive/hooks/useTokenReceiveFee';
+import {
+  amountAfterReceiveFee,
+  receiveFeeConsumesToken,
+} from '@/features/receive/lib/tokenReceiveFee';
+import { formatTokenAmount } from '@/shared/lib/currency';
+import { amountToNumber } from 'wallet/amount';
+import { scanHandOverSentence } from '../lib/sendDelivery';
 
 interface SendTokenScreenProps {
   sendHistoryEntry?: SendHistoryEntry | string;
   createdOffline?: boolean;
   mintWasOffline?: boolean;
+  /**
+   * The token was just made for a payment request that names no transport:
+   * the payee is waiting for it, so the screen says how it is handed over.
+   */
+  forPaymentRequest?: boolean;
   onNavigateBack: () => void;
 }
 
@@ -70,6 +84,7 @@ export function SendTokenScreen({
   sendHistoryEntry,
   createdOffline,
   mintWasOffline,
+  forPaymentRequest,
   onNavigateBack,
 }: SendTokenScreenProps) {
   useLifecycleLogger('SendTokenScreen');
@@ -93,6 +108,15 @@ export function SendTokenScreen({
   // still has them, and from what we recorded once it does not. Above the
   // error/loading returns below, because hook order cannot depend on them.
   const spendingConditions = useSpendingConditions(entry);
+  // What the mint keeps when this token is redeemed (NUT-02 input fees), read
+  // from the keysets saved for the mint. A send of proofs as they are has the
+  // same face value on both sides, so this fee comes out of what the recipient
+  // gets. Asked only while the token is still theirs to redeem.
+  const outstanding = !!entry && canHandOverSendToken(entry);
+  const redeemFee = useTokenReceiveFee(
+    outstanding ? entry?.mintUrl : undefined,
+    entry?.tokenString != null ? String(entry.tokenString) : undefined
+  );
 
   useEffect(() => {
     const shouldTrackReachability = createdOffline === true || !!reachability;
@@ -179,7 +203,7 @@ export function SendTokenScreen({
   }
 
   if (!entry) {
-    return <ScreenLoadingState message="Loading transaction..." />;
+    return <TransactionDetailSkeleton screenName="SendTokenScreen" label="Loading transaction" />;
   }
   log.debug('send.token.render', {
     state: entry.state,
@@ -198,6 +222,13 @@ export function SendTokenScreen({
   const cancelling = actions.cancel.loading;
   // One answer for every way this screen presents the token.
   const canHandOver = canHandOverSendToken(entry, { cancelling });
+  const afterFee = canHandOver
+    ? amountAfterReceiveFee(amountToNumber(entry.amount), redeemFee)
+    : undefined;
+  // The fee is the whole token: the line above has no figure to show, and
+  // saying nothing would pass off ecash the recipient's wallet will refuse.
+  const feeConsumesToken =
+    canHandOver && receiveFeeConsumesToken(amountToNumber(entry.amount), redeemFee);
   const tokenMemo =
     typeof entry.token?.memo === 'string' && entry.token.memo.trim().length > 0
       ? entry.token.memo.trim()
@@ -261,10 +292,9 @@ export function SendTokenScreen({
               description: 'Transmit to a nearby phone',
               icon: 'lucide:nfc',
               variant: 'secondary',
-              onPress: async () => {
-                await new Promise((r) => setTimeout(r, 400));
-                await actions.nfc.execute();
-              },
+              onPress: () => actions.nfc.execute(),
+              // Behind the dots, the NFC session opens once the sheet is gone.
+              startsAfterSheetCloses: true,
               condition: hasFeature('nfc') && actions.nfc.available,
               disabled: actions.cancel.loading,
             },
@@ -332,6 +362,16 @@ export function SendTokenScreen({
             </View>
           )}
 
+          {forPaymentRequest && canHandOver && (
+            <View style={styles.reachabilityWarning}>
+              <Notice
+                status="info"
+                testID="send-token-hand-over"
+                description={scanHandOverSentence(null)}
+              />
+            </View>
+          )}
+
           {canHandOver && (
             <PaymentInfo
               copyTarget="token"
@@ -340,6 +380,26 @@ export function SendTokenScreen({
               animated={(entry.tokenString?.length ?? 0) >= 500}
             />
           )}
+
+          {feeConsumesToken && redeemFee !== undefined ? (
+            <View style={styles.reachabilityWarning}>
+              <Notice
+                testID="send-token-fee-consumes"
+                status="warning"
+                title="The recipient can't redeem this on its own"
+                description={`The mint's fee to redeem it is ${formatTokenAmount(redeemFee, entry.unit)}, which is all of it. Take it back, or send a larger amount.`}
+              />
+            </View>
+          ) : null}
+
+          {afterFee ? (
+            <Text size={13} className="text-muted text-center" testID="send-token-recipient-fee">
+              {`Mint fee to redeem: -${formatTokenAmount(afterFee.fee, entry.unit)} · Recipient receives ${formatTokenAmount(
+                afterFee.receives,
+                entry.unit
+              )}`}
+            </Text>
+          ) : null}
 
           {tokenMemo ? (
             <Surface

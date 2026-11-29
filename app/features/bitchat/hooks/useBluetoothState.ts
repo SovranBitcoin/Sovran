@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform, type Permission } from 'react-native';
+import { useBLEPeerDirectory } from './useBLEPeers';
 import {
   addBLEStateListener,
   getBLEState,
@@ -11,9 +12,11 @@ import {
  * UI-facing Bluetooth readiness for the BLE mesh surfaces (Nut Drop, mesh
  * network sheet, BLE DMs). Folds the native state vocabulary
  * (poweredOn/poweredOff/unauthorized/unsupported/unknown/unavailable) into
- * what the notice UI needs, plus the actions to fix each state.
+ * what the notice UI needs, plus the actions to fix each state. `startFailed`
+ * is the discovery owner's: the radio looks usable, but native refused to start.
  */
-type BluetoothStatus = 'ready' | 'poweredOff' | 'unauthorized' | 'unsupported' | 'unknown';
+type RadioStatus = 'ready' | 'poweredOff' | 'unauthorized' | 'unsupported' | 'unknown';
+type BluetoothStatus = RadioStatus | 'startFailed';
 
 export interface UseBluetoothStateResult {
   status: BluetoothStatus;
@@ -25,7 +28,7 @@ export interface UseBluetoothStateResult {
   openSettings: () => Promise<void>;
 }
 
-function mapState(state: string): BluetoothStatus {
+function mapState(state: string): RadioStatus {
   switch (state) {
     case 'poweredOn':
       return 'ready';
@@ -54,7 +57,9 @@ const ANDROID_PERMISSIONS: Permission[] =
     : [];
 
 export function useBluetoothState(): UseBluetoothStateResult {
-  const [status, setStatus] = useState<BluetoothStatus>(() => mapState(getBLEState()));
+  const [radio, setStatus] = useState<RadioStatus>(() => mapState(getBLEState()));
+  const startFailed = useBLEPeerDirectory((state) => state.startFailed);
+  const status = startFailed && (radio === 'ready' || radio === 'unknown') ? 'startFailed' : radio;
 
   const refresh = useCallback(() => {
     setStatus(mapState(getBLEState()));

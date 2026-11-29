@@ -36,3 +36,23 @@ export function tokenReceiveFee(token: string, keysets: readonly KeysetFee[]): n
   const units = (ppk + 999n) / 1000n;
   return units <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(units) : undefined;
 }
+
+/**
+ * What is left of a token's face value once its redemption fee is paid, with
+ * the fee. `undefined` when the fee is unknown, when there is none, or when it
+ * would leave nothing: there is then no figure worth showing.
+ */
+export function amountAfterReceiveFee(
+  amount: number,
+  fee: number | undefined
+): { fee: number; receives: number } | undefined {
+  return fee !== undefined && fee > 0 && fee < amount ? { fee, receives: amount - fee } : undefined;
+}
+
+/**
+ * Whether redeeming a token costs all of it. The recipient's wallet rejects a
+ * token that leaves nothing, so it cannot be redeemed on its own.
+ */
+export function receiveFeeConsumesToken(amount: number, fee: number | undefined): boolean {
+  return fee !== undefined && fee > 0 && fee >= amount;
+}

@@ -13,6 +13,7 @@
 
 import { type Manager } from '@cashu/coco-core';
 import { decodeEcashTokenMetadata } from 'wallet';
+import { withRollbackIntent } from 'wallet/rollbackIntent';
 import type { SyntheticReceiveHistoryEntry } from './syntheticHistory';
 
 import { log, mintUrlLogFields } from '../logger';
@@ -82,17 +83,22 @@ export function buildReceiveHistoryEntry(
 export async function attemptRollback(mgr: Manager, operationId: string): Promise<boolean> {
   try {
     const operation = await mgr.ops.send.get(operationId);
-    if (operation && operation.state === 'prepared') {
-      await mgr.ops.send.cancel(operationId);
-    } else if (operation && (operation.state === 'pending' || operation.state === 'executing')) {
-      await mgr.ops.send.reclaim(operationId);
-    } else {
+    const rollback =
+      operation?.state === 'prepared'
+        ? () => mgr.ops.send.cancel(operationId)
+        : operation?.state === 'pending' || operation?.state === 'executing'
+          ? () => mgr.ops.send.reclaim(operationId)
+          : null;
+    if (!rollback) {
       log.warn('cashu.utils.rollback.unexpected_state', {
         operationId,
         state: operation?.state ?? null,
       });
       return false;
     }
+    // Its one caller is the person cancelling a pending send from
+    // Transactions: Coco's rollback event for it is not a failure to tell.
+    await withRollbackIntent(operationId, 'user', rollback);
     return true;
   } catch (error) {
     log.error('cashu.utils.rollback.failed', { operationId, error });

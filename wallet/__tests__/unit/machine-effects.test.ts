@@ -1,5 +1,7 @@
+import { NetworkError, OfflineSendError } from '@cashu/coco-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { SendHeldError } from '../../src/errors';
 import {
   runConfirmMeltEffect,
   runConfirmPaymentRequestEffect,
@@ -11,6 +13,7 @@ import {
   runRecipientProfileEffect,
   runRecipientPubkeyEffect,
 } from '../../src/machine/effects';
+import { markReservationHeld, PaymentSupersededError, RESERVATION_HELD } from '../../src/errors';
 import type { StepDataMap } from '../../src/machine/types';
 
 const mintQuoteData: StepDataMap['createMintQuote'] = {
@@ -661,7 +664,15 @@ describe('runNfcWriteBackEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeNfcSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 250, unit: 'sat' });
+    // The send is told which request it answers, and how to ask whether the
+    // tap still owns the flow.
+    expect(executeNfcSend).toHaveBeenCalledWith({
+      mintUrl: 'https://mint.example',
+      amount: 250,
+      unit: 'sat',
+      paymentRequest: 'creq1request',
+      isCurrent: expect.any(Function),
+    });
     expect(writeToken).toHaveBeenCalledWith('cashuBnfc-token');
     expect(releaseSession).toHaveBeenCalledTimes(1);
     expect(onProgress).toHaveBeenNthCalledWith(1, { phase: 'creating' });
@@ -705,6 +716,248 @@ describe('runNfcWriteBackEffect', () => {
           },
         },
       ],
+    });
+  });
+
+  // A tap a reset overtook while its send was still checking the request:
+  // the send asks, hears "no longer yours", and makes nothing. The effect
+  // ends stale with nothing to take back and nothing written.
+  it('makes and writes nothing when the send learns the tap was overtaken', async () => {
+    let overtaken = false;
+    const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+    const writeToken = vi.fn(async () => {});
+    const releaseSession = vi.fn(async () => {});
+    const executeNfcSend = vi.fn(async ({ isCurrent }: { isCurrent?: () => boolean }) => {
+      expect(isCurrent?.()).toBe(true);
+      overtaken = true;
+      if (!isCurrent?.()) throw new Error('Payment superseded before it was made');
+      return {
+        token: 'cashuBnfc-token',
+        historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+        operationId: 'operation-1',
+      };
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend,
+      nfcAdapter: { writeToken, releaseSession },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(result.isOk() && result.value).toEqual({ kind: 'stale', delivered: false });
+    expect(writeToken).not.toHaveBeenCalled();
+    expect(rollbackSend).not.toHaveBeenCalled();
+    expect(releaseSession).toHaveBeenCalledTimes(1);
+  });
+
+  // The send was overtaken after it reserved ecash and could not cancel the
+  // reservation. The tap ends stale, but not silently: the person is told the
+  // ecash is held and where to release it.
+  it('tells the person when an overtaken send left ecash it could not release', async () => {
+    let overtaken = false;
+    const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
+    const writeToken = vi.fn(async () => {});
+    const releaseSession = vi.fn(async () => {});
+    const executeNfcSend = vi.fn(async () => {
+      overtaken = true;
+      throw new PaymentSupersededError('prepared-send-1');
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend,
+      nfcAdapter: { writeToken, releaseSession },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(result.isOk() && result.value).toEqual({
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: {
+            message: RESERVATION_HELD,
+            stage: 'prepare',
+            authored: true,
+            rolledBack: false,
+            // The notice can open the send that holds the ecash.
+            operationId: 'prepared-send-1',
+          },
+        },
+      ],
+    });
+    expect(writeToken).not.toHaveBeenCalled();
+    expect(releaseSession).toHaveBeenCalledTimes(1);
+  });
+
+  // The same for a token that was made, overtaken before the write, and
+  // could not be taken back: on `main` this ended without a word.
+  it.each([
+    ['throws', async () => Promise.reject(new Error('mint unreachable'))],
+    ['cannot tell what happened', async () => ({ kind: 'unknown' as const, reason: 'lookupFailed' as const })],
+  ])('tells the person when an overtaken token’s take-back %s', async (_name, takeBack) => {
+    let overtaken = false;
+    const rollbackSend = vi.fn(takeBack);
+    const writeToken = vi.fn(async () => {});
+    const releaseSession = vi.fn(async () => {});
+    const executeNfcSend = vi.fn(async () => {
+      overtaken = true;
+      return {
+        token: 'cashuBnfc-token',
+        historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+        operationId: 'operation-1',
+      };
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend,
+      nfcAdapter: { writeToken, releaseSession },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(rollbackSend).toHaveBeenCalledWith('operation-1');
+    expect(result.isOk() && result.value).toMatchObject({
+      kind: 'stale',
+      delivered: false,
+      notifications: [{ type: 'onNfcWriteFailed', data: { message: RESERVATION_HELD } }],
+    });
+    expect(writeToken).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when an overtaken token was taken back', async () => {
+    let overtaken = false;
+    const executeNfcSend = vi.fn(async () => {
+      overtaken = true;
+      return {
+        token: 'cashuBnfc-token',
+        historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+        operationId: 'operation-1',
+      };
+    });
+
+    const result = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend,
+      rollbackSend: vi.fn(async () => ({ kind: 'reclaimed' as const })),
+      nfcAdapter: { writeToken: vi.fn(async () => {}), releaseSession: vi.fn(async () => {}) },
+      context: sendContext,
+      isStale: () => overtaken,
+    });
+
+    expect(result.isOk() && result.value).toEqual({ kind: 'stale', delivered: false });
+  });
+
+  // A reset can also land while the failed tap is cleaning up, after the
+  // check that would have ended it stale. The failure is then no longer this
+  // machine's step to show, but what the tap left is still said once, with
+  // the send it is about.
+  describe('a reset that lands during the cleanup of a failed tap', () => {
+    const made = {
+      token: 'cashuBnfc-token',
+      historyEntry: sendHistoryEntry('nfc-send-entry-1'),
+      operationId: 'operation-1',
+    };
+
+    it.each([
+      ['the token is taken back: nothing to say', { kind: 'reclaimed' as const }, undefined],
+      [
+        'the take-back fails: the payment may have reached the terminal',
+        { kind: 'unknown' as const, reason: 'lookupFailed' as const },
+        'The payment may have reached the terminal. Check your history before you pay again.',
+      ],
+    ])('the write failed and the reset came during the take-back; %s', async (_name, takeBack, message) => {
+      let overtaken = false;
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => made,
+        rollbackSend: vi.fn(async () => {
+          overtaken = true;
+          return takeBack;
+        }),
+        nfcAdapter: {
+          writeToken: async () => Promise.reject(new Error('Tag removed')),
+          releaseSession: vi.fn(async () => {}),
+        },
+        context: sendContext,
+        isStale: () => overtaken,
+      });
+
+      expect(result.isOk() && result.value).toEqual({
+        kind: 'stale',
+        delivered: false,
+        ...(message
+          ? {
+              notifications: [
+                {
+                  type: 'onNfcWriteFailed',
+                  data: { message, stage: 'write', authored: true, rolledBack: false, operationId: 'operation-1' },
+                },
+              ],
+            }
+          : {}),
+      });
+    });
+
+    it('the send failed, its cancel failed, and the reset came while the session closed', async () => {
+      let overtaken = false;
+      const failure = new Error('mint returned 500');
+      markReservationHeld(failure, 'prepared-send-1');
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => Promise.reject(failure),
+        nfcAdapter: {
+          writeToken: vi.fn(async () => {}),
+          releaseSession: vi.fn(async () => {
+            overtaken = true;
+          }),
+        },
+        context: sendContext,
+        isStale: () => overtaken,
+      });
+
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: 'stale',
+        delivered: false,
+        notifications: [
+          {
+            type: 'onNfcWriteFailed',
+            data: { message: RESERVATION_HELD, stage: 'prepare', operationId: 'prepared-send-1' },
+          },
+        ],
+      });
+    });
+
+    // Not overtaken at all: the ordinary failure names the send too, so its
+    // notice can open it, and names none when the ecash came back.
+    it.each([
+      [{ kind: 'unknown' as const, reason: 'lookupFailed' as const }, 'operation-1'],
+      [{ kind: 'reclaimed' as const }, undefined],
+    ])('an ordinary failed write names the send only when it may still hold ecash %#', async (takeBack, operationId) => {
+      const result = await runNfcWriteBackEffect({
+        data: confirmPaymentRequestData,
+        executeNfcSend: async () => made,
+        rollbackSend: vi.fn(async () => takeBack),
+        nfcAdapter: {
+          writeToken: async () => Promise.reject(new Error('Tag removed')),
+          releaseSession: vi.fn(async () => {}),
+        },
+        context: sendContext,
+        isStale: () => false,
+      });
+
+      expect(result.isErr() && result.error.notifications[0].data).toMatchObject({ stage: 'write' });
+      expect(
+        result.isErr() && (result.error.notifications[0].data as { operationId?: string }).operationId,
+      ).toBe(operationId);
     });
   });
 
@@ -838,7 +1091,8 @@ describe('runNfcWriteBackEffect', () => {
     expect(releaseSession).toHaveBeenCalledTimes(1);
   });
 
-  it('stays stale when taking back a token created after reset fails', async () => {
+  // On `main` this ended without a word, the token left pending.
+  it('stays stale, and says the ecash is held, when taking back a token created after reset fails', async () => {
     const releaseSession = vi.fn(async () => {});
     const rollbackSend = vi.fn(async () => {
       throw new Error('mint unreachable');
@@ -859,14 +1113,31 @@ describe('runNfcWriteBackEffect', () => {
 
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
-    expect(result.value).toEqual({ kind: 'stale', delivered: false });
+    expect(result.value).toEqual({
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: {
+            message: RESERVATION_HELD,
+            stage: 'prepare',
+            authored: true,
+            rolledBack: false,
+            operationId: 'operation-1',
+          },
+        },
+      ],
+    });
     expect(rollbackSend).toHaveBeenCalledTimes(1);
     expect(releaseSession).toHaveBeenCalledTimes(1);
   });
 
   // The write began: the terminal may hold the token although the write
-  // reports failure, so its outcome is unknown and it is not taken back.
-  it('does not take back a token whose write failed after reset', async () => {
+  // reports failure, so its outcome is unknown and it is not taken back. The
+  // balance may be down by a payment nobody mentioned (on `main` this ended
+  // with a log line), so the person is told to look before paying again.
+  it('does not take back a token whose write failed after reset, and says it may have been paid', async () => {
     const releaseSession = vi.fn(async () => {});
     const rollbackSend = vi.fn(async () => ({ kind: 'reclaimed' as const }));
 
@@ -890,9 +1161,64 @@ describe('runNfcWriteBackEffect', () => {
 
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
-    expect(result.value).toEqual({ kind: 'stale', delivered: false });
+    expect(result.value).toEqual({
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: {
+            message:
+              'The payment may have reached the terminal. Check your history before you pay again.',
+            authored: true,
+            rolledBack: false,
+            stage: 'write',
+            operationId: 'operation-1',
+          },
+        },
+      ],
+    });
     expect(rollbackSend).not.toHaveBeenCalled();
     expect(releaseSession).toHaveBeenCalledTimes(1);
+  });
+
+  // The send failed while making its token, and the cancel that should have
+  // released its reservation failed too. Overtaken, the failure itself is no
+  // longer anyone's to show, but the held ecash still is.
+  it('tells the person when an overtaken send failed and could not release its reservation', async () => {
+    const failure = new Error('mint returned 500');
+    markReservationHeld(failure, 'prepared-send-1');
+    const releaseSession = vi.fn(async () => {});
+
+    const held = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend: async () => Promise.reject(failure),
+      rollbackSend: vi.fn(async () => ({ kind: 'reclaimed' as const })),
+      nfcAdapter: { writeToken: vi.fn(async () => {}), releaseSession },
+      context: sendContext,
+      isStale: (op) => op === 'executeNfcSend.catch',
+    });
+    expect(held.isOk() && held.value).toMatchObject({
+      kind: 'stale',
+      delivered: false,
+      notifications: [
+        {
+          type: 'onNfcWriteFailed',
+          data: { message: RESERVATION_HELD, stage: 'prepare', operationId: 'prepared-send-1' },
+        },
+      ],
+    });
+    expect(releaseSession).toHaveBeenCalledTimes(1);
+
+    // A failure that left nothing reserved still ends without a word.
+    const clean = await runNfcWriteBackEffect({
+      data: confirmPaymentRequestData,
+      executeNfcSend: async () => Promise.reject(new Error('mint returned 500')),
+      nfcAdapter: { writeToken: vi.fn(async () => {}), releaseSession: vi.fn(async () => {}) },
+      context: sendContext,
+      isStale: (op) => op === 'executeNfcSend.catch',
+    });
+    expect(clean.isOk() && clean.value).toEqual({ kind: 'stale', delivered: false });
   });
 
   it('reports a token written before the turn went stale as delivered, and releases the session', async () => {
@@ -942,7 +1268,7 @@ describe('runConfirmSendEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100 });
+    expect(executeSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100, unit: 'sat' });
     expect(executeOfflineSend).not.toHaveBeenCalled();
     expect(result.value).toMatchObject({
       kind: 'completed',
@@ -990,9 +1316,41 @@ describe('runConfirmSendEffect', () => {
     if (result.isErr()) return;
 
     expect(executeSend).not.toHaveBeenCalled();
-    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100 });
+    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100, unit: 'sat' });
     expect(result.value).toMatchObject({ kind: 'completed', path: 'localFirst' });
   });
+
+  it.each([
+    { path: 'localFirst', proofAmounts: [64, 32, 4], called: 'executeOfflineSend' },
+    { path: 'online', proofAmounts: [64, 32, 8], called: 'executeSend' },
+  ] as const)(
+    'hands the $path send the unit of the flow, not sats',
+    async ({ path, proofAmounts, called }) => {
+      const operations = {
+        executeSend: vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') })),
+        executeOfflineSend: vi.fn(async () => ({
+          historyEntry: sendHistoryEntry('offline-entry-1'),
+        })),
+      };
+
+      const result = await runConfirmSendEffect({
+        data: confirmSendData,
+        operations,
+        context: { ...sendContext, unit: 'usd' },
+        proofAmounts: [...proofAmounts],
+        getOffline: () => false,
+        getLocale: () => 'en',
+        isStale: () => false,
+      });
+
+      expect(result.isOk() && result.value).toMatchObject({ kind: 'completed', path });
+      expect(operations[called]).toHaveBeenCalledExactlyOnceWith({
+        mintUrl: 'https://mint.example',
+        amount: 100,
+        unit: 'usd',
+      });
+    },
+  );
 
   it('creates a local token without the online path while the device is offline', async () => {
     const executeSend = vi.fn(async () => ({
@@ -1015,7 +1373,7 @@ describe('runConfirmSendEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100 });
+    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 100, unit: 'sat' });
     expect(executeSend).not.toHaveBeenCalled();
     expect(result.value).toMatchObject({
       kind: 'completed',
@@ -1114,7 +1472,7 @@ describe('runConfirmSendEffect', () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
 
-    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 96 });
+    expect(executeOfflineSend).toHaveBeenCalledWith({ mintUrl: 'https://mint.example', amount: 96, unit: 'sat' });
     expect(result.value).toMatchObject({
       kind: 'completed',
       path: 'localFirst',
@@ -1122,6 +1480,154 @@ describe('runConfirmSendEffect', () => {
         createdOffline: true,
         mintWasOffline: true,
       },
+    });
+  });
+
+  describe('when coco refuses to make the amount from stored proofs', () => {
+    // The screen's proofs say 100 is exact (64 + 32 + 4); coco, which holds
+    // the proofs, refuses, as it does before reserving anything.
+    const refuse = (reason: 'no_exact_match' | 'unsupported_option') =>
+      vi.fn(async (): Promise<{ historyEntry: string }> => {
+        throw new OfflineSendError(reason, 'Offline send requires stored proofs matching the exact amount');
+      });
+    const run = (overrides: {
+      executeSend: () => Promise<{ historyEntry: string }>;
+      executeOfflineSend: () => Promise<{ historyEntry: string }>;
+      offline?: boolean;
+      context?: Record<string, unknown>;
+      proofAmounts?: number[];
+    }) =>
+      runConfirmSendEffect({
+        data: confirmSendData,
+        operations: {
+          executeSend: overrides.executeSend,
+          executeOfflineSend: overrides.executeOfflineSend,
+        },
+        context: { ...sendContext, ...overrides.context },
+        proofAmounts: overrides.proofAmounts ?? [64, 32, 4],
+        getOffline: () => overrides.offline === true,
+        getLocale: () => 'en',
+        isStale: () => false,
+      });
+
+    it('online, makes the same send the ordinary way', async () => {
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') }));
+
+      const result = await run({ executeSend, executeOfflineSend });
+
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(executeSend).toHaveBeenCalledExactlyOnceWith({
+        mintUrl: 'https://mint.example',
+        amount: 100,
+        unit: 'sat',
+      });
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: 'completed',
+        path: 'online',
+        step: 'sendComplete',
+      });
+      // Made by the mint, so it carries no "created offline" warning.
+      expect(result.isOk() && result.value.kind === 'completed' && result.value.data).not.toHaveProperty(
+        'createdOffline',
+      );
+    });
+
+    it.each([
+      { name: 'the device is offline', offline: true, context: {} },
+      { name: 'the mint is known to be unreachable', offline: false, context: { mintUnreachableConfirmed: true } },
+    ])('when $name, says the amount cannot be sent offline and asks no mint', async ({ offline, context }) => {
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') }));
+
+      const result = await run({ executeSend, executeOfflineSend, offline, context });
+
+      expect(executeSend).not.toHaveBeenCalled();
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error.data).toEqual({
+        code: 'SEND_FAILED',
+        message:
+          "The notes you hold at this mint don't add up to this amount without the mint. Choose another amount, or send it once the mint can be reached.",
+        data: {
+          authored: true,
+          offlineSendRefusal: 'no_exact_match',
+          title: "Can't send this amount offline",
+        },
+      });
+    });
+
+    it('does not go back to the local send when the ordinary one cannot reach the mint', async () => {
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async (): Promise<{ historyEntry: string }> => {
+        throw new NetworkError('Network request failed');
+      });
+
+      const result = await run({ executeSend, executeOfflineSend });
+
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(executeSend).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error).toMatchObject({
+        kind: 'failed',
+        data: { code: 'SEND_FAILED', data: { mintUnreachable: true } },
+        // The next try stays local, and is told why it cannot be made.
+        context: { mintUnreachableConfirmed: true },
+      });
+    });
+
+    it('names the refusal when the local send was the fallback for an unreachable mint', async () => {
+      // 100 is not exact for the screen (64 + 32 + 8), so the ordinary send
+      // goes first; by the time it fails the proofs have changed and 100 is.
+      const proofAmounts = [64, 32, 8];
+      const executeOfflineSend = refuse('no_exact_match');
+      const executeSend = vi.fn(async (): Promise<{ historyEntry: string }> => {
+        proofAmounts.push(4);
+        throw new NetworkError('Network request failed');
+      });
+
+      const result = await run({ executeSend, executeOfflineSend, proofAmounts });
+
+      expect(executeSend).toHaveBeenCalledTimes(1);
+      expect(executeOfflineSend).toHaveBeenCalledTimes(1);
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: 'SEND_FAILED',
+        data: { mintUnreachable: true, offlineSendRefusal: 'no_exact_match' },
+      });
+    });
+
+    it('says the ecash is held when that fallback could not be cancelled', async () => {
+      const proofAmounts = [64, 32, 8];
+      const executeSend = vi.fn(async (): Promise<{ historyEntry: string }> => {
+        proofAmounts.push(4);
+        throw new NetworkError('Network request failed');
+      });
+      const executeOfflineSend = vi.fn(async () => {
+        throw new SendHeldError('stuck-op', new Error('database is locked'));
+      });
+
+      const result = await run({ executeSend, executeOfflineSend, proofAmounts });
+
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: 'SEND_FAILED',
+        data: { heldOperationId: 'stuck-op', title: "Can't send this amount" },
+      });
+    });
+
+    it('does not retry online a send coco refused for its options, and says so', async () => {
+      const executeOfflineSend = refuse('unsupported_option');
+      const executeSend = vi.fn(async () => ({ historyEntry: sendHistoryEntry('send-entry-1') }));
+
+      const result = await run({ executeSend, executeOfflineSend });
+
+      expect(executeSend).not.toHaveBeenCalled();
+      expect(result.isErr() && result.error.data).toEqual({
+        code: 'SEND_FAILED',
+        message: 'This kind of send needs the mint. Try again once the mint can be reached.',
+        data: {
+          authored: true,
+          offlineSendRefusal: 'unsupported_option',
+          title: "Can't send this offline",
+        },
+      });
     });
   });
 

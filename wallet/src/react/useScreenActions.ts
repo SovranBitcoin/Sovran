@@ -24,7 +24,7 @@ import type {
   CreateAmountActionManagerConfig,
   QuickSendSuggestion,
 } from '../amount-actions/types';
-import { logger } from '../logger';
+import { logger, notifyQuietly } from '../logger';
 import {
   createAmountEntryMethodContext,
   getUnitAmountEnvelope,
@@ -39,6 +39,7 @@ import {
   mergeEntryUpdate as defaultMerge,
   shouldApplyEntryUpdate as defaultShouldApply,
 } from '../screen-actions/createManager';
+import { heldNotes } from '../heldNotes';
 import { createDefaultScreenActionHandlers } from '../screen-actions/defaultHandlers';
 import type {
   ActionState,
@@ -152,9 +153,13 @@ function notifyThrough(
     const notifications = notificationsRef.current;
     if (!notifications) return;
     const handler = (
-      notifications as Record<string, ((...a: unknown[]) => void) | undefined>
+      notifications as Record<string, ((...a: unknown[]) => unknown) | undefined>
     )[event];
-    if (typeof handler === 'function') handler(...args);
+    if (typeof handler !== 'function') return;
+    // A screen action only notifies: what it reports is already done.
+    notifyQuietly('screenActions.notification.rejected', { event }, () =>
+      handler(...args),
+    );
   };
 }
 
@@ -269,9 +274,11 @@ function buildDerivedAmountConfig(refs: {
       return walletCtx ? createAmountEntryMethodContext(walletCtx) : undefined;
     },
     getMintUrl: () => machineRef.current.getContext().mintUrl,
+    // In the payment's own unit, not the active one: the two differ once the
+    // unit is switched under an open amount screen.
     getProofAmounts: () => {
-      const mint = machineRef.current.getContext().mintUrl;
-      return mint ? (walletContextRef.current?.proofAmounts[mint] ?? []) : [];
+      const flow = machineRef.current.getContext();
+      return heldNotes(walletContextRef.current, flow.mintUrl, flow.unit);
     },
     getBtcPrice: () => getBtcPriceRef.current?.() ?? 0,
     offlineOptimization: () =>

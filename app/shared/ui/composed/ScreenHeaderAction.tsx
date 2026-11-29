@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { withAlpha } from '@/shared/lib/color';
-import { Pressable } from '@/shared/ui/primitives/Pressable';
+import { Pressable, type PressHaptics } from '@/shared/ui/primitives/Pressable';
 import Icon from 'assets/icons';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { supportsLiquidGlass } from '@/shared/lib/version';
@@ -25,6 +25,13 @@ import { alpha, headerButtonSize, hitSlop } from '@/shared/styles/tokens';
  * headerButtonSize — header buttons and the mint selector share one glass
  * geometry.
  */
+/** Back and close glyphs: navigation chrome, silent like the system's own
+ *  back button. Every other header action taps lightly. */
+const NAVIGATION_GLYPHS = new Set([
+  'material-symbols:arrow-back-rounded',
+  'material-symbols:close-rounded',
+]);
+
 interface ScreenHeaderActionProps {
   icon?: string;
   /** Optional custom center content, used for loading indicators. */
@@ -39,6 +46,9 @@ interface ScreenHeaderActionProps {
   /** Optional accessory rendered over the glyph (e.g. an absolutely
    *  positioned count badge) — positioning is the accessory's concern. */
   accessory?: React.ReactNode;
+  /** Press haptic, as on `Pressable`: light impact on press-in by default,
+   *  none for a back or close glyph. */
+  haptics?: PressHaptics;
 }
 
 export function ScreenHeaderAction({
@@ -51,7 +61,9 @@ export function ScreenHeaderAction({
   size = 24,
   disabled,
   accessory,
+  haptics: hapticsProp,
 }: ScreenHeaderActionProps) {
+  const haptics = hapticsProp ?? (icon && NAVIGATION_GLYPHS.has(icon) ? false : undefined);
   const chrome = useControlChrome();
   const foreground = useThemeColor('foreground');
 
@@ -70,6 +82,7 @@ export function ScreenHeaderAction({
     return (
       <HeaderGlassCircle
         onPress={onPress}
+        haptics={haptics}
         disabled={disabled}
         testID={testID}
         accessibilityLabel={accessibilityLabel}>
@@ -96,6 +109,7 @@ export function ScreenHeaderAction({
   return (
     <Pressable
       onPress={onPress}
+      haptics={haptics}
       hitSlop={hitSlop.default}
       activeOpacity={0.7}
       accessibilityRole="button"

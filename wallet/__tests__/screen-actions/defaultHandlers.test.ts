@@ -537,6 +537,30 @@ describe("receiveToken default handlers", () => {
       ).toBeTruthy();
     });
 
+    it("tells which wallet operation the receive is, under the entry's id, before it is confirmed", async () => {
+      const { handlers, notifications } = createMockConfig({
+        operations: {
+          executeReceive: vi.fn(async ({ onPrepared }) => {
+            onPrepared?.("receive-op-7");
+            return {
+              historyEntry: JSON.stringify({ id: "rx-1", type: "receive", mintUrl: MINT1, amount: 100 }),
+            };
+          }),
+        },
+      });
+      const entry = tokenEntry();
+      const { mgr } = createManager("receiveToken", handlers, entry);
+
+      await mgr.execute("redeem");
+
+      const events = notifications.map((n) => n.event);
+      expect(notifications.find((n) => n.event === "onReceivePrepared")?.args).toEqual([
+        { id: entry.id, operationId: "receive-op-7" },
+      ]);
+      expect(events.indexOf("onReceiveProcessing")).toBeLessThan(events.indexOf("onReceivePrepared"));
+      expect(events.indexOf("onReceivePrepared")).toBeLessThan(events.indexOf("onReceiveConfirmed"));
+    });
+
     it("redeems an entry whose token is only in metadata.rawToken (scan/paste)", async () => {
       const { handlers, ops } = createMockConfig();
       const rawToken = "cashuBexampletoken";
@@ -551,7 +575,12 @@ describe("receiveToken default handlers", () => {
 
       await mgr.execute("redeem");
 
-      expect(ops.executeReceive).toHaveBeenCalledWith({ tokenString: rawToken, mintUrl: MINT1, amount: 1 });
+      expect(ops.executeReceive).toHaveBeenCalledWith({
+        tokenString: rawToken,
+        mintUrl: MINT1,
+        amount: 1,
+        onPrepared: expect.any(Function),
+      });
     });
 
     it("upgrades a decoded V3 entry to V4 at the redeem boundary", async () => {
@@ -589,7 +618,12 @@ describe("receiveToken default handlers", () => {
 
       await mgr.execute("redeem");
 
-      expect(ops.executeReceive).toHaveBeenCalledWith({ tokenString: LEGACY_BASE64_KEYSET_V3_TOKEN, mintUrl: "https://legacy.example", amount: 1 });
+      expect(ops.executeReceive).toHaveBeenCalledWith({
+        tokenString: LEGACY_BASE64_KEYSET_V3_TOKEN,
+        mintUrl: "https://legacy.example",
+        amount: 1,
+        onPrepared: expect.any(Function),
+      });
     });
 
     it("notification sequence: onReceiveProcessing → onReceiveConfirmed → onTransactionCreated", async () => {

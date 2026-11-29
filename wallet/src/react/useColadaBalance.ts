@@ -15,6 +15,21 @@ import { createSharedReadStore, type SharedReadStore } from "./sharedReadStore";
 // (matches how the app previously filtered usePaginatedHistory()).
 const PENDING_PAGE_SIZE = 100;
 
+/** Same figures and per-mint amounts: consumers may keep the old object. */
+function sameBreakdown(
+  a: WalletBalanceBreakdown,
+  b: WalletBalanceBreakdown,
+): boolean {
+  const keys = ["spendable", "reserved", "total", "pending", "redeeming"] as const;
+  if (keys.some((key) => a[key] !== b[key])) return false;
+  const mints = Object.keys(b.byMint);
+  return mints.length === Object.keys(a.byMint).length && mints.every((url) => {
+    const [x, y] = [a.byMint[url], b.byMint[url]];
+    return !!x && x.unit === y.unit && x.spendable.equals(y.spendable) &&
+      x.reserved.equals(y.reserved) && x.total.equals(y.total);
+  });
+}
+
 /**
  * One coco read of every figure the breakdown shows, or `null` when the read
  * failed. Module scope on purpose: the React Compiler cannot lower a `try`
@@ -139,16 +154,21 @@ function createBalanceStore(
     let cancelled = false;
     let running = false;
     let requested = false;
-    const reload = async () => {
+    let published: WalletBalanceBreakdown | null = null;
+    const reload = async (event: boolean) => {
       requested = true;
       if (running) return;
       running = true;
+      // Events emitted in the same turn share one read; the first is at once.
+      if (event) await Promise.resolve();
       while (requested && !cancelled) {
         requested = false;
         const next = await readBreakdown(manager, unit, includeMint);
         // Events received during a read invalidate it. Collapse their work
         // into one trailing read, and never paint the outdated snapshot.
         if (next && !requested && !cancelled) {
+          if (published && sameBreakdown(published, next)) continue;
+          published = next;
           publish(next);
           logger.debug("balance.breakdown.reload", {
             unit,
@@ -158,7 +178,7 @@ function createBalanceStore(
       }
       running = false;
     };
-    const onChange = () => void reload();
+    const onChange = () => void reload(true);
     const events = [
       "proofs:saved",
       "proofs:state-changed",
@@ -171,7 +191,7 @@ function createBalanceStore(
       "receive-op:rolled-back",
     ] as const;
     for (const event of events) manager.on(event, onChange);
-    void reload();
+    void reload(false);
     return () => {
       cancelled = true;
       for (const event of events) manager.off(event, onChange);

@@ -12,11 +12,12 @@ import { AppState } from 'react-native';
 import { act, renderHook } from '@testing-library/react-native';
 
 import { useBitChat } from '@/features/bitchat/hooks/useBitChat';
+import { useBLEPeerDirectory } from '@/features/bitchat/hooks/useBLEPeers';
+import { isNearbyRadioHeld, isPublicMeshHeld } from '@/features/nearPay/lib/nearbyRadio';
 import { useBitchatDmMessagesStore } from '@/features/bitchat/stores/bitchatDmMessages';
 
 type Listener = (event: Record<string, unknown>) => void;
 const mockListeners: Record<string, Set<Listener>> = {};
-const mockRelease = jest.fn();
 function mockAddListener(name: string) {
   return (fn: Listener) => {
     (mockListeners[name] ??= new Set()).add(fn);
@@ -24,13 +25,10 @@ function mockAddListener(name: string) {
   };
 }
 const mockNative = {
-  startBLE: jest.fn(async (_opts: unknown) => undefined),
-  acquirePublicBLEMesh: jest.fn(() => mockRelease),
   sendBLEMessage: jest.fn(async (_content: string) => undefined),
   startBLEPrivateChat: jest.fn(async (_peer: string) => undefined),
   sendBLEPrivateMessage: jest.fn(async (args: { messageID: string }) => args.messageID),
   getBLEPeers: jest.fn((): unknown[] => []),
-  getBLEState: jest.fn(() => 'poweredOn'),
   startNostr: jest.fn(async (_scope: string) => undefined),
   joinGeohash: jest.fn(async (_geohash: string) => undefined),
   sendGeohashMessage: jest.fn(async (_content: string, _nickname?: string) => undefined),
@@ -43,13 +41,10 @@ function mockForward(name: NativeName) {
 jest.mock('bitchat-module', () => ({
   ...Object.fromEntries(
     [
-      'startBLE',
-      'acquirePublicBLEMesh',
       'sendBLEMessage',
       'startBLEPrivateChat',
       'sendBLEPrivateMessage',
       'getBLEPeers',
-      'getBLEState',
       'startNostr',
       'joinGeohash',
       'sendGeohashMessage',
@@ -74,10 +69,6 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 });
 jest.mock('@/features/bitchat/hooks/useBitchatNickname', () => ({
   useBitchatNickname: () => 'Tester',
-}));
-const mockIdentity = { nostrPubkey: 'a'.repeat(64) };
-jest.mock('@/features/bitchat/hooks/useBitchatBLEIdentityMaterial', () => ({
-  useBitchatBLEIdentityMaterial: () => mockIdentity,
 }));
 jest.mock('@/features/bitchat/lib/profileScope', () => ({
   useBitchatProfileScope: () => 'profile-1',
@@ -107,30 +98,18 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-async function mount(...args: Parameters<typeof useBitChat>) {
-  const view = renderHook(() => useBitChat(...args));
-  await act(async () => undefined);
-  return view;
-}
+/** What the discovery owner says is up. */
+const meshUp = (session: { publicMesh: boolean } | null) =>
+  act(() => useBLEPeerDirectory.setState({ session }));
 
-/**
- * Open a Bluetooth chat whose BLE start is still pending, switch the hook away
- * from it (to a public geohash chat with no geohash, which never connects),
- * then let the old start resolve.
- */
-async function leaveBeforeBLEStarts(...args: Parameters<typeof useBitChat>) {
-  const starting = deferred<undefined>();
-  mockNative.startBLE.mockReturnValueOnce(starting.promise);
-  const view = renderHook((props: Parameters<typeof useBitChat>) => useBitChat(...props), {
-    initialProps: args,
-  });
+/** A chat, with the public mesh up unless `session` says otherwise. */
+async function mount(
+  options: Parameters<typeof useBitChat>[0],
+  session: { publicMesh: boolean } | null = { publicMesh: true }
+) {
+  const view = renderHook(() => useBitChat(options));
+  meshUp(session);
   await act(async () => undefined);
-  expect(view.result.current.isConnected).toBe(false);
-  view.rerender([{ transport: 'nostr' }]);
-  await act(async () => {
-    starting.resolve(undefined);
-    await starting.promise;
-  });
   return view;
 }
 
@@ -140,6 +119,7 @@ beforeEach(() => {
   for (const key of Object.keys(mockListeners)) delete mockListeners[key];
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   useBitchatDmMessagesStore.setState({ byPeer: {} });
+  act(() => useBLEPeerDirectory.setState({ session: null }));
 });
 
 afterEach(() => {
@@ -258,24 +238,34 @@ describe('public geohash chat (nostr)', () => {
 });
 
 describe('public Bluetooth chat (ble)', () => {
-  it('takes a public mesh lease, starts BLE with the profile identity and releases the lease on unmount', async () => {
-    const { result, unmount } = await mount({ transport: 'ble' });
+  it('holds the public mesh, and releases it on unmount', async () => {
+    const { unmount } = await mount({ transport: 'ble' });
 
-    expect(mockNative.acquirePublicBLEMesh).toHaveBeenCalledTimes(1);
-    expect(mockNative.startBLE).toHaveBeenCalledWith({
-      nickname: 'Tester',
-      profileScope: 'profile-1',
-      identityMaterial: mockIdentity,
-    });
-    expect(result.current.isConnected).toBe(true);
+    expect(isPublicMeshHeld()).toBe(true);
 
     unmount();
-    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(isNearbyRadioHeld()).toBe(false);
   });
 
-  it('a BLE start that resolves after leaving the chat leaves it disconnected', async () => {
-    const { result } = await leaveBeforeBLEStarts({ transport: 'ble' });
+  it('is connected while the owner runs the public mesh, not the wallet one', async () => {
+    const { result } = await mount({ transport: 'ble' }, null);
     expect(result.current.isConnected).toBe(false);
+
+    act(() => useBLEPeerDirectory.setState({ session: { publicMesh: false } }));
+    expect(result.current.isConnected).toBe(false);
+    act(() => useBLEPeerDirectory.setState({ session: { publicMesh: true } }));
+    expect(result.current.isConnected).toBe(true);
+    act(() => useBLEPeerDirectory.setState({ session: null }));
+    expect(result.current.isConnected).toBe(false);
+  });
+
+  it('a mesh that comes up after leaving for a Nostr chat does not mark it connected', async () => {
+    const initialProps: Parameters<typeof useBitChat>[0] = { transport: 'ble' };
+    const view = renderHook((props: typeof initialProps) => useBitChat(props), { initialProps });
+    view.rerender({ transport: 'nostr' });
+    expect(isNearbyRadioHeld()).toBe(false);
+    act(() => useBLEPeerDirectory.setState({ session: { publicMesh: true } }));
+    expect(view.result.current.isConnected).toBe(false);
   });
 
   it('a send goes to sendBLEMessage and a mesh message arrives as a peer row', async () => {
@@ -309,6 +299,61 @@ describe('public Bluetooth chat (ble)', () => {
     });
 
     expect(result.current.messages).toEqual([]);
+  });
+});
+
+describe('what Bluetooth chat refuses to send', () => {
+  const thread = () => useBitchatDmMessagesStore.getState().byPeer[BLE_PEER] ?? [];
+
+  it.each([
+    ['the wallet mesh is up', { publicMesh: false }],
+    ['no mesh is up', null],
+  ])('anything while %s', async (_, session) => {
+    const publicChat = await mount({ transport: 'ble' }, session);
+    const dm = await mount({ transport: 'ble-dm', peerID: BLE_PEER }, session);
+    await act(async () => {
+      await publicChat.result.current.sendMessage('hi mesh');
+      await dm.result.current.sendMessage('hi peer');
+    });
+
+    expect(mockNative.sendBLEMessage).not.toHaveBeenCalled();
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+    expect(publicChat.result.current.messages).toEqual([]);
+    expect(thread()).toEqual([
+      expect.objectContaining({
+        content: 'hi peer',
+        deliveryStatus: 'failed',
+        failureReason: 'public mesh not connected',
+      }),
+    ]);
+  });
+
+  it('a send from a chat that has let go of the public mesh', async () => {
+    const { result, unmount } = await mount({ transport: 'ble-dm', peerID: BLE_PEER });
+    unmount();
+    await act(async () => {
+      await result.current.sendMessage('hi peer');
+    });
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+  });
+
+  it('Sovran protocol text, with the mesh up', async () => {
+    const publicChat = await mount({ transport: 'ble' });
+    const dm = await mount({ transport: 'ble-dm', peerID: BLE_PEER });
+    await act(async () => {
+      await publicChat.result.current.sendMessage('sovran:nearby:1:{}');
+      await dm.result.current.sendMessage('sovran:payment:1:{}');
+    });
+
+    expect(mockNative.sendBLEMessage).not.toHaveBeenCalled();
+    expect(mockNative.sendBLEPrivateMessage).not.toHaveBeenCalled();
+    expect(publicChat.result.current.messages).toEqual([]);
+    expect(thread()[0]).toMatchObject({ deliveryStatus: 'failed' });
+
+    await act(async () => {
+      await dm.result.current.sendMessage('try sovran: it is a wallet');
+    });
+    expect(mockNative.sendBLEPrivateMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -372,16 +417,18 @@ describe('Nostr direct message (nostr-dm)', () => {
 describe('Bluetooth direct message (ble-dm)', () => {
   const thread = () => useBitchatDmMessagesStore.getState().byPeer[BLE_PEER] ?? [];
 
-  it('starts BLE and the Noise handshake with the peer on open', async () => {
-    await mount({ transport: 'ble-dm', peerID: BLE_PEER });
-
-    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
-    expect(mockNative.startBLEPrivateChat).toHaveBeenCalledWith(BLE_PEER);
-  });
-
-  it('a BLE start that resolves after leaving the thread leaves it disconnected', async () => {
-    const { result } = await leaveBeforeBLEStarts({ transport: 'ble-dm', peerID: BLE_PEER });
+  it('opens the Noise handshake with the peer once per public mesh, not before one is up', async () => {
+    const { result } = await mount({ transport: 'ble-dm', peerID: BLE_PEER }, null);
     expect(result.current.isConnected).toBe(false);
+    act(() => useBLEPeerDirectory.setState({ session: { publicMesh: false } }));
+    expect(mockNative.startBLEPrivateChat).not.toHaveBeenCalled();
+
+    act(() => useBLEPeerDirectory.setState({ session: { publicMesh: true } }));
+    expect(result.current.isConnected).toBe(true);
+    expect(mockNative.startBLEPrivateChat.mock.calls).toEqual([[BLE_PEER]]);
+
+    act(() => useBLEPeerDirectory.setState({ session: { publicMesh: true } }));
+    expect(mockNative.startBLEPrivateChat).toHaveBeenCalledTimes(2);
   });
 
   it('a send saves a sending row in the DM store, then hands native the same message id', async () => {

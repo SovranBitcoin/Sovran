@@ -25,6 +25,7 @@ let mockAmountProps: {
   onPickNotes?: () => void;
 } = {};
 let mockProofAmounts: Record<string, number[]> = {};
+let mockWalletExtras: Record<string, unknown> = {};
 
 beforeEach(() => {
   mockEntry = { destination: 'mintQuote' };
@@ -32,6 +33,8 @@ beforeEach(() => {
   mockMetadata = null;
   mockAmountProps = {};
   mockProofAmounts = {};
+  mockWalletExtras = {};
+  mockShownError = null;
 });
 
 jest.mock('expo-router', () => ({
@@ -52,7 +55,13 @@ jest.mock('@/features/send/components/AmountSelectedMintProbe', () => ({
   AmountSelectedMintProbe: () => null,
 }));
 jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EActionMenuProbe: () => null }));
-jest.mock('@/shared/ui/composed/ScreenStates', () => ({ ScreenErrorState: () => null }));
+let mockShownError: string | null = null;
+jest.mock('@/shared/ui/composed/ScreenStates', () => ({
+  ScreenErrorState: ({ message }: { message: string }) => {
+    mockShownError = message;
+    return null;
+  },
+}));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({ ScreenHeaderAction: () => null }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({
   useThemeColor: () =>
@@ -68,11 +77,12 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { push: jest.fn(), navigate: jest.fn() },
 }));
 jest.mock('@/runtime/WalletProjection', () => ({
-  useWalletContextWithOverride: () => ({ proofAmounts: mockProofAmounts }),
+  useWalletContextWithOverride: () => ({ proofAmounts: mockProofAmounts, ...mockWalletExtras }),
 }));
 jest.mock('@/shared/stores/runtime/nearPayStore', () => ({
   useNearPaySessionStore: (selector: (s: unknown) => unknown) => selector({ active: null }),
 }));
+jest.mock('@/features/nearPay/lib/nearbyRadio', () => ({ useNearbyRadio: () => undefined }));
 jest.mock('@/shared/stores/runtime/amountDraftStore', () => ({
   useAmountDraftStore: { getState: () => ({ take: () => null, stash: jest.fn() }) },
 }));
@@ -85,7 +95,16 @@ jest.mock('@/shared/lib/logger', () => ({
   storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   redactError: (error: unknown) => error,
 }));
-jest.mock('wallet', () => ({ fetchNip05Pubkey: jest.fn(async () => null) }));
+jest.mock('wallet', () => {
+  const actual = jest.requireActual<typeof import('wallet')>('wallet');
+  return {
+    fetchNip05Pubkey: jest.fn(async () => null),
+    decodePaymentRequestInfo: actual.decodePaymentRequestInfo,
+    paymentRequestDelivery: actual.paymentRequestDelivery,
+    // The real note reads: this suite checks what the picker is handed.
+    ...jest.requireActual('../../wallet/src/heldNotes'),
+  };
+});
 // The lock control's menu host and its coco/nostr lookups are React Native
 // and network surfaces; this suite only cares what the header renders.
 jest.mock('@/shared/lib/popup/popups/actionMenuSheet', () => ({
@@ -237,4 +256,81 @@ test('a payment that is not an ecash send offers no picker', () => {
   });
 
   expect(mockAmountProps.onPickNotes).toBeUndefined();
+});
+
+test("the picker is handed the notes of the payment's unit, not the active unit's", () => {
+  // The active view holds cents; the payment on screen is in sats.
+  mockWalletExtras = {
+    proofAmountsByUnit: {
+      sat: { 'https://mint.example': [2, 4] },
+      usd: { 'https://mint.example': [64, 8, 2] },
+    },
+  };
+  const request = openPickerWith({ canSendOffline: false, effectiveAmount: { value: 5 } });
+
+  expect(request).toMatchObject({ notes: [2, 4], unit: 'sat' });
+});
+
+test('notes that could not be read are said to be unavailable, on the screen and in the picker', () => {
+  mockWalletExtras = { notesUnavailable: ['https://mint.example'], proofAmountsByUnit: {} };
+  const request = openPickerWith({ canSendOffline: null, effectiveAmount: { value: 5 } });
+
+  expect(request).toMatchObject({ notes: [], unavailable: true });
+  const delivery = (mockAmountProps as { delivery?: { headline: string; caution?: string } })
+    .delivery;
+  expect(delivery?.headline).toBe('Notes unavailable');
+  expect(delivery?.caution).toMatch(/could not read its notes/);
+});
+
+// ── A request this wallet cannot deliver ────────────────────────────────────
+// Its only transport is a Nostr inbox for a message type the wallet does not
+// send. The amount screen says so before an amount is typed, instead of
+// "Sent over Nostr" and a refusal at Pay.
+
+const requestOver = (transport: { t: string; a: string; g?: string[][] }[]) => {
+  const { PaymentRequest } =
+    jest.requireActual<typeof import('@cashu/cashu-ts')>('@cashu/cashu-ts');
+  return new PaymentRequest(
+    transport.map(({ t, a, g }) => ({ type: t as never, target: a, ...(g ? { tags: g } : {}) })),
+    'sale-1',
+    undefined,
+    'sat',
+    ['https://mint.example']
+  ).toEncodedRequest();
+};
+const NPUB = 'npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqshp52w2';
+const renderRequest = (paymentRequest: string) => {
+  mockEntry = { destination: 'paymentRequest', paymentRequest };
+  mockMintUrl = 'https://mint.example';
+  mockAmountProps = {};
+  act(() => {
+    TestRenderer.create(<AmountFlowContent headerMode="native" />);
+  });
+};
+
+test('an amountless request for a Nostr message type the wallet cannot send is refused on the amount screen', () => {
+  renderRequest(requestOver([{ t: 'nostr', a: NPUB, g: [['n', '4']] }]));
+
+  expect(mockShownError).toMatch(/Nostr message type this wallet cannot send/);
+  // No keypad, and no "Sent over Nostr".
+  expect(mockAmountProps).toEqual({});
+});
+
+test('a request posted to a server names its host, and one sent over Nostr is still offered', () => {
+  renderRequest(
+    requestOver([
+      { t: 'nostr', a: NPUB, g: [['n', '17']] },
+      { t: 'post', a: 'https://pay.example.com/tokens' },
+    ])
+  );
+  expect(mockShownError).toBeNull();
+  expect((mockAmountProps as { delivery?: { detail: string } }).delivery?.detail).toBe(
+    'Sent to pay.example.com.'
+  );
+
+  renderRequest(requestOver([{ t: 'nostr', a: NPUB, g: [['n', '17']] }]));
+  expect(mockShownError).toBeNull();
+  expect((mockAmountProps as { delivery?: { detail: string } }).delivery?.detail).toBe(
+    'Sent over Nostr.'
+  );
 });

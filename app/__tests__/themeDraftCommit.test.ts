@@ -22,6 +22,14 @@ import {
   type WallpaperCatalogEntry,
 } from '@/shared/stores/global/wallpaperStore';
 import { useThemeStore } from '@/shared/stores/profile/themeStore';
+import { popup } from '@/shared/lib/popup/popups/engine';
+
+jest.mock('@/shared/lib/popup/popups/engine', () => ({ popup: jest.fn() }));
+// The fixture palettes are empty; registering one is the wallpaper store's own concern.
+jest.mock('@/shared/lib/downloadedThemeRegistry', () => ({
+  registerDownloadedTheme: jest.fn(() => true),
+  unregisterDownloadedTheme: jest.fn(),
+}));
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -65,6 +73,8 @@ const draft = () => useThemeDraft.getState();
 const theme = () => useThemeStore.getState();
 
 beforeEach(() => {
+  jest.mocked(popup).mockClear();
+  useThemeDraft.setState({ pendingApply: null });
   mockedDownload.mockClear();
   mockedDownload.mockImplementation(
     async (_url, themeName) => `file:///wallpapers/${themeName}.jpg`
@@ -155,28 +165,43 @@ test('a primary already on the phone is not downloaded again', async () => {
   expect(theme().unitWallpapers).toEqual({ [PRIMARY]: 'pine' });
 });
 
-test('Apply saves the theme even when the primary wallpaper download failed, and does not retry it', async () => {
-  mockedDownload.mockRejectedValueOnce(new Error('blossom unreachable'));
-  draft().beginDraft();
-  draft().setUnitWallpaper(PRIMARY, 'pine');
-
-  await expect(draft().commit()).resolves.toBe(true);
-
-  // QUIRK (D3): the failed download is swallowed and the wallpaper is saved
-  // anyway, so the chrome never switches to it and nothing downloads it later.
-  // A fix should keep the draft open and report the failure instead.
-  expect(theme().unitWallpapers).toEqual({ [PRIMARY]: 'pine' });
-  expect(useWallpaperStore.getState().downloaded.pine).toBeUndefined();
-  expect(mockedDownload).toHaveBeenCalledTimes(1);
-  expect(draft().active).toBe(false);
-});
-
-test('Cancel during the primary download leaves the saved theme as it was', async () => {
+test('a failed primary download saves nothing, says so, and Try again applies the same theme', async () => {
   useThemeStore.setState({
     activeAlbumSlug: null,
     unitWallpapers: { [PRIMARY]: 'oak' },
     mode: 'dark',
   });
+  mockedDownload.mockRejectedValueOnce(new Error('blossom unreachable'));
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'pine');
+  draft().setMode('light');
+
+  await expect(draft().commit()).resolves.toBe(false);
+
+  // The theme never points at a wallpaper whose file and palette are missing.
+  expect(theme()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'oak' }, mode: 'dark' });
+  expect(draft().pendingApply).toBeNull();
+  const failed = jest.mocked(popup).mock.calls.at(-1)![0];
+  expect(failed.message).toBe('Couldn’t apply your theme');
+  failed.buttons!.find((button) => button.text === 'Try again')!.onPress!();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(theme()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'pine' }, mode: 'light' });
+});
+
+test('while the wallpaper downloads after the editor closed, a toast says the theme is coming', async () => {
+  const pending = deferred();
+  mockedDownload.mockImplementationOnce(() => pending.promise);
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'pine');
+  const applying = draft().commit();
+  expect(jest.mocked(popup).mock.calls.map(([config]) => config.message)).toEqual([
+    'Applying your theme',
+  ]);
+  pending.resolve('file:///wallpapers/pine.jpg');
+  await applying;
+});
+
+test('reopening the editor while an Apply downloads starts from what it will save, and the Apply leaves that draft alone', async () => {
   const pending = deferred();
   mockedDownload.mockImplementationOnce(() => pending.promise);
   draft().beginDraft();
@@ -185,33 +210,84 @@ test('Cancel during the primary download leaves the saved theme as it was', asyn
 
   const applying = draft().commit();
   await Promise.resolve();
-  draft().discard();
+  expect(draft().active).toBe(false);
+  draft().beginDraft();
+  expect(draft()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'pine' }, mode: 'light' });
+  expect(draft().isDirty()).toBe(false);
+  draft().setUnitWallpaper('usd', 'birch');
   pending.resolve('file:///wallpapers/pine.jpg');
 
-  const applied = await applying;
-  expect(theme()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'oak' }, mode: 'dark' });
-  expect(draft().active).toBe(false);
-  // Apply reports that nothing was applied, so the screen does not navigate again.
-  expect(applied).toBe(false);
+  await expect(applying).resolves.toBe(true);
+  expect(theme()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'pine' }, mode: 'light' });
+  expect(draft()).toMatchObject({
+    active: true,
+    unitWallpapers: { [PRIMARY]: 'pine', usd: 'birch' },
+  });
+  // Cancelling that newer draft does not undo the Apply before it.
+  draft().discard();
+  expect(theme().unitWallpapers).toEqual({ [PRIMARY]: 'pine' });
 });
 
-test('a cancelled Apply that finishes late leaves a draft opened since alone', async () => {
+test('a second Apply while the wallpaper downloads is the first one: the chosen theme is saved once', async () => {
+  useThemeStore.setState({
+    activeAlbumSlug: 'forest',
+    unitWallpapers: { [PRIMARY]: 'oak' },
+    mode: 'dark',
+  });
   const pending = deferred();
   mockedDownload.mockImplementationOnce(() => pending.promise);
   draft().beginDraft();
   draft().setUnitWallpaper(PRIMARY, 'pine');
+  draft().setMode('light');
+  const saved: unknown[] = [];
+  const unsubscribe = useThemeStore.subscribe(({ unitWallpapers, mode }) =>
+    saved.push({ unitWallpapers, mode })
+  );
 
-  const applying = draft().commit();
+  const first = draft().commit();
+  const second = draft().commit();
   await Promise.resolve();
-  draft().discard();
-  draft().beginDraft();
-  draft().setUnitWallpaper(PRIMARY, 'birch');
-  pending.resolve('file:///wallpapers/pine.jpg');
+  expect(saved).toEqual([]);
 
-  const applied = await applying;
-  expect(theme().unitWallpapers).toEqual({});
-  expect(draft()).toMatchObject({ active: true, unitWallpapers: { [PRIMARY]: 'birch' } });
-  expect(applied).toBe(false);
+  pending.resolve('file:///wallpapers/pine.jpg');
+  await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+  await expect(draft().commit()).resolves.toBe(false);
+  unsubscribe();
+  expect(saved).toEqual([{ unitWallpapers: { [PRIMARY]: 'pine' }, mode: 'light' }]);
+  expect(mockedDownload).toHaveBeenCalledTimes(1);
+});
+
+test('a discarded draft cannot be applied', async () => {
+  useThemeStore.setState({ unitWallpapers: { [PRIMARY]: 'oak' }, mode: 'light' });
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'pine');
+  draft().discard();
+  await expect(draft().commit()).resolves.toBe(false);
+  expect(theme()).toMatchObject({ unitWallpapers: { [PRIMARY]: 'oak' }, mode: 'light' });
+});
+
+test('an older Apply that finishes after a newer one does not overwrite it', async () => {
+  useWallpaperStore.setState({
+    downloaded: {
+      oak: { ...entry('oak'), localUri: 'file:///wallpapers/oak.jpg', downloadedAt: 1 },
+    },
+  });
+  const pending = deferred();
+  mockedDownload.mockImplementationOnce(() => pending.promise);
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'pine');
+  const older = draft().commit();
+  await Promise.resolve();
+
+  draft().beginDraft();
+  draft().setUnitWallpaper(PRIMARY, 'oak');
+  await expect(draft().commit()).resolves.toBe(true);
+  expect(theme().unitWallpapers).toEqual({ [PRIMARY]: 'oak' });
+
+  pending.resolve('file:///wallpapers/pine.jpg');
+  await expect(older).resolves.toBe(false);
+  expect(theme().unitWallpapers).toEqual({ [PRIMARY]: 'oak' });
+  expect(draft().pendingApply).toBeNull();
 });
 
 test('a primary wallpaper missing from the catalog is saved without a download', async () => {

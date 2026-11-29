@@ -99,14 +99,16 @@ describe('prepareMintQuote for bolt11', () => {
     expect(reportCocoApiFailure).not.toHaveBeenCalled();
   });
 
-  it('defaults the unit to sat', async () => {
+  it('has no default unit: a quote opened without one is a type error', () => {
     const coco = fakeManager();
 
-    await prepareMintQuote(coco.asManager, 'bolt11', MINT, 5);
+    // @ts-expect-error -- the unit is required, so an amount is never read as sats unasked
+    const withoutUnit = () => prepareMintQuote(coco.asManager, 'bolt11', MINT, 5);
 
-    expect(coco.manager.quotes.mint.create).toHaveBeenCalledWith(
-      expect.objectContaining({ amount: { amount: 5, unit: 'sat' } })
-    );
+    expect(withoutUnit).toBeInstanceOf(Function);
+    // `length` stops at the first defaulted parameter: five means none has a default.
+    expect(prepareMintQuote).toHaveLength(5);
+    expect(prepareBolt11MeltQuote).toHaveLength(4);
   });
 
   it('prepares nothing when the quote is refused, reports it and rethrows the same error', async () => {
@@ -114,7 +116,7 @@ describe('prepareMintQuote for bolt11', () => {
     const refused = new Error('mint refused quote');
     coco.manager.quotes.mint.create.mockRejectedValueOnce(refused);
 
-    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21)).rejects.toBe(refused);
+    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21, 'sat')).rejects.toBe(refused);
 
     expect(coco.manager.ops.mint.prepare).not.toHaveBeenCalled();
     expect(reportCocoApiFailure).toHaveBeenCalledWith(
@@ -129,7 +131,7 @@ describe('prepareMintQuote for bolt11', () => {
     const refused = new Error('prepare failed');
     coco.manager.ops.mint.prepare.mockRejectedValueOnce(refused);
 
-    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21)).rejects.toBe(refused);
+    await expect(prepareMintQuote(coco.asManager, 'bolt11', MINT, 21, 'sat')).rejects.toBe(refused);
 
     expect(coco.manager.ops.mint.prepare).toHaveBeenCalledWith({
       quote: coco.mintQuote,
@@ -147,7 +149,7 @@ describe('prepareMintQuote for onchain', () => {
   it('creates an onchain quote with no amount, then prepares the operation with the amount', async () => {
     const coco = fakeManager();
 
-    const result = await prepareMintQuote(coco.asManager, 'onchain', MINT, 50_000);
+    const result = await prepareMintQuote(coco.asManager, 'onchain', MINT, 50_000, 'sat');
 
     expect(coco.calls).toEqual(['quotes.mint.create', 'ops.mint.prepare']);
     expect(coco.manager.quotes.mint.create).toHaveBeenCalledWith({
@@ -217,7 +219,9 @@ describe('prepareBolt11MeltQuote', () => {
     const refused = new Error('insufficient balance');
     coco.manager.ops.melt.prepare.mockRejectedValueOnce(refused);
 
-    await expect(prepareBolt11MeltQuote(coco.asManager, MINT, INVOICE)).rejects.toBe(refused);
+    await expect(prepareBolt11MeltQuote(coco.asManager, MINT, INVOICE, 'sat')).rejects.toBe(
+      refused
+    );
 
     expect(coco.manager.ops.melt.prepare).toHaveBeenCalledWith({ quote: coco.meltQuote });
     expect(reportCocoApiFailure).toHaveBeenCalledWith(

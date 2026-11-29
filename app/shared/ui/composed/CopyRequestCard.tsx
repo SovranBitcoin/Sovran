@@ -66,6 +66,8 @@ export function CopyRequestRow({
     <PressableFeedback
       animation={false}
       isDisabled={!onPress}
+      // The copy's success toast is the row's one haptic, not a tap before it.
+      haptics={false}
       onPress={onPress}
       testID={testID}
       accessibilityRole="button"

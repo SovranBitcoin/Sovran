@@ -7,8 +7,9 @@
  * Not read for rendering: it is the durable, write-behind mirror of the
  * nagg-ts entity cache, which screens read (`useCachedNostrProfile`,
  * `useProfileRecordsMany`). `buildNostrDataLayer` boot-seeds that cache from
- * here and writes its snapshot back. Entries older than
- * `NOSTR_METADATA_STALE_TTL_MS` are refetched by `useNostrProfileMetadata`.
+ * here, keeping each entry's fetch time and event time, and writes its
+ * snapshot back. Entries older than `NOSTR_METADATA_STALE_TTL_MS` are
+ * revalidated by `useNostrProfileMetadata`; fresher ones are not refetched.
  *
  * Persisted blob is profile-scoped via `createProfileScopedStorage` so
  * profile-A's contact metadata doesn't leak into profile-B's view.
@@ -34,6 +35,22 @@ export interface NostrProfileMetadata {
   about?: string;
   /** ms since epoch. `0` marks an entry as immediately stale (search seeds). */
   fetchedAt: number;
+  /**
+   * `created_at` (unix seconds) of the kind-0 these fields came from, when
+   * known. Saved so a cold start restores the profile at its real merge order:
+   * a relay's older copy then cannot replace it. Absent on entries saved
+   * before it was kept, and on seeds.
+   */
+  createdAt?: number;
+  /**
+   * The fields are those of a kind-0 whose id, signature and author were
+   * checked before it was cached. Absent on an entry saved before records
+   * were marked, and on a hint: such an entry is restored as display fields
+   * only, with no payment address, and its real kind-0 is fetched again.
+   */
+  verified?: boolean;
+  /** Id of that kind-0: keeps the same-second tie-break (lowest id) across a restart. Absent on entries saved before it was kept. */
+  eventId?: string;
 }
 
 export const NOSTR_METADATA_STALE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -92,25 +109,16 @@ const NOSTR_PROFILE_FIELDS = {
   about: z.string().max(4096).optional().catch(undefined),
 };
 
-/**
- * Wire shape of a Nostr kind-0 metadata event's `content` after
- * `JSON.parse` — the shared fields plus the snake_case `display_name` alias
- * the spec permits, which is normalized away before anything is persisted.
- * `looseObject` ignores unknown keys (relays serve all sorts of vendor
- * extensions on kind-0).
- *
- * Exported so the runtime parse path in `useNostrProfileMetadata` shares
- * one definition with the persisted-cache validator instead of casting
- * `JSON.parse` output as a TS type.
- */
-export const Kind0MetadataSchema = z.looseObject({
-  display_name: z.string().max(512).optional(),
-  ...NOSTR_PROFILE_FIELDS,
-});
-
 const PersistedNostrMetadataEntry = z.looseObject({
   ...NOSTR_PROFILE_FIELDS,
   fetchedAt: z.number().int().nonnegative(),
+  createdAt: z.number().int().positive().optional().catch(undefined),
+  verified: z.boolean().optional().catch(undefined),
+  eventId: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional()
+    .catch(undefined),
 });
 
 const PersistedNostrMetadataCache = z.object({
@@ -159,6 +167,14 @@ export function cachedProfileToMetadata(
     website: record.website,
     about: record.about,
     fetchedAt: record.fetchedAt ?? 0,
+    // Only a verified kind-0 has an event time; a hint has none (`seenAt` 0).
+    ...(record.verified && record.seenAt > 0
+      ? {
+          createdAt: record.seenAt,
+          verified: true,
+          ...(record.eventId !== undefined ? { eventId: record.eventId } : {}),
+        }
+      : {}),
   };
 }
 

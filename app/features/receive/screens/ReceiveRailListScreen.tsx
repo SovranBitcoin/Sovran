@@ -12,9 +12,10 @@ import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
  *   copying is disabled (a paid address/request is hidden for privacy).
  */
 
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 
-import { Stack } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
+import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { ListGroup, Separator } from '@/shared/ui/composed/ListGroup';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import { setStringAsync } from 'expo-clipboard';
@@ -39,7 +40,6 @@ import { Surface } from '@/shared/ui/composed/Surface';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
 import { Badge } from '@/shared/ui/primitives/Badge';
 import { Button } from '@/shared/ui/primitives/Button';
-import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { Spinner } from '@/shared/ui/primitives/Spinner';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -81,6 +81,7 @@ const STATUS_BADGE: Record<RailStatus, { label: string; variant: BadgeVariant; i
   paid: { label: 'Paid', variant: 'success', icon: 'fluent:checkmark-16-filled' },
   cancelled: { label: 'Replaced', variant: 'error' },
   expired: { label: 'Expired', variant: 'primary' },
+  inactive: { label: 'Inactive', variant: 'primary' },
 };
 
 // Why a non-copyable row can't be copied — shown as a toast on tap when there
@@ -95,7 +96,16 @@ const NON_COPYABLE_TOAST: Record<
   },
   cancelled: { title: 'Replaced', message: 'This was replaced by a newer request.' },
   expired: { title: 'Expired', message: 'This address is no longer valid.' },
+  inactive: {
+    title: 'Inactive',
+    message: "This mint is no longer one of your mints, so payments here aren't watched.",
+  },
 };
+
+/** Copying and the blocked-tap toast each answer with their own haptic; only opening a transaction taps. */
+function railRowHaptics(item: ReceiveRailItem): false | undefined {
+  return item.linkEntry && !isRailItemCopyable(item.status) ? undefined : false;
+}
 
 async function loadRailItems(
   manager: Manager,
@@ -143,6 +153,8 @@ interface ReceiveRailRowProps {
   muted: string;
   accent: string;
   green: string;
+  /** The list is reloading: the row stays drawn, dimmed and untappable. */
+  disabled: boolean;
   onPress: (item: ReceiveRailItem) => void;
 }
 
@@ -151,6 +163,7 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
   muted,
   accent,
   green,
+  disabled,
   onPress,
 }: ReceiveRailRowProps) {
   const badge = STATUS_BADGE[item.status];
@@ -178,8 +191,11 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
         item.listening === true && item.status !== 'paid' ? 'Listening' : badge.label,
         ...descriptionParts,
       ].join(', ')}
-      accessibilityState={{ selected: item.isCurrent }}
-      onPress={() => onPress(item)}>
+      accessibilityState={{ selected: item.isCurrent, disabled }}
+      haptics={railRowHaptics(item)}
+      isDisabled={disabled}
+      style={disabled ? DISABLED_ROW : undefined}
+      onPress={disabled ? undefined : () => onPress(item)}>
       <PressableFeedback.Scale>
         <ListGroup.Item disabled>
           <ListGroup.ItemPrefix>
@@ -201,10 +217,10 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
             <HStack align="center" gap={8}>
               {item.isCurrent ? <Icon name="mdi:check" size={18} color={accent} /> : null}
               {/* Reusable rails (onchain/bolt12) show the live "Listening" pill
-                  only when coco is actually watching. Not-watched rows fall to
-                  their status badge: "Expired" (e.g. bolt12 `expiry: 0`, which
-                  coco treats as expired) or "Paid" + tap-through. Payment
-                  requests keep their status badge (different transport). */}
+                  while the quote is live. Other rows fall to their status
+                  badge: "Expired" (a past expiry), "Inactive" (mint no longer
+                  trusted) or "Paid" + tap-through.
+                  Payment requests keep their status badge (different transport). */}
               {item.listening === true && item.status !== 'paid' ? (
                 <ListeningPill green={green} />
               ) : (
@@ -225,6 +241,9 @@ const ReceiveRailRow = memo(function ReceiveRailRow({
     </PressableFeedback>
   );
 });
+
+// The dim ListRow gives a disabled row.
+const DISABLED_ROW = { opacity: 0.5 };
 
 const ParamsSchema = z.object({
   rail: z.enum(['paymentRequest', 'onchain', 'bolt12']),
@@ -249,50 +268,116 @@ export function ReceiveRailListScreen() {
     loading: boolean;
     failed: boolean;
     items: ReceiveRailItem[];
+    /** The rail and unit `items` were loaded for. */
+    loadedFor?: string;
+    /** A refocus is reloading the rows still drawn: they stay, but cannot be tapped. */
+    refreshing?: boolean;
   }>({
     loading: true,
     failed: false,
     items: [],
   });
-  const [retryCount, setRetryCount] = useState(0);
+  // Bumped by Retry, by a trust change and by a copy that found its mint
+  // untrusted: each reloads the list from Coco.
+  const [reloadCount, setReloadCount] = useState(0);
+  const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
+  // An onchain address or bolt12 offer is watched only while its mint is
+  // trusted, so a trust change while the list is open reloads it.
   useEffect(() => {
+    if (!rail || rail === 'paymentRequest') return;
+    const offs = [manager.on('mint:trusted', reload), manager.on('mint:untrusted', reload)];
+    return () => offs.forEach((off) => off());
+  }, [manager, rail, reload]);
+
+  // Loaded on every focus too: trust may have changed on another screen. A
+  // trust change or Retry shows the spinner until the new rows are known. A
+  // plain refocus keeps the rows already drawn until the new ones arrive, so
+  // coming back from a detail screen does not flash a spinner; a copy re-checks
+  // trust itself, so a row gone stale in that moment cannot hand anything out.
+  const shownReload = useRef(reloadCount);
+  const loadOnFocus = useCallback(() => {
     if (!rail) return;
     let cancelled = false;
-    setState({ loading: true, failed: false, items: [] });
+    paymentLog.debug('receive.rail_list.load', { rail, reload: reloadCount });
+    const loadingFor = `${rail}:${unit}`;
+    const refocusOnly = shownReload.current === reloadCount;
+    shownReload.current = reloadCount;
+    setState((shown) =>
+      refocusOnly && shown.items.length > 0 && shown.loadedFor === loadingFor
+        ? { ...shown, refreshing: true }
+        : { loading: true, failed: false, items: [] }
+    );
     void (async () => {
       try {
         const items = await loadRailItems(manager, rail, unit);
-        if (!cancelled) setState({ loading: false, failed: false, items });
+        if (!cancelled) setState({ loading: false, failed: false, items, loadedFor: loadingFor });
       } catch (error) {
         paymentLog.warn('receive.rail_list.load_failed', {
           rail,
           error: error instanceof Error ? error.message : String(error),
         });
-        if (!cancelled) setState({ loading: false, failed: true, items: [] });
+        if (!cancelled)
+          setState((shown) =>
+            shown.refreshing
+              ? { ...shown, refreshing: false }
+              : { loading: false, failed: true, items: [] }
+          );
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [manager, rail, unit, retryCount]);
+  }, [manager, rail, unit, reloadCount]);
+  useFocusEffect(loadOnFocus);
 
-  const handlePress = useCallback((item: ReceiveRailItem) => {
-    if (isRailItemCopyable(item.status)) {
-      void EnhancedHaptics.copyHaptic();
-      setStringAsync(item.request).then(
-        () => {
-          copyPopup(item.copyTarget);
-          paymentLog.info('receive.rail_list.copied', { rail: item.rail, status: item.status });
-        },
-        (error: unknown) => {
+  const copyItem = useCallback(
+    async (item: ReceiveRailItem) => {
+      // The row's trust was read when the list loaded. Ask again now, so a row
+      // gone stale never hands out an address or offer Coco is not watching.
+      if (item.rail !== 'paymentRequest' && item.mintUrl) {
+        let trusted: boolean;
+        try {
+          trusted = await manager.mint.isTrustedMint(item.mintUrl);
+        } catch (error) {
           paymentLog.warn('receive.rail_list.copy_failed', {
             rail: item.rail,
             error: error instanceof Error ? error.message : String(error),
           });
           staticPopup('copy-failed');
+          return;
         }
-      );
+        if (!trusted) {
+          paymentLog.info('receive.rail_list.copy_blocked', {
+            rail: item.rail,
+            status: 'inactive',
+          });
+          paramPopup('action-unavailable', NON_COPYABLE_TOAST.inactive);
+          reload();
+          return;
+        }
+      }
+      try {
+        await setStringAsync(item.request);
+      } catch (error) {
+        paymentLog.warn('receive.rail_list.copy_failed', {
+          rail: item.rail,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        staticPopup('copy-failed');
+        return;
+      }
+      copyPopup(item.copyTarget);
+      paymentLog.info('receive.rail_list.copied', { rail: item.rail, status: item.status });
+    },
+    [manager, reload]
+  );
+
+  // One tap at a time: a second one is dropped until the first, a copy's trust
+  // check and clipboard write included, has finished.
+  const handlePress = useSingleFlight(async (item: ReceiveRailItem) => {
+    if (isRailItemCopyable(item.status)) {
+      await copyItem(item);
       return;
     }
     if (item.linkEntry) {
@@ -307,7 +392,7 @@ export function ReceiveRailListScreen() {
       NON_COPYABLE_TOAST[item.status as keyof typeof NON_COPYABLE_TOAST] ?? NON_COPYABLE_TOAST.paid;
     paymentLog.info('receive.rail_list.copy_blocked', { rail: item.rail, status: item.status });
     paramPopup('action-unavailable', toast);
-  }, []);
+  });
 
   if (!params || !rail) return null;
 
@@ -355,7 +440,7 @@ export function ReceiveRailListScreen() {
                 testID="receive-rail-list-retry"
                 text="Try again"
                 variant="secondary"
-                onPress={() => setRetryCount((count) => count + 1)}
+                onPress={reload}
               />
             }
           />
@@ -374,6 +459,7 @@ export function ReceiveRailListScreen() {
                     muted={muted}
                     accent={accent}
                     green={green}
+                    disabled={!!state.refreshing}
                     onPress={handlePress}
                   />
                 </React.Fragment>

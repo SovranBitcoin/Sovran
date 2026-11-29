@@ -2,8 +2,11 @@
  * @jest-environment node
  */
 
+import { composeSatoshis } from 'wallet';
+
 import {
   groupNotes,
+  leavesWithNoMint,
   pickCount,
   pickFor,
   pickTotal,
@@ -75,6 +78,20 @@ describe('note picking', () => {
       }
       expect(seen).toEqual([...sums].reverse());
     });
+  });
+
+  it('says a hand-picked set leaves with no mint only when the wallet would send that total', () => {
+    const notes = [6, 4, 4];
+    const nearest = (target: number) => {
+      const found = composeSatoshis(notes, target);
+      return { exactMatch: found.exactMatch, lower: found.nearestLower, upper: found.nearestUpper };
+    };
+    // The send is given 8, takes the 6 first and stops: the two 4s never leave.
+    expect(leavesWithNoMint({ 4: 2 }, nearest)).toBe(false);
+    expect(leavesWithNoMint({ 6: 1, 4: 1 }, nearest)).toBe(true);
+    expect(leavesWithNoMint({}, nearest)).toBe(false);
+    // The steppers skip the 8 on the way up from the 6.
+    expect(stepTotal(groupNotes(notes), 6, 1, nearest)?.total).toBe(10);
   });
 
   it('never picks more of a note than is held, or fewer than none', () => {

@@ -7,6 +7,7 @@ import type { PopupTextSegment } from '../format';
 import { flattenSegments } from '../format';
 import type { SheetCloseEvent } from '@/shared/stores/runtime/popupStore';
 import { describeError, type ServiceFailure } from '@/shared/lib/errors';
+import { outcomeHaptic } from '@/shared/ui/primitives/Haptics';
 
 type PopupVariant = 'toast' | 'sheet';
 type PopupSeverity = 'success' | 'error' | 'warning' | 'info';
@@ -45,6 +46,27 @@ interface PopupConfig {
   e2eProbeKey?: string;
 }
 
+/** A warning or error repeated before this much quiet buzzes once. */
+const REPEAT_WARNING_QUIET_MS = 2000;
+let lastWarning: { key: string; at: number } | null = null;
+
+/**
+ * Fire a popup's outcome haptic. The same warning or error raised again and
+ * again (a QR code held in view re-reporting "Unsupported input" on every
+ * frame it is read) buzzes once, until it has been quiet for a moment.
+ */
+function popupOutcomeHaptic(severity: PopupSeverity, message: string): void {
+  if (severity !== 'warning' && severity !== 'error') {
+    outcomeHaptic(severity);
+    return;
+  }
+  const key = `${severity}:${message}`;
+  const now = Date.now();
+  const repeat = lastWarning?.key === key && now - lastWarning.at < REPEAT_WARNING_QUIET_MS;
+  lastWarning = { key, at: now };
+  if (!repeat) outcomeHaptic(severity);
+}
+
 export const popup = (config: PopupConfig) => {
   const {
     message,
@@ -76,6 +98,10 @@ export const popup = (config: PopupConfig) => {
     errorId: errorPresentation?.id,
     errorService: failure?.service,
   });
+
+  // The one notification haptic for every popup outcome (success, warning,
+  // error; info is silent), so call sites never fire their own.
+  popupOutcomeHaptic(severity, message);
 
   if (variant === 'sheet') {
     const sheetConfig: SheetConfig = {

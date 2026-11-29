@@ -10,8 +10,10 @@ import {
   getCapabilityUnavailableReason,
   getMintMethodCapability,
   getUnitAmountEnvelope,
+  meltMethodOffersFromInfo,
   pickMintForUnit,
 } from '../../src/mint-capabilities';
+import { supportedMethodsRefusal } from '../../src/payment-request';
 import type { MintMethodRequirement, WalletContext } from '../../src/types';
 import { MINT1, MINT2 } from '../_harness/fixtures';
 
@@ -342,6 +344,16 @@ describe('keyset-backed unit gating', () => {
     expect(satSupport.mint.bolt11?.supported).toBe(true);
   });
 
+  it('pickMintForUnit keeps the earlier mint on a balance tie and reads a missing balance as 0', () => {
+    const mints = [
+      { mintUrl: MINT1, mintInfo: chorusInfo, keysetUnits: ['sat'] },
+      { mintUrl: MINT2, mintInfo: chorusInfo, keysetUnits: ['sat'] },
+    ];
+    expect(pickMintForUnit(mints, 'sat', { [MINT1]: 7, [MINT2]: 7 })).toBe(MINT1);
+    expect(pickMintForUnit(mints, 'sat', {})).toBe(MINT1);
+    expect(pickMintForUnit(mints, 'sat', { [MINT2]: 1 })).toBe(MINT2);
+  });
+
   it('pickMintForUnit skips mints without keysets for the unit', () => {
     const mints = [
       { mintUrl: MINT1, mintInfo: chorusInfo, keysetUnits: ['sat'] },
@@ -490,5 +502,121 @@ describe('getUnitAmountEnvelope', () => {
     expect(
       getUnitAmountEnvelope(ctxFor([{ mintUrl: MINT1, mintInfo: usdInfo }], 'sat'), 'sat', 'meltQuote')
     ).toEqual({ unit: 'sat', minAmount: 1, maxAmount: null });
+  });
+});
+
+// NUT-05 (nuts/05.md:266): `min_amount` / `max_amount` are `<int|null>`.
+describe('meltMethodOffersFromInfo: the limits a mint states', () => {
+  const offers = (entry: Record<string, unknown>) =>
+    meltMethodOffersFromInfo(
+      { nuts: { '5': { methods: [{ method: 'bolt11', unit: 'sat', ...entry }] } } },
+      'sat'
+    );
+
+  it('reads an absent or null limit as none stated', () => {
+    expect(offers({})).toEqual([{ method: 'bolt11', minAmount: null, maxAmount: null }]);
+    expect(offers({ min_amount: null, max_amount: null })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: null },
+    ]);
+  });
+
+  it('reads zero as zero, never as no limit', () => {
+    expect(offers({ min_amount: 0, max_amount: 0 })).toEqual([
+      { method: 'bolt11', minAmount: 0, maxAmount: 0 },
+    ]);
+    expect(offers({ max_amount: '0' })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: 0 },
+    ]);
+    expect(offers({ max_amount: 0n })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: 0 },
+    ]);
+  });
+
+  it('reads every form cashu-ts types a limit as', () => {
+    expect(offers({ min_amount: '10', max_amount: 500n })).toEqual([
+      { method: 'bolt11', minAmount: 10, maxAmount: 500 },
+    ]);
+    expect(offers({ max_amount: { toNumber: () => 70 } })).toEqual([
+      { method: 'bolt11', minAmount: null, maxAmount: 70 },
+    ]);
+  });
+
+  // A limit that is stated but cannot be read is not "no limit": the method
+  // is left out, so a request that needs it is refused.
+  it.each([-1, 12.5, '0x10', 'lots', Number.NaN, -5n, {}, true])(
+    'leaves out a method whose limit is %p',
+    (limit) => {
+      expect(offers({ max_amount: limit })).toEqual([]);
+      expect(offers({ min_amount: limit })).toEqual([]);
+    }
+  );
+
+  it('keeps the other methods of the unit', () => {
+    expect(
+      meltMethodOffersFromInfo(
+        {
+          nuts: {
+            '5': {
+              methods: [
+                { method: 'bolt11', unit: 'sat', max_amount: 'lots' },
+                { method: 'bolt12', unit: 'SAT', max_amount: 0 },
+                { method: 'onchain', unit: 'usd' },
+              ],
+            },
+          },
+        },
+        'sat'
+      )
+    ).toEqual([{ method: 'bolt12', minAmount: null, maxAmount: 0 }]);
+  });
+});
+
+// A mint may state a limit no JS number holds exactly (cashu-ts types it
+// `AmountLike`, and its `Amount.toNumber()` throws past 2^53). Such a limit
+// is still a limit: it is compared as the whole number it is, so a very
+// large maximum admits a small payment and a very large minimum refuses it.
+describe('meltMethodOffersFromInfo: limits larger than a JS number holds', () => {
+  const HUGE = 2n ** 64n - 1n;
+  const sdkAmount = (units: bigint) => ({
+    toBigInt: () => units,
+    toNumber: () => {
+      throw new Error('Amount exceeds MAX_SAFE_INTEGER');
+    },
+  });
+  const offers = (...entries: Record<string, unknown>[]) =>
+    meltMethodOffersFromInfo(
+      { nuts: { '5': { methods: entries.map((entry) => ({ unit: 'sat', ...entry })) } } },
+      'sat'
+    );
+  const info = { supportedMethods: [{ method: 'bolt11', fee: 0 }], mints: ['https://mint.one'] };
+  const refusal = (entry: Record<string, unknown>, amount: number) =>
+    supportedMethodsRefusal(info, 'https://mint.one', offers({ method: 'bolt11', ...entry }), amount);
+
+  it.each([
+    ['a bigint', HUGE],
+    ['a digit string', HUGE.toString()],
+    ['a number past MAX_SAFE_INTEGER', Number.MAX_SAFE_INTEGER + 2],
+    ['an SDK Amount whose toNumber() throws', sdkAmount(HUGE)],
+  ])('a huge maximum stated as %s admits a small payment', (_name, max) => {
+    expect(offers({ method: 'bolt11', max_amount: max })).toHaveLength(1);
+    expect(refusal({ max_amount: max }, 100)).toBeNull();
+    // Still a limit when it is the minimum: nothing this wallet pays reaches it.
+    expect(refusal({ min_amount: max }, 100)).toMatch(/cannot pay out this amount/);
+  });
+
+  it('keeps comparing an ordinary limit exactly', () => {
+    expect(refusal({ max_amount: sdkAmount(99n) }, 100)).toMatch(/cannot pay out this amount/);
+    expect(refusal({ max_amount: sdkAmount(100n) }, 100)).toBeNull();
+  });
+
+  it('leaves out only the method whose limit cannot be read, not the whole list', () => {
+    const unreadable = {
+      toNumber: () => {
+        throw new Error('not a number');
+      },
+    };
+    expect(
+      offers({ method: 'bolt11', max_amount: unreadable }, { method: 'bolt12', max_amount: 500 })
+    ).toEqual([{ method: 'bolt12', minAmount: null, maxAmount: 500 }]);
   });
 });

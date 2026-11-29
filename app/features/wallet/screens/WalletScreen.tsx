@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Platform, StyleSheet, useWindowDimensions } from 'react-native';
 import { usePullToAiRefreshControl } from '@/shared/blocks/PullToAiRefreshControl';
 
@@ -22,15 +21,13 @@ import type { HomeActions } from '@/features/wallet/home/types';
 import { useAppStyle } from '@/shared/styles/appStyle';
 import { View } from '@/shared/ui/primitives/View/View';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
-import { useHandleCameraPermission } from '@/features/camera';
 import { usePaymentFlowMachine } from 'wallet/react';
 import { useWalletContext } from '@/runtime/WalletProjection';
 import { useSwapStatusStore } from '@/shared/stores/runtime/swapStatusStore';
-import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
 import { useAmbientNfcArm } from '@/features/wallet/hooks/useAmbientNfcArm';
 import { useWalletTabFocusPublisher } from '@/features/wallet/hooks/useWalletTabFocusPublisher';
 import { Log, useLifecycleLogger, walletLog } from '@/shared/lib/logger';
-import { ScrollableGradientOverlay } from '@/shared/ui/composed/BackgroundView';
 import { toRealUnit } from 'wallet';
 import { useActiveUnit } from '@/features/wallet/hooks/useActiveUnit';
 import { E2EHerouiMenuProbe } from '@/shared/lib/popup/E2EActionMenuProbe';
@@ -38,6 +35,11 @@ import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { E2EReadyProofProbe } from '@/features/wallet/components/E2EReadyProofProbe';
 import { WalletSelectedMintProbe } from '@/features/wallet/components/WalletSelectedMintProbe';
 import { WalletWallpaperProbe } from '@/features/wallet/components/WalletWallpaperProbe';
+import { E2E_PROBES_ENABLED } from '@/shared/lib/e2e/E2EAccessibilityProbe';
+import {
+  useContentHeightStore,
+  WalletGradientOverlay,
+} from '@/features/wallet/components/WalletGradientOverlay';
 
 // The wallet-screen transaction list shows EVERY account's entries;
 // Transactions treats unit 'all' as unfiltered.
@@ -58,13 +60,9 @@ export function WalletScreen() {
   const minBalanceHeight = Math.max(windowHeight * 0.22, 200);
   const style = useAppStyle();
 
-  const [contentHeight, setContentHeight] = useState(0);
   // A docked layout pins its actions over the scroller; the scroller reserves
   // exactly the bar's measured height so the last row clears it.
-
-  const onContentSizeChange = (_width: number, height: number) => {
-    setContentHeight(height);
-  };
+  const { store: contentHeight, onContentSizeChange } = useContentHeightStore();
 
   // The active mint unit scopes the whole wallet view (balance, machine,
   // history filter, receive/send defaults). Persisted per profile.
@@ -81,7 +79,6 @@ export function WalletScreen() {
   };
   const pullToAi = usePullToAiRefreshControl({ onRefresh: handlePullToAiRefresh });
 
-  const { handlePermission } = useHandleCameraPermission();
   const walletContext = useWalletContext();
   const machine = usePaymentFlowMachine({ walletContext });
 
@@ -99,18 +96,13 @@ export function WalletScreen() {
     void machine.startReceive({ reset: true });
   };
 
-  const handleScanQR = async () => {
+  // Opens at once: the camera asks for permission, then clears the context.
+  const handleScanQR = () => {
     walletLog.info('wallet.action.scan_qr', { unit: account.unit });
-    const granted = await handlePermission();
-    if (!granted) {
-      walletLog.info('wallet.action.scan_qr_denied');
-      return;
-    }
-    clearPaymentContext('wallet.scan_qr');
     router.navigate({
       pathname: '/camera',
       // Payment routes carry the mint's REAL unit, never the account unit.
-      params: { to: 'sendToken', unit: toRealUnit(account.unit) },
+      params: { root: scanRootToken(), unit: toRealUnit(account.unit) },
     });
   };
 
@@ -236,12 +228,16 @@ export function WalletScreen() {
         refreshControl={pullToAi.refreshControl}
         contentContainerStyle={styles.scrollContent}>
         <Log name="WalletScreen" style={styles.screen}>
-          <E2EReadyProofProbe />
-          <E2EHerouiMenuProbe />
-          <E2EToastProbe />
-          <WalletSelectedMintProbe />
-          <WalletWallpaperProbe />
-          <ScrollableGradientOverlay contentHeight={contentHeight} />
+          {E2E_PROBES_ENABLED && (
+            <>
+              <E2EReadyProofProbe />
+              <E2EHerouiMenuProbe />
+              <E2EToastProbe />
+              <WalletSelectedMintProbe />
+              <WalletWallpaperProbe />
+            </>
+          )}
+          <WalletGradientOverlay store={contentHeight} />
 
           <View style={styles.topArea}>
             <HomeTop

@@ -21,7 +21,8 @@
     "./safeFetch": "./src/safeFetch.ts",
     "./operations": "./src/operations/index.ts",
     "./redeemEntry": "./src/transport/redeemEntry.ts",
-    "./timeline-space": "./src/history/timeline/space.ts"
+    "./timeline-space": "./src/history/timeline/space.ts",
+    "./rollbackIntent": "./src/operations/rollbackIntent.ts"
   },
   "files": [
     "src"

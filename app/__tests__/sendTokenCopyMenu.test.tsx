@@ -10,11 +10,14 @@ import { SendTokenScreen } from '@/features/send/screens/SendTokenScreen';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockCopy = jest.fn(async () => undefined);
+const mockNfc = jest.fn(async () => undefined);
 const mockActionMenuPopup = jest.fn();
 const mockActionMenuSheet = jest.fn();
 let mockCancelLoading = false;
 let mockState = 'pending';
 let mockDetailTitles: string[] = [];
+let mockRedeemFee: number | undefined;
+const mockFeeArgs: unknown[][] = [];
 
 jest.mock('wallet', () => ({
   getSendTokenReachabilityWarning: jest.fn(() => null),
@@ -56,7 +59,7 @@ jest.mock('wallet/react', () => ({
         ],
       },
       share: { available: true, execute: jest.fn() },
-      nfc: { available: true, execute: jest.fn() },
+      nfc: { available: true, execute: mockNfc },
       checkStatus: { available: true, loading: false, execute: jest.fn() },
       cancel: { available: true, loading: mockCancelLoading, execute: jest.fn() },
     },
@@ -64,6 +67,8 @@ jest.mock('wallet/react', () => ({
 }));
 
 jest.mock('@/features/transactions', () => ({
+  TransactionDetailSkeleton: (props: object) =>
+    jest.requireActual<typeof React>('react').createElement('TransactionDetailSkeleton', props),
   entryDetailItems: () => [],
   TransactionDetailShell: ({
     cancelling,
@@ -132,7 +137,16 @@ jest.mock('@/shared/lib/logger', () => ({
   redactError: (error: unknown) => error,
   useLifecycleLogger: jest.fn(),
 }));
-jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn(() => '63 sats') }));
+jest.mock('@/shared/lib/currency', () => ({
+  formatAmount: jest.fn(() => '63 sats'),
+  formatTokenAmount: jest.fn((amount: number, unit: string) => `${amount} ${unit}`),
+}));
+jest.mock('@/features/receive/hooks/useTokenReceiveFee', () => ({
+  useTokenReceiveFee: (...args: unknown[]) => {
+    mockFeeArgs.push(args);
+    return mockRedeemFee;
+  },
+}));
 jest.mock('@/shared/lib/strings', () => ({ truncateMiddle: (value: string) => value }));
 jest.mock('@/shared/lib/apiClient', () => ({ fetchMintInfo: jest.fn() }));
 jest.mock('@/runtime/connectivity', () => ({
@@ -157,6 +171,13 @@ jest.mock('@/shared/blocks/PaymentInfo', () => {
       ReactActual.createElement('MockPaymentInfo', { ...props, testID: 'mock-payment-info' }),
   };
 });
+jest.mock('@/shared/ui/composed/Notice', () => {
+  const ReactActual = jest.requireActual<typeof React>('react');
+  return {
+    Notice: (props: { status: string; description?: string }) =>
+      ReactActual.createElement('MockNotice', props),
+  };
+});
 jest.mock('@/shared/ui/composed/DetailsSection', () => ({
   DetailsSection: ({ items }: { items: ({ title: string } | false | null | undefined)[] }) => {
     mockDetailTitles = items.flatMap((item) => (item ? [item.title] : []));
@@ -166,7 +187,6 @@ jest.mock('@/shared/ui/composed/DetailsSection', () => ({
 jest.mock('@/shared/ui/composed/Surface', () => ({ Surface: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({
   ScreenErrorState: () => null,
-  ScreenLoadingState: () => null,
 }));
 jest.mock('@/shared/ui/composed/BottomButtons', () => ({
   BottomButtons: ({ children }: React.PropsWithChildren) => <>{children}</>,
@@ -198,12 +218,15 @@ jest.mock('@/shared/ui/primitives/Spinner', () => ({ Spinner: () => null }));
 jest.mock('@/shared/ui/primitives/View/HStack', () => ({
   HStack: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));
-jest.mock('@/shared/ui/primitives/Text', () => ({ Text: () => null }));
+jest.mock('@/shared/ui/primitives/Text', () => ({
+  Text: (props: object) => jest.requireActual('react').createElement('MockText', props),
+}));
 
 describe('SendTokenScreen Copy menu', () => {
   beforeEach(() => {
     mockCancelLoading = false;
     mockState = 'pending';
+    mockRedeemFee = undefined;
     mockActionMenuPopup.mockReset();
     mockActionMenuSheet.mockReset();
     mockCopy.mockClear();
@@ -262,6 +285,44 @@ describe('SendTokenScreen Copy menu', () => {
     expect(mockDetailTitles.includes('Token')).toBe(row);
   });
 
+  it('draws the detail skeleton in its own screen frame until the entry resolves', async () => {
+    const { useScreenActions } = jest.requireMock<{ useScreenActions: jest.Mock }>('wallet/react');
+    const resolved = useScreenActions.getMockImplementation()!;
+    useScreenActions.mockImplementation(() => ({ ...resolved(), entry: null }));
+    let renderer!: TestRenderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+        );
+      });
+      expect(renderer.root.findByType('TransactionDetailSkeleton' as never).props).toEqual({
+        screenName: 'SendTokenScreen',
+        label: 'Loading transaction',
+      });
+    } finally {
+      useScreenActions.mockImplementation(resolved);
+    }
+  });
+
+  it('starts the NFC write in the same tick as the tap, with no fixed delay, and behind the dots only once the sheet has closed', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+      );
+    });
+    mockNfc.mockClear();
+    act(() => {
+      void renderer.root.findByProps({ testID: 'send-token-nfc' }).props.onPress();
+    });
+    expect(mockNfc).toHaveBeenCalledTimes(1);
+    // ButtonHandler hands this to the overflow sheet, which waits for its exit.
+    expect(
+      renderer.root.findByProps({ testID: 'send-token-nfc' }).props.startsAfterSheetCloses
+    ).toBe(true);
+  });
+
   it('opens its variants above the native transaction-flow modal', async () => {
     let renderer: TestRenderer.ReactTestRenderer;
     await act(async () => {
@@ -282,5 +343,121 @@ describe('SendTokenScreen Copy menu', () => {
         expect.objectContaining({ text: 'as Emoji', testID: 'send-token-copy-menu-emoji' }),
       ],
     });
+  });
+});
+
+/**
+ * A token of proofs sent as they are has the same face value for both sides,
+ * so the mint's redemption fee comes out of what the recipient gets. The
+ * sender is told before handing it over.
+ */
+describe('SendTokenScreen recipient fee', () => {
+  beforeEach(() => {
+    mockCancelLoading = false;
+    mockRedeemFee = undefined;
+    mockState = 'pending';
+    mockFeeArgs.length = 0;
+  });
+
+  async function render() {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+      );
+    });
+    return renderer;
+  }
+
+  it('says what the recipient receives after the mint fee, from the token and its mint', async () => {
+    mockRedeemFee = 1;
+    const renderer = await render();
+
+    expect(mockFeeArgs.at(-1)).toEqual(['https://mint.sovran.money', 'cashuA-token']);
+    expect(renderer.root.findByProps({ testID: 'send-token-recipient-fee' }).props.children).toBe(
+      'Mint fee to redeem: -1 sat · Recipient receives 62 sat'
+    );
+  });
+
+  it.each([
+    ['the mint charges nothing', 0],
+    ['the fee cannot be read', undefined],
+    ['the fee would leave nothing', 63],
+  ])('says nothing when %s', async (_name, fee) => {
+    mockRedeemFee = fee;
+    const renderer = await render();
+    expect(renderer.root.findAllByProps({ testID: 'send-token-recipient-fee' })).toHaveLength(0);
+  });
+
+  it.each([
+    ['is the whole token', 63],
+    ['is more than the token', 64],
+  ])('says the recipient cannot redeem it on its own when the fee %s', async (_name, fee) => {
+    mockRedeemFee = fee;
+    const renderer = await render();
+
+    const warning = renderer.root.findByProps({ testID: 'send-token-fee-consumes' });
+    expect(warning.props.title).toBe("The recipient can't redeem this on its own");
+    expect(warning.props.description).toBe(
+      `The mint's fee to redeem it is ${fee} sat, which is all of it. Take it back, or send a larger amount.`
+    );
+  });
+
+  it.each([
+    ['leaves something', 1],
+    ['is nothing', 0],
+    ['cannot be read', undefined],
+  ])('gives no such warning when the fee %s', async (_name, fee) => {
+    mockRedeemFee = fee;
+    const renderer = await render();
+    expect(renderer.root.findAllByProps({ testID: 'send-token-fee-consumes' })).toHaveLength(0);
+  });
+
+  it('does not look the fee up once the token has been redeemed', async () => {
+    mockRedeemFee = 1;
+    mockState = 'finalized';
+    const renderer = await render();
+
+    expect(mockFeeArgs.at(-1)?.[0]).toBeUndefined();
+    expect(renderer.root.findAllByProps({ testID: 'send-token-recipient-fee' })).toHaveLength(0);
+  });
+});
+
+// A token made for a payment request that names no transport: the payee is
+// standing there, and nothing on the plain token screen says what to do.
+describe('SendTokenScreen for a payment request’s token', () => {
+  beforeEach(() => {
+    mockState = 'pending';
+    mockRedeemFee = undefined;
+  });
+
+  const notices = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.findAll((node) => (node.type as unknown) === 'MockNotice');
+
+  it('says how the token reaches the payee', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" forPaymentRequest onNavigateBack={jest.fn()} />
+      );
+    });
+    expect(notices(renderer).map((notice) => notice.props)).toEqual([
+      {
+        status: 'info',
+        testID: 'send-token-hand-over',
+        description: 'They scan the QR code or tap by NFC.',
+      },
+    ]);
+  });
+
+  it('says nothing more on an ordinary token', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <SendTokenScreen sendHistoryEntry="send:1" onNavigateBack={jest.fn()} />
+      );
+    });
+    // Props, not instances: a failure then prints one line, not a React tree.
+    expect(notices(renderer).map((notice) => notice.props)).toEqual([]);
   });
 });

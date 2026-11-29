@@ -2,7 +2,9 @@ import { CheckStateEnum } from '@cashu/cashu-ts';
 import type { CoreProof, Manager } from '@cashu/coco-core';
 
 import { parseE2EReadyProofAssets } from './e2eProofReconciliationConfig';
-import { getReadyProofs, getWallet, markProofsSpent } from './managerInternals';
+import { getAvailableProofs } from 'wallet';
+
+import { getWallet, markProofsSpent } from './managerInternals';
 import {
   publishE2EReadyProofStatus,
   type E2EReadyProofRemainingAsset,
@@ -50,7 +52,7 @@ export async function reconcileE2EReadyProofs(
   };
   try {
     for (const asset of assets) {
-      const proofs = (await getReadyProofs(manager, asset.mintUrl)).filter(
+      const proofs = (await getAvailableProofs(manager, asset.mintUrl)).filter(
         (proof) => proofUnit(proof) === asset.unit
       );
       const wallet = proofs.length

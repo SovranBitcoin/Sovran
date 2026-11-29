@@ -21,10 +21,12 @@ import {
   deriveMintMethodCapabilityMapFromTrustedMints,
   deriveSupportedUnitsFromInfo,
   pickHighestBalanceUnit,
+  pickPreferredCandidate,
+  readNotesByUnit,
   toAccountUnit,
+  type HeldNotes,
   type WalletContext,
 } from 'wallet';
-import { getReadyProofs } from '@/shared/lib/cashu/managerInternals';
 import { amountToNumber } from 'wallet/amount';
 
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
@@ -36,9 +38,17 @@ import {
 } from '@/features/wallet/hooks/useMintKeysetUnits';
 import { useShallowMemo } from '@/shared/hooks/useShallowMemo';
 import { walletLog, useInitMount, mintUrlLogFields } from '@/shared/lib/logger';
+import { countIdleWork } from '@/shared/lib/loggerIdleCounters';
 
 const WalletContextCtx = createContext<WalletContext | null>(null);
-const EMPTY_PROOF_AMOUNTS: Record<string, number[]> = {};
+const EMPTY_NOTES: NoteSnapshot = { amounts: {}, byUnit: {}, unavailable: [] };
+
+/** One read of the held notes: the active unit's, every unit's, and the mints that failed. */
+type NoteSnapshot = {
+  amounts: Record<string, number[]>;
+  byUnit: Record<string, Record<string, HeldNotes>>;
+  unavailable: string[];
+};
 
 type ProofAmountsScope = {
   manager: ReturnType<typeof useManager>;
@@ -138,18 +148,12 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
     if (typeof setSelectedMint !== 'function') return;
     const inAccount = rawTrustedMints.filter((m) => inActiveAccount(m.mintUrl));
     const pool = inAccount.length > 0 ? inAccount : rawTrustedMints;
-    let best = pool[0].mintUrl;
-    let bestBalance = amountToNumber(rawBalanceCtx.byMintAndUnit?.[best]?.[activeUnit]?.total);
-    for (let i = 1; i < pool.length; i += 1) {
-      const candidate = pool[i].mintUrl;
-      const candidateBalance = amountToNumber(
-        rawBalanceCtx.byMintAndUnit?.[candidate]?.[activeUnit]?.total
-      );
-      if (candidateBalance > bestBalance) {
-        best = candidate;
-        bestBalance = candidateBalance;
-      }
-    }
+    const best = pickPreferredCandidate(
+      pool.map((m) => ({
+        mintUrl: m.mintUrl,
+        balance: amountToNumber(rawBalanceCtx.byMintAndUnit?.[m.mintUrl]?.[activeUnit]?.total),
+      }))
+    )!.mintUrl;
     walletLog.info('wallet.mint.auto_selected', {
       hadPreferred: !!preferredMintUrl,
       trustedCount: rawTrustedMints.length,
@@ -166,7 +170,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
 
   const [proofSnapshot, setProofSnapshot] = useState<{
     scope: ProofAmountsScope;
-    amounts: Record<string, number[]>;
+    notes: NoteSnapshot;
   } | null>(null);
 
   // Stabilise coco-react references — they return new objects every render
@@ -216,8 +220,8 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   );
   // Do not expose proof denominations from another unit, manager, mint set, or
   // pre-spend balance even for the first render before the next effect starts.
-  const proofAmounts =
-    proofSnapshot?.scope === proofScope ? proofSnapshot.amounts : EMPTY_PROOF_AMOUNTS;
+  const notes = proofSnapshot?.scope === proofScope ? proofSnapshot.notes : EMPTY_NOTES;
+  const proofAmounts = notes.amounts;
 
   // Follow the preferred mint with the active unit: when the user switches
   // mints and the new mint doesn't support the current ACCOUNT unit (a testnut
@@ -276,41 +280,29 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   ]);
 
   const fetchProofAmounts = useCallback(async () => {
-    walletLog.debug('provider.wallet_context.fetch_proof_amounts_start', {
-      mintCount: stableMintUrls.length,
-    });
-    const next: Record<string, number[]> = {};
-    let totalReady = 0;
+    const next: NoteSnapshot = { amounts: {}, byUnit: {}, unavailable: [] };
     // Per-mint reads are independent — run them concurrently.
     await Promise.all(
       stableMintUrls.map(async (url) => {
+        let held: Record<string, HeldNotes>;
         try {
-          const proofs = await getReadyProofs(manager, url);
-          const amounts = proofs
-            .filter((p) => (p.unit ?? 'sat') === activeUnit && p.usedByOperationId == null)
-            .map((p) => amountToNumber(p.amount))
-            .sort((a, b) => a - b);
-          const proofTotal = amounts.reduce((sum, n) => sum + n, 0);
-          next[url] = amounts;
-          totalReady += proofTotal;
-          walletLog.debug('provider.wallet_context.proof_fetch_done', {
-            ...mintUrlLogFields(url),
-            proofCount: amounts.length,
-            proofTotal,
-          });
+          countIdleWork('wallet_projection.query');
+          held = await readNotesByUnit(manager, url);
         } catch (err) {
-          walletLog.warn('provider.wallet_context.proof_fetch_failed', {
+          // Unknown, not empty: an empty list reads as "holds no notes".
+          walletLog.error('provider.wallet_context.notes_unavailable', {
             ...mintUrlLogFields(url),
             error: err instanceof Error ? err : new Error(String(err)),
           });
-          next[url] = [];
+          next.unavailable.push(url);
+          return;
         }
+        for (const [unit, notes] of Object.entries(held)) {
+          next.byUnit[unit] = { ...next.byUnit[unit], [url]: notes };
+        }
+        next.amounts[url] = held[activeUnit] ?? [];
       })
     );
-    walletLog.debug('provider.wallet_context.fetch_proof_amounts_done', {
-      mintCount: stableMintUrls.length,
-      totalReady,
-    });
     return next;
   }, [manager, stableMintUrls, activeUnit]);
 
@@ -324,8 +316,8 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
       running = true;
       while (current && requested) {
         requested = false;
-        const amounts = await fetchProofAmounts();
-        if (current && !requested) setProofSnapshot({ scope: proofScope, amounts });
+        const read = await fetchProofAmounts();
+        if (current && !requested) setProofSnapshot({ scope: proofScope, notes: read });
       }
       running = false;
     };
@@ -373,6 +365,8 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
       preferredMintUrl,
       mintMethodCapabilities,
       proofAmounts,
+      proofAmountsByUnit: notes.byUnit,
+      notesUnavailable: notes.unavailable,
     };
   }, [
     stableMintUrls,
@@ -381,6 +375,7 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
     preferredMintUrl,
     mintMethodCapabilities,
     proofAmounts,
+    notes,
   ]);
 
   return <WalletContextCtx.Provider value={value}>{children}</WalletContextCtx.Provider>;

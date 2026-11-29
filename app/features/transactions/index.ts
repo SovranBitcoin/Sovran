@@ -20,6 +20,7 @@ export {
   type TimelineInputs,
 } from './components/detail/timeline';
 export { TransactionDetailShell } from './components/detail/TransactionDetailShell';
+export { TransactionDetailSkeleton } from './components/detail/TransactionDetailSkeleton';
 export { AccelerateSection } from './components/detail/AccelerateSection';
 export {
   useBip321Info,

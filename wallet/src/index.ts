@@ -5,6 +5,11 @@
 // Core factory (framework-agnostic entry point)
 export { createColada } from "./core";
 
+// The notes a send can use, read the way Coco's own selection reads them.
+export { getAvailableProofs } from "./core/cocoInternals";
+export { heldNotes, notesUnavailableAt, readNotesByUnit } from "./heldNotes";
+export type { HeldNotes } from "./heldNotes";
+
 // Re-export Manager type so consumers don't need to import coco-cashu-core
 export type { Manager } from "@cashu/coco-core";
 
@@ -66,6 +71,7 @@ export {
   groupAiRequests,
   isAiRequestLeg,
   isSettledStepType,
+  timelinePhase,
   isPendingPaymentRequestEntry,
   normalizeHistoryEntry,
   entryStateRank,
@@ -73,6 +79,7 @@ export {
   normalizeContractState,
   normalizeTimelineMeltState,
   normalizeTimelineMintState,
+  cancellableSendsNow,
   isCancellablePendingEcash,
   railHeaderTitle,
   transactionHeaderTitle,
@@ -94,6 +101,7 @@ export {
 export type {
   AiRequestGroup,
   AiRequestState,
+  PaymentPhase,
   TimelineFlowVariant,
   TimelineModel,
   TimelineStep,
@@ -171,6 +179,7 @@ export {
   type SingleUseReencodeOptions,
 } from "./payment-request-receive";
 export {
+  isQuoteExpiryElapsed,
   rotateReusableMintQuote,
   reusableQuoteKey,
   type ReusableQuoteIdentityStore,
@@ -185,6 +194,7 @@ export { buildBip321OnchainUri, buildUnifiedBip321Uri } from "./bip321";
 export { describeDestination } from "./destination-descriptor";
 export {
   decodeEcashTokenMetadata,
+  ecashTokenTextFromBinary,
   encodeTokenChecked,
   isValidEcashToken,
   isWellFormedEcashToken,
@@ -193,6 +203,8 @@ export { isEvenHex, isFixedHex } from "./hex";
 export {
   decodePaymentRequestInfo,
   lockableMintsFromRequest,
+  paymentRequestDelivery,
+  type PaymentRequestDelivery,
 } from "./payment-request";
 export { decodeBolt11Invoice } from "./bolt11";
 export { defaultDetectors } from "./detectors";
@@ -207,6 +219,11 @@ export {
   pickMintForUnit,
   resolveReceiveMethodMint,
 } from "./mint-capabilities";
+export { pickPreferredCandidate } from "./mint-selection";
+// The one reach-in to Coco's private keyset repository, until Coco has a
+// public keyset read.
+export { getMintKeysets } from "./core/cocoInternals";
+export { getKeysetUnits } from "./core/keysetUnits";
 export { FIAT_UNITS, SWITCHABLE_UNITS } from "./units/registry";
 export {
   ACCOUNT_UNITS,
@@ -276,7 +293,7 @@ export {
   verifyNip05,
   type Nip05Verification,
 } from "./nip05";
-export { normalizeNostrPubkey } from "./recipient";
+export { normalizeNostrPubkey, parseNostrRecipient } from "./recipient";
 
 // Cancellable-fetch primitives (timeout + AbortSignal). Hermes lacks
 // `DOMException`, so callers must duck-type aborts via `isAbortError`

@@ -11,7 +11,7 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { setStringAsync } from 'expo-clipboard';
+import { useIsFocused } from 'expo-router';
 
 import type { GetInfoResponse } from '@cashu/cashu-ts';
 import { useMints } from '@cashu/coco-react';
@@ -44,7 +44,7 @@ import { useActiveUnit } from '@/features/wallet/hooks/useActiveUnit';
 import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { Text } from '@/shared/ui/primitives/Text';
-import { copyPopup } from '@/shared/lib/popup';
+import { copyToClipboard } from '@/shared/lib/popup';
 import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { CopyRequestCard } from '@/shared/ui/composed/CopyRequestCard';
 import { PaymentInfo } from '@/shared/blocks/PaymentInfo';
@@ -59,7 +59,6 @@ import { ScreenErrorState } from '@/shared/ui/composed/ScreenStates';
 import { UnderlineTabs } from '@/shared/ui/composed/UnderlineTabs';
 import { SkeletonContentCrossfade } from '@/shared/ui/composed/SkeletonContentCrossfade';
 import { ReceiveRailPlaceholder } from '@/features/receive/components/ReceiveRailPlaceholder';
-import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useNpcMintStore } from '@/shared/stores/profile/npcMintStore';
 
@@ -153,7 +152,6 @@ const ReceiveLightningTab = memo(function ReceiveLightningTab({
         parts={[{ value: npcAddress, kind: 'lightningAddress' }]}
         muted={muted}
         onPress={async () => {
-          await EnhancedHaptics.copyHaptic();
           await actions.copy.execute({ source: 'npc' });
         }}
       />
@@ -170,7 +168,6 @@ const ReceiveLightningTab = memo(function ReceiveLightningTab({
           isNpcMintUpdating || !actions.changeNpcMint.available
             ? undefined
             : async () => {
-                await EnhancedHaptics.copyHaptic();
                 await actions.changeNpcMint.execute();
               }
         }
@@ -391,6 +388,10 @@ function ReceiveScreenForUnit({
     ? receiveEntryData?.p2pkKey
     : undefined;
   const bip321 = useBip321RailSelection(unit);
+  const isFocused = useIsFocused();
+  const onchainInUnified = bip321.selection.rails.some(
+    (rail) => rail.id === 'onchain' && rail.state === 'included'
+  );
   const creqEnabled =
     selectedTab === 'Cashu' ||
     bip321.selection.rails.some((rail) => rail.id === 'creq' && rail.state === 'included');
@@ -429,9 +430,7 @@ function ReceiveScreenForUnit({
 
   const handleFooterCopy = useCallback(async () => {
     if (!activePayload) return;
-    await EnhancedHaptics.copyHaptic();
-    await setStringAsync(activePayload.value);
-    copyPopup(activePayload.copyTarget);
+    if (!(await copyToClipboard(activePayload.value, activePayload.copyTarget))) return;
     paymentLog.info('receive.qr.footer_copied', {
       tab: selectedTab,
       copyTarget: activePayload.copyTarget,
@@ -514,6 +513,8 @@ function ReceiveScreenForUnit({
                 icon: 'lets-icons:copy',
                 variant: 'primary',
                 onPress: handleFooterCopy,
+                // The copy's success toast is this button's one haptic.
+                haptics: false,
                 disabled: !hasReceiveEntryData || !activePayload,
                 condition: true,
               },
@@ -600,11 +601,10 @@ function ReceiveScreenForUnit({
                   <ReceiveReusableQuoteTab
                     method="onchain"
                     active={selectedTab === 'Onchain'}
-                    enabled={
-                      selectedTab === 'Onchain' ||
-                      bip321.selection.rails.some(
-                        (rail) => rail.id === 'onchain' && rail.state === 'included'
-                      )
+                    enabled={selectedTab === 'Onchain' || onchainInUnified}
+                    watchDeposits={
+                      isFocused &&
+                      (selectedTab === 'Onchain' || (selectedTab === 'Unified' && onchainInUnified))
                     }
                     unit={unit}
                     actions={actions}

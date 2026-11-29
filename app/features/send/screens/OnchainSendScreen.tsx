@@ -14,6 +14,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import { withAlpha } from '@/shared/lib/color';
 
 import type { MeltHistoryEntry } from '@cashu/coco-core';
@@ -40,6 +41,7 @@ import {
   stateDetailItem,
   mintDetailItem,
   entryDetailItems,
+  TransactionDetailSkeleton,
 } from '@/features/transactions';
 import {
   canOnchainMeltQuoteExpire,
@@ -49,11 +51,13 @@ import {
   resolveOnchainMeltFeeDisplay,
   resolveOnchainMeltTimelineState,
 } from '@/shared/lib/cashu/onchainMelt';
+import { onchainFeeDetailItem } from '@/features/send/lib/onchainFeeChoices';
 import {
   buildOnchainRequiredConfirmationProgress,
   buildSatisfiedOnchainConfirmationProgress,
 } from '@/shared/lib/cashu/onchainMint';
 import { hasFeature } from '@/shared/config/features';
+import { useAppInForeground } from '@/shared/hooks/useForegroundFocusEffect';
 import { useMempoolAcceleration } from '@/shared/hooks/useMempoolAcceleration';
 import { useMempoolTxConfirmations } from '@/shared/hooks/useMempoolTxConfirmations';
 import { useMeltQuoteExpiry } from '@/shared/hooks/useMeltQuoteExpiry';
@@ -64,7 +68,6 @@ import { amountToNumber } from 'wallet/amount';
 import { asHistoryEntry } from '@/shared/lib/cashu/syntheticHistory';
 import { staticPopup } from '@/shared/lib/popup';
 import { useWalletContext } from '@/runtime/WalletProjection';
-import { formatAmount } from '@/shared/lib/currency';
 import { openExternalUrl } from '@/shared/lib/url';
 import { log, paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
 import { MiddleEllipsisValue } from '@/shared/ui/composed/MiddleEllipsisValue';
@@ -73,7 +76,7 @@ import { useMeltPay } from '../hooks/useMeltPay';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { DetailsSection } from '@/shared/ui/composed/DetailsSection';
-import { ScreenErrorState, ScreenLoadingState } from '@/shared/ui/composed/ScreenStates';
+import { ScreenErrorState } from '@/shared/ui/composed/ScreenStates';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
@@ -106,11 +109,15 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
   // quote row. Annotation-first: the persisted verdict short-circuits the
   // hook's live re-derivation entirely.
   const annotation = useColadaTransactionAnnotation(entry);
+  // The quote is polled only while this page is focused and the app is in the foreground.
+  const isFocused = useIsFocused();
+  const appInForeground = useAppInForeground();
   const quote = useOnchainMeltQuote(mintUrl, entry?.quoteId, {
     persistedOnchainMelt: annotation.onchainMelt,
     // The coco op state, NOT the resolved timeline state — a quote flipping
     // PAID live must keep the full 2-read debounce.
     entrySettledAtMount: isOnchainMeltSettled(entry?.state as string | undefined),
+    active: isFocused && appInForeground,
   });
   const outpoint = parseOutpoint(quote.outpoint ?? annotation.onchainMelt?.outpoint ?? null);
   // A heuristic match is useful for progress/explorer visibility, but it is
@@ -246,7 +253,7 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
     return <ScreenErrorState message={error} onGoBack={onCancel} />;
   }
   if (!entry) {
-    return <ScreenLoadingState message="Loading transaction..." />;
+    return <TransactionDetailSkeleton screenName="OnchainSendScreen" label="Loading transaction" />;
   }
 
   const railEnabled = hasFeature('onchain');
@@ -282,8 +289,10 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
               icon: 'ri:close-circle-line',
               variant: 'secondary',
               onPress: async () => onCancel(),
-              // Only after settlement (or when viewing history on a disabled rail); before that, Pay / Cancel apply.
-              condition: isPaid || !railEnabled,
+              // After settlement, on a disabled rail, or once nothing is left to
+              // pay or cancel (a payment in flight); before that, Pay / Cancel apply.
+              condition:
+                isPaid || !railEnabled || (!actions.pay.available && !actions.cancel.available),
             },
             {
               testID: 'onchain-send-cancel',
@@ -342,10 +351,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
             createdAt: entry.createdAt.datetime,
           }),
           amountDetailItem({ amount: entry.amount, unit: entry.unit }),
-          feeDisplay && {
-            title: feeDisplay.title,
-            value: formatAmount({ amount: feeDisplay.sats, unit: 'sat' }),
-          },
+          // In the send's unit: the mint states the fee in the quote's unit.
+          feeDisplay && onchainFeeDetailItem(feeDisplay, entry.unit),
           stateDetailItem(meltState ?? entry.state),
           annotation.onchainMelt?.accelerated === true && {
             title: 'Accelerated',
@@ -384,7 +391,6 @@ function OpenInExplorerLink({ url, inferred }: { url: string; inferred?: boolean
   return (
     <>
       <Pressable
-        haptics
         accessibilityRole="link"
         accessibilityLabel="Open in explorer"
         onPress={handlePress}
