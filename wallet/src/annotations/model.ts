@@ -242,7 +242,7 @@ const numeric: Codec = {
 
 /** A list of strings, written even when empty. */
 const listOrEmpty: Codec = {
-  encode: (value) => (Array.isArray(value) ? JSON.stringify(value) : undefined),
+  encode: (value) => (value ? JSON.stringify(value) : undefined),
   decode: (raw) => {
     if (!raw) return undefined;
     try {
@@ -259,7 +259,9 @@ const listOrEmpty: Codec = {
 
 const list: Codec = {
   encode: (value) =>
-    Array.isArray(value) && value.length > 0 ? JSON.stringify(value) : undefined,
+    (value as { length?: number } | undefined)?.length
+      ? JSON.stringify(value)
+      : undefined,
   decode: listOrEmpty.decode,
 };
 

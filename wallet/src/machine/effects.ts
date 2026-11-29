@@ -1229,11 +1229,12 @@ function runOperation<R, S, E>(args: {
         args.isStale(args.op) ? { kind: 'stale' } : args.done(result),
       ),
     )
-    .orElse((failure) =>
-      args.isStale(`${args.op}.catch`)
-        ? okAsync<S | Stale, E>({ kind: 'stale' })
-        : errAsync<S | Stale, E>(failure),
-    );
+    .orElse((failure) => {
+      if (args.isStale(`${args.op}.catch`)) return okAsync<S | Stale, E>({ kind: 'stale' });
+      // The person is still on this turn and sees it fail; the cause is in `.threw`.
+      logger.warn('effects.operation.failed', { op: args.op });
+      return errAsync<S | Stale, E>(failure);
+    });
 }
 
 export function runMintQuoteEffect({

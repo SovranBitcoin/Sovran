@@ -18,7 +18,8 @@ export function getPaymentCopy(
   variables: PaymentCopyVariables = {},
   overrides?: Partial<Record<PaymentCopyKey, string>>,
 ): string {
-  const template: string = overrides?.[key] ?? paymentCopyDefaults[key];
+  const template: string | undefined = overrides?.[key] ?? paymentCopyDefaults[key];
+  if (template === undefined) return paymentCopyDefaults[key];
   let missing: string | null = null;
   const text = template.replace(VARIABLE_PATTERN, (_match, variable: string) => {
     const value = variables[variable];
