@@ -28,8 +28,6 @@ const SIZE: Record<PillSize, { root: string; label: string }> = {
 type PillButtonProps = Omit<ComponentProps<typeof PressableFeedback>, 'animation'> & {
   variant?: PillVariant;
   size?: PillSize;
-  /** `scale` drops the press highlight and keeps only the shrink. */
-  feedbackVariant?: 'scale';
   /** A square button around a single icon. */
   isIconOnly?: boolean;
   children?: ReactNode;
@@ -43,7 +41,6 @@ type PillButtonProps = Omit<ComponentProps<typeof PressableFeedback>, 'animation
 function PillButtonRoot({
   variant = 'primary',
   size = 'md',
-  feedbackVariant,
   isIconOnly = false,
   className,
   isDisabled,
@@ -64,7 +61,7 @@ function PillButtonRoot({
         className
       )}
       {...rest}>
-      {feedbackVariant === 'scale' ? null : <PressableFeedback.Highlight />}
+      <PressableFeedback.Highlight />
       {injectParts(children, [PillButtonLabel], { variant, size })}
     </PressableFeedback>
   );

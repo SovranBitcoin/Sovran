@@ -283,22 +283,14 @@ describe('PopupHost presentation', () => {
     expect(usePopupStore.getState().isOpen).toBe(false);
   });
 
-  it('dismisses from the scrim, and ignores it when the sheet is not dismissable', () => {
-    const onClose = jest.fn();
+  it('dismisses from the scrim', () => {
     const r = mountHost();
-    act(() => usePopupStore.getState().open({ message: 'Hold on', dismissable: false, onClose }));
-    expect(scrim(r).props.onPress).toBeUndefined();
-    expect(scrim(r).props.accessibilityState).toEqual({ disabled: true });
-    expect(usePopupStore.getState().isOpen).toBe(true);
-
-    act(() => usePopupStore.getState().open({ message: 'Done', onClose }));
-    onClose.mockClear();
+    act(() => usePopupStore.getState().open({ message: 'Done' }));
     // Dismissed before it was ever laid out: still a real dismissal.
     act(() => {
       scrim(r).props.onPress();
     });
     expect(usePopupStore.getState().isOpen).toBe(false);
-    expect(onClose).toHaveBeenCalledWith({ reason: 'dismiss' });
   });
 
   it('keeps the sheet drawn while it slides away, and unmounts it once it has closed', () => {

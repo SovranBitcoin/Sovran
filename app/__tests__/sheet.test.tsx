@@ -148,7 +148,7 @@ describe('Sheet', () => {
     expect(bottom(edge)).toEqual(['pb-0']);
   });
 
-  it('asks to dismiss from the scrim only when it is dismissable', () => {
+  it('asks to dismiss from the scrim', () => {
     const onDismissRequest = jest.fn();
     const r = mount({ onDismissRequest });
     expect(scrim(r).props.accessibilityLabel).toBe('Dismiss');
@@ -157,19 +157,6 @@ describe('Sheet', () => {
       scrim(r).props.onPress();
     });
     expect(onDismissRequest).toHaveBeenCalledTimes(1);
-
-    act(() => r.update(draw({ onDismissRequest, dismissable: false })));
-    expect(scrim(r).props.accessibilityState).toEqual({ disabled: true });
-    expect(scrim(r).props.onPress).toBeUndefined();
-    expect(onDismissRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it('turns the drag off when it is not dismissable', () => {
-    const r = mount({ dismissable: false });
-    const detector = r.root.findAll(
-      (node) => String(node.type) === 'GestureDetector' && node.props.gesture.kind === 'pan'
-    )[0]!;
-    expect(detector.props.gesture.handlers.enabled).toBe(false);
   });
 
   it('does not dismiss when a drag is cancelled (success === false)', () => {
@@ -186,7 +173,7 @@ describe('Sheet', () => {
     expect(onDismissRequest).not.toHaveBeenCalled();
   });
 
-  it('consumes Android hardware Back while open and closes when dismissable', () => {
+  it('consumes Android hardware Back while open and closes', () => {
     const { BackHandler, Platform } = require('react-native');
     const prevOS = Platform.OS;
     let backCallback: (() => boolean) | undefined;
@@ -198,15 +185,10 @@ describe('Sheet', () => {
     try {
       Platform.OS = 'android';
       const onDismissRequest = jest.fn();
-      const r = mount({ onDismissRequest, dismissable: true });
+      mount({ onDismissRequest });
       expect(backCallback).toBeDefined();
       expect(backCallback!()).toBe(true);
       expect(onDismissRequest).toHaveBeenCalledTimes(1);
-
-      onDismissRequest.mockClear();
-      act(() => r.update(draw({ onDismissRequest, dismissable: false })));
-      expect(backCallback!()).toBe(true);
-      expect(onDismissRequest).not.toHaveBeenCalled();
     } finally {
       Platform.OS = prevOS;
       spy.mockRestore();

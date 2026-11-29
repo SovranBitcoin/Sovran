@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Log, log } from '@/shared/lib/logger';
 import { TouchIndicatorLayer } from '@/shared/ui/composed/TouchIndicator';
 import { Keyboard, Text as RNText, View } from 'react-native';
@@ -13,24 +13,13 @@ import {
   isCustomSheetPayload,
   type StandardSheetPayload,
 } from '@/shared/stores/runtime/popupStore';
-import { blend, sanitize } from '@/shared/lib/color';
 import {
   resolvePopupIcon,
   isAmountSegment,
   type PopupTextSegment,
   type ActionSheetPayloads,
 } from '@/shared/lib/popup';
-import type { SharedValue } from 'react-native-reanimated';
-import Animated, {
-  Easing,
-  cancelAnimation,
-  interpolateColor,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
-import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { alpha } from '@/shared/styles/tokens';
 import { ActionMenuSheetContent } from '@/shared/lib/popup/popups/actionMenuSheet';
 import { NfcTapContent } from '@/shared/lib/popup/popups/nfcTapSheet';
@@ -40,74 +29,10 @@ import type {
   CustomSheetSharedProps,
 } from '@/shared/lib/popup/sheets/types';
 
-function DurationBar({ durationMs }: { durationMs: number }) {
-  const progress = useSharedValue(0);
-
-  useEffect(() => {
-    progress.value = 0;
-    progress.value = withTiming(1, {
-      duration: durationMs,
-      easing: Easing.linear,
-    });
-
-    return () => cancelAnimation(progress);
-  }, [durationMs, progress]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    width: `${progress.value * 100}%`,
-  }));
-
-  return (
-    <View className="bg-foreground/10 mt-3 h-1 w-8 self-center overflow-hidden rounded-full">
-      <Animated.View
-        className="bg-foreground/40 absolute bottom-0 left-0 top-0 rounded-full"
-        style={animatedStyle}
-      />
-    </View>
-  );
-}
-
-type ConfirmedAnimation = {
-  progress: SharedValue<number>;
-  colorFrom: string;
-  colorTo: string;
-};
-
-function AnimatedSubmessage({
-  submessage,
-  animation,
-}: {
-  submessage: string;
-  animation: ConfirmedAnimation;
-}) {
-  const animatedStyle = useAnimatedStyle(() => ({
-    color: interpolateColor(
-      animation.progress.get(),
-      [0, 1],
-      [animation.colorFrom, animation.colorTo]
-    ),
-  }));
-
-  return (
-    <Animated.Text style={[{ textAlign: 'center' }, animatedStyle]} className="text-sm">
-      {submessage}
-    </Animated.Text>
-  );
-}
-
-function SubmessageRenderer({
-  submessage,
-  animation,
-}: {
-  submessage: StandardSheetPayload['submessage'];
-  animation?: ConfirmedAnimation;
-}) {
+function SubmessageRenderer({ submessage }: { submessage: StandardSheetPayload['submessage'] }) {
   if (!submessage) return null;
 
   if (typeof submessage === 'string') {
-    if (animation) {
-      return <AnimatedSubmessage submessage={submessage} animation={animation} />;
-    }
     return <RNText className="text-muted text-center text-base">{submessage}</RNText>;
   }
 
@@ -150,62 +75,31 @@ function StandardContent({
   payload,
   close,
   openSeq,
-  confirmedAnimation,
 }: {
   payload: StandardSheetPayload;
   close: () => void;
   openSeq: number;
-  confirmedAnimation?: ConfirmedAnimation;
 }) {
-  const showDuration = payload.durationMs != null && payload.durationMs > 0;
-  const hasLiveStatus = payload.status != null;
-  const titleAnimatedStyle = useAnimatedStyle(() =>
-    confirmedAnimation
-      ? {
-          color: interpolateColor(
-            confirmedAnimation.progress.get(),
-            [0, 1],
-            [confirmedAnimation.colorFrom, confirmedAnimation.colorTo]
-          ),
-        }
-      : {}
-  );
-
   return (
     <View className="items-center gap-2 px-1 pb-1">
-      {/* Same DEV-only probe seam as buttonless toast popups: mirror the
-          popup KEY into the toast-probe store so simulator plans can observe
-          buttoned (sheet-variant) popups too. */}
       <View key={`sheet-icon-${openSeq}`}>{resolvePopupIcon(payload.icon, 88)}</View>
-      {hasLiveStatus ? (
-        <Animated.Text
-          style={[{ textAlign: 'center', fontSize: 18, fontWeight: '600' }, titleAnimatedStyle]}>
-          {payload.message || ''}
-        </Animated.Text>
-      ) : (
-        <RNText className="text-foreground text-center text-lg font-medium">
-          {payload.message || ''}
-        </RNText>
-      )}
-      <SubmessageRenderer submessage={payload.submessage} animation={confirmedAnimation} />
+      <RNText className="text-foreground text-center text-lg font-medium">
+        {payload.message || ''}
+      </RNText>
+      <SubmessageRenderer submessage={payload.submessage} />
 
       {(payload.buttons?.length ?? 0) > 0 ? (
-        <View
-          className={payload.buttonLayout === 'row' ? 'mt-4 w-full flex-row gap-2' : 'mt-4 gap-2'}>
+        <View className="mt-4 gap-2">
           {payload.buttons?.map((button, index) => (
             <SheetActionButton
               key={`${button.text}-${index}`}
               button={button}
               variant={index === 0 ? 'primary' : 'tertiary'}
-              feedbackVariant={hasLiveStatus ? 'scale' : undefined}
-              row={payload.buttonLayout === 'row'}
               close={close}
             />
           ))}
         </View>
       ) : null}
-
-      {showDuration ? <DurationBar durationMs={payload.durationMs!} /> : null}
     </View>
   );
 }
@@ -213,23 +107,14 @@ function StandardContent({
 // Each sheet button owns a single-flight slot (a component, for the hook): a
 // fast double-tap would otherwise navigate twice and double-stack the route.
 // Close (scoped to this sheet) before the action so a slow one never holds it
-// up. No popup passes `onClose`, so this cannot read as a dismiss.
+// up.
 type SheetActionButtonProps = {
   button: { text: string; onPress?: () => void | Promise<void>; testID?: string };
   variant: 'primary' | 'tertiary';
-  feedbackVariant: 'scale' | undefined;
-  /** In a row layout each button takes an equal share of the width. */
-  row?: boolean;
   close: () => void;
 };
 
-function SheetActionButton({
-  button,
-  variant,
-  feedbackVariant,
-  row,
-  close,
-}: SheetActionButtonProps) {
+function SheetActionButton({ button, variant, close }: SheetActionButtonProps) {
   const handlePress = useSingleFlight(async () => {
     close();
     if (button.onPress) await button.onPress();
@@ -239,10 +124,7 @@ function SheetActionButton({
     <PillButton
       testID={button.testID}
       variant={variant}
-      className={[variant === 'primary' ? 'bg-foreground' : '', row ? 'flex-1' : '']
-        .join(' ')
-        .trim()}
-      feedbackVariant={feedbackVariant}
+      className={variant === 'primary' ? 'bg-foreground' : ''}
       onPress={handlePress}>
       <PillButton.Label className={variant === 'primary' ? 'text-background' : undefined}>
         {button.text}
@@ -281,7 +163,6 @@ function SheetPopup() {
   const openSeq = usePopupStore((s) => s.openSeq);
   const destroyed = usePopupStore((s) => s.destroyed);
   const close = usePopupStore((s) => s.close);
-  const update = usePopupStore((s) => s.update);
 
   // Unmounted at rest; each open() nonce mounts a fresh instance (keyed below).
   // `shown` is the request it draws, kept through the exit animation.
@@ -291,13 +172,6 @@ function SheetPopup() {
   if (isOpen && current && (shown?.seq !== openSeq || !Object.is(shown.payload, current))) {
     setShown({ seq: openSeq, payload: current });
   }
-
-  useEffect(() => {
-    if (!isOpen || !current || isCustomSheetPayload(current) || !current.live) return;
-    const { live } = current;
-    const unsubscribe = live.subscribe(() => update(live.get()));
-    return unsubscribe;
-  }, [isOpen, current, update]);
 
   const payload = shown?.payload ?? null;
   const isCustom = isCustomSheetPayload(payload);
@@ -360,51 +234,6 @@ function SheetPopup() {
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, []);
 
-  const hasLiveStatus = standardPayload?.status != null;
-  const [foreground, overlay, success] = useThemeColor([
-    'foreground',
-    'overlay',
-    'success',
-  ] as const);
-  const confirmedProgress = useSharedValue(standardPayload?.status === 'confirmed' ? 1 : 0);
-
-  // Opaque muted green: blend overlay (card bg) with success. success-soft is transparent; we need solid.
-  const overlayColor = useMemo(() => sanitize(String(overlay)), [overlay]);
-  const successMutedColor = useMemo(() => blend(overlay, success, 0.15), [overlay, success]);
-
-  useEffect(() => {
-    if (standardPayload?.status === 'confirmed') {
-      confirmedProgress.set(withTiming(1, { duration: 800, easing: Easing.out(Easing.ease) }));
-    } else if (hasLiveStatus) {
-      confirmedProgress.set(0);
-    }
-  }, [standardPayload?.status, hasLiveStatus, confirmedProgress]);
-
-  const confirmedAnimation: ConfirmedAnimation | undefined = hasLiveStatus
-    ? { progress: confirmedProgress, colorFrom: foreground, colorTo: success }
-    : undefined;
-
-  const liveBackgroundStyle = useAnimatedStyle(
-    () =>
-      hasLiveStatus
-        ? {
-            backgroundColor: interpolateColor(
-              confirmedProgress.get(),
-              [0, 1],
-              [overlayColor, successMutedColor]
-            ),
-          }
-        : {},
-    [hasLiveStatus, overlayColor, successMutedColor]
-  );
-
-  useEffect(() => {
-    const standard = !isCustom ? (current as StandardSheetPayload) : null;
-    if (!standard?.durationMs || !isOpen) return;
-    const timer = setTimeout(() => usePopupStore.getState().close(), standard.durationMs);
-    return () => clearTimeout(timer);
-  }, [current, isOpen, isCustom]);
-
   if (destroyed || !shown || !payload) return null;
 
   const sheetId = isCustomSheetPayload(payload) ? payload.sheetId : 'standard';
@@ -417,7 +246,6 @@ function SheetPopup() {
     <Sheet
       key={shown.seq}
       open={instanceOpen}
-      dismissable={standardPayload?.dismissable ?? true}
       onDismissRequest={() => {
         Keyboard.dismiss();
         scopedClose();
@@ -430,8 +258,6 @@ function SheetPopup() {
       scrimColor={`rgba(0,0,0,${alpha.strong})`}
       scrimTestID="popup-sheet-overlay"
       backgroundClassName={isCustom ? 'bg-overlay' : 'bg-surface'}
-      surfaceStyle={hasLiveStatus ? liveBackgroundStyle : undefined}
-      handle={!hasLiveStatus}
       contentClassName={
         !isCustom
           ? undefined
@@ -458,12 +284,7 @@ function SheetPopup() {
             ) : null}
           </TouchIndicatorLayer>
         ) : standardPayload ? (
-          <StandardContent
-            payload={standardPayload}
-            close={scopedClose}
-            openSeq={shown.seq}
-            confirmedAnimation={confirmedAnimation}
-          />
+          <StandardContent payload={standardPayload} close={scopedClose} openSeq={shown.seq} />
         ) : null}
       </>
     </Sheet>

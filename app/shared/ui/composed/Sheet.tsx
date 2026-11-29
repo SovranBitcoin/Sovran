@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BackHandler,
   Platform,
@@ -75,8 +75,6 @@ type SheetProps = {
   onPresented?: () => void;
   /** The exit animation landed; the owner may unmount. */
   onClosed?: () => void;
-  /** `false` ignores the scrim and the swipe (the sheet can still be closed by its owner). */
-  dismissable?: boolean;
   /** Fixed height (a fraction of the window, e.g. '60%'); otherwise it fits its content. */
   height?: `${number}%`;
   /** A floating card inset from the edges, instead of a bottom-edge sheet. */
@@ -87,10 +85,6 @@ type SheetProps = {
   scrimTestID?: string;
   scrimLabel?: string;
   backgroundClassName?: string;
-  /** Animated colour for the sheet surface and its handle (live status sheets). */
-  surfaceStyle?: ComponentProps<typeof Animated.View>['style'];
-  /** `false` keeps the handle's space but draws no grab bar. */
-  handle?: boolean;
   /**
    * Merged over the content padding: `p-5`, with the bottom at safe area + 20pt
    * on an edge sheet and 12pt on a detached card (already lifted by the inset).
@@ -109,7 +103,6 @@ export function Sheet({
   onDismissRequest,
   onPresented,
   onClosed,
-  dismissable = true,
   height,
   detached = false,
   footer,
@@ -117,8 +110,6 @@ export function Sheet({
   scrimTestID,
   scrimLabel = 'Dismiss',
   backgroundClassName = 'bg-overlay',
-  surfaceStyle,
-  handle = true,
   contentClassName,
   children,
 }: SheetProps) {
@@ -158,18 +149,18 @@ export function Sheet({
     }
   }, [open, laidOut, progress, drag]);
 
-  // Android hardware Back closes a dismissable sheet and never pops the route underneath.
+  // Android hardware Back closes the sheet and never pops the route underneath.
   useEffect(() => {
     if (!open || Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (dismissable) onDismissRequest();
+      onDismissRequest();
       return true;
     });
     return () => subscription.remove();
-  }, [open, dismissable, onDismissRequest]);
+  }, [open, onDismissRequest]);
 
   const pan = Gesture.Pan()
-    .enabled(dismissable && open)
+    .enabled(open)
     .activeOffsetY([-8, 8])
     .simultaneousWithExternalGesture(scrollGesture)
     .onUpdate((event) => {
@@ -211,9 +202,9 @@ export function Sheet({
             activeOpacity={1}
             accessibilityRole="button"
             accessibilityLabel={scrimLabel}
-            accessibilityState={{ disabled: !dismissable }}
+            accessibilityState={{ disabled: false }}
             style={StyleSheet.absoluteFill}
-            onPress={dismissable ? onDismissRequest : undefined}
+            onPress={onDismissRequest}
           />
         </Animated.View>
         <GestureDetector gesture={pan}>
@@ -233,11 +224,10 @@ export function Sheet({
               fixedHeight != null
                 ? { height: fixedHeight }
                 : { maxHeight: window.height - insets.top },
-              surfaceStyle,
               panelStyle,
             ]}>
             <View className="items-center p-2.5">
-              <View className={cn('h-1 w-9 rounded-full', handle && 'bg-separator')} />
+              <View className="bg-separator h-1 w-9 rounded-full" />
             </View>
             <View
               className={cn(
