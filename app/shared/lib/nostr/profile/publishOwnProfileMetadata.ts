@@ -151,114 +151,23 @@ type OwnProfilePublishError =
       type: 'profile-changed' | 'base-unavailable' | 'unexpected' | 'nip05-unverified';
       cause?: unknown;
     };
-type OwnProfilePublishArgs = {
+const inFlight = new Map<string, ResultAsync<PublishResult, OwnProfilePublishError>>();
+
+export function publishOwnProfileMetadata({
+  client,
+  pubkey,
+  accountIndex,
+  patch,
+  initialLoad,
+}: {
   client: NostrClient;
   pubkey: string;
   accountIndex: number;
   patch: OwnProfilePatch;
   initialLoad: OwnProfileLoadResult;
-  /** After read, verify, sign and the optimistic overlay, before the relay
-   *  publish; only the publish can fail after it. */
-  onCommitted?: () => void;
-};
-type OwnProfilePublish = ResultAsync<PublishResult, OwnProfilePublishError>;
-/** One signed-and-sent kind 0; callers whose edits it carries share its result. */
-interface Flight {
-  client: NostrClient;
-  accountIndex: number;
-  patch: OwnProfilePatch;
-  initialLoad: OwnProfileLoadResult;
-  committed: (() => void)[];
-  /** Signed and shown: a caller joining now is told at once. */
-  didCommit: boolean;
-  result: OwnProfilePublish;
-}
-/** Per pubkey: the publish running now and at most one waiting behind it.
- *  A save made while one runs waits for it (and then reads it as its base),
- *  and later saves fold into the waiting one, so the newest edit is always
- *  the last published and none is dropped. */
-const queues = new Map<string, { running?: Flight; queued?: Flight }>();
-/** Edits signed and shown but refused by every relay, kept per pubkey only for
- *  the user to send again; no other save carries them. */
-const unsent = new Map<string, Omit<OwnProfilePublishArgs, 'onCommitted' | 'pubkey'>>();
-
-const samePatch = (a: OwnProfilePatch, b: OwnProfilePatch) =>
-  JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
-
-/** `patch` without the fields `newer` sets. */
-const without = (patch: OwnProfilePatch, newer: OwnProfilePatch = {}): OwnProfilePatch =>
-  Object.fromEntries(Object.entries(patch).filter(([field]) => !(field in newer)));
-
-/** Send the unsent edits again, less any field saved again since; null when
- *  none are left, so an old popup cannot publish an older edit. */
-export function retryUnsentOwnProfile(pubkey: string): OwnProfilePublish | null {
-  const draft = unsent.get(pubkey);
-  if (!draft) return null;
-  const { running, queued } = queues.get(pubkey) ?? {};
-  const patch = without(without(draft.patch, running?.patch), queued?.patch);
-  if (Object.keys(patch).length === 0) return null;
-  return publishOwnProfileMetadata({ ...draft, patch, pubkey });
-}
-
-export function publishOwnProfileMetadata(args: OwnProfilePublishArgs): OwnProfilePublish {
-  const { pubkey, patch, onCommitted } = args;
-  const queue = queues.get(pubkey) ?? {};
-  queues.set(pubkey, queue);
-  const join = (flight: Flight) => {
-    if (onCommitted && flight.didCommit) onCommitted();
-    else if (onCommitted) flight.committed.push(onCommitted);
-    return flight.result;
-  };
-  if (queue.queued) {
-    // Fold into the waiting publish: the newest value of each field wins.
-    Object.assign(queue.queued, {
-      client: args.client,
-      accountIndex: args.accountIndex,
-      initialLoad: args.initialLoad,
-      patch: { ...queue.queued.patch, ...patch },
-    });
-    return join(queue.queued);
-  }
-  // The same edit again (a double tap) is the publish already running.
-  if (queue.running && samePatch(queue.running.patch, patch)) return join(queue.running);
-  const flight: Flight = {
-    client: args.client,
-    accountIndex: args.accountIndex,
-    patch,
-    initialLoad: args.initialLoad,
-    committed: onCommitted ? [onCommitted] : [],
-    didCommit: false,
-    result: undefined as never,
-  };
-  const running = queue.running;
-  flight.result = ResultAsync.fromPromise(
-    Promise.resolve(running?.result).then(() => {
-      // Only now is this the running publish; its fields are final.
-      if (queue.queued === flight) queue.queued = undefined;
-      queue.running = flight;
-      return runFlight(pubkey, flight);
-    }),
-    (cause): OwnProfilePublishError => ({ type: 'unexpected', cause })
-  )
-    .andThen((value) => value)
-    .mapErr((error) => {
-      nostrLog.warn('nostr.profile.publish.failed', { type: error.type });
-      return error;
-    });
-  void flight.result.then(() => {
-    if (queue.running === flight) queue.running = undefined;
-    if (!queue.running && !queue.queued && queues.get(pubkey) === queue) queues.delete(pubkey);
-  });
-  if (running) queue.queued = flight;
-  else queue.running = flight;
-  return flight.result;
-}
-
-async function runFlight(
-  pubkey: string,
-  flight: Flight
-): Promise<ResultType<PublishResult, OwnProfilePublishError>> {
-  const { client, accountIndex, patch, initialLoad } = flight;
+}): ResultAsync<PublishResult, OwnProfilePublishError> {
+  const existing = inFlight.get(pubkey);
+  if (existing) return existing;
   let eventId: string | undefined;
   let changed = false;
   const isOwner = () =>
@@ -346,10 +255,6 @@ async function runFlight(
     useOwnProfileMetadataStore
       .getState()
       .setOptimistic({ ...patch, createdAt: event.created_at, eventId });
-    const kept = unsent.get(pubkey);
-    if (kept) kept.patch = without(kept.patch, patch);
-    flight.didCommit = true;
-    for (const committed of flight.committed) committed();
     nostrLog.info('nostr.profile.publish.start', {
       hasPicture: !!content.picture,
       nameChanged:
@@ -369,31 +274,28 @@ async function runFlight(
     nostrLog.info('nostr.profile.publish.ok', { accepted: result.value.accepted.length });
     return ok(result.value);
   };
-
-  const result = await ResultAsync.fromPromise(
+  const result = ResultAsync.fromPromise(
     Promise.resolve().then(run),
     (cause): OwnProfilePublishError => ({ type: 'unexpected', cause })
-  ).andThen((value) => value);
-  if (eventId && isOwner()) {
-    useOwnProfileMetadataStore.getState().clearOptimistic(eventId);
-    // Signed and shown, then refused by every relay: keep the edit to retry.
-    if (result.isErr())
-      unsent.set(pubkey, {
-        client,
-        accountIndex,
-        patch: { ...unsent.get(pubkey)?.patch, ...patch },
-        initialLoad,
-      });
-  }
-  unsubscribe();
+  )
+    .andThen((value) => value)
+    .mapErr((error) => {
+      nostrLog.warn('nostr.profile.publish.failed', { type: error.type });
+      return error;
+    });
+  inFlight.set(pubkey, result);
+  void result.then(() => {
+    if (eventId && isOwner()) useOwnProfileMetadataStore.getState().clearOptimistic(eventId);
+    unsubscribe();
+    inFlight.delete(pubkey);
+  });
   return result;
 }
 
 registerAccountScoped(
   'nostr.profile-publish-flights',
   () => {
-    queues.clear();
-    unsent.clear();
+    inFlight.clear();
   },
-  () => queues.size === 0 && unsent.size === 0
+  () => inFlight.size === 0
 );

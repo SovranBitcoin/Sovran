@@ -9,11 +9,10 @@ import {
   loadOwnProfileMetadata,
   publishOwnProfileMetadata,
   ingestOwnProfileMetadata,
-  retryUnsentOwnProfile,
   type OwnProfileLoadResult,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
-import { paramPopup, popup } from '@/shared/lib/popup';
+import { paramPopup } from '@/shared/lib/popup';
 
 jest.mock('@/shared/lib/cashu/npcIdentity', () => ({ loadNpcIdentity: jest.fn() }));
 jest.mock('@/shared/hooks/useNip05Verification', () => ({ useNip05Verification: jest.fn() }));
@@ -27,13 +26,8 @@ let mockLatest: { content: Record<string, unknown>; createdAt: number; eventId: 
   null;
 jest.mock('@/shared/stores/profile/ownProfileMetadataStore', () => ({
   useOwnProfileMetadataStore: Object.assign(
-    (
-      selector: (state: {
-        history: typeof mockHistory;
-        latest: typeof mockLatest;
-        optimistic: null;
-      }) => unknown
-    ) => selector({ history: mockHistory, latest: mockLatest, optimistic: null }),
+    (selector: (state: { history: typeof mockHistory }) => unknown) =>
+      selector({ history: mockHistory }),
     { getState: () => ({ latest: mockLatest }) }
   ),
 }));
@@ -73,7 +67,6 @@ jest.mock('@/shared/lib/nostr/profile/publishOwnProfileMetadata', () => ({
   loadOwnProfileMetadata: jest.fn(),
   publishOwnProfileMetadata: jest.fn(),
   ingestOwnProfileMetadata: jest.fn(),
-  retryUnsentOwnProfile: jest.fn(),
 }));
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({ guardedRouter: { back: jest.fn() } }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({ useThemeColor: () => 'white' }));
@@ -122,13 +115,6 @@ jest.mock('@/shared/ui/primitives/Text', () => ({
   Text: ({ children }: React.PropsWithChildren) => children,
 }));
 
-const accepted = {
-  eventId: 'c'.repeat(64),
-  anyAccepted: true,
-  accepted: [],
-  failed: [],
-  relayResults: [],
-};
 let renderer: TestRenderer.ReactTestRenderer;
 beforeEach(() => {
   jest.clearAllMocks();
@@ -140,9 +126,6 @@ beforeEach(() => {
   mockLatest = null;
   jest.mocked(loadOwnProfileMetadata).mockResolvedValue({ status: 'absent' });
   jest.mocked(publishOwnProfileMetadata).mockReturnValue(errAsync({ type: 'base-unavailable' }));
-  jest.mocked(ingestOwnProfileMetadata).mockImplementation((snapshot) => {
-    mockLatest = snapshot;
-  });
 });
 afterEach(() => {
   act(() => renderer?.unmount());
@@ -177,11 +160,7 @@ it('shows save-time base failure inline and retries the shared loader without lo
   expect(control('edit-profile-name').props.value).toBe('My draft');
   expect(control('edit-profile-base-retry').props.disabled).toBe(false);
 
-  const recovered = {
-    ...snapshot,
-    content: { name: 'Remote', lud16: 'keep@ln.example' },
-    createdAt: 20,
-  };
+  const recovered = { ...snapshot, content: { name: 'Remote', lud16: 'keep' }, createdAt: 20 };
   jest
     .mocked(loadOwnProfileMetadata)
     .mockResolvedValueOnce({ status: 'found', snapshot: recovered });
@@ -213,46 +192,42 @@ it('shows save-time base failure inline and retries the shared loader without lo
   expect(guardedRouter.back).toHaveBeenCalledTimes(1);
 });
 
-it('closes as soon as the edit is committed and reports a later publish failure with the popup', async () => {
-  let fail!: () => void;
-  jest.mocked(publishOwnProfileMetadata).mockImplementation(({ onCommitted }) => {
+it('stays open while the save is sending, and keeps the edits with the failure when it is refused', async () => {
+  let refuse!: () => void;
+  jest.mocked(publishOwnProfileMetadata).mockImplementation((args) => {
+    // A caller that asks to hear of signing must not close on it: not saved yet.
+    const { onCommitted } = args as { onCommitted?: () => void };
     onCommitted?.();
     return new ResultAsync(
       new Promise((resolve) => {
-        fail = () => resolve(err({ type: 'all-failed', relayResults: [] }));
+        refuse = () => resolve(err({ type: 'all-failed', relayResults: [] }));
       })
     );
   });
-  const snapshot = { content: { name: 'Old' }, createdAt: 10, eventId: 'b'.repeat(64) };
   const control = (testID: string) => renderer.root.findByProps({ testID });
-  jest.mocked(loadOwnProfileMetadata).mockResolvedValue({ status: 'found', snapshot });
+  jest.mocked(loadOwnProfileMetadata).mockResolvedValue({
+    status: 'found',
+    snapshot: { content: { name: 'Old' }, createdAt: 10, eventId: 'b'.repeat(64) },
+  });
   await act(async () => {
     renderer = TestRenderer.create(<SettingsEditProfileScreen />);
   });
-  await act(async () => {
-    control('edit-profile-name').props.onChangeText('Renamed');
-  });
+  act(() => void control('edit-profile-name').props.onChangeText('Renamed'));
   let saving!: Promise<unknown>;
   act(() => {
     saving = control('edit-profile-save').props.onPress();
   });
-  await act(async () => Promise.resolve());
-  expect(guardedRouter.back).toHaveBeenCalledTimes(1);
-  expect(paramPopup).not.toHaveBeenCalled();
+  expect(control('edit-profile-save').props.loading).toBe(true);
+  expect(guardedRouter.back).not.toHaveBeenCalled();
 
-  act(() => renderer.unmount());
   await act(async () => {
-    fail();
+    refuse();
     await saving;
   });
-  expect(guardedRouter.back).toHaveBeenCalledTimes(1);
-  expect(paramPopup).not.toHaveBeenCalled();
-  // The editor is gone, so the popup offers to send the kept edit again.
-  const failed = jest.mocked(popup).mock.calls.at(-1)![0];
-  expect(failed.message).toBe('Unable to update profile right now');
-  jest.mocked(retryUnsentOwnProfile).mockReturnValue(okAsync(accepted));
-  failed.buttons!.find((button) => button.text === 'Try again')!.onPress!();
-  expect(retryUnsentOwnProfile).toHaveBeenCalledWith('a'.repeat(64));
+  expect(guardedRouter.back).not.toHaveBeenCalled();
+  expect(control('edit-profile-name').props.value).toBe('Renamed');
+  expect(control('edit-profile-save').props.disabled).toBe(false);
+  expect(paramPopup).toHaveBeenCalledWith('engagement-update-failed', 'profile', expect.anything());
 });
 
 it('validates the addresses, fills npub.cash in one tap, and publishes normalised values', async () => {
