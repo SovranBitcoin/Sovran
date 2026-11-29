@@ -67,7 +67,7 @@
     "@cashu/coco-react": "0.0.0-nightly-20261120132306-58abfae",
     "@expo/ui": "~56.0.26",
     "@gandlaf21/bc-ur": "^1.1.12",
-    "@noble/curves": "^2.2.0",
+    "@noble/curves": "2.3.0",
     "@noble/hashes": "2.3.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-masked-view/masked-view": "0.3.2",
