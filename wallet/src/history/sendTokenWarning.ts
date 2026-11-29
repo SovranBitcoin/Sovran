@@ -1,8 +1,4 @@
-import {
-  createPaymentCopyResolver,
-  type PaymentCopyKey,
-  type PaymentCopyResolver,
-} from "../copy";
+import { getPaymentCopy, type PaymentCopyKey } from "../copy";
 import { logger } from "../logger";
 import { isSendTokenCancelled, isSendTokenComplete } from "./filters";
 
@@ -29,10 +25,7 @@ interface SendTokenWarningCopyKeys {
 interface SendTokenReachabilityWarningOptions {
   mintWasOffline?: boolean;
   reachabilityStatus?: SendTokenReachabilityStatus;
-  paymentCopy?: PaymentCopyResolver;
 }
-
-const DEFAULT_PAYMENT_COPY = createPaymentCopyResolver();
 
 const SEND_TOKEN_WARNING_COPY = {
   mintOffline: {
@@ -65,11 +58,10 @@ function summarizeState(
 
 function buildWarningCopy(
   copyKeys: SendTokenWarningCopyKeys,
-  paymentCopy: PaymentCopyResolver,
 ): SendTokenWarningCopy {
   return {
-    title: paymentCopy.text(copyKeys.title),
-    description: paymentCopy.text(copyKeys.description),
+    title: getPaymentCopy(copyKeys.title),
+    description: getPaymentCopy(copyKeys.description),
   };
 }
 
@@ -92,15 +84,13 @@ export function getSendTokenReachabilityWarning(
   entry: SendTokenStateEntry | null | undefined,
   options: SendTokenReachabilityWarningOptions,
 ): SendTokenWarningCopy | null {
-  const paymentCopy = options.paymentCopy ?? DEFAULT_PAYMENT_COPY;
-
   if (shouldShowMintOfflineWarning(entry, options.mintWasOffline)) {
     logger.info("history.sendTokenWarning.result", {
       reason: "mint-offline",
       state: summarizeState(entry),
       reachabilityStatus: options.reachabilityStatus ?? null,
     });
-    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintOffline, paymentCopy);
+    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintOffline);
   }
 
   if (!isActiveSendToken(entry)) {
@@ -118,7 +108,7 @@ export function getSendTokenReachabilityWarning(
       state: summarizeState(entry),
       reachabilityStatus: options.reachabilityStatus,
     });
-    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.deviceOffline, paymentCopy);
+    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.deviceOffline);
   }
 
   if (options.reachabilityStatus === "mint-unreachable") {
@@ -127,10 +117,7 @@ export function getSendTokenReachabilityWarning(
       state: summarizeState(entry),
       reachabilityStatus: options.reachabilityStatus,
     });
-    return buildWarningCopy(
-      SEND_TOKEN_WARNING_COPY.mintUnreachable,
-      paymentCopy,
-    );
+    return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintUnreachable);
   }
 
   logger.debug("history.sendTokenWarning.result", {

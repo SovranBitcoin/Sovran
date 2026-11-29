@@ -1,8 +1,4 @@
-import {
-  createPaymentCopyResolver,
-  type PaymentCopyKey,
-  type PaymentCopyResolver,
-} from "../copy";
+import { getPaymentCopy, type PaymentCopyKey } from "../copy";
 import { logger } from "../logger";
 import { isReceiveTokenRedeemed, isSendTokenComplete } from "./filters";
 
@@ -11,11 +7,8 @@ interface RefreshHistoryEntry {
   state?: unknown;
 }
 
-const DEFAULT_PAYMENT_COPY = createPaymentCopyResolver();
-
 export function getHistoryEntryRefreshLabel(
   historyEntry: RefreshHistoryEntry,
-  paymentCopy: PaymentCopyResolver = DEFAULT_PAYMENT_COPY,
 ): string {
   let key: PaymentCopyKey;
 
@@ -31,7 +24,7 @@ export function getHistoryEntryRefreshLabel(
       complete,
       key,
     });
-    return paymentCopy.text(key);
+    return getPaymentCopy(key);
   }
 
   if (historyEntry.type === "receive") {
@@ -48,7 +41,7 @@ export function getHistoryEntryRefreshLabel(
       redeemed,
       key,
     });
-    return paymentCopy.text(key);
+    return getPaymentCopy(key);
   }
 
   key = "history.refresh.processingWith";
@@ -60,5 +53,5 @@ export function getHistoryEntryRefreshLabel(
         : typeof historyEntry.state,
     key,
   });
-  return paymentCopy.text(key);
+  return getPaymentCopy(key);
 }

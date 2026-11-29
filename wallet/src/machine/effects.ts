@@ -1045,9 +1045,7 @@ function toConfirmSendEffectError(args: {
   const copy = refusal ? OFFLINE_REFUSAL_COPY[refusal] : null;
   const failure = copy
     ? {
-        message: getPaymentCopy(copy.description, undefined, {
-          locale: args.locale,
-        }),
+        message: getPaymentCopy(copy.description),
         authored: true,
       }
     : mintUnreachable
@@ -1074,9 +1072,7 @@ function toConfirmSendEffectError(args: {
               ...(copy && refusal
                 ? {
                     offlineSendRefusal: refusal,
-                    title: getPaymentCopy(copy.title, undefined, {
-                      locale: args.locale,
-                    }),
+                    title: getPaymentCopy(copy.title),
                   }
                 : {}),
               // The send Coco had prepared: its rollback is told under it.

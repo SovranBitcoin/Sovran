@@ -1,10 +1,9 @@
 import React from 'react';
 import { Text as RNText, View } from 'react-native';
-import { createPaymentCopyGroups } from 'wallet';
+import { paymentToastCopy } from 'wallet';
 
 import { popupLog } from '../logger';
 import { formatAmount } from '@/shared/lib/currency';
-import { usePaymentCopyResolver } from '@/shared/hooks/usePaymentCopyResolver';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { useNearPaySessionStore } from '@/shared/stores/runtime/nearPayStore';
 import {
@@ -71,8 +70,6 @@ export function PaymentStatusToast({ paymentToastId, ...toastProps }: PaymentSta
   if (live && live !== last) setLast(live);
   const view = live ?? last;
 
-  const paymentCopy = usePaymentCopyResolver();
-  const copy = React.useMemo(() => createPaymentCopyGroups(paymentCopy).TOAST_COPY, [paymentCopy]);
   // Foreground tracks the toast surface so the segmented amount row matches
   // the rest of the title/subtitle text in both light and dark themes.
   const { fg: surfaceFg } = useToastSurface();
@@ -111,7 +108,7 @@ export function PaymentStatusToast({ paymentToastId, ...toastProps }: PaymentSta
 
   if (!view || !content || !phase) return null;
 
-  const presented = presentPaymentToast(view, copy);
+  const presented = presentPaymentToast(view, paymentToastCopy);
   const title =
     content.kind === 'payment' &&
     content.variant === 'receive-ecash' &&

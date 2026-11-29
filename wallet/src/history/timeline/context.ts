@@ -13,11 +13,7 @@ import type { HistoryEntry } from "@cashu/coco-core";
 import { decodeBolt11Invoice } from "../../bolt11";
 import { defaultDetectors } from "../../detectors";
 import { looksLikeBitcoinAddress, parsePaymentInput } from "../../parse";
-import {
-  createPaymentCopyGroups,
-  createPaymentCopyResolver,
-  type PaymentCopyResolver,
-} from "../../copy";
+import { getPaymentCopy } from "../../copy";
 import { amountToNumber, type AmountValue } from "../../amount";
 import { logger } from "../../logger";
 import { describeSendLock, getPaymentRequest } from "../../annotations";
@@ -34,7 +30,6 @@ export const EXPIRED_STATE = "expired";
 export const FAILED_STATE = "failed";
 
 export type EntryRecord = Record<string, unknown>;
-export const DEFAULT_PAYMENT_COPY = createPaymentCopyResolver();
 
 function getBip321OnchainAddress(value: string): string | null {
   if (!value.trim().toLowerCase().startsWith("bitcoin:")) return null;
@@ -142,7 +137,6 @@ export function getHistoryEntryOnchainMeltAddress(
 
 export function getOnchainConfirmationInfo(
   progress: OnchainConfirmationProgress,
-  paymentCopy: PaymentCopyResolver,
 ): string {
   if (progress.hasUnconfirmedPayment && progress.currentConfirmations == null) {
     logger.debug("history.timeline.onchainConfirmationInfo.result", {
@@ -151,7 +145,7 @@ export function getOnchainConfirmationInfo(
       requiredConfirmations: progress.requiredConfirmations,
       isSatisfied: progress.isSatisfied,
     });
-    return paymentCopy.text("timeline.onchain.waitingFirstConfirmation");
+    return getPaymentCopy("timeline.onchain.waitingFirstConfirmation");
   }
 
   if (progress.currentConfirmations == null) {
@@ -161,7 +155,7 @@ export function getOnchainConfirmationInfo(
       requiredConfirmations: progress.requiredConfirmations,
       isSatisfied: progress.isSatisfied,
     });
-    return paymentCopy.text("timeline.onchain.paymentConfirmed");
+    return getPaymentCopy("timeline.onchain.paymentConfirmed");
   }
 
   logger.debug("history.timeline.onchainConfirmationInfo.result", {
@@ -170,7 +164,7 @@ export function getOnchainConfirmationInfo(
     requiredConfirmations: progress.requiredConfirmations,
     isSatisfied: progress.isSatisfied,
   });
-  return paymentCopy.text("timeline.onchain.confirmations", {
+  return getPaymentCopy("timeline.onchain.confirmations", {
     current: progress.currentConfirmations,
     required: progress.requiredConfirmations,
   });
@@ -263,11 +257,6 @@ export function createTimelineContext(input: BuildTimelineInput): TimelineContex
           ...(input.ourPubkeys ? { ourPubkeys: input.ourPubkeys } : {}),
         })
       : null;
-  const paymentCopy = input.paymentCopy ?? DEFAULT_PAYMENT_COPY;
-  // Resolve copy groups FIRST — the old switch did this at the top of
-  // buildTimelineItems, so the copy.groups.* debug logs precede the
-  // state-resolution logs.
-  const copy = createPaymentCopyGroups(paymentCopy);
   const state = String((entry as EntryRecord).state ?? "");
 
   // A request we paid, reopened later, has none of the live screen's flags.
@@ -359,8 +348,6 @@ export function createTimelineContext(input: BuildTimelineInput): TimelineContex
     preview: entryMeta?.phase === "preview",
     progress: input.onchainConfirmationProgress,
     onchainSettledInternally: input.onchainSettledInternally,
-    paymentCopy,
-    copy,
     variant,
     cancelling: !!input.cancelling,
     doneRowKeys:

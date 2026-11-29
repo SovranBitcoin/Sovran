@@ -22,7 +22,6 @@ import {
 
 import { useBoundaryClock } from '@/shared/hooks/useBoundaryClock';
 import { useOurP2pkPubkeys } from '@/shared/hooks/useOurP2pkPubkeys';
-import { usePaymentCopyResolver } from '@/shared/hooks/usePaymentCopyResolver';
 import { getOnchainMintAddress } from '@/shared/lib/cashu/onchainMint';
 
 /** What a screen knows about its payment beyond the history entry. */
@@ -139,7 +138,6 @@ export function useTimelineModel(
     awaitingInputs = false,
   }: TimelineInputs = {}
 ): ResolvedTimeline | null {
-  const paymentCopy = usePaymentCopyResolver();
   const entryId = useTimelineIdentity(historyEntry);
   const isOnchainMint = historyEntry?.type === 'mint' && !!getOnchainMintAddress(historyEntry);
 
@@ -236,7 +234,6 @@ export function useTimelineModel(
             nostrSent,
             onchainConfirmationProgress,
             onchainSettledInternally,
-            paymentCopy,
             // Local feedback for the tap; the engine draws coco's own
             // `rolling_back` the same way, so the answer lands in the same row.
             cancelling: cancelling && historyEntry.type === 'send',
@@ -255,7 +252,6 @@ export function useTimelineModel(
       nostrSent,
       onchainConfirmationProgress,
       onchainSettledInternally,
-      paymentCopy,
       cancelling,
       doneRowKeys,
       doneRowKeysFlow,

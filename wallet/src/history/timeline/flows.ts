@@ -15,6 +15,7 @@
 
 import { MintQuoteState, MeltQuoteState } from "@cashu/cashu-ts";
 
+import { getPaymentCopy as text } from "../../copy";
 import { isMeltQuoteExpired } from "../../meltQuoteExpiry";
 import {
   isTerminalFailureState,
@@ -110,13 +111,13 @@ const issuedMilestone: MilestoneDef = {
   id: "issued",
   state: MintQuoteState.ISSUED,
   done: mintCredited,
-  active: (ctx) => ({
-    label: ctx.paymentCopy.text("timeline.mint.issuing.label"),
-    info: ctx.paymentCopy.text("timeline.mint.issuing.info"),
+  active: () => ({
+    label: text("timeline.mint.issuing.label"),
+    info: text("timeline.mint.issuing.info"),
   }),
   completed: (ctx) => ({
-    label: ctx.copy.RECEIVE_COPY.redeemed.label,
-    info: ctx.copy.MINT_COPY.ISSUED.info(ctx.amount),
+    label: text("timeline.receive.redeemed.label"),
+    info: text("timeline.mint.issued.info", { amount: ctx.amount }),
     ...endedAt(ctx),
   }),
 };
@@ -131,9 +132,9 @@ const mintUnrestoredOutcome = (paidId: string): OutcomeDef => ({
   doneThrough: () => paidId,
   row: (ctx) => ({
     state: FAILED_STATE,
-    label: ctx.copy.RECEIVE_COPY.rejected.label,
+    label: text("timeline.receive.rejected.label"),
     stepType: "expired",
-    info: ctx.paymentCopy.text("timeline.mint.unrestored.info"),
+    info: text("timeline.mint.unrestored.info"),
     ...endedAt(ctx),
   }),
 });
@@ -145,13 +146,13 @@ const mintFailedOutcome = (paidId: string): OutcomeDef => ({
   doneThrough: (ctx) => (mintFailedAfterPayment(ctx) ? paidId : null),
   row: (ctx) => ({
     state: FAILED_STATE,
-    label: ctx.copy.MINT_COPY.failed.label,
+    label: text("timeline.mint.failed.label"),
     stepType: "expired",
     info:
       entryError(ctx) ??
       (mintFailedAfterPayment(ctx)
-        ? ctx.paymentCopy.text("timeline.mint.failed.afterPaymentInfo")
-        : ctx.copy.MINT_COPY.failed.info),
+        ? text("timeline.mint.failed.afterPaymentInfo")
+        : text("timeline.mint.failed.info")),
     ...endedAt(ctx),
   }),
 });
@@ -170,11 +171,11 @@ const lightningMintFlow: FlowDef = {
           ctx.entry as Extract<typeof ctx.entry, { type: "mint" }>,
           ctx.currentTime,
         ),
-      row: (ctx) => ({
+      row: () => ({
         state: EXPIRED_STATE,
-        label: ctx.copy.MINT_COPY.expired.label,
+        label: text("timeline.mint.expired.label"),
         stepType: "expired",
-        info: ctx.copy.MINT_COPY.expired.info,
+        info: text("timeline.mint.expired.info"),
       }),
     },
     mintFailedOutcome("paid"),
@@ -185,11 +186,11 @@ const lightningMintFlow: FlowDef = {
       id: "created",
       state: MintQuoteState.UNPAID,
       done: () => true,
-      active: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.mint.created.label"),
+      active: () => ({
+        label: text("timeline.mint.created.label"),
       }),
       completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.mint.created.label"),
+        label: text("timeline.mint.created.label"),
         timestamp: ctx.createdAt,
       }),
     },
@@ -197,12 +198,12 @@ const lightningMintFlow: FlowDef = {
       id: "paid",
       state: MintQuoteState.PAID,
       done: mintPaid,
-      active: (ctx) => ({
-        label: ctx.copy.MINT_COPY.UNPAID.label,
-        info: ctx.copy.MINT_COPY.UNPAID.info,
+      active: () => ({
+        label: text("timeline.mint.unpaid.label"),
+        info: text("timeline.mint.unpaid.info"),
         style: "next-pending",
       }),
-      completed: (ctx) => ({ label: ctx.copy.MINT_COPY.PAID.label }),
+      completed: () => ({ label: text("timeline.mint.paid.label") }),
     },
     issuedMilestone,
   ],
@@ -250,11 +251,11 @@ const onchainMintFlow: FlowDef = {
       id: "created",
       state: MintQuoteState.UNPAID,
       done: () => true,
-      active: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.onchain.created.label"),
+      active: () => ({
+        label: text("timeline.onchain.created.label"),
       }),
       completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.onchain.created.label"),
+        label: text("timeline.onchain.created.label"),
         timestamp: ctx.createdAt,
       }),
     },
@@ -262,13 +263,13 @@ const onchainMintFlow: FlowDef = {
       id: "deposit",
       state: MintQuoteState.UNPAID,
       done: depositSeen,
-      active: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.onchain.deposit.waitingLabel"),
-        info: ctx.copy.MINT_COPY.UNPAID.onchainInfo,
+      active: () => ({
+        label: text("timeline.onchain.deposit.waitingLabel"),
+        info: text("timeline.mint.unpaid.onchainInfo"),
         style: "next-pending",
       }),
-      completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.onchain.deposit.seenLabel"),
+      completed: () => ({
+        label: text("timeline.onchain.deposit.seenLabel"),
       }),
     },
     {
@@ -281,15 +282,15 @@ const onchainMintFlow: FlowDef = {
       active: (ctx) => {
         if (depositDropped(ctx)) {
           return {
-            label: ctx.paymentCopy.text("timeline.onchain.confirmingLabel"),
-            info: ctx.paymentCopy.text("timeline.onchain.droppedInfo"),
+            label: text("timeline.onchain.confirmingLabel"),
+            info: text("timeline.onchain.droppedInfo"),
             style: "waiting",
           };
         }
         return {
-          label: ctx.paymentCopy.text("timeline.onchain.confirmingLabel"),
+          label: text("timeline.onchain.confirmingLabel"),
           ...(ctx.progress
-            ? { info: getOnchainConfirmationInfo(ctx.progress, ctx.paymentCopy) }
+            ? { info: getOnchainConfirmationInfo(ctx.progress) }
             : {}),
           // Spins from the first block on; before that nothing has moved yet.
           style:
@@ -298,8 +299,8 @@ const onchainMintFlow: FlowDef = {
               : "next-pending",
         };
       },
-      completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.onchain.confirmedLabel"),
+      completed: () => ({
+        label: text("timeline.onchain.confirmedLabel"),
       }),
     },
     {
@@ -315,8 +316,8 @@ const onchainMintFlow: FlowDef = {
                 // our explorer does not say so now: it lost the transaction,
                 // or the mint turned out to want more blocks than we assumed.
                 // Say only what is still true.
-                label: ctx.paymentCopy.text("timeline.onchain.waitingForMint"),
-                info: ctx.paymentCopy.text("timeline.onchain.waitingForMintPlainInfo"),
+                label: text("timeline.onchain.waitingForMint"),
+                info: text("timeline.onchain.waitingForMintPlainInfo"),
                 style: "next-pending",
               }
             : creditOverdue(ctx)
@@ -325,13 +326,13 @@ const onchainMintFlow: FlowDef = {
                 // still not credited. That is no longer lag. NUT-30 names the
                 // two deposits a mint never credits: one below its minimum,
                 // and one it first saw after the request expired.
-                label: ctx.paymentCopy.text("timeline.onchain.notCredited.label"),
-                info: ctx.paymentCopy.text("timeline.onchain.notCredited.info"),
+                label: text("timeline.onchain.notCredited.label"),
+                info: text("timeline.onchain.notCredited.info"),
                 style: "waiting",
               }
             : {
-                label: ctx.paymentCopy.text("timeline.onchain.waitingForMint"),
-                info: ctx.paymentCopy.text("timeline.onchain.waitingForMintInfo"),
+                label: text("timeline.onchain.waitingForMint"),
+                info: text("timeline.onchain.waitingForMintInfo"),
                 style: "next-pending",
               },
     },
@@ -354,9 +355,9 @@ const meltReversing = (ctx: TimelineContext) => ctx.state === ROLLING_BACK;
  *  2.0.0 (which Sovran shipped) wrote `rolling_back` before the reason when
  *  the user cancelled a prepared melt, and today's coco leaves such a record
  *  alone while the quote is PENDING or PAID. The ending row has the reason. */
-const meltReversalCopy: FlowDef["reversalCopy"] = (ctx) => ({
-  label: ctx.paymentCopy.text("timeline.melt.returning.label"),
-  info: ctx.paymentCopy.text("timeline.melt.returning.info"),
+const meltReversalCopy: FlowDef["reversalCopy"] = () => ({
+  label: text("timeline.melt.returning.label"),
+  info: text("timeline.melt.returning.info"),
 });
 const meltReversed = (ctx: TimelineContext) =>
   ctx.state !== ROLLING_BACK && isTerminalFailureState(ctx.state);
@@ -373,9 +374,9 @@ const meltRolledBackOutcome: OutcomeDef = {
   when: (ctx) => meltReversed(ctx) && !meltPaymentFailed(ctx),
   row: (ctx) => ({
     state: "rolledBack",
-    label: ctx.copy.MELT_COPY.rolledBack.label,
+    label: text("timeline.melt.rolledBack.label"),
     stepType: "rolled-back",
-    info: ctx.copy.MELT_COPY.rolledBack.info,
+    info: text("timeline.melt.rolledBack.info"),
     ...endedAt(ctx),
   }),
 };
@@ -388,9 +389,9 @@ const meltPaymentFailedOutcome: OutcomeDef = {
   when: (ctx) => meltReversed(ctx) && meltPaymentFailed(ctx),
   row: (ctx) => ({
     state: "rolledBack",
-    label: ctx.paymentCopy.text("timeline.melt.failed.label"),
+    label: text("timeline.melt.failed.label"),
     stepType: "rolled-back",
-    info: ctx.copy.MELT_COPY.rolledBack.info,
+    info: text("timeline.melt.rolledBack.info"),
     ...endedAt(ctx),
   }),
 };
@@ -404,11 +405,11 @@ const meltExpiredOutcome: OutcomeDef = {
     ctx.meltState === MeltQuoteState.UNPAID &&
     !meltReversing(ctx) &&
     isMeltQuoteExpired(ctx.meltQuote.expiry, ctx.currentTime),
-  row: (ctx) => ({
+  row: () => ({
     state: EXPIRED_STATE,
-    label: ctx.copy.MELT_COPY.expired.label,
+    label: text("timeline.melt.expired.label"),
     stepType: "expired",
-    info: ctx.copy.MELT_COPY.expired.info,
+    info: text("timeline.melt.expired.info"),
   }),
 };
 
@@ -416,11 +417,11 @@ const meltCreatedMilestone: MilestoneDef = {
   id: "created",
   state: MeltQuoteState.UNPAID,
   done: () => true,
-  active: (ctx) => ({
-    label: ctx.paymentCopy.text("timeline.melt.created.label"),
+  active: () => ({
+    label: text("timeline.melt.created.label"),
   }),
   completed: (ctx) => ({
-    label: ctx.paymentCopy.text("timeline.melt.created.label"),
+    label: text("timeline.melt.created.label"),
     timestamp: ctx.createdAt,
   }),
 };
@@ -452,13 +453,13 @@ const lightningMeltFlow: FlowDef = {
       id: "submitted",
       state: MeltQuoteState.UNPAID,
       done: meltSubmitted,
-      active: (ctx) => ({
-        label: ctx.copy.MELT_COPY.UNPAID.label,
-        info: ctx.copy.MELT_COPY.UNPAID.info,
+      active: () => ({
+        label: text("timeline.melt.unpaid.label"),
+        info: text("timeline.melt.unpaid.info"),
         style: "next-pending",
       }),
-      completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.melt.submitted.label"),
+      completed: () => ({
+        label: text("timeline.melt.submitted.label"),
       }),
     },
     {
@@ -469,19 +470,19 @@ const lightningMeltFlow: FlowDef = {
         const { slow, recheckAt } = slowAfter(ctx, PAYMENT_SLOW_AFTER_MS);
         return slow
           ? {
-              label: ctx.copy.MELT_COPY.PENDING.label,
-              info: ctx.paymentCopy.text("timeline.melt.pending.slowInfo"),
+              label: text("timeline.melt.pending.label"),
+              info: text("timeline.melt.pending.slowInfo"),
               style: "waiting",
             }
           : {
-              label: ctx.copy.MELT_COPY.PENDING.label,
-              info: ctx.copy.MELT_COPY.PENDING.info,
+              label: text("timeline.melt.pending.label"),
+              info: text("timeline.melt.pending.info"),
               ...(recheckAt !== undefined ? { recheckAt } : {}),
             };
       },
       completed: (ctx) => ({
-        label: ctx.copy.MELT_COPY.PAID.label,
-        info: ctx.copy.MELT_COPY.PAID.info,
+        label: text("timeline.melt.paid.label"),
+        info: text("timeline.melt.paid.info"),
         ...endedAt(ctx),
       }),
     },
@@ -551,9 +552,9 @@ const onchainMeltFlow: FlowDef = {
         state: MeltQuoteState.PAID,
         // Says what the mint said, and no more: PAID is the mint's word and
         // is final; "no transaction" is what its answer left out.
-        label: ctx.paymentCopy.text("timeline.melt.onchain.settling.label"),
+        label: text("timeline.melt.onchain.settling.label"),
         stepType: "success",
-        info: ctx.copy.MELT_COPY.onchain.offchain.info,
+        info: text("timeline.melt.onchain.offchain.info"),
         ...endedAt(ctx),
       }),
     },
@@ -566,12 +567,12 @@ const onchainMeltFlow: FlowDef = {
       id: "submitted",
       state: MeltQuoteState.UNPAID,
       done: onchainSubmitted,
-      active: (ctx) => ({
-        label: ctx.copy.MELT_COPY.onchain.sending.label,
-        info: ctx.copy.MELT_COPY.onchain.sending.info,
+      active: () => ({
+        label: text("timeline.melt.onchain.sending.label"),
+        info: text("timeline.melt.onchain.sending.info"),
       }),
-      completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.melt.submitted.label"),
+      completed: () => ({
+        label: text("timeline.melt.submitted.label"),
       }),
     },
     {
@@ -585,15 +586,15 @@ const onchainMeltFlow: FlowDef = {
         // transaction that may not exist.
         meltPaid(ctx)
           ? {
-              label: ctx.paymentCopy.text("timeline.melt.onchain.settling.label"),
-              info: ctx.paymentCopy.text("timeline.melt.onchain.settling.info"),
+              label: text("timeline.melt.onchain.settling.label"),
+              info: text("timeline.melt.onchain.settling.info"),
             }
           : {
-              label: ctx.copy.MELT_COPY.onchain.broadcasting.label,
-              info: ctx.copy.MELT_COPY.onchain.broadcasting.info,
+              label: text("timeline.melt.onchain.broadcasting.label"),
+              info: text("timeline.melt.onchain.broadcasting.info"),
             },
-      completed: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.melt.onchain.broadcast.label"),
+      completed: () => ({
+        label: text("timeline.melt.onchain.broadcast.label"),
       }),
     },
     {
@@ -605,15 +606,15 @@ const onchainMeltFlow: FlowDef = {
         const progress = ctx.progress;
         if (broadcastDropped(ctx)) {
           return {
-            label: ctx.copy.MELT_COPY.onchain.mempool.label,
-            info: ctx.paymentCopy.text("timeline.onchain.droppedInfo"),
+            label: text("timeline.melt.onchain.mempool.label"),
+            info: text("timeline.onchain.droppedInfo"),
             style: "waiting",
           };
         }
         if (onchainDeepByOurCount(ctx)) {
           return {
-            label: ctx.paymentCopy.text("timeline.melt.onchain.awaitingMint.label"),
-            info: ctx.paymentCopy.text("timeline.melt.onchain.awaitingMint.info"),
+            label: text("timeline.melt.onchain.awaitingMint.label"),
+            info: text("timeline.melt.onchain.awaitingMint.info"),
             style: "next-pending",
           };
         }
@@ -621,11 +622,11 @@ const onchainMeltFlow: FlowDef = {
           // In the mempool until the first block, counting blocks after it.
           label:
             (progress?.currentConfirmations ?? 0) >= 1
-              ? ctx.paymentCopy.text("timeline.melt.onchain.confirming.label")
-              : ctx.copy.MELT_COPY.onchain.mempool.label,
+              ? text("timeline.melt.onchain.confirming.label")
+              : text("timeline.melt.onchain.mempool.label"),
           ...(progress
             ? {
-                info: ctx.paymentCopy.text("timeline.melt.onchain.blocks", {
+                info: text("timeline.melt.onchain.blocks", {
                   current: String(progress.currentConfirmations ?? 0),
                   required: String(progress.requiredConfirmations),
                 }),
@@ -634,7 +635,7 @@ const onchainMeltFlow: FlowDef = {
         };
       },
       completed: (ctx) => ({
-        label: ctx.copy.MELT_COPY.onchain.confirmed.label,
+        label: text("timeline.melt.onchain.confirmed.label"),
         ...endedAt(ctx),
       }),
     },
@@ -668,19 +669,19 @@ const sendCreatedMilestone: MilestoneDef = {
   id: "created",
   state: "prepared",
   done: sendTokenCreated,
-  active: (ctx) => ({
-    label: ctx.paymentCopy.text("timeline.send.creating.label"),
-    info: ctx.paymentCopy.text("timeline.send.creating.info"),
+  active: () => ({
+    label: text("timeline.send.creating.label"),
+    info: text("timeline.send.creating.info"),
   }),
   completed: (ctx) => ({
-    label: ctx.copy.SEND_COPY.prepared.label,
+    label: text("timeline.send.prepared.label"),
     timestamp: ctx.createdAt,
   }),
 };
 
 const sendClaimedCompleted: MilestoneDef["completed"] = (ctx) => ({
-  label: ctx.copy.SEND_COPY.finalized.label,
-  info: ctx.copy.SEND_COPY.finalized.info,
+  label: text("timeline.send.finalized.label"),
+  info: text("timeline.send.finalized.info"),
   ...endedAt(ctx),
 });
 
@@ -691,7 +692,7 @@ const sendRolledBackRow = (
   state: "rolledBack",
   label,
   stepType: "rolled-back",
-  info: ctx.copy.SEND_COPY.rolledBack.info,
+  info: text("timeline.send.rolledBack.info"),
   ...endedAt(ctx),
 });
 
@@ -704,7 +705,7 @@ const sendFlow: FlowDef = {
       id: "rolled-back",
       kind: "rolled-back",
       when: (ctx) => isRolledBack(ctx.state),
-      row: (ctx) => sendRolledBackRow(ctx, ctx.copy.SEND_COPY.rolledBack.label),
+      row: (ctx) => sendRolledBackRow(ctx, text("timeline.send.rolledBack.label")),
     },
   ],
   milestones: [
@@ -713,9 +714,9 @@ const sendFlow: FlowDef = {
       id: "claimed",
       state: "pending",
       done: (ctx) => ctx.state === "finalized",
-      active: (ctx) => ({
-        label: ctx.copy.SEND_COPY.pending.label,
-        info: ctx.copy.SEND_COPY.pending.info,
+      active: () => ({
+        label: text("timeline.send.pending.label"),
+        info: text("timeline.send.pending.info"),
         style: "next-pending",
       }),
       completed: sendClaimedCompleted,
@@ -752,8 +753,8 @@ function endedAfterUnlock(ctx: TimelineContext): boolean {
  *  what this wallet happens to be able to sign. */
 const lockOpensTo = (ctx: TimelineContext) =>
   ctx.lock?.refund == null
-    ? ctx.copy.SEND_COPY.unlock.infoPublic
-    : ctx.paymentCopy.text("timeline.send.unlock.infoRefundSignatures");
+    ? text("timeline.send.unlock.infoPublic")
+    : text("timeline.send.unlock.infoRefundSignatures");
 
 const lockedSendEnded = (ctx: TimelineContext) =>
   ctx.state === "finalized" || isRolledBack(ctx.state);
@@ -772,8 +773,8 @@ const lockedSendFlow: FlowDef = {
         sendRolledBackRow(
           ctx,
           endedAfterUnlock(ctx)
-            ? ctx.copy.SEND_COPY.rolledBack.reclaimedLabel
-            : ctx.copy.SEND_COPY.rolledBack.label,
+            ? text("timeline.send.rolledBack.reclaimedLabel")
+            : text("timeline.send.rolledBack.label"),
         ),
     },
     {
@@ -796,18 +797,18 @@ const lockedSendFlow: FlowDef = {
       included: (ctx) => ctx.lock?.unlockAt != null,
       done: (ctx) => !lockedSendEnded(ctx) && lockOpen(ctx),
       active: (ctx) => ({
-        label: ctx.copy.SEND_COPY.locked.label,
+        label: text("timeline.send.locked.label"),
         // An ABSOLUTE date on the row, because it rebuilds only at the
         // boundary: a live "in 3 hours" would be wrong for the next three.
         info:
           ctx.lock?.reclaim.kind === "at"
-            ? ctx.copy.SEND_COPY.unlock.infoUpcoming
+            ? text("timeline.send.unlock.infoUpcoming")
             : lockOpensTo(ctx),
         style: "next-pending",
         ...(ctx.lock?.unlockAt != null ? { timestamp: ctx.lock.unlockAt } : {}),
       }),
       completed: (ctx) => ({
-        label: ctx.copy.SEND_COPY.unlock.reachedLabel,
+        label: text("timeline.send.unlock.reachedLabel"),
         ...(ctx.lock?.unlockAt != null ? { timestamp: ctx.lock.unlockAt } : {}),
       }),
     },
@@ -823,27 +824,27 @@ const lockedSendFlow: FlowDef = {
           // opens to whoever holds the token, not to us.
           return reclaim.via === "refund"
             ? {
-                label: ctx.copy.SEND_COPY.unlock.label,
-                info: ctx.copy.SEND_COPY.unlock.infoRefund,
+                label: text("timeline.send.unlock.label"),
+                info: text("timeline.send.unlock.infoRefund"),
                 style: "next-pending",
               }
             : {
-                label: ctx.copy.SEND_COPY.pending.label,
-                info: ctx.copy.SEND_COPY.unlock.infoPublic,
+                label: text("timeline.send.pending.label"),
+                info: text("timeline.send.unlock.infoPublic"),
                 style: "next-pending",
               };
         }
         if (ctx.lock?.unlockAt != null && lockOpen(ctx)) {
           // Open, but not to a key this wallet can sign with on its own.
           return {
-            label: ctx.copy.SEND_COPY.pending.label,
+            label: text("timeline.send.pending.label"),
             info: lockOpensTo(ctx),
             style: "next-pending",
           };
         }
         return {
-          label: ctx.copy.SEND_COPY.locked.label,
-          info: ctx.copy.SEND_COPY.locked.info,
+          label: text("timeline.send.locked.label"),
+          info: text("timeline.send.locked.info"),
           style: "next-pending",
         };
       },
@@ -874,9 +875,9 @@ const paymentRequestSendFlow: FlowDef = {
         ctx.nostrSent ? "delivered" : ctx.tokenCreated ? "created" : null,
       row: (ctx) => ({
         state: "rolledBack",
-        label: ctx.copy.PAYMENT_REQUEST_COPY.rolledBack.label,
+        label: text("timeline.paymentRequest.rolledBack.label"),
         stepType: "rolled-back",
-        info: ctx.copy.PAYMENT_REQUEST_COPY.rolledBack.info,
+        info: text("timeline.paymentRequest.rolledBack.info"),
         ...endedAt(ctx),
       }),
     },
@@ -890,8 +891,8 @@ const paymentRequestSendFlow: FlowDef = {
         // built. A spinner here would say work is under way.
         ctx.preview
           ? {
-              label: ctx.paymentCopy.text("timeline.paymentRequest.ready.label"),
-              info: ctx.paymentCopy.text("timeline.paymentRequest.ready.info"),
+              label: text("timeline.paymentRequest.ready.label"),
+              info: text("timeline.paymentRequest.ready.info"),
               style: "next-pending",
             }
           : sendCreatedMilestone.active(ctx),
@@ -900,32 +901,32 @@ const paymentRequestSendFlow: FlowDef = {
       id: "delivered",
       state: "nostrSent",
       done: prSendDelivered,
-      active: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.paymentRequest.delivering.label"),
-        info: ctx.paymentCopy.text("timeline.paymentRequest.delivering.info"),
+      active: () => ({
+        label: text("timeline.paymentRequest.delivering.label"),
+        info: text("timeline.paymentRequest.delivering.info"),
       }),
       completed: (ctx) => ({
-        label: ctx.copy.PAYMENT_REQUEST_COPY.nostrSent.label,
+        label: text("timeline.paymentRequest.nostrSent.label"),
         info:
           ctx.requestTransport === "nostr"
-            ? ctx.paymentCopy.text("timeline.paymentRequest.delivered.nostrInfo")
+            ? text("timeline.paymentRequest.delivered.nostrInfo")
             : ctx.requestTransport === "http"
-              ? ctx.paymentCopy.text("timeline.paymentRequest.delivered.httpInfo")
-              : ctx.copy.PAYMENT_REQUEST_COPY.nostrSent.infoSent,
+              ? text("timeline.paymentRequest.delivered.httpInfo")
+              : text("timeline.paymentRequest.nostrSent.infoSent"),
       }),
     },
     {
       id: "claimed",
       state: "finalized",
       done: (ctx) => ctx.state === "finalized",
-      active: (ctx) => ({
-        label: ctx.copy.SEND_COPY.pending.label,
-        info: ctx.copy.SEND_COPY.pending.info,
+      active: () => ({
+        label: text("timeline.send.pending.label"),
+        info: text("timeline.send.pending.info"),
         style: "next-pending",
       }),
       completed: (ctx) => ({
-        label: ctx.copy.PAYMENT_REQUEST_COPY.finalized.label,
-        info: ctx.copy.PAYMENT_REQUEST_COPY.finalized.info,
+        label: text("timeline.paymentRequest.finalized.label"),
+        info: text("timeline.paymentRequest.finalized.info"),
         ...endedAt(ctx),
       }),
     },
@@ -947,11 +948,18 @@ const receiveRejectedOutcome = (doneThrough?: string): OutcomeDef => ({
   when: (ctx) => !ctx.prPendingFlag && isRolledBack(ctx.state),
   ...(doneThrough ? { doneThrough: () => doneThrough } : {}),
   row: (ctx) => {
-    const { alreadySpent, rejected } = ctx.copy.RECEIVE_COPY;
     const reason = (ctx.entry as { error?: unknown }).error;
     return {
       state: "alreadySpent",
-      ...(receiveFailedAsSpent(reason) ? alreadySpent : rejected),
+      ...(receiveFailedAsSpent(reason)
+        ? {
+            label: text("timeline.receive.alreadySpent.label"),
+            info: text("timeline.receive.alreadySpent.info"),
+          }
+        : {
+            label: text("timeline.receive.rejected.label"),
+            info: text("timeline.receive.rejected.info"),
+          }),
       stepType: "already-spent",
       ...endedAt(ctx),
     };
@@ -959,8 +967,8 @@ const receiveRejectedOutcome = (doneThrough?: string): OutcomeDef => ({
 });
 
 const addedCompleted: MilestoneDef["completed"] = (ctx) => ({
-  label: ctx.copy.RECEIVE_COPY.redeemed.label,
-  info: ctx.copy.RECEIVE_COPY.redeemed.info(ctx.amount),
+  label: text("timeline.receive.redeemed.label"),
+  info: text("timeline.receive.redeemed.info", { amount: ctx.amount }),
   ...endedAt(ctx),
 });
 
@@ -972,9 +980,9 @@ const receiveFlow: FlowDef = {
       id: "received",
       state: "accepted",
       done: () => true,
-      active: (ctx) => ({ label: ctx.copy.RECEIVE_COPY.accepted.label }),
+      active: () => ({ label: text("timeline.receive.accepted.label") }),
       completed: (ctx) => ({
-        label: ctx.copy.RECEIVE_COPY.accepted.label,
+        label: text("timeline.receive.accepted.label"),
         timestamp: ctx.createdAt,
       }),
     },
@@ -990,13 +998,13 @@ const receiveFlow: FlowDef = {
         // the mint was unreachable): the same slot, stalled.
         ctx.state === "executing"
           ? {
-              label: ctx.copy.RECEIVE_COPY.waiting.label,
-              info: ctx.copy.RECEIVE_COPY.waiting.info,
+              label: text("timeline.receive.waiting.label"),
+              info: text("timeline.receive.waiting.info"),
               style: "waiting",
             }
           : {
-              label: ctx.copy.RECEIVE_COPY.pending.label,
-              info: ctx.copy.RECEIVE_COPY.pending.info,
+              label: text("timeline.receive.pending.label"),
+              info: text("timeline.receive.pending.info"),
               style: "next-pending",
             },
       completed: addedCompleted,
@@ -1023,11 +1031,11 @@ const paymentRequestReceiveFlow: FlowDef = {
       id: "requested",
       state: "requested",
       done: () => true,
-      active: (ctx) => ({
-        label: ctx.copy.RECEIVE_COPY.paymentRequest.requested.label,
+      active: () => ({
+        label: text("timeline.receiveRequest.requested.label"),
       }),
       completed: (ctx) => ({
-        label: ctx.copy.RECEIVE_COPY.paymentRequest.requested.label,
+        label: text("timeline.receiveRequest.requested.label"),
         timestamp: ctx.createdAt,
       }),
     },
@@ -1035,22 +1043,22 @@ const paymentRequestReceiveFlow: FlowDef = {
       id: "paid",
       state: "paid",
       done: prReceivePaid,
-      active: (ctx) => ({
-        label: ctx.copy.MINT_COPY.UNPAID.label,
-        info: ctx.copy.RECEIVE_COPY.paymentRequest.requested.info,
+      active: () => ({
+        label: text("timeline.mint.unpaid.label"),
+        info: text("timeline.receiveRequest.requested.info"),
         style: "next-pending",
       }),
-      completed: (ctx) => ({
-        label: ctx.copy.RECEIVE_COPY.paymentRequest.paid.label,
+      completed: () => ({
+        label: text("timeline.receiveRequest.paid.label"),
       }),
     },
     {
       id: "added",
       state: "added",
       done: (ctx) => prReceivePaid(ctx) && ctx.state === "finalized",
-      active: (ctx) => ({
-        label: ctx.paymentCopy.text("timeline.mint.issuing.label"),
-        info: ctx.copy.RECEIVE_COPY.paymentRequest.paid.info,
+      active: () => ({
+        label: text("timeline.mint.issuing.label"),
+        info: text("timeline.receiveRequest.paid.info"),
       }),
       completed: addedCompleted,
     },

@@ -6,7 +6,7 @@
  * as a failure.
  */
 
-import { createPaymentCopyGroups } from 'wallet';
+import { paymentToastCopy as copy } from 'wallet';
 
 import { presentPaymentToast } from '@/shared/lib/popup/paymentToastPresentation';
 import type {
@@ -17,7 +17,6 @@ import type {
 
 jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn() }));
 
-const copy = createPaymentCopyGroups().TOAST_COPY;
 
 const payment = (
   variant: PaymentToastVariant,

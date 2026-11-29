@@ -20,7 +20,7 @@
 
 import type { HistoryEntry } from "@cashu/coco-core";
 
-import type { PaymentCopyResolver } from "../copy";
+import { getPaymentCopy } from "../copy";
 import { logger } from "../logger";
 import { isOnchainHistoryEntry } from "./filters";
 import {
@@ -29,7 +29,6 @@ import {
   mintNothingRestored,
 } from "./states";
 import {
-  DEFAULT_PAYMENT_COPY,
   getMintTimelineState,
   mintHistoryEntryExpired,
 } from "./timeline/context";
@@ -279,9 +278,8 @@ export function transactionHeaderPhase(
 export function railHeaderTitle(
   rail: TransactionHeaderRail,
   phase: TransactionHeaderPhase = "ready",
-  paymentCopy: PaymentCopyResolver = DEFAULT_PAYMENT_COPY,
 ): string {
-  return paymentCopy.text(`header.${rail}.${phase}` as const);
+  return getPaymentCopy(`header.${rail}.${phase}` as const);
 }
 
 /**
@@ -295,12 +293,11 @@ export function transactionHeaderTitle(
   entry: EntryLike,
   options: {
     counterpartyName?: string | null;
-    paymentCopy?: PaymentCopyResolver;
     /** The timeline drawn for this entry, when the caller has one. */
     timeline?: TimelineVerdict | null;
   } = {},
 ): string {
-  const { counterpartyName, paymentCopy = DEFAULT_PAYMENT_COPY, timeline } = options;
+  const { counterpartyName, timeline } = options;
   const rail = transactionHeaderRail(entry);
   const phase = transactionHeaderPhase(entry, timeline);
   const name = counterpartyName?.trim();
@@ -310,7 +307,7 @@ export function transactionHeaderTitle(
       : "payPerson"
     : rail;
   const title = group
-    ? paymentCopy.text(`header.${group}.${phase}` as const, { name })
+    ? getPaymentCopy(`header.${group}.${phase}` as const, { name })
     : "";
   logger.debug("history.header.title", {
     type: String(entry?.type ?? ""),

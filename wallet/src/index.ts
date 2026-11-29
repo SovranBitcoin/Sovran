@@ -55,8 +55,7 @@ export type {
 } from "./chain";
 
 // Copy / i18n
-export { createPaymentCopyGroups, createPaymentCopyResolver } from "./copy";
-export type { PaymentCopyResolver } from "./copy";
+export { getPaymentCopy, paymentToastCopy } from "./copy";
 
 // History / payment-state timeline
 export {

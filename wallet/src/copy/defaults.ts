@@ -1,5 +1,3 @@
-import type { PaymentCopyCatalog } from "./types";
-
 export const paymentCopyDefaults = {
   "melt.outcomeUnknown":
     "The payment may still complete. Check your history before you pay again.",
@@ -314,4 +312,6 @@ export const paymentCopyDefaults = {
   "header.receivePerson.failed": "Receive failed",
   "header.receivePerson.expired": "Expired",
   "header.receivePerson.reversing": "Cancelling receive",
-} as const satisfies PaymentCopyCatalog;
+} as const satisfies Record<string, string>;
+
+export type PaymentCopyKey = keyof typeof paymentCopyDefaults;

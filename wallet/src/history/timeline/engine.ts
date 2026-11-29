@@ -17,6 +17,7 @@
 // (`doneRowKeys`). Every row keeps a stable `rowKey`; whatever lands in the
 // open slot inherits that slot's key, so it morphs in place.
 
+import { getPaymentCopy as text } from "../../copy";
 import { logger } from "../../logger";
 import { createTimelineContext } from "./context";
 import { TIMELINE_FLOWS } from "./flows";
@@ -64,8 +65,8 @@ function unknownRow(ctx: TimelineContext): TimelineStep {
     id: "unknown",
     rowKey: "unknown",
     state: ctx.state,
-    displayLabel: ctx.paymentCopy.text("timeline.unknown.label"),
-    info: ctx.paymentCopy.text("timeline.unknown.info"),
+    displayLabel: text("timeline.unknown.label"),
+    info: text("timeline.unknown.info"),
     stepType: "waiting",
   };
 }
@@ -151,15 +152,15 @@ function buildSteps(
       !ctx.cancelling && slowAt !== null && ctx.currentTime >= slowAt;
     // The user's tap is a cancel; a flow reversing itself may say why.
     const copy = (!ctx.cancelling && flow.reversalCopy?.(ctx)) || {
-      label: ctx.paymentCopy.text("timeline.cancelling.label"),
-      info: ctx.paymentCopy.text("timeline.cancelling.info"),
+      label: text("timeline.cancelling.label"),
+      info: text("timeline.cancelling.info"),
     };
     steps.push({
       id: "cancelling",
       rowKey: open.id,
       state: "rolling_back",
       displayLabel: copy.label,
-      info: slow ? ctx.paymentCopy.text("timeline.cancelling.slowInfo") : copy.info,
+      info: slow ? text("timeline.cancelling.slowInfo") : copy.info,
       stepType: slow ? "waiting" : "current",
     });
     return {

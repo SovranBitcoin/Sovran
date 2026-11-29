@@ -9,12 +9,11 @@
 import { MintQuoteState } from "@cashu/cashu-ts";
 import type { HistoryEntry } from "@cashu/coco-core";
 
-import type { PaymentCopyResolver } from "../../copy";
+import { getPaymentCopy as text } from "../../copy";
 import { logger } from "../../logger";
 import { getPaymentRequest } from "../../annotations";
 import { receiveFailedAsSpent } from "../states";
 import {
-  DEFAULT_PAYMENT_COPY,
   EXPIRED_STATE,
   getMintTimelineState,
   type EntryRecord,
@@ -39,9 +38,7 @@ export function getCardLabel(
   timeline: TimelineItem[],
   tokenCreated?: boolean,
   nostrSent?: boolean,
-  paymentCopy: PaymentCopyResolver = DEFAULT_PAYMENT_COPY,
 ): string {
-  const text = paymentCopy.text;
   const isFailed = timeline.some(
     (item) =>
       item.stepType === "expired" ||

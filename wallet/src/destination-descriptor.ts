@@ -31,7 +31,7 @@ import type {
 } from "./types";
 
 interface DescribeDestinationOptions {
-  /** Locale-bound copy resolver. Defaults to the `en` resolver. */
+  /** Wording overrides. Defaults to the wallet's own wording. */
   copy?: PaymentCopyResolver;
 }
 
