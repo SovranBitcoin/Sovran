@@ -120,14 +120,6 @@ function loggableIssues(error: z.ZodError): Array<{
   }));
 }
 
-function summarizeControls(controls: RequestControls): Record<string, unknown> {
-  return {
-    hasSignal: !!controls.signal,
-    signalAborted: controls.signal?.aborted === true,
-    timeoutMs: controls.timeoutMs ?? MEMPOOL_TIMEOUT_MS,
-  };
-}
-
 function summarizeAddress(address: string): Record<string, unknown> {
   return { addressLength: address.length };
 }
@@ -345,30 +337,14 @@ export async function fetchMempoolAddressStats(
   address: string,
   controls: RequestControls = {},
 ): Promise<MempoolAddressStats> {
-  logger.info("chain.mempool.addressStats.start", {
-    ...summarizeAddress(address),
-    ...summarizeControls(controls),
-  });
   const stats = await fetchJson(
     `${MEMPOOL_API_BASE_URL}/address/${encodeURIComponent(address)}`,
     MempoolAddressStatsSchema,
     "mempool/address",
     controls,
   );
-  logger.info("chain.mempool.addressStats.base", {
-    ...summarizeAddress(address),
-    confirmedTxCount: stats.chain_stats.tx_count,
-    mempoolTxCount: stats.mempool_stats.tx_count,
-    confirmedReceivedSats: stats.chain_stats.funded_txo_sum,
-    mempoolReceivedSats: stats.mempool_stats.funded_txo_sum,
-  });
 
   if (stats.chain_stats.tx_count === 0) {
-    logger.info("chain.mempool.addressStats.done", {
-      ...summarizeAddress(address),
-      enriched: false,
-      reason: "no_confirmed_txs",
-    });
     return stats;
   }
 
@@ -378,16 +354,6 @@ export async function fetchMempoolAddressStats(
       fetchMempoolTipHeight(controls),
     ]);
     const fundingTxs = getFundingTxs(txs, stats.address, tipHeight);
-    logger.info("chain.mempool.addressStats.enriched", {
-      ...summarizeAddress(address),
-      txCount: txs.length,
-      tipHeight,
-      fundingTxCount: fundingTxs?.length ?? 0,
-      minConfirmations:
-        fundingTxs && fundingTxs.length > 0
-          ? Math.min(...fundingTxs.map((tx) => tx.confirmations))
-          : null,
-    });
     return {
       ...stats,
       fundingTxs,
@@ -451,45 +417,23 @@ export function createMempoolSpaceChainAdapter(
   options: MempoolSpaceChainAdapterOptions = {},
 ): ChainAdapter {
   const network = options.network ?? "mainnet";
-  logger.info("chain.mempool.adapter.create", { network });
   return {
     network,
     estimateFees: async (): Promise<ChainFeeEstimate> => {
-      logger.info("chain.mempool.estimateFees.start", { network });
-      const fees = await fetchJson(
+      return await fetchJson(
         `${MEMPOOL_API_BASE_URL}/v1/fees/recommended`,
         MempoolFeeEstimateSchema,
         "mempool/fees",
       );
-      logger.info("chain.mempool.estimateFees.done", {
-        network,
-        fastestFee: fees.fastestFee,
-        minimumFee: fees.minimumFee,
-      });
-      return fees;
     },
     getAddressTransactions: async (
       address,
     ): Promise<ChainTransactionStatus[]> => {
-      logger.info("chain.mempool.addressTransactions.start", {
-        network,
-        ...summarizeAddress(address),
-      });
       const [txs, tipHeight] = await Promise.all([
         fetchMempoolAddressTxs(address),
         fetchMempoolTipHeight().catch(() => null),
       ]);
-      const transactions = txs.map((tx) =>
-        toChainTransactionStatus(tx, tipHeight),
-      );
-      logger.info("chain.mempool.addressTransactions.done", {
-        network,
-        ...summarizeAddress(address),
-        txCount: transactions.length,
-        tipHeightKnown: tipHeight != null,
-        confirmedCount: transactions.filter((tx) => tx.confirmed).length,
-      });
-      return transactions;
+      return txs.map((tx) => toChainTransactionStatus(tx, tipHeight));
     },
     getAddressStats: (address): Promise<ChainAddressStats> =>
       fetchMempoolAddressStats(address),
@@ -498,10 +442,6 @@ export function createMempoolSpaceChainAdapter(
     getTransactionStatus: async (
       txid,
     ): Promise<ChainTransactionStatus | null> => {
-      logger.info("chain.mempool.txStatus.start", {
-        network,
-        txidLength: txid.length,
-      });
       let status: z.infer<typeof MempoolTxStatusSchema>;
       try {
         status = await fetchJson(
@@ -514,10 +454,6 @@ export function createMempoolSpaceChainAdapter(
         // report "not found" as null instead of an error the caller retries as
         // a failure.
         if (error instanceof MempoolHttpError && error.status === 404) {
-          logger.info("chain.mempool.txStatus.notFound", {
-            network,
-            txidLength: txid.length,
-          });
           return null;
         }
         throw error;
@@ -530,27 +466,15 @@ export function createMempoolSpaceChainAdapter(
         status.confirmed && blockHeight != null && tipHeight != null
           ? Math.max(1, tipHeight - blockHeight + 1)
           : 0;
-      const result = {
+      return {
         txid,
         confirmed: status.confirmed,
         ...(blockHeight != null ? { blockHeight } : {}),
         ...(status.block_hash ? { blockHash: status.block_hash } : {}),
         confirmations,
       };
-      logger.info("chain.mempool.txStatus.done", {
-        network,
-        txidLength: txid.length,
-        confirmed: result.confirmed,
-        confirmations: result.confirmations,
-        blockHeightKnown: blockHeight != null,
-      });
-      return result;
     },
     broadcastTransaction: async (rawTxHex): Promise<{ txid: string }> => {
-      logger.info("chain.mempool.broadcast.start", {
-        network,
-        rawTxHexLength: rawTxHex.length,
-      });
       const txid = await fetchText(
         `${MEMPOOL_API_BASE_URL}/tx`,
         "mempool/tx",
@@ -562,10 +486,6 @@ export function createMempoolSpaceChainAdapter(
         },
       );
       const trimmed = txid.trim();
-      logger.info("chain.mempool.broadcast.done", {
-        network,
-        txidLength: trimmed.length,
-      });
       return { txid: trimmed };
     },
   };

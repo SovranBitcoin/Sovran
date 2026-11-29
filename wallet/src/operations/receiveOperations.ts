@@ -243,13 +243,6 @@ export function createExecuteReceive(
       // proof decode failure — fall back to false (no regression)
     }
 
-    logger.info('payment.execute_receive.start', {
-      ...mintUrlFields(mintUrl),
-      tokenLength: tokenString.length,
-      hadP2PKProofs,
-      expectedNext: 'prepare_receive_operation',
-    });
-
     const prepared = await manager.ops.receive.prepare({ token: tokenString });
     tellPrepared(onPrepared, prepared.id);
     // Calculate the offline verdict before any irreversible/network-facing
@@ -361,10 +354,6 @@ export function createExecuteMintQuote(
       throw new Error('Wallet manager is not available');
     }
 
-    logger.info('payment.execute_mint_quote.start', {
-      ...mintUrlFields(mintUrl),
-      amount,
-    });
     // coco v2 supports onchain minting (reusable quote, fresh address per
     // call); the history read below is method-agnostic.
     const mintOp = await withTimeout(

@@ -208,14 +208,7 @@ export function createDefaultScreenActionHandlers(
         const ops = getOperations();
         if (!ops?.checkSendStatus) return;
 
-        logger.info("screenAction.sendToken.checkStatus.start", {
-          operationId,
-        });
         const result = await ops.checkSendStatus(operationId);
-        logger.info("screenAction.sendToken.checkStatus.result", {
-          operationId,
-          state: result.state,
-        });
         notify("onSendStatusChecked", {
           operationId,
           state: result.state,
@@ -247,7 +240,6 @@ export function createDefaultScreenActionHandlers(
           return;
         }
 
-        logger.info("screenAction.sendToken.cancel.start", { operationId });
         try {
           // The person asked for this rollback: Coco's event for it is not a failure.
           const result = await withRollbackIntent(operationId, "user", () =>
@@ -317,15 +309,6 @@ export function createDefaultScreenActionHandlers(
           });
           return;
         }
-
-        logger.info("screenAction.receiveToken.redeem.start", {
-          id,
-          ...mintUrlFields(mintUrl),
-          amount,
-          unit,
-          source: flowCtx?.source,
-          tokenLength: tokenString.length,
-        });
 
         // Validate unit — only sat is supported
         try {
@@ -444,20 +427,8 @@ export function createDefaultScreenActionHandlers(
           });
 
           // Update screen entry with real history entry
-          logger.info(
-            "screenAction.receiveToken.redeem.entryUpdate.eligibility",
-            {
-              hasSetEntry: !!setEntry,
-              hasHistoryEntry: !!result.historyEntry,
-            },
-          );
           const realEntry = parseHistoryEntryOnce(result.historyEntry);
           if (setEntry && realEntry) {
-            logger.info("screenAction.receiveToken.redeem.entryUpdate.apply", {
-              id: realEntry.id,
-              type: realEntry.type,
-              amount: realEntry.amount,
-            });
             setEntry(realEntry as EntryLike);
 
             // Link transaction for scan history. Prefer the original raw
@@ -569,9 +540,6 @@ export function createDefaultScreenActionHandlers(
         const leave = () => {
           if (typeof ctx.onCancelled === "function") ctx.onCancelled();
         };
-        logger.info("screenAction.meltQuote.cancel.start", {
-          operationId: rollbackId,
-        });
 
         try {
           await withRollbackIntent(rollbackId, "user", () =>
@@ -616,12 +584,6 @@ export function createDefaultScreenActionHandlers(
 
         // Capture the entry before the async call for reference.
         const preEntry = ctx.entry as EntryLike;
-        logger.info("screenAction.paymentRequest.confirm.start", {
-          operationId:
-            getString(getMetadata(preEntry), "operationId") ??
-            getString(preEntry, "operationId") ??
-            null,
-        });
 
         const outcome = await machine.confirmPaymentRequest();
 
@@ -727,9 +689,6 @@ export function createDefaultScreenActionHandlers(
         const ops = getOperations();
         if (!ops?.trustMint) return;
 
-        logger.info("screenAction.mintInfo.trust.start", {
-          ...mintUrlFields(mintUrl),
-        });
         await ops.trustMint(mintUrl);
         logger.info("screenAction.mintInfo.trust.done", {
           ...mintUrlFields(mintUrl),

@@ -434,58 +434,6 @@ interface RunRecipientProfileEffectConfig {
   isStale: (op: string) => boolean;
 }
 
-function summarizeContext(context: FlowContext): Record<string, unknown> {
-  return {
-    destination: context.destination ?? null,
-    unit: context.unit,
-    offline: context.offline === true,
-    localProofSend: context.localProofSend === true,
-    mintUnreachableConfirmed: context.mintUnreachableConfirmed === true,
-    hasPaymentRequest: !!context.paymentRequest,
-    paymentRequestLength: context.paymentRequest?.length ?? 0,
-    hasMeltTarget: !!context.meltTarget,
-    meltTargetLength: context.meltTarget?.length ?? 0,
-    hasRecipientPubkey: !!context.recipientPubkey,
-    hasRecipientProfile: !!context.recipientProfile,
-    hasP2pkLockPubkey: isLockedSend(context),
-    hasLocktime: !!context.p2pkLock?.locktimeSec,
-    hasMemo: !!context.memo,
-    rawInputLength: context.rawInput?.length ?? 0,
-    source: context.source ?? null,
-  };
-}
-
-function summarizeNotifications(
-  notifications: MachineEffectNotification[],
-): Record<string, unknown> {
-  const byType: Record<string, number> = {};
-  const paymentVariants: string[] = [];
-
-  for (const notification of notifications) {
-    byType[notification.type] = (byType[notification.type] ?? 0) + 1;
-    if (notification.type === 'onPaymentConfirmed') {
-      paymentVariants.push(notification.data.variant);
-    }
-  }
-
-  return {
-    count: notifications.length,
-    byType,
-    paymentVariants,
-  };
-}
-
-function summarizeLinks(links: MachineEffectLink[]): Record<string, unknown> {
-  return {
-    count: links.length,
-    linkTypes: links.map((link) => link.type),
-    withInputCount: links.filter((link) => link.input.length > 0).length,
-    transactionIdPresentCount: links.filter(
-      (link) => link.transactionId.length > 0,
-    ).length,
-  };
-}
-
 function summarizeHistoryEntry(historyEntry: string): Record<string, unknown> {
   const parsed = parseHistoryEntryOnce(historyEntry);
   return {
@@ -673,17 +621,6 @@ function buildConfirmMeltResult(
     );
   }
 
-  logger.info('effects.confirmMelt.result', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    meltTargetLength: data.meltTarget.length,
-    ...summarizeHistoryEntry(result.historyEntry),
-    links: summarizeLinks(links),
-    notifications: summarizeNotifications(notifications),
-    context: summarizeContext(context),
-  });
-
   return {
     kind: 'completed',
     step: 'navigateToMeltPreview',
@@ -752,17 +689,6 @@ function buildConfirmPaymentRequestResult(
     });
   }
 
-  logger.info('effects.paymentRequest.result', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    paymentRequestLength: data.paymentRequest.length,
-    ...summarizeHistoryEntry(result.historyEntry),
-    links: summarizeLinks(links),
-    notifications: summarizeNotifications(notifications),
-    context: summarizeContext(context),
-  });
-
   if (result.handOver) {
     return {
       kind: 'handOver',
@@ -829,17 +755,6 @@ function buildNfcWriteBackResult(
       },
     });
   }
-
-  logger.info('effects.nfcWriteBack.result', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    operationIdPresent: result.operationId.length > 0,
-    ...summarizeHistoryEntry(result.historyEntry),
-    links: summarizeLinks(links),
-    notifications: summarizeNotifications(notifications),
-    context: summarizeContext(context),
-  });
 
   return {
     kind: 'completed',
@@ -926,19 +841,6 @@ function buildSendCompleteResult(args: {
     context: effectiveContext,
   });
 
-  logger.info('effects.sendComplete.result', {
-    path: args.path,
-    ...mintUrlFields(args.data.mintUrl),
-    amount: args.data.amount,
-    unit: effectiveContext.unit,
-    createdOffline: args.createdOffline,
-    mintWasOffline: args.mintWasOffline,
-    contextPatched: !!args.contextPatch,
-    ...summarizeHistoryEntry(args.result.historyEntry),
-    notifications: summarizeNotifications(notifications),
-    context: summarizeContext(effectiveContext),
-  });
-
   return {
     kind: 'completed',
     path: args.path,
@@ -974,11 +876,8 @@ function executeSendOperation(
     ...mintUrlFields(data.mintUrl),
     amount: data.amount,
     unit,
-    hasMemo: !!data.memo,
     p2pkLocked: isLockedSend(options ?? {}),
-    hasLocktime: !!options?.p2pkLock?.locktimeSec,
   });
-
   return ResultAsync.fromThrowable(
     () =>
       // Only what the send has is passed: no `memo` or lock field is present
@@ -1142,7 +1041,6 @@ function handleConfirmSendFailure(args: {
   });
 
   if (config.isStale('executeSend.catch')) {
-    logger.info('effects.confirmSend.stale', { op: 'executeSend.catch' });
     return okAsync({ kind: 'stale' } as const);
   }
   // The refused send is still prepared and holds its notes: nothing else is
@@ -1205,10 +1103,6 @@ function handleConfirmSendFailure(args: {
     )
       .andThen((result) => {
         if (config.isStale('executeSend.afterLocalRefusal')) {
-          logger.info('effects.confirmSend.stale', {
-            op: 'executeSend.afterLocalRefusal',
-            path: 'online',
-          });
           return okAsync({ kind: 'stale' } as const);
         }
         return okAsync(
@@ -1243,13 +1137,6 @@ function handleConfirmSendFailure(args: {
       config.proofAmounts,
       config.data.amount,
     );
-    logger.info('effects.confirmSend.offlineFallback.considered', {
-      ...mintUrlFields(config.data.mintUrl),
-      amount: config.data.amount,
-      proofCount: config.proofAmounts.length,
-      exactMatch: built.exactMatch,
-      hasSuggestion: built.hasSuggestion,
-    });
 
     if (built.exactMatch) {
       return executeSendOperation(
@@ -1261,10 +1148,6 @@ function handleConfirmSendFailure(args: {
       )
         .andThen((result) => {
           if (config.isStale('executeOfflineSend')) {
-            logger.info('effects.confirmSend.stale', {
-              op: 'executeOfflineSend',
-              path: 'offlineFallback',
-            });
             return okAsync({ kind: 'stale' } as const);
           }
 
@@ -1283,10 +1166,6 @@ function handleConfirmSendFailure(args: {
         })
         .orElse((fallbackFailure) => {
           if (config.isStale('executeOfflineSend.catch')) {
-            logger.info('effects.confirmSend.stale', {
-              op: 'executeOfflineSend.catch',
-              path: 'offlineFallback',
-            });
             return okAsync({ kind: 'stale' } as const);
           }
 
@@ -1387,15 +1266,6 @@ export function runMintQuoteEffect({
 > {
   const locale = getLocale();
 
-  logger.info('effects.mintQuote.start', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    method: data.method ?? 'bolt11',
-    offline: getOffline(),
-    context: summarizeContext(context),
-  });
-
   if (getOffline()) {
     logger.warn('effects.mintQuote.blocked', {
       reason: 'offline',
@@ -1424,7 +1294,6 @@ export function runMintQuoteEffect({
   )()
     .andThen((result) => {
       if (isStale('executeMintQuote')) {
-        logger.info('effects.mintQuote.stale', { op: 'executeMintQuote' });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.info('effects.mintQuote.completed', {
@@ -1443,9 +1312,6 @@ export function runMintQuoteEffect({
     })
     .orElse((failure) => {
       if (isStale('executeMintQuote.catch')) {
-        logger.info('effects.mintQuote.stale', {
-          op: 'executeMintQuote.catch',
-        });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.warn('effects.mintQuote.failed', {
@@ -1474,11 +1340,6 @@ export function runPaymentRequestReceiveEffect({
   PaymentRequestReceiveEffectSuccess,
   PaymentRequestReceiveEffectError
 > {
-  logger.info('effects.paymentRequestReceive.start', {
-    amount: data.amount,
-    unit: data.unit,
-  });
-
   const create = operations.createPaymentRequestReceive;
   if (!create) {
     logger.warn('effects.paymentRequestReceive.unsupported');
@@ -1515,7 +1376,6 @@ export function runPaymentRequestReceiveEffect({
   )()
     .andThen((created) => {
       if (isStale('createPaymentRequestReceive')) {
-        logger.info('effects.paymentRequestReceive.stale');
         return okAsync({ kind: 'stale' } as const);
       }
       logger.info('effects.paymentRequestReceive.completed', {
@@ -1532,9 +1392,6 @@ export function runPaymentRequestReceiveEffect({
     })
     .orElse((failure) => {
       if (isStale('createPaymentRequestReceive.catch')) {
-        logger.info('effects.paymentRequestReceive.stale', {
-          op: 'createPaymentRequestReceive.catch',
-        });
         return okAsync({ kind: 'stale' } as const);
       }
       return errAsync(failure);
@@ -1551,15 +1408,6 @@ export function runConfirmMeltEffect({
   ConfirmMeltEffectSuccess,
   ConfirmMeltEffectError
 > {
-  logger.info('effects.confirmMelt.start', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    meltTargetLength: data.meltTarget.length,
-    hasPrecreatedQuote: !!data.meltQuote,
-    context: summarizeContext(context),
-  });
-
   return ResultAsync.fromThrowable(
     // No `quoteId` field when no pre-created quote exists.
     () =>
@@ -1586,14 +1434,12 @@ export function runConfirmMeltEffect({
   )()
     .andThen((result) => {
       if (isStale('executeMelt')) {
-        logger.info('effects.confirmMelt.stale', { op: 'executeMelt' });
         return okAsync({ kind: 'stale' } as const);
       }
       return okAsync(buildConfirmMeltResult(result, data, context));
     })
     .orElse((failure) => {
       if (isStale('executeMelt.catch')) {
-        logger.info('effects.confirmMelt.stale', { op: 'executeMelt.catch' });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.warn('effects.confirmMelt.failed', {
@@ -1621,13 +1467,6 @@ export function runMeltQuotePreviewEffect({
   MeltQuotePreviewEffectSuccess,
   MeltQuotePreviewEffectError
 > {
-  logger.info('effects.meltQuotePreview.start', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    meltTargetLength: data.meltTarget.length,
-  });
-
   return ResultAsync.fromThrowable(
     () =>
       operation({
@@ -1648,7 +1487,6 @@ export function runMeltQuotePreviewEffect({
   )()
     .andThen((quote) => {
       if (isStale('quoteMelt')) {
-        logger.info('effects.meltQuotePreview.stale', { op: 'quoteMelt' });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.info('effects.meltQuotePreview.completed', {
@@ -1663,7 +1501,6 @@ export function runMeltQuotePreviewEffect({
     })
     .orElse((failure) => {
       if (isStale('quoteMelt.catch')) {
-        logger.info('effects.meltQuotePreview.stale', { op: 'quoteMelt.catch' });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.warn('effects.meltQuotePreview.failed', {
@@ -1683,14 +1520,6 @@ export function runConfirmPaymentRequestEffect({
   ConfirmPaymentRequestEffectSuccess,
   ConfirmPaymentRequestEffectError
 > {
-  logger.info('effects.paymentRequest.start', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    paymentRequestLength: data.paymentRequest.length,
-    context: summarizeContext(context),
-  });
-
   return ResultAsync.fromThrowable(
     () =>
       operation({
@@ -1714,9 +1543,6 @@ export function runConfirmPaymentRequestEffect({
   )()
     .andThen((result) => {
       if (isStale('executePaymentRequest')) {
-        logger.info('effects.paymentRequest.stale', {
-          op: 'executePaymentRequest',
-        });
         return okAsync({ kind: 'stale' } as const);
       }
 
@@ -1745,9 +1571,6 @@ export function runConfirmPaymentRequestEffect({
     })
     .orElse((failure) => {
       if (isStale('executePaymentRequest.catch')) {
-        logger.info('effects.paymentRequest.stale', {
-          op: 'executePaymentRequest.catch',
-        });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.warn('effects.paymentRequest.failed', {
@@ -1776,23 +1599,12 @@ export function runMintReviewInfoEffect({
       ? (data as StepDataMap['reviewMint']).mintUrl
       : (data as StepDataMap['openMint']).url;
 
-  logger.info('effects.mintReviewInfo.start', {
-    step,
-    ...mintUrlFields(mintUrl),
-    hasReviewToken: step === 'reviewMint',
-  });
-
   return ResultAsync.fromThrowable(
     () => operation(mintUrl),
     (cause) => toMintReviewInfoEffectError(cause, locale),
   )()
     .andThen((info) => {
       if (isStale('buildMintReviewInfo')) {
-        logger.info('effects.mintReviewInfo.stale', {
-          op: 'buildMintReviewInfo',
-          step,
-          ...mintUrlFields(mintUrl),
-        });
         return okAsync({ kind: 'stale' } as const);
       }
 
@@ -1824,11 +1636,6 @@ export function runMintReviewInfoEffect({
     })
     .orElse((failure) => {
       if (isStale('buildMintReviewInfo.catch')) {
-        logger.info('effects.mintReviewInfo.stale', {
-          op: 'buildMintReviewInfo.catch',
-          step,
-          ...mintUrlFields(mintUrl),
-        });
         return okAsync({ kind: 'stale' } as const);
       }
       logger.warn('effects.mintReviewInfo.failed', {
@@ -1848,24 +1655,10 @@ export function runMintListEnrichmentEffect({
   MintListEnrichmentEffectSuccess,
   MintListEnrichmentEffectError
 > {
-  logger.info('effects.mintListEnrichment.start', {
-    candidateCount: data.candidates.length,
-    supportedMintCount: data.supportedMintUrls?.length ?? 0,
-    amount: data.amount ?? null,
-    unit: data.unit,
-    destination: data.destination ?? null,
-    scope: data.scope ?? 'selected',
-    mintListItemsStatus: data.mintListItemsStatus ?? null,
-  });
-
   return ResultAsync.fromThrowable(
     async () => {
       const items = await operation(data);
       if (isStale('buildMintListItems')) {
-        logger.info('effects.mintListEnrichment.stale', {
-          op: 'buildMintListItems',
-          itemCount: items.length,
-        });
         return { kind: 'stale' } as const;
       }
       logger.info('effects.mintListEnrichment.completed', {
@@ -1886,9 +1679,6 @@ export function runMintListEnrichmentEffect({
     },
   )().orElse((failure) => {
     if (isStale('buildMintListItems.catch')) {
-      logger.info('effects.mintListEnrichment.stale', {
-        op: 'buildMintListItems.catch',
-      });
       return okAsync({ kind: 'stale' } as const);
     }
     logger.warn('effects.mintListEnrichment.failed', {
@@ -1912,15 +1702,6 @@ export function runNfcWriteBackEffect({
   NfcWriteBackEffectSuccess,
   NfcWriteBackEffectError
 > {
-  logger.info('effects.nfcWriteBack.start', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: data.unit,
-    paymentRequestLength: data.paymentRequest.length,
-    hasRollback: !!rollbackSend,
-    context: summarizeContext(context),
-  });
-
   // The write-back holds the tag session from here and lets it go on every
   // way out, a stale one included: no one else releases it. A release that
   // fails is logged; the session is gone either way.
@@ -2021,7 +1802,6 @@ export function runNfcWriteBackEffect({
         // Overtaken with a token that is not on the tag: take it back, as a
         // failed write does, and leave the machine to whoever overtook it.
         if (isStale('executeNfcSend')) {
-          logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend' });
           const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
           return released ? staleEnd('nothing') : staleEnd('held', nfcSendResult.operationId);
@@ -2032,7 +1812,6 @@ export function runNfcWriteBackEffect({
         // Re-check staleness after the synchronous progress callback: a host
         // listener may have reset the flow before native write I/O begins.
         if (isStale('nfc.beforeWrite')) {
-          logger.info('effects.nfcWriteBack.stale', { op: 'nfc.beforeWrite' });
           const released = await rollBack(nfcSendResult.operationId, true);
           await releaseSession(false);
           return released ? staleEnd('nothing') : staleEnd('held', nfcSendResult.operationId);
@@ -2046,10 +1825,6 @@ export function runNfcWriteBackEffect({
         await nfcAdapter.writeToken(nfcSendResult.token);
       } catch (cause) {
         if (isStale('executeNfcSend.catch')) {
-          logger.info('effects.nfcWriteBack.stale', {
-            op: 'executeNfcSend.catch',
-            writeStarted,
-          });
           // A write that began and then failed may still have reached the
           // terminal (its last acknowledgement can be lost): the outcome is
           // unknown, and taking the token back could undo a payment made.
@@ -2093,7 +1868,6 @@ export function runNfcWriteBackEffect({
         // machine's to show as a step, but what was left still is the payer's
         // to know, once, with the send it is about.
         if (isStale('executeNfcSend.cleanup')) {
-          logger.info('effects.nfcWriteBack.stale', { op: 'executeNfcSend.cleanup' });
           return left
             ? staleEnd(writeStarted ? 'unknown' : 'held', left)
             : staleEnd('nothing');
@@ -2118,7 +1892,6 @@ export function runNfcWriteBackEffect({
       // could fail and leave the payment unrecorded, for Pay to send again.
       await releaseSession(false);
       if (isStale('nfc.writeToken')) {
-        logger.info('effects.nfcWriteBack.stale', { op: 'nfc.writeToken' });
         return { kind: 'stale', delivered: true } as const;
       }
 
@@ -2136,18 +1909,10 @@ export function runRecipientPubkeyEffect({
   RecipientPubkeyEffectSuccess,
   RecipientPubkeyEffectError
 > {
-  logger.info('effects.recipientPubkey.start', {
-    targetLength: target.length,
-  });
-
   return ResultAsync.fromThrowable(
     async () => {
       const pubkey = await operation(target);
       if (isStale('resolveRecipientPubkey')) {
-        logger.info('effects.recipientPubkey.stale', {
-          op: 'resolveRecipientPubkey',
-          targetLength: target.length,
-        });
         return { kind: 'stale' as const, target };
       }
       if (!pubkey) {
@@ -2175,10 +1940,6 @@ export function runRecipientPubkeyEffect({
     },
   )().orElse((failure) => {
     if (isStale('resolveRecipientPubkey.catch')) {
-      logger.info('effects.recipientPubkey.stale', {
-        op: 'resolveRecipientPubkey.catch',
-        targetLength: target.length,
-      });
       return okAsync({ kind: 'stale' as const, target });
     }
     logger.warn('effects.recipientPubkey.failed', {
@@ -2197,18 +1958,10 @@ export function runRecipientProfileEffect({
   RecipientProfileEffectSuccess,
   RecipientProfileEffectError
 > {
-  logger.info('effects.recipientProfile.start', {
-    pubkeyLength: pubkey.length,
-  });
-
   return ResultAsync.fromThrowable(
     async () => {
       const profile = await operation(pubkey);
       if (isStale('resolveRecipientProfile')) {
-        logger.info('effects.recipientProfile.stale', {
-          op: 'resolveRecipientProfile',
-          pubkeyLength: pubkey.length,
-        });
         return { kind: 'stale' as const, pubkey };
       }
       if (!profile) {
@@ -2238,10 +1991,6 @@ export function runRecipientProfileEffect({
     },
   )().orElse((failure) => {
     if (isStale('resolveRecipientProfile.catch')) {
-      logger.info('effects.recipientProfile.stale', {
-        op: 'resolveRecipientProfile.catch',
-        pubkeyLength: pubkey.length,
-      });
       return okAsync({ kind: 'stale' as const, pubkey });
     }
     logger.warn('effects.recipientProfile.failed', {
@@ -2291,21 +2040,6 @@ export function runConfirmSendEffect({
     isStale,
   };
 
-  logger.info('effects.confirmSend.start', {
-    ...mintUrlFields(data.mintUrl),
-    amount: data.amount,
-    unit: context.unit,
-    p2pkLocked,
-    appOffline,
-    forceLocalSend,
-    hasExactLocalProofs,
-    shouldCreateLocalTokenFirst,
-    proofCount: proofAmounts.length,
-    hasOfflineSend: !!operations.executeOfflineSend,
-    hasMemo: !!data.memo,
-    context: summarizeContext(context),
-  });
-
   // Locked + offline fails fast: there is no offline shape of a locked send,
   // so don't even attempt the operation or any fallback routing.
   if (p2pkLocked && appOffline) {
@@ -2336,10 +2070,6 @@ export function runConfirmSendEffect({
     )
       .andThen((result) => {
         if (isStale('executeOfflineSend.localFirst')) {
-          logger.info('effects.confirmSend.stale', {
-            op: 'executeOfflineSend.localFirst',
-            path: 'localFirst',
-          });
           return okAsync({ kind: 'stale' } as const);
         }
 
@@ -2399,10 +2129,6 @@ export function runConfirmSendEffect({
   )
     .andThen((result) => {
       if (isStale('executeSend')) {
-        logger.info('effects.confirmSend.stale', {
-          op: 'executeSend',
-          path: 'online',
-        });
         return okAsync({ kind: 'stale' } as const);
       }
 

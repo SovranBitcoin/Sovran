@@ -143,11 +143,6 @@ export function createWalletContextTracker(
   let disposed = false;
   let refreshSequence = 0;
 
-  logger.info('walletContextTracker.create', {
-    hasPreferredMintGetter: !!config?.getPreferredMintUrl,
-    maxConsecutiveRefreshFailures: MAX_CONSECUTIVE_REFRESH_FAILURES,
-  });
-
   function emit() {
     listeners.forEach((fn) => fn());
   }
@@ -330,12 +325,6 @@ export function createWalletContextTracker(
         return;
       }
       disposed = true;
-      logger.info('walletContextTracker.dispose', {
-        listenerCount: listeners.size,
-        trustedMintCount: trustedMints.length,
-        balanceMintCount: Object.keys(balancesByMintAndUnit).length,
-        proofMintCount: noteMints.length,
-      });
       unsubscribes.forEach((unsub) => unsub());
       listeners.clear();
     },

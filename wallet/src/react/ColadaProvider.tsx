@@ -267,15 +267,6 @@ function buildProviderMachine(
     optionDismissRef,
   } = refs;
 
-  logger.info("react.provider.machine.create", {
-    detectorOverride: !!detectors,
-    operationCount: Object.keys(operations ?? {}).length,
-    notificationCount: Object.keys(notifications ?? {}).length,
-    hasNfcAdapter: !!nfcAdapter,
-    scanSourceCount: Object.keys(scanSources ?? {}).length,
-    enableEcashSendMemo,
-  });
-
   const machine = createPaymentMachine({
     handlers: new Proxy(
       {},
