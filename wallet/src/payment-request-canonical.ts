@@ -128,13 +128,10 @@ export function cborItemEnd(bytes: Uint8Array, at: number): number {
   return next;
 }
 
-/** A CBOR value `cborValue` does not read: a float or an odd simple value. */
-const UNREAD = Symbol("unread CBOR");
-
 /**
  * The CBOR item at `at` as a plain value, for checking its shape before the
- * SDK reads it: integers as numbers, text, bytes, lists, maps as objects.
- * Throws on CBOR this cannot walk.
+ * SDK reads it: integers, text, bytes, booleans, lists, and maps as objects.
+ * A float or other simple value reads as a symbol, which is none of those.
  */
 export function cborValue(bytes: Uint8Array, at = 0): { value: unknown; end: number } {
   const { major, arg, size } = cborHeader(bytes, at);
@@ -142,14 +139,13 @@ export function cborValue(bytes: Uint8Array, at = 0): { value: unknown; end: num
   if (major === 0) return { value: arg, end };
   if (major === 1) return { value: -1 - arg, end };
   if (major === 2 || major === 3) {
-    end += arg;
-    if (end > bytes.length) throw new UnsupportedCbor("truncated");
-    const raw = bytes.subarray(at + size, end);
-    return { value: major === 3 ? new TextDecoder().decode(raw) : raw, end };
+    const raw = bytes.subarray(end, cborItemEnd(bytes, at));
+    return { value: major === 3 ? new TextDecoder().decode(raw) : raw, end: end + arg };
   }
   if (major === 6) return cborValue(bytes, end);
   if (major === 7) {
-    return { value: size > 1 ? UNREAD : arg === 20 ? false : arg === 21 ? true : UNREAD, end };
+    const simple = size === 1 && (arg === 20 || arg === 21);
+    return { value: simple ? arg === 21 : Symbol("unread"), end };
   }
   const items: unknown[] = [];
   for (let i = 0; i < arg * (major - 3); i++) {

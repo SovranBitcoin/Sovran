@@ -26,9 +26,6 @@ import { logger } from './logger';
 import { fetchNip05Pubkey } from './nip05';
 import { type RequestControls } from './safeFetch';
 
-/** Any valid secret key: only whether the other side's key lifts matters. */
-const ANY_SECRET_KEY = new Uint8Array(32).fill(1);
-
 /** What a hex pubkey, `npub1…` or `nprofile1…` (optionally `nostr:`) decodes to. */
 function decodeNostrIdentity(
   input: string,
@@ -47,10 +44,10 @@ function decodeNostrIdentity(
 
 /**
  * Who a payment request's Nostr target names, when a message can be sent to
- * them: a key of exactly 32 bytes that is the x of a point on the curve, and
- * the relays an nprofile carries. An npub can decode to fewer bytes, and
- * most 32-byte strings are no key; NIP-44 encryption to either fails, so
- * neither is a recipient (the check is the lift that encryption starts with).
+ * them: a key of exactly 32 bytes that is the x of a point on the curve. An
+ * npub can decode to fewer bytes and most 32-byte strings are no key; NIP-44
+ * encryption to either fails. The check is the lift that encryption starts
+ * with (the secret key used for it is any valid one).
  *
  * The one reading of a target: the transport choice, the payee shown and the
  * direct-message sender all ask it, so it is usable for all of them or none.
@@ -61,18 +58,14 @@ export function parseNostrRecipient(
   const recipient = decodeNostrIdentity(input);
   if (!recipient || !/^[0-9a-f]{64}$/.test(recipient.pubkey)) return undefined;
   try {
-    getConversationKey(ANY_SECRET_KEY, recipient.pubkey);
+    getConversationKey(new Uint8Array(32).fill(1), recipient.pubkey);
     return recipient;
   } catch {
     return undefined;
   }
 }
 
-/**
- * Normalize a Nostr identity string (hex pubkey, `npub1…`, `nprofile1…`,
- * optionally `nostr:`-prefixed) to a lowercase x-only hex pubkey, for
- * display and matching. Undefined when the input is none of those.
- */
+/** A Nostr identity string as a lowercase x-only hex pubkey, to match and show. */
 export function normalizeNostrPubkey(input: string): string | undefined {
   return decodeNostrIdentity(input)?.pubkey;
 }
