@@ -1,11 +1,11 @@
 {
   "appRuntimeFiles": 1202,
-  "appRuntimeLoc": 176427,
+  "appRuntimeLoc": 176236,
   "walletRuntimeFiles": 155,
   "walletRuntimeLoc": 46159,
   "nostrRuntimeFiles": 49,
   "nostrRuntimeLoc": 6935,
-  "totalRuntimeLoc": 229521,
+  "totalRuntimeLoc": 229330,
   "routeFiles": 101,
   "flowGroupCount": 4,
   "providerFiles": 15,
