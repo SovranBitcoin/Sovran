@@ -54,9 +54,10 @@ Amended 2026-11-29 (fourth review): the check of what Coco selected is made
 where a prepared send becomes a token, not in the offline branch, so it also
 covers the online send that follows a local refusal: any bearer send that
 hands notes over as they are, whichever path prepared it. A send that swaps is
-not checked. Withheld notes are left out of the amount screen's search before
-it starts, so with one held the screen can call exact an amount for which Coco
-selects the withheld note; that send is declined at the check. If the cancel
+not checked. The sends that pay a terminal or a request are held to it too, and
+a send that may ask the mint is then prepared again as a swap (`forceSwap`).
+Withheld notes are left out of the amount screen's search before it starts, and
+an amount for which Coco would select one is not called exact. If the cancel
 after a failed check itself fails, the send stays prepared and the person is
 told the ecash is held until they cancel it in History.
 
