@@ -45,6 +45,6 @@ export const isVerifiedWalletNearby = (peerID: string, nostrPubkeyHex: string): 
   !!walletCheck?.(peerID, nostrPubkeyHex);
 
 /** Keeps nearby discovery running while the calling screen is in front and the app is active. */
-export function useNearbyRadio(): void {
-  useVisualActivityEffect(holdNearbyRadio);
+export function useNearbyRadio(enabled = true): void {
+  useVisualActivityEffect(holdNearbyRadio, enabled);
 }

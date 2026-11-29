@@ -73,6 +73,7 @@ jest.mock('@/runtime/WalletProjection', () => ({
 jest.mock('@/shared/stores/runtime/nearPayStore', () => ({
   useNearPaySessionStore: (selector: (s: unknown) => unknown) => selector({ active: null }),
 }));
+jest.mock('@/features/nearPay/lib/nearbyRadio', () => ({ useNearbyRadio: () => undefined }));
 jest.mock('@/shared/stores/runtime/amountDraftStore', () => ({
   useAmountDraftStore: { getState: () => ({ take: () => null, stash: jest.fn() }) },
 }));

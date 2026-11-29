@@ -24,6 +24,7 @@ import {
 } from 'wallet/react';
 import type { MintListItem, StepDataMap } from 'wallet';
 
+import { useNearbySendRadio } from '@/features/nearPay/hooks/useNearbySendRadio';
 import { MintListScreen } from './MintListScreen';
 import { useMintRowsWithCache } from '../hooks/useMintRowsWithCache';
 import { useMintSelectorFrameLog } from '../hooks/useMintSelectorFrameLog';
@@ -58,6 +59,7 @@ export function MintSelectFlowScreen({ flow, mintSelectorEntry }: MintSelectFlow
   const { entry, actions } = useScreenActions('mintSelector', mintSelectorEntry);
   const liveSelectMint =
     execution.step === 'selectMint' ? (execution.details as StepDataMap['selectMint']) : null;
+  useNearbySendRadio(entry?.destination === 'sendEcash');
   const candidateMintUrls = liveSelectMint?.candidates.map((candidate) => candidate.mintUrl) ?? [];
   // Optional chain resolved before the callback: React Compiler cannot validate
   // a dependency that is itself an optional chain, and refuses to preserve the

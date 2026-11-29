@@ -131,6 +131,10 @@ const osBefore = Platform.OS;
 Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
 const { useNearbyDiscovery } =
   require('@/features/nearPay/hooks/useNearbyDiscovery') as typeof import('@/features/nearPay/hooks/useNearbyDiscovery');
+const { useNearbySendRadio } =
+  require('@/features/nearPay/hooks/useNearbySendRadio') as typeof import('@/features/nearPay/hooks/useNearbySendRadio');
+const { useNearPaySessionStore } =
+  require('@/shared/stores/runtime/nearPayStore') as typeof import('@/shared/stores/runtime/nearPayStore');
 const { useNearbyRadio, holdPublicMesh } =
   require('@/features/nearPay/lib/nearbyRadio') as typeof import('@/features/nearPay/lib/nearbyRadio');
 const { useBLEPeerDirectory } =
@@ -146,6 +150,10 @@ const appListeners = new Set<(state: string) => void>();
 let active = true;
 let walletHeld: (() => void) | null = null;
 let publicHeld: (() => void) | null = null;
+/** A step of paying a nearby person, open. */
+let payStep: (() => void) | null = null;
+const session = () => useNearPaySessionStore.getState();
+const payHeld = () => !!payStep && !!session().active && !session().active!.handedOver;
 
 const flush = (ms = 0) => act(() => jest.advanceTimersByTimeAsync(ms));
 const move = (next: boolean) => {
@@ -183,6 +191,29 @@ const EVENTS: Record<string, { can(): boolean; run(): void | Promise<void> }> = 
       mockFake.publicHeld = false;
       act(() => publicHeld!());
       publicHeld = null;
+    },
+  },
+  'pay step opens': {
+    can: () => !payStep,
+    run: () => {
+      act(() => session().start({ peerID: 'p', nickname: 'p', hasDirectLink: true, lastSeen: 0 }));
+      payStep = renderHook(() => useNearbySendRadio(true)).unmount;
+    },
+  },
+  'payment handed over': {
+    can: () => payHeld(),
+    run: () => act(() => session().setHandedOver(session().active!.id, true)),
+  },
+  'payment dropped': {
+    can: () => !!payStep && !!session().active?.handedOver,
+    run: () => act(() => session().setHandedOver(session().active!.id, false)),
+  },
+  'recipient cleared': { can: () => !!session().active, run: () => act(() => session().clear()) },
+  'pay step closes': {
+    can: () => !!payStep,
+    run: () => {
+      payStep!();
+      payStep = null;
     },
   },
   background: { can: () => active, run: () => move(false) },
@@ -229,7 +260,7 @@ async function settle() {
 }
 
 function expectSettled(idleTimers: number) {
-  const held = !!walletHeld || !!publicHeld;
+  const held = !!walletHeld || !!publicHeld || payHeld();
   const mesh = held && active ? (publicHeld ? 'public' : 'wallet') : null;
   const { session, startFailed } = useBLEPeerDirectory.getState();
   const problems = [...mockFake.broken];
@@ -244,7 +275,9 @@ function expectSettled(idleTimers: number) {
 async function reset() {
   walletHeld?.();
   if (publicHeld) act(publicHeld);
-  walletHeld = publicHeld = null;
+  payStep?.();
+  act(() => session().clear());
+  walletHeld = publicHeld = payStep = null;
   mockFake.publicHeld = false;
   if (!active) move(true);
   await settle();
@@ -288,8 +321,8 @@ afterEach(() => {
 });
 
 it.each([
-  { how: 'one at a time', burst: false, length: 5, atLeast: 8_000 },
-  { how: 'in one tick', burst: true, length: 5, atLeast: 3_000 },
+  { how: 'one at a time', burst: false, length: 5, atLeast: 30_000 },
+  { how: 'in one tick', burst: true, length: 5, atLeast: 16_000 },
 ])(
   'every ordering of events, $how, leaves native as the holds ask',
   async ({ burst, length, atLeast }) => {

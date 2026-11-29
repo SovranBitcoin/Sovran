@@ -54,7 +54,9 @@ jest.mock('@/features/nearPay/lib/nearbyRadio', () => ({
     mockVerifiedNearby(peerID, pubkeyHex),
 }));
 jest.mock('@/shared/stores/runtime/nearPayStore', () => ({
-  useNearPaySessionStore: { getState: () => ({ active: mockActive, complete: mockComplete }) },
+  useNearPaySessionStore: {
+    getState: () => ({ active: mockActive, complete: mockComplete, setHandedOver: jest.fn() }),
+  },
 }));
 const mockLifecycle = { restoreStatus: 'complete' };
 jest.mock('@/shared/stores/global/walletLifecycleStore', () => ({

@@ -51,7 +51,9 @@ jest.mock('@/features/bitchat/hooks/useBLEPeers', () => ({
 }));
 jest.mock('@/features/nearPay/lib/nearbyRadio', () => ({ isVerifiedWalletNearby: () => true }));
 jest.mock('@/shared/stores/runtime/nearPayStore', () => ({
-  useNearPaySessionStore: { getState: () => ({ active: mockActive, complete: mockComplete }) },
+  useNearPaySessionStore: {
+    getState: () => ({ active: mockActive, complete: mockComplete, setHandedOver: jest.fn() }),
+  },
 }));
 jest.mock('@/shared/stores/global/walletLifecycleStore', () => ({
   useWalletLifecycleStore: { getState: () => ({ restoreStatus: 'complete' }) },

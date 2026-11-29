@@ -13,6 +13,7 @@ import { composeSatoshis } from 'wallet';
 
 import Icon from '@/assets/icons';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
+import { useNearbySendRadio } from '@/features/nearPay/hooks/useNearbySendRadio';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { withAlpha } from '@/shared/lib/color';
 import { formatAmount } from '@/shared/lib/currency';
@@ -123,6 +124,8 @@ function NoteRow({ denomination, unit, picked, backdrop, onStep }: NoteRowProps)
 
 export function NotePickerScreen() {
   const request = useNotePickerStore((state) => state.request);
+  // Only an ecash send opens the picker.
+  useNearbySendRadio(!!request);
   const clear = useNotePickerStore((state) => state.clear);
   const [foreground, surface, success] = useThemeColor([
     'foreground',

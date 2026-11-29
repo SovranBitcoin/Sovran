@@ -100,8 +100,19 @@ it('only nearby views hold the radio: Send opens Nut Drop instead of turning it 
   expect(holders.sort()).toEqual([
     'features/bitchat/hooks/useBitChat.ts',
     'features/bitchat/screens/NetworkSheet.tsx',
+    'features/nearPay/hooks/useNearbySendRadio.ts',
     'features/nearPay/screens/NearPayPeerListScreen.tsx',
     'features/nearPay/screens/NearPayScreen.tsx',
+  ]);
+  // The steps of paying a nearby person (owner's decision, 2026-11-29).
+  const paying = sources(ROOT)
+    .filter((path) => /\buseNearbySendRadio\(/.test(withoutComments(readFileSync(path, 'utf8'))))
+    .map((path) => relative(ROOT, path))
+    .filter((path) => path !== 'features/nearPay/hooks/useNearbySendRadio.ts');
+  expect(paying.sort()).toEqual([
+    'features/mint/screens/MintSelectFlowScreen.tsx',
+    'features/send/screens/AmountFlowScreen.tsx',
+    'features/send/screens/NotePickerScreen.tsx',
   ]);
   const send = readFileSync(join(ROOT, 'features/send/screens/SendScreen.tsx'), 'utf8');
   expect(send).toContain("router.navigate('/(send-flow)/nearPay')");

@@ -32,6 +32,7 @@ import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { ScreenErrorState } from '@/shared/ui/composed/ScreenStates';
 import { paymentLog, useLifecycleLogger, Log } from '@/shared/lib/logger';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
+import { useNearbySendRadio } from '@/features/nearPay/hooks/useNearbySendRadio';
 import { useNearPaySessionStore } from '@/shared/stores/runtime/nearPayStore';
 import { useOfflineStatus } from '@/runtime/connectivity';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
@@ -152,6 +153,8 @@ export function AmountFlowContent({ amountEntry, headerMode = 'native' }: Amount
   const nearPaySession = useNearPaySessionStore((s) => s.active);
   const nearPayRecipient =
     entry?.destination === 'sendEcash' ? (nearPaySession?.recipient ?? null) : null;
+
+  useNearbySendRadio(entry?.destination === 'sendEcash');
 
   // Path 3: local NIP-05 fallback. Kicks in only when neither the entry
   // nor the live ctx already supplied a pubkey. Cancellable so a melt

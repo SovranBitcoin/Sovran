@@ -29,6 +29,8 @@ interface NearPaySession {
    * pop it, and this is how they know it is there.
    */
   mintPickerOpen: boolean;
+  /** The delivery journal has this session's payment, so nothing more needs the radio. */
+  handedOver: boolean;
 }
 
 interface NearPaySessionStore {
@@ -42,6 +44,7 @@ interface NearPaySessionStore {
   start: (recipient: NearPayRecipient, presentation?: 'radar' | 'route') => void;
   setAmountEntry: (amountEntry: string) => void;
   setMintPickerOpen: (open: boolean) => void;
+  setHandedOver: (sessionID: string, handedOver: boolean) => void;
   showAmount: () => void;
   resetToPicker: () => void;
   complete: () => void;
@@ -75,6 +78,7 @@ export const useNearPaySessionStore = create<NearPaySessionStore>({
         presentation,
         amountEntry: null,
         mintPickerOpen: false,
+        handedOver: false,
       },
     });
   },
@@ -101,6 +105,11 @@ export const useNearPaySessionStore = create<NearPaySessionStore>({
     const current = get().active;
     if (!current || current.mintPickerOpen === open) return;
     set({ active: { ...current, mintPickerOpen: open } });
+  },
+
+  setHandedOver: (sessionID, handedOver) => {
+    const current = get().active;
+    if (current?.id === sessionID) set({ active: { ...current, handedOver } });
   },
 
   showAmount: () => {

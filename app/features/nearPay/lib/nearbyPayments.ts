@@ -257,6 +257,9 @@ class NearbyPayments {
           await this.update((state) => {
             delete state.outbound[operationId];
           });
+          // Never sent: whoever is still on the amount step may try again.
+          if (operation?.state !== 'finalized')
+            useNearPaySessionStore.getState().setHandedOver(delivery.sessionID, false);
           continue;
         }
         if (
@@ -424,5 +427,8 @@ export const captureNearbyDelivery: NonNullable<DefaultOperationsConfig['capture
     nostrAccepted: false,
     nextAttemptAt: 0,
   };
-  return (operationId) => service.bind(operationId, delivery);
+  return async (operationId) => {
+    await service.bind(operationId, delivery);
+    useNearPaySessionStore.getState().setHandedOver(active.id, true);
+  };
 };
