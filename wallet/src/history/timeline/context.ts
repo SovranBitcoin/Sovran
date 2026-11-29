@@ -29,7 +29,7 @@ import type {
 export const EXPIRED_STATE = "expired";
 export const FAILED_STATE = "failed";
 
-export type EntryRecord = Record<string, unknown>;
+type EntryRecord = Record<string, unknown>;
 
 function getBip321OnchainAddress(value: string): string | null {
   if (!value.trim().toLowerCase().startsWith("bitcoin:")) return null;
