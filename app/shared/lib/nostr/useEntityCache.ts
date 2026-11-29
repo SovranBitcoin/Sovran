@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { facade } from 'nostr';
 import { buildNostrDataLayer } from '@/shared/lib/nostr/buildNostrDataLayer';
 import { peekNostrDataLayer } from '@/shared/lib/nostr/dataLayerRegistry';
+import { activePubkey } from '@/shared/stores/global/profileStore';
 import {
   NOSTR_METADATA_STALE_TTL_MS,
   cachedProfileToMetadata,
@@ -245,6 +246,12 @@ export function isProfileMissed(pubkey: string): boolean {
   return buildNostrDataLayer()?.cache.isProfileMissed(pubkey) ?? false;
 }
 
+/** A check that the account active now still is. Not the layer: null with all tiers off, rebuilt on a tier toggle. */
+export function sameAccountAsNow(): () => boolean {
+  const owner = activePubkey();
+  return () => activePubkey() === owner;
+}
+
 /**
  * Kind-0 events the app read ITSELF, outside the tiers, written to the single
  * owner the way a tier's answer is: every event goes through the shared
@@ -260,14 +267,13 @@ export function isProfileMissed(pubkey: string): boolean {
 export async function ingestProfileEvents(
   events: readonly facade.RawWireEvent[],
   authors: readonly string[],
-  layer = buildNostrDataLayer() // or the one current when the caller's own read began
+  wanted = sameAccountAsNow() // false once the read is no longer wanted
 ): Promise<Required<facade.ProfilesBundle>> {
   const verified = await facade.sharedEventVerifier.authentic(events, { authors, kinds: [0] });
   const standing = facade.latestKind0(verified);
-  // Written only to the layer that was current when the read began: after an
-  // account switch during the checks the result is the caller's alone.
-  if (Object.keys(standing.profiles).length > 0 && buildNostrDataLayer() === layer) {
-    layer?.cache.ingestVerifiedProfiles(
+  // Asked after the checks, which yield. Written to the layer the account has now.
+  if (Object.keys(standing.profiles).length > 0 && wanted()) {
+    buildNostrDataLayer()?.cache.ingestVerifiedProfiles(
       standing.profiles,
       standing.createdAt,
       'relay',

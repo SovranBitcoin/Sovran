@@ -36,11 +36,10 @@ jest.mock('@/shared/lib/logger', () => ({
   storeLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   redactError: (error: unknown) => error,
 }));
+/** Settings → Network: whether the relay tier is on, and which relays it reads. */
+let mockRelayTier = { enabled: true, relays: ['wss://relay.invalid'] };
 jest.mock('@/shared/lib/nostr/nostrTierConfig', () => ({
-  getNostrTierConfig: () => ({
-    primal: { enabled: false, urls: [] },
-    relay: { enabled: true, relays: ['wss://relay.invalid'] },
-  }),
+  getNostrTierConfig: () => ({ primal: { enabled: false, urls: [] }, relay: mockRelayTier }),
 }));
 jest.mock('@/shared/stores/global/profileStore', () => {
   const useProfileStore = { getState: () => ({ getActiveProfile: () => mockOwnProfile }) };
@@ -99,6 +98,7 @@ beforeEach(async () => {
   mockHoldReads = false;
   mockReleaseRead = null;
   mockOwnProfile = { pubkey: ACCOUNT_A };
+  mockRelayTier = { enabled: true, relays: ['wss://relay.invalid'] };
   await dataLayerHolder().dispose();
   mockDisk.clear();
   useNostrMetadataCache.setState({ byPubkey: {} });
@@ -174,13 +174,13 @@ describe('the recipient lookup on Send, read from relays across an account switc
   const contact = person(12);
   const event = kind0(contact, { name: 'erin', lud16: 'erin@pay.example' }, 1_700_000_000);
   /** One relay whose answer is released by the test, as a slow relay's is. */
-  function slowRelay() {
+  function slowRelay(events = [event]) {
     let answer!: () => void;
     const client = {
       relayUrls: () => ['wss://relay.example/'],
       queryRelay: () =>
         new Promise((resolve) => {
-          answer = () => resolve({ events: [event], eose: true });
+          answer = () => resolve({ events, eose: true });
         }),
     } as unknown as NostrClient;
     return { client, answer: () => answer() };
@@ -216,5 +216,28 @@ describe('the recipient lookup on Send, read from relays across an account switc
     relay.answer();
     await expect(looking).resolves.toBeNull();
     expect(layerA.cache.profiles.peek(contact.pubkey)).toBeUndefined();
+  });
+
+  it('with every profile tier switched off there is no layer to tell accounts apart: a switch still drops it', async () => {
+    mockRelayTier = { enabled: false, relays: [] };
+    expect(buildNostrDataLayer()).toBeNull();
+    const relay = slowRelay();
+    const looking = resolveRecipientProfileFromRelays(relay.client, contact.pubkey);
+    mockOwnProfile = { pubkey: ACCOUNT_B };
+    expect(buildNostrDataLayer()).toBeNull();
+    relay.answer();
+    await expect(looking).resolves.toBeNull();
+  });
+
+  it('the same account with its layer rebuilt mid-read (a tier toggle): the result is kept and cached', async () => {
+    const before = layer();
+    const relay = slowRelay();
+    const looking = resolveRecipientProfileFromRelays(relay.client, contact.pubkey);
+    mockRelayTier = { enabled: true, relays: ['wss://other.invalid'] };
+    const rebuilt = layer();
+    expect(rebuilt).not.toBe(before);
+    relay.answer();
+    await expect(looking).resolves.toMatchObject({ displayName: 'erin' });
+    expect(rebuilt.cache.profiles.peek(contact.pubkey)).toMatchObject({ name: 'erin' });
   });
 });
