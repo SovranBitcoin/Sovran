@@ -14,6 +14,7 @@
  * Not covered: macadamia's creqA, which cashu-swift encodes and is not in a
  * checkout. Nothing here was tapped or paid between devices.
  */
+import { bech32m } from "@scure/base";
 import { nip19 } from "nostr-tools";
 import { describe, expect, it } from "vitest";
 
@@ -654,6 +655,17 @@ describe("fields of the wrong type", () => {
     ["`nut10` tags that are text", ["nut10", lock(["k", "P2PK"], ["d", KEY], ["t", "x"])]],
     ["a `nut10` tag that is text", ["nut10", lock(["k", "P2PK"], ["d", KEY], ["t", ["x"]])]],
     ["an amount that is a list", ["a", [21]]],
+    ["a text amount", ["a", "21"]],
+    // The SDK turns these into "not stated" before any typed check of its
+    // output could see them, so the request read as one to hand over.
+    ["a transport list that is `false`", ["t", false]],
+    ["a transport list that is zero", ["t", 0]],
+    ["a `nut10` that is zero", ["nut10", 0]],
+    ["a `nut10` that is `false`", ["nut10", false]],
+    ["a mint list that is `false`", ["m", false]],
+    ["an id that is `false`", ["i", false]],
+    ["a transport with no type", ["t", [map(["a", MINIBITS_TARGET])]]],
+    ["a `nut10` with no kind", ["nut10", map(["d", `02${"a".repeat(64)}`])]],
     ["a numeric description", ["d", 7]],
   ])("is not a payment request with %s", (_name, field) => {
     const encoded = encode(field);
@@ -671,6 +683,83 @@ describe("fields of the wrong type", () => {
   ])("reads an amount of %s as not stated, without throwing", (_name, amount) => {
     const encoded = encode(["a", amount], ["t", [nostr()]]);
     expect(decodePaymentRequestInfo(encoded)).toMatchObject({ amount: undefined, unit: "sat" });
+  });
+
+  // A transport is usable only with a target of the form its type needs: an
+  // http(s) URL for POST, a real key for Nostr. One without is passed over,
+  // never selected with an empty address. The same in both encodings.
+  describe("a transport without a usable target", () => {
+    const POST_URL = "https://pay.example.com/tokens";
+    const creqA = (...transports: Cbor[]) => encode(["a", 21], ["t", transports]);
+    const sub = (tag: number, value: number[]) => [tag, value.length >> 8, value.length & 0xff, ...value];
+    const bytesOf = (value: string) => [...new TextEncoder().encode(value)];
+    /** NUT-26: unit sat, then one 0x07 transport per entry (kind, target?). */
+    const creqB = (...transports: { kind: 0 | 1; target?: number[] }[]) =>
+      bech32m.encode(
+        "creqb",
+        bech32m.toWords(
+          Uint8Array.from([
+            ...sub(0x03, [0x00]),
+            ...transports.flatMap(({ kind, target }) =>
+              sub(0x07, [...sub(0x01, [kind]), ...(target ? sub(0x02, target) : [])]),
+            ),
+          ]),
+        ),
+        false,
+      );
+    const KEY = [...Buffer.from(nip19.decode(MINIBITS_TARGET).data.pubkey as string, "hex")];
+    const delivered = (encoded: string) => {
+      const info = decodePaymentRequestInfo(encoded);
+      expect(info, encoded).not.toBeNull();
+      return paymentRequestDelivery(info!);
+    };
+
+    const OFF_CURVE = Array.from({ length: 32 }, () => 0xcd);
+
+    it.each([
+      ["creqA, POST with no target", creqA(map(["t", "post"]))],
+      ["creqA, POST with an empty target", creqA(map(["t", "post"], ["a", ""]))],
+      ["creqA, POST to something that is no URL", creqA(map(["t", "post"], ["a", "pay.example.com"]))],
+      ["creqA, POST to a non-http URL", creqA(map(["t", "post"], ["a", "ftp://pay.example.com/x"]))],
+      ["creqA, Nostr with no target", creqA(map(["t", "nostr"]))],
+      ["creqB, POST to something that is no URL", creqB({ kind: 1, target: bytesOf("pay.example.com") })],
+      ["creqB, POST to a non-http URL", creqB({ kind: 1, target: bytesOf("ftp://pay.example.com/x") })],
+      ["creqB, Nostr with 32 bytes that are no key", creqB({ kind: 0, target: OFF_CURVE })],
+    ])("%s: cannot be paid, and is not read as a hand-over", (_name, encoded) => {
+      expect(delivered(encoded).via).toBe("none");
+    });
+
+    // NUT-26 has no way to write a field of the wrong type; what it can do is
+    // leave a transport's target out or cut its key short, and the SDK
+    // refuses the whole request for either.
+    it.each([
+      ["POST with no target", creqB({ kind: 1 })],
+      ["Nostr with no target", creqB({ kind: 0 })],
+      ["Nostr with a one-byte key", creqB({ kind: 0, target: [0xab] })],
+      ["no target, then a usable transport", creqB({ kind: 1 }, { kind: 0, target: KEY })],
+    ])("creqB, %s: not a payment request", (_name, encoded) => {
+      expect(() => decodePaymentRequestInfo(encoded)).not.toThrow();
+      expect(decodePaymentRequestInfo(encoded)).toBeNull();
+    });
+
+    it.each([
+      ["creqA", creqA(map(["t", "post"], ["a", ""]), map(["t", "nostr"], ["a", MINIBITS_TARGET]))],
+      ["creqB", creqB({ kind: 1, target: bytesOf("pay.example.com") }, { kind: 0, target: KEY })],
+    ])("%s: a POST without a usable target is passed over for the Nostr transport after it", (_name, encoded) => {
+      expect(delivered(encoded).via).toBe("nostr");
+    });
+
+    it.each([
+      ["creqA", creqA(map(["t", "nostr"]), map(["t", "post"], ["a", POST_URL]))],
+      ["creqB", creqB({ kind: 0, target: OFF_CURVE }, { kind: 1, target: bytesOf(POST_URL) })],
+    ])("%s: a usable POST is still where it goes", (_name, encoded) => {
+      expect(delivered(encoded)).toEqual({ via: "post", host: "pay.example.com" });
+    });
+
+    it("an empty transport list is still a hand-over", () => {
+      expect(delivered(encode(["a", 21], ["t", []])).via).toBe("handOver");
+      expect(delivered(encode(["a", 21])).via).toBe("handOver");
+    });
   });
 
   it("still reads the same request with every field of its own type", () => {

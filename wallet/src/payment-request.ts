@@ -17,7 +17,11 @@ import {
 import { P2PK_PUBKEY_RE, p2pkXOnly } from "./p2pk";
 import { logger } from "./logger";
 import { parseNostrRecipient } from "./recipient";
-import { canonicalizePaymentRequest } from "./payment-request-canonical";
+import {
+  base64UrlDecode,
+  canonicalizePaymentRequest,
+  cborValue,
+} from "./payment-request-canonical";
 import { splitSupportedMethods } from "./payment-request-methods";
 import type {
   MeltMethodOffer,
@@ -59,58 +63,52 @@ const tryDecode = <T>(fn: () => T): T | null => {
   }
 };
 
-const isText = (value: unknown): boolean => typeof value === "string";
-const isFlag = (value: unknown): boolean => typeof value === "boolean";
+type Check = (value: unknown) => boolean;
+const text: Check = (value) => typeof value === "string";
+const flag: Check = (value) => typeof value === "boolean";
+const listOf = (item: Check): Check => (value) =>
+  Array.isArray(value) && value.every(item);
 /** A NUT-18 tag list: a list of lists of text (or numbers, read as text). */
-const isTags = (value: unknown): boolean =>
-  Array.isArray(value) &&
-  value.every(
-    (tag) =>
-      Array.isArray(tag) &&
-      tag.every((item) => isText(item) || typeof item === "number"),
-  );
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-/** `check` holds for a field that is present; one left out or null passes. */
-const unlessGiven = (value: unknown, check: (value: unknown) => boolean) =>
-  value == null || check(value);
+const tags = listOf(listOf((item) => text(item) || typeof item === "number"));
+/** A map whose `required` fields are there and whose given fields all check. */
+const mapOf = (fields: Record<string, Check>, required: string[] = []): Check =>
+  (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    required.every((key) => key in value) &&
+    Object.entries(fields).every(
+      ([key, check]) => !(key in value) || check((value as Record<string, unknown>)[key]),
+    );
+
+/** NUT-18's fields, by their CBOR names, with the type it gives each. */
+const isNut18Request = mapOf({
+  i: text,
+  a: (value) => typeof value === "number" && value >= 0,
+  u: text,
+  s: flag,
+  m: listOf(text),
+  mp: flag,
+  d: text,
+  t: listOf(mapOf({ t: text, a: text, g: tags }, ["t"])),
+  nut10: mapOf({ k: text, d: text, t: tags }, ["k", "d"]),
+});
 
 /**
- * Whether every field read off a decoded request has the type NUT-18 gives
- * it. The SDK's decoder checks the framing, not the fields: a request is
- * untrusted input, and a number where a mint URL or a tag list belongs must
- * end as "not a payment request", never as a thrown error or a field quietly
- * read as absent.
+ * Whether a `creqA`, read as it was written, gives every NUT-18 field the
+ * type the spec does. Checked on the raw CBOR, not on what the SDK decodes:
+ * the SDK turns `t: false` or `nut10: 0` into "not stated", so the request
+ * would read as one to hand over, and it throws nothing a caller could see.
+ * A request is untrusted input: a field of the wrong type ends as "not a
+ * payment request", never as a thrown error or a field read as absent. (Null
+ * fields were dropped when the request was respelled, so they are absent
+ * here; `creqB` cannot write a field of another type.)
  */
-function isWellTyped(decoded: object): boolean {
-  const d = decoded as Record<string, unknown>;
+function isWellTypedCreqA(request: string): boolean {
+  const bytes = base64UrlDecode(request.slice(5));
   return (
-    unlessGiven(d.id, isText) &&
-    unlessGiven(d.unit, isText) &&
-    unlessGiven(d.description, isText) &&
-    unlessGiven(d.singleUse, isFlag) &&
-    unlessGiven(d.mintsPreferred, isFlag) &&
-    unlessGiven(d.mints, (m) => Array.isArray(m) && m.every(isText)) &&
-    unlessGiven(
-      d.transport,
-      (list) =>
-        Array.isArray(list) &&
-        list.every(
-          (t) =>
-            isRecord(t) &&
-            isText(t.type) &&
-            unlessGiven(t.target, isText) &&
-            unlessGiven(t.tags, isTags),
-        ),
-    ) &&
-    unlessGiven(
-      d.nut10,
-      (n) =>
-        isRecord(n) &&
-        isText(n.kind) &&
-        isText(n.data) &&
-        unlessGiven(n.tags, isTags),
-    )
+    bytes !== null &&
+    tryDecode(() => isNut18Request(cborValue(bytes).value)) === true
   );
 }
 
@@ -149,7 +147,7 @@ export function decodePaymentRequestInfo(
     return null;
   }
   const decoded = tryDecode(() => decodePaymentRequest(trimmed));
-  if (!decoded || !isWellTyped(decoded)) {
+  if (!decoded || (/^creqa/i.test(trimmed) && !isWellTypedCreqA(trimmed))) {
     logger.warn("paymentRequest.decode.failed", {
       inputLength: trimmed.length,
     });
@@ -251,10 +249,12 @@ export function paymentRequestDelivery(
 ): PaymentRequestDelivery {
   const transports = info.transports ?? [];
   if (transports.length === 0) return { via: "handOver" };
+  // The first POST transport is the one Coco posts to; it is usable only
+  // when its target is an http(s) URL. One that is not is passed over.
   const post = transports.find((transport) => transport.type === "post");
-  if (post) {
-    const host = tryDecode(() => new URL(post.target).host);
-    return { via: "post", host: host || post.target };
+  const url = post && tryDecode(() => new URL(post.target));
+  if (url && /^https?:$/.test(url.protocol) && url.host) {
+    return { via: "post", host: url.host };
   }
   // Usable: takes NIP-17, and its target names someone a message can go to.
   const nostr = transports.find(
