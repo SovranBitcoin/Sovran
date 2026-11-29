@@ -268,6 +268,7 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
         getSatsPerUnitMinor,
         getDisplayCurrency,
         getPreferredMintUrl: () => useMintStore.getState().selectedMint,
+        getRecentMintUrls: () => useMintStore.getState().recentMints,
         getActiveUnit,
         // The testnut split for the machine's own mint lists (units/accounts).
         isTestnutMint,

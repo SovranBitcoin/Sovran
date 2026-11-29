@@ -119,6 +119,8 @@ export interface WalletContext {
   /** Cached balances by unit, then mint. Optional for legacy single-unit hosts. */
   unitBalances?: Record<string, Record<string, number>>;
   preferredMintUrl?: string;
+  /** Mints the user picked, newest first: the next choices after the preferred one. */
+  recentMintUrls?: readonly string[];
   /**
    * Per-mint NUT-04/NUT-05 payment-method support derived from NUT-06 info.
    *

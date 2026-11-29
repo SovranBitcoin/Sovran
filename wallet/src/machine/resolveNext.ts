@@ -614,6 +614,7 @@ export function resolveNext(
         autoPick = pickPreferredCandidate(
           fullAmountCandidates,
           walletCtx.preferredMintUrl,
+          walletCtx.recentMintUrls,
         );
       } else if (fullAmountCandidates.length === 1) {
         autoPick = fullAmountCandidates[0];

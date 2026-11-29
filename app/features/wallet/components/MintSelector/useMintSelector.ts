@@ -65,6 +65,7 @@ export function useMintSelector({
   const { balances: liveBalances } = useBalanceContext();
 
   const storedSelectedMint = useMintStore((state) => state.selectedMint);
+  const recentMints = useMintStore((state) => state.recentMints);
   const mockMode = useSettingsStore((state) => state.mockMode);
   const defaultMintsSettled = useDefaultMintSetupStore((state) => state.settled);
   const realUnit = toRealUnit(unit);
@@ -74,8 +75,8 @@ export function useMintSelector({
       : amountToNumber(liveBalances.byMintAndUnit?.[url]?.[realUnit]?.total);
 
   // If the caller didn't pin a mint and the stored selection is missing or no
-  // longer trusted, show the highest-balance trusted mint (or first trusted
-  // mint) rather than an empty "no current mint" pill.
+  // longer trusted, show the last mint picked that still is, else the
+  // highest-balance trusted mint, rather than an empty "no current mint" pill.
   const fallbackMintUrl = useMemo(() => {
     if (selectedMintUrl || mints.length === 0) return undefined;
     if (storedSelectedMint && mints.some((m) => m.mintUrl === storedSelectedMint)) return undefined;
@@ -85,9 +86,20 @@ export function useMintSelector({
         balance: mockMode
           ? getMockMintBalance(m.mintUrl, unit)
           : amountToNumber(liveBalances.byMintAndUnit?.[m.mintUrl]?.[realUnit]?.total),
-      }))
+      })),
+      undefined,
+      recentMints
     )?.mintUrl;
-  }, [selectedMintUrl, mints, storedSelectedMint, mockMode, unit, liveBalances, realUnit]);
+  }, [
+    selectedMintUrl,
+    mints,
+    storedSelectedMint,
+    recentMints,
+    mockMode,
+    unit,
+    liveBalances,
+    realUnit,
+  ]);
 
   const mintUrl = selectedMintUrl ?? fallbackMintUrl ?? storedSelectedMint;
   const balance = mintUrl ? balanceFor(mintUrl) : 0;

@@ -356,7 +356,8 @@ export function pickHighestBalanceUnit(
 
 /**
  * The mint to prefer when the user switches to a unit the current preferred
- * mint doesn't support: the trusted mint advertising the unit with the
+ * mint doesn't support: of the trusted mints advertising the unit, the one in
+ * `recent` (newest first) the user picked last, else the one with the
  * highest balance IN THAT UNIT. Null when no trusted mint supports it (the
  * unit may still be reachable via held balances at an untrusted mint).
  */
@@ -368,6 +369,7 @@ export function pickMintForUnit(
   }[],
   unit: string,
   balanceByMint: Record<string, number>,
+  recent: readonly string[] = [],
 ): string | null {
   const normalized = normalizeUnit(unit);
   const candidates = mints.filter((mint) =>
@@ -378,6 +380,10 @@ export function pickMintForUnit(
   if (candidates.length === 0) {
     return null;
   }
+  const picked = recent.find((mintUrl) =>
+    candidates.some((mint) => mint.mintUrl === mintUrl),
+  );
+  if (picked) return picked;
   let best = candidates[0];
   for (const mint of candidates) {
     if (

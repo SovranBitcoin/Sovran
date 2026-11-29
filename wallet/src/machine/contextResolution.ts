@@ -137,6 +137,7 @@ function revalidateMintForAmount(
         const picked = pickPreferredCandidate(
           availableCandidates,
           walletCtx.preferredMintUrl,
+          walletCtx.recentMintUrls,
         );
         if (picked) {
           return { kind: "ok", mintUrl: picked.mintUrl };

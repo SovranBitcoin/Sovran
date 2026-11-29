@@ -784,7 +784,7 @@ export function createSovranNotifications(
     // ── State change notifications ──────────────────────────────────
 
     onPreferredMintChanged: ({ mintUrl }) => {
-      useMintStore.getState().setSelectedMint(mintUrl);
+      useMintStore.getState().pickMint(mintUrl);
     },
 
     onNpcMintChanged: async ({ mintUrl }) => {

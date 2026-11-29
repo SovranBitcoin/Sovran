@@ -190,15 +190,17 @@ export function selectMint(
  * narrowed to mints that support the operation and can cover the amount.
  *
  * Returns the preferred mint when it is among the candidates, otherwise the
+ * one the user picked last (`recent`, newest first), otherwise the
  * highest-balance candidate. Returns `undefined` for an empty list.
  */
 export function pickPreferredCandidate(
   candidates: MintCandidate[],
   preferredMintUrl?: string,
+  recent: readonly string[] = [],
 ): MintCandidate | undefined {
   if (candidates.length === 0) return undefined;
-  if (preferredMintUrl) {
-    const preferred = candidates.find((c) => c.mintUrl === preferredMintUrl);
+  for (const mintUrl of [preferredMintUrl, ...recent]) {
+    const preferred = candidates.find((c) => c.mintUrl === mintUrl);
     if (preferred) return preferred;
   }
   return candidates.reduce((best, c) => (c.balance > best.balance ? c : best));
@@ -223,6 +225,7 @@ export function preselectMintForSend(
   const funded = pickPreferredCandidate(
     getValidMintCandidates(ctx),
     ctx.preferredMintUrl,
+    ctx.recentMintUrls,
   );
   return funded?.mintUrl ?? candidate;
 }
