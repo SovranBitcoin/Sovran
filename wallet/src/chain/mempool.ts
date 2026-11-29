@@ -143,11 +143,6 @@ export async function fetchJson<T>(
 ): Promise<T> {
   const startedAt = Date.now();
   const method = init.method ?? "GET";
-  logger.debug("chain.mempool.fetchJson.start", {
-    where,
-    method,
-    ...summarizeControls(controls),
-  });
   let response: Response;
   try {
     response = await safeFetch(
@@ -164,13 +159,6 @@ export async function fetchJson<T>(
     });
     throw error;
   }
-  logger.debug("chain.mempool.fetchJson.response", {
-    where,
-    method,
-    status: response.status,
-    ok: response.ok,
-    durationMs: Date.now() - startedAt,
-  });
   if (!response.ok) {
     logger.warn("chain.mempool.fetchJson.httpError", {
       where,
@@ -202,11 +190,6 @@ export async function fetchJson<T>(
     });
     throw new Error(`${where} response did not match expected schema`);
   }
-  logger.debug("chain.mempool.fetchJson.done", {
-    where,
-    method,
-    durationMs: Date.now() - startedAt,
-  });
   return parsed.data;
 }
 
@@ -218,11 +201,6 @@ async function fetchText(
 ): Promise<string> {
   const startedAt = Date.now();
   const method = init.method ?? "GET";
-  logger.debug("chain.mempool.fetchText.start", {
-    where,
-    method,
-    ...summarizeControls(controls),
-  });
   let response: Response;
   try {
     response = await safeFetch(
@@ -239,13 +217,6 @@ async function fetchText(
     });
     throw error;
   }
-  logger.debug("chain.mempool.fetchText.response", {
-    where,
-    method,
-    status: response.status,
-    ok: response.ok,
-    durationMs: Date.now() - startedAt,
-  });
   if (!response.ok) {
     logger.warn("chain.mempool.fetchText.httpError", {
       where,
@@ -255,14 +226,7 @@ async function fetchText(
     });
     throw new MempoolHttpError(where, response.status);
   }
-  const text = await response.text();
-  logger.debug("chain.mempool.fetchText.done", {
-    where,
-    method,
-    textLength: text.length,
-    durationMs: Date.now() - startedAt,
-  });
-  return text;
+  return await response.text();
 }
 
 async function fetchMempoolAddressTxs(

@@ -930,7 +930,7 @@ export function createPaymentMachine(
     // Sorted with the SAME comparator the async enrichment uses, so the
     // first painted frame is already in the final order and the enriched
     // rows land without re-shuffling the list.
-    const items = walletCtx.trustedMintUrls
+    return walletCtx.trustedMintUrls
       .map((mintUrl): MintListItem => {
         const balance =
           balanceByCandidate.get(mintUrl) ??
@@ -946,12 +946,6 @@ export function createPaymentMachine(
         };
       })
       .sort(compareMintDisplayOrder);
-    logger.debug("machine.selectMint.fallbackItems", {
-      candidateCount: data.candidates.length,
-      itemCount: items.length,
-      scope: data.scope ?? null,
-    });
-    return items;
   }
 
   function startMintListEnrichment(

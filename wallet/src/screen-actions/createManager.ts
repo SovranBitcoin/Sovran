@@ -208,13 +208,6 @@ export function createScreenActionManager<S extends ScreenType>(
     if (loadingActions.has(action as string)) return;
     if (amountMgr) {
       if (action === "setInput") {
-        logger.debug("screenActionManager.execute.amountInput", {
-          screenType,
-          action,
-          mode: params?.mode,
-          inputLength:
-            typeof params?.input === "string" ? params.input.length : 0,
-        });
         if (params?.mode === "unit" || params?.mode === "fiat") {
           amountMgr.setMode(params.mode);
         }
@@ -224,10 +217,6 @@ export function createScreenActionManager<S extends ScreenType>(
         return;
       }
       if (action === "toggle") {
-        logger.debug("screenActionManager.execute.amountToggle", {
-          screenType,
-          action,
-        });
         amountMgr.toggle();
         notify();
         return;
@@ -285,17 +274,6 @@ export function createScreenActionManager<S extends ScreenType>(
     }
 
     loadingActions.add(action as string);
-    logger.info("screenActionManager.execute.start", {
-      screenType,
-      action,
-      handlerSource: handler
-        ? "wallet"
-        : defaultHandler
-          ? "default"
-          : "builtin",
-      loadingCount: loadingActions.size,
-      ...summarizeParams(params),
-    });
     notify();
 
     try {
@@ -312,15 +290,6 @@ export function createScreenActionManager<S extends ScreenType>(
         ...(params ?? {}),
       };
       await effectiveHandler(ctx);
-      logger.info("screenActionManager.execute.done", {
-        screenType,
-        action,
-        handlerSource: handler
-          ? "wallet"
-          : defaultHandler
-            ? "default"
-            : "builtin",
-      });
     } catch (error) {
       logger.warn("screenActionManager.execute.failed", {
         screenType,
@@ -335,11 +304,6 @@ export function createScreenActionManager<S extends ScreenType>(
       throw error;
     } finally {
       loadingActions.delete(action as string);
-      logger.debug("screenActionManager.execute.clearLoading", {
-        screenType,
-        action,
-        loadingCount: loadingActions.size,
-      });
       notify();
     }
   };
@@ -347,12 +311,6 @@ export function createScreenActionManager<S extends ScreenType>(
   const getEntry = (): Record<string, unknown> | null => getEffectiveEntry();
 
   const setEntry = (newEntry: Record<string, unknown>): void => {
-    logger.info("screenActionManager.setEntry", {
-      screenType,
-      id: newEntry?.id,
-      type: newEntry?.type,
-      state: newEntry?.state,
-    });
     entry = newEntry;
     notify();
   };
@@ -662,9 +620,6 @@ export function shouldApplyEntryUpdate(
     const cq = getStringField(currentEntry, "quoteId");
     const uq = getStringField(updatedEntry, "quoteId");
     if (cq && uq && cq === uq) {
-      logger.info("shouldApplyEntryUpdate.mint.matchByQuoteId", {
-        quoteId: cq,
-      });
       return true;
     }
 
@@ -675,9 +630,6 @@ export function shouldApplyEntryUpdate(
       getStringField(getMetadata(updatedEntry), "operationId") ??
       getStringField(updatedEntry, "operationId");
     if (co && uo && co === uo) {
-      logger.info("shouldApplyEntryUpdate.mint.matchByOperationId", {
-        operationId: co,
-      });
       return true;
     }
   }
@@ -744,10 +696,6 @@ export function shouldApplyEntryUpdate(
 
     const isPreview = currentId?.startsWith("receive-") ?? false;
     if (!isPreview) {
-      logger.info("shouldApplyEntryUpdate.receive.notPreview", {
-        currentId,
-        updatedId,
-      });
       return false;
     }
 
@@ -755,14 +703,7 @@ export function shouldApplyEntryUpdate(
     const um = getStringField(updatedEntry, "mintUrl");
     const ca = getNumberField(currentEntry, "amount");
     const ua = getNumberField(updatedEntry, "amount");
-    const matched = !!cm && cm === um && typeof ca === "number" && ca === ua;
-    logger.info("shouldApplyEntryUpdate.receivePreviewMatch", {
-      matched,
-      mintUrlMatch: cm === um,
-      amountFrom: ca,
-      amountTo: ua,
-    });
-    return matched;
+    return !!cm && cm === um && typeof ca === "number" && ca === ua;
   }
 
   return false;
@@ -829,13 +770,6 @@ export function mergeEntryUpdate(
           delete record[key];
         }
       }
-      logger.info("mergeEntryUpdate.state.resolvedBy", {
-        resolvedBy: "rank",
-        flow,
-        currentState,
-        updatedState,
-        resolved,
-      });
     }
   }
 

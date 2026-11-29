@@ -77,21 +77,12 @@ function resolveForSingleOption(
   option: PaymentOption,
   detectors: Detectors,
 ): ResolvedIntent {
-  logger.debug("intent.singleOption.start", summarizeOption(option));
   switch (option.kind) {
     case "ecashToken":
       return { type: "receiveToken", option };
 
     case "paymentRequest": {
       const info = detectors.getPaymentRequestInfo(option.value);
-      logger.debug("intent.singleOption.paymentRequest.info", {
-        decoded: !!info,
-        mintCount: info?.mints.length ?? 0,
-        hasAmount: info?.amount != null,
-        unit: info?.unit ?? "sat",
-        transportTypes:
-          info?.transports?.map((transport) => transport.type) ?? [],
-      });
       return {
         type: "sendPaymentRequest",
         option,
@@ -125,16 +116,6 @@ export function resolveIntent(
   detectors: Detectors,
   ctx?: WalletContext,
 ): ResolvedIntent {
-  logger.debug("intent.resolve.start", {
-    parsedType: parsed.type,
-    container: parsed.container,
-    optionCount: parsed.options.length,
-    optionKinds: parsed.options.map((option) => option.kind),
-    warningCount: parsed.warnings.length,
-    errorCount: parsed.errors.length,
-    hasWalletContext: !!ctx,
-  });
-
   if (parsed.errors.length > 0) {
     const intent: ResolvedIntent = {
       type: "ignore",
@@ -158,30 +139,17 @@ export function resolveIntent(
         }));
 
     const intent: ResolvedIntent = { type: "chooseOption", options: annotated };
-    logger.info("intent.resolve.result", {
-      intentType: intent.type,
-      ...summarizeIntent(intent),
-    });
     return intent;
   }
 
   // Single option → direct intent
   if (parsed.options.length === 1) {
-    const intent = resolveForSingleOption(parsed.options[0], detectors);
-    logger.info("intent.resolve.result", {
-      intentType: intent.type,
-      ...summarizeIntent(intent),
-    });
-    return intent;
+    return resolveForSingleOption(parsed.options[0], detectors);
   }
 
   // Non-payment intents
   if (parsed.type === "mintUrl" && parsed.mintUrl) {
     const intent: ResolvedIntent = { type: "openMint", url: parsed.mintUrl };
-    logger.info("intent.resolve.result", {
-      intentType: intent.type,
-      ...summarizeIntent(intent),
-    });
     return intent;
   }
 
@@ -195,10 +163,6 @@ export function resolveIntent(
       pubkeyHex: identity?.pubkeyHex ?? "",
       ...(identity?.p2pkPubkey ? { p2pkPubkey: identity.p2pkPubkey } : {}),
     };
-    logger.info("intent.resolve.result", {
-      intentType: intent.type,
-      ...summarizeIntent(intent),
-    });
     return intent;
   }
 

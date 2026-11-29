@@ -1,5 +1,4 @@
 import { getPaymentCopy, type PaymentCopyKey } from "../copy";
-import { logger } from "../logger";
 import { isSendTokenCancelled, isSendTokenComplete } from "./filters";
 
 type SendTokenReachabilityStatus =
@@ -49,13 +48,6 @@ function isActiveSendToken(
   return !isSendTokenComplete(entry) && !isSendTokenCancelled(entry);
 }
 
-function summarizeState(
-  entry: SendTokenStateEntry | null | undefined,
-): string | null {
-  if (!entry) return null;
-  return typeof entry.state === "string" ? entry.state : typeof entry.state;
-}
-
 function buildWarningCopy(
   copyKeys: SendTokenWarningCopyKeys,
 ): SendTokenWarningCopy {
@@ -70,14 +62,7 @@ export function shouldShowMintOfflineWarning(
   mintWasOffline: boolean | undefined,
 ): boolean {
   const active = isActiveSendToken(entry);
-  const shouldShow = mintWasOffline === true && active;
-  logger.debug("history.sendTokenWarning.mintOffline", {
-    state: summarizeState(entry),
-    mintWasOffline: mintWasOffline === true,
-    active,
-    shouldShow,
-  });
-  return shouldShow;
+  return mintWasOffline === true && active;
 }
 
 export function getSendTokenReachabilityWarning(
@@ -85,45 +70,20 @@ export function getSendTokenReachabilityWarning(
   options: SendTokenReachabilityWarningOptions,
 ): SendTokenWarningCopy | null {
   if (shouldShowMintOfflineWarning(entry, options.mintWasOffline)) {
-    logger.info("history.sendTokenWarning.result", {
-      reason: "mint-offline",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus ?? null,
-    });
     return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintOffline);
   }
 
   if (!isActiveSendToken(entry)) {
-    logger.debug("history.sendTokenWarning.result", {
-      reason: "inactive",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus ?? null,
-    });
     return null;
   }
 
   if (options.reachabilityStatus === "device-offline") {
-    logger.info("history.sendTokenWarning.result", {
-      reason: "device-offline",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus,
-    });
     return buildWarningCopy(SEND_TOKEN_WARNING_COPY.deviceOffline);
   }
 
   if (options.reachabilityStatus === "mint-unreachable") {
-    logger.info("history.sendTokenWarning.result", {
-      reason: "mint-unreachable",
-      state: summarizeState(entry),
-      reachabilityStatus: options.reachabilityStatus,
-    });
     return buildWarningCopy(SEND_TOKEN_WARNING_COPY.mintUnreachable);
   }
 
-  logger.debug("history.sendTokenWarning.result", {
-    reason: "none",
-    state: summarizeState(entry),
-    reachabilityStatus: options.reachabilityStatus ?? null,
-  });
   return null;
 }

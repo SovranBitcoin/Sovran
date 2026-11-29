@@ -24,7 +24,7 @@ import type {
   CreateAmountActionManagerConfig,
   QuickSendSuggestion,
 } from '../amount-actions/types';
-import { logger, notifyQuietly } from '../logger';
+import { notifyQuietly } from '../logger';
 import {
   createAmountEntryMethodContext,
   getUnitAmountEnvelope,
@@ -93,16 +93,6 @@ function summarizeEntryParam(
     hasMeltTarget: normalized.some((key) => key.includes('melttarget')),
     hasQuoteId: normalized.some((key) => key.includes('quoteid')),
     hasOperationId: normalized.some((key) => key.includes('operationid')),
-  };
-}
-
-function summarizeHandlerMap(
-  handlers: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const names = Object.keys(handlers ?? {}).sort();
-  return {
-    handlerCount: names.length,
-    handlerNames: names,
   };
 }
 
@@ -359,18 +349,6 @@ function buildScreenSession(
   subscriptionBusRef: ColadaRefs['subscriptionBusRef'],
 ): ScreenActionSession<ScreenType> {
   const subscriptionBus = subscriptionBusRef.current;
-  logger.info('react.useScreenActions.session.create', {
-    screenType: args.screenType,
-    isAmountEntry: args.isAmountEntry,
-    ...summarizeEntryParam(args.entryParam),
-    ...summarizeHandlerMap(
-      args.handlers as Record<string, unknown> | undefined,
-    ),
-    defaultHandlerCount: Object.keys(args.defaultHandlers ?? {}).length,
-    hasBridge: !!args.screenActionsBridge,
-    hasSubscriptionBus: !!subscriptionBus,
-    hasAmountConfig: !!args.amountConfig,
-  });
   return createScreenActionSession({
     screenType: args.screenType,
     handlers: args.handlers,
@@ -529,20 +507,11 @@ export function useScreenActions(
   const snapshotKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    logger.debug('react.useScreenActions.entrySeed', {
-      screenType,
-      isAmountEntry,
-      ...summarizeEntryParam(entryParam),
-    });
     session.setEntrySeed(entryParam);
   }, [entryParam, isAmountEntry, screenType, session]);
 
   useEffect(() => {
     return () => {
-      logger.info('react.useScreenActions.session.dispose', {
-        screenType,
-        isAmountEntry,
-      });
       session.dispose();
     };
   }, [isAmountEntry, screenType, session]);
@@ -584,19 +553,6 @@ export function useScreenActions(
     });
     if (snapshotKeyRef.current === key) return;
     snapshotKeyRef.current = key;
-    logger.debug('react.useScreenActions.snapshot', {
-      screenType,
-      isAmountEntry,
-      hasError: !!snapshot.error,
-      errorLength: snapshot.error?.length ?? 0,
-      hasMintUrl: !!snapshot.mintUrl,
-      mintUrlLength: snapshot.mintUrl?.length ?? 0,
-      hasSource: !!snapshot.source,
-      sourceLength: snapshot.source?.length ?? 0,
-      suggestionCount: snapshot.suggestions.length,
-      ...summarizeEntryParam(snapshot.entry),
-      ...actionSummary,
-    });
   }, [isAmountEntry, screenType, snapshot]);
 
   const actions = useMemo(() => {

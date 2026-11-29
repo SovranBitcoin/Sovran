@@ -29,10 +29,6 @@ export function getOnchainConfirmationProgress(
   requiredConfirmations = DEFAULT_ONCHAIN_REQUIRED_CONFIRMATIONS,
 ): OnchainConfirmationProgress | null {
   if (!summary) {
-    logger.debug("chain.onchain.confirmationProgress.result", {
-      reason: "missing-summary",
-      requiredConfirmations,
-    });
     return null;
   }
 
@@ -45,12 +41,6 @@ export function getOnchainConfirmationProgress(
   const hasConfirmedPayment = summary.confirmedTxCount > 0;
 
   if (!hasUnconfirmedPayment && !hasConfirmedPayment) {
-    logger.debug("chain.onchain.confirmationProgress.result", {
-      reason: "no-payment",
-      requiredConfirmations: normalizedRequired,
-      unconfirmedTxCount: summary.unconfirmedTxCount,
-      confirmedTxCount: summary.confirmedTxCount,
-    });
     return null;
   }
 
@@ -96,7 +86,6 @@ export function parseOutpoint(
   const txid = outpoint.slice(0, idx).trim().toLowerCase();
   const vout = Number(outpoint.slice(idx + 1).trim());
   if (!/^[0-9a-f]{64}$/.test(txid) || !Number.isInteger(vout) || vout < 0) {
-    logger.debug("chain.onchain.parseOutpoint.result", { reason: "malformed" });
     return null;
   }
   return { txid, vout };
@@ -114,10 +103,6 @@ export function buildOnchainConfirmationProgressFromTx(
   requiredConfirmations = DEFAULT_ONCHAIN_REQUIRED_CONFIRMATIONS,
 ): OnchainConfirmationProgress | null {
   if (!status) {
-    logger.debug("chain.onchain.confirmationProgressFromTx.result", {
-      reason: "no-tx-status",
-      requiredConfirmations,
-    });
     return null;
   }
   const normalizedRequired =

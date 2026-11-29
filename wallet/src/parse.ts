@@ -91,48 +91,6 @@ function sortOptions(options: PaymentOption[]): PaymentOption[] {
   );
 }
 
-function summarizeOptions(options: PaymentOption[]): {
-  kind: PaymentOptionKind;
-  source: PaymentOption["source"];
-  paramKey: string | null;
-  hasAmount: boolean;
-}[] {
-  return options.map((option) => ({
-    kind: option.kind,
-    source: option.source,
-    paramKey: option.paramKey ?? null,
-    hasAmount: option.amount != null,
-  }));
-}
-
-function logParseResult(
-  stage: string,
-  result: ParsedPaymentInput,
-): ParsedPaymentInput {
-  logger.debug("parse.paymentInput.result", {
-    stage,
-    rawLength: result.raw.length,
-    normalizedLength: result.normalized.length,
-    type: result.type,
-    container: result.container,
-    optionCount: result.options.length,
-    options: summarizeOptions(result.options),
-    warningCount: result.warnings.length,
-    errorCount: result.errors.length,
-    warnings: result.warnings,
-    errors: result.errors,
-    bip321ParamKeys: result.bip321
-      ? Object.keys(result.bip321.params)
-      : undefined,
-    unsupportedParamKeyCount: result.bip321?.unsupportedParamKeys.length,
-    unsupportedRequiredParamKeyCount:
-      result.bip321?.unsupportedRequiredParamKeys.length,
-    hasMintUrl: !!result.mintUrl,
-    hasNpub: !!result.npub,
-  });
-  return result;
-}
-
 function firstOrNull(values?: string[]): string | null {
   return values && values.length > 0 ? values[0] : null;
 }
@@ -311,16 +269,7 @@ function extractOptions(
     }
   }
 
-  const sorted = sortOptions(options);
-  logger.debug("parse.extractOptions.result", {
-    source,
-    paramKey,
-    inputLength: raw.length,
-    variantCount: variants.length,
-    optionCount: sorted.length,
-    options: summarizeOptions(sorted),
-  });
-  return sorted;
+  return sortOptions(options);
 }
 
 // ---------------------------------------------------------------------------
@@ -374,9 +323,6 @@ function parseBip321Container(input: string): Bip321Container | null {
       params[key].push(value);
     }
   } catch {
-    logger.debug("parse.bip321.fallbackParser", {
-      inputLength: trimmed.length,
-    });
     const [beforeQuery, query = ""] = trimmed.split("?");
     address = beforeQuery.replace(/^bitcoin:/i, "").trim() || null;
 
@@ -423,15 +369,8 @@ export function parsePaymentInput(
   const warnings: string[] = [];
   const errors: string[] = [];
 
-  logger.debug("parse.paymentInput.start", {
-    rawLength: rawInput.length,
-    normalizedLength: normalized.length,
-    isBip321: normalized.toLowerCase().startsWith("bitcoin:"),
-    isUr: normalized.toLowerCase().startsWith("ur:"),
-  });
-
   if (!normalized) {
-    return logParseResult("empty", {
+    return {
       raw: rawInput,
       normalized,
       type: "unknown",
@@ -439,12 +378,12 @@ export function parsePaymentInput(
       options: [],
       warnings,
       errors: ["Empty input"],
-    });
+    };
   }
 
   // UR animated QR fragments — signal to the caller, don't parse further
   if (normalized.toLowerCase().startsWith("ur:")) {
-    return logParseResult("ur_fragment", {
+    return {
       raw: rawInput,
       normalized,
       type: "ur",
@@ -452,7 +391,7 @@ export function parsePaymentInput(
       options: [],
       warnings,
       errors,
-    });
+    };
   }
 
   // BIP-321 container
@@ -512,10 +451,6 @@ export function parsePaymentInput(
     }
 
     if (bip321.unsupportedParamKeys.length > 0) {
-      logger.info("parse.bip321.unsupportedParams", {
-        keys: bip321.unsupportedParamKeys,
-        count: bip321.unsupportedParamKeys.length,
-      });
       warnings.push(
         `Ignored unsupported bitcoin params: ${bip321.unsupportedParamKeys.join(", ")}`,
       );
@@ -549,7 +484,7 @@ export function parsePaymentInput(
       warnings,
       errors,
     };
-    return logParseResult("bip321", result);
+    return result;
   }
 
   // A bare compressed P2PK key IS a nostr identity — same x coordinate, just
@@ -562,7 +497,7 @@ export function parsePaymentInput(
     const pubkeyHex = p2pkPubkey.slice(2);
     const npubFromKey = detectors.parseNpub(pubkeyHex);
     if (npubFromKey) {
-      return logParseResult("p2pk_pubkey", {
+      return {
         raw: rawInput,
         normalized,
         type: "npub",
@@ -577,7 +512,7 @@ export function parsePaymentInput(
         },
         warnings,
         errors,
-      });
+      };
     }
   }
 
@@ -585,7 +520,7 @@ export function parsePaymentInput(
   // bech32-shaped and can otherwise look like loose testnet base58 addresses.
   const npub = detectors.parseNpub(normalized);
   if (npub) {
-    return logParseResult("npub", {
+    return {
       raw: rawInput,
       normalized,
       type: "npub",
@@ -595,11 +530,11 @@ export function parsePaymentInput(
       nostr: nostrIdentityFromNpub(npub, normalized),
       warnings,
       errors,
-    });
+    };
   }
 
   if (looksLikeBitcoinAddress(normalized)) {
-    return logParseResult("standalone_onchain", {
+    return {
       raw: rawInput,
       normalized,
       type: "payment",
@@ -615,7 +550,7 @@ export function parsePaymentInput(
       ],
       warnings,
       errors,
-    });
+    };
   }
 
   // Standalone supported payment types
@@ -630,7 +565,7 @@ export function parsePaymentInput(
       warnings,
       errors,
     };
-    return logParseResult("standalone_payment", result);
+    return result;
   }
 
   // Mint URL — Cashu mint traffic carries blinded messages, signatures, and
@@ -651,7 +586,7 @@ export function parsePaymentInput(
       }
       if (!host.endsWith(".onion")) {
         logger.warn("parse.mintUrl.insecureHttp", { host });
-        return logParseResult("mint_insecure_http", {
+        return {
           raw: rawInput,
           normalized,
           type: "unknown",
@@ -659,10 +594,10 @@ export function parsePaymentInput(
           options: [],
           warnings,
           errors: [...errors, "MINT_INSECURE_HTTP"],
-        });
+        };
       }
     }
-    return logParseResult("mint_url", {
+    return {
       raw: rawInput,
       normalized,
       type: "mintUrl",
@@ -671,7 +606,7 @@ export function parsePaymentInput(
       mintUrl: normalized,
       warnings,
       errors,
-    });
+    };
   }
 
   const result: ParsedPaymentInput = {
@@ -683,5 +618,5 @@ export function parsePaymentInput(
     warnings,
     errors,
   };
-  return logParseResult("unknown", result);
+  return result;
 }

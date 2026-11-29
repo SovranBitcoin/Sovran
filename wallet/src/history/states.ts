@@ -16,8 +16,6 @@
 // and two of those copies had real bugs (rolled_back published as UNPAID;
 // no rank guard against out-of-order live events).
 
-import { logger } from "../logger";
-
 type TimelineFlow = "mint" | "melt" | "send" | "receive";
 
 const TERMINAL_FAILURE_STATES = new Set([
@@ -100,41 +98,17 @@ export function normalizeTimelineMintState(
   rawState: string,
   remoteState?: unknown,
 ): string {
-  let timelineState: string;
-  let reason: string;
-  if (rawState === "finalized") {
-    timelineState = "ISSUED";
-    reason = "finalized-alias";
-  } else if (rawState === "executing") {
-    timelineState = "PAID";
-    reason = "executing-alias";
-  } else if (rawState === "failed") {
-    timelineState = MINT_FAILED_STATE;
-    reason = "failed-alias";
-  } else if (isMintQuoteStateValue(remoteState) && rawState !== "ISSUED") {
+  if (rawState === "finalized") return "ISSUED";
+  if (rawState === "executing") return "PAID";
+  if (rawState === "failed") return MINT_FAILED_STATE;
+  if (isMintQuoteStateValue(remoteState) && rawState !== "ISSUED") {
     // The mint having ISSUED is not the wallet having the ecash: coco puts an
     // operation back to `pending` when issued outputs cannot be restored. Only
     // the operation finishing says the funds arrived, so a remote ISSUED on an
     // unfinished operation proves the payment and nothing more.
-    timelineState = remoteState === "ISSUED" ? "PAID" : remoteState;
-    reason = "remote-state";
-  } else if (rawState === "pending") {
-    timelineState = "UNPAID";
-    reason = "pending-alias";
-  } else if (isMintQuoteStateValue(rawState)) {
-    timelineState = rawState;
-    reason = "native-state";
-  } else {
-    timelineState = rawState;
-    reason = "unknown-state";
+    return remoteState === "ISSUED" ? "PAID" : remoteState;
   }
-  logger.debug("history.timeline.mintState.result", {
-    rawState,
-    remoteState: remoteState ?? null,
-    timelineState,
-    reason,
-  });
-  return timelineState;
+  return rawState === "pending" ? "UNPAID" : rawState;
 }
 
 /** The melt-quote state the timeline renders. Unknown values fall to UNPAID. */

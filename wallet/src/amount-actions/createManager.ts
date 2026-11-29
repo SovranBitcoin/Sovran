@@ -147,20 +147,6 @@ export function createAmountActionManager(
   let prevComputeLogKey: string | null = null;
   const listeners = new Set<() => void>();
 
-  logger.info('amountActions.manager.create', {
-    hasInitialMintUrl: !!getMintUrl(),
-    initialMintUrlLength: getMintUrl()?.length ?? 0,
-    offlineOptimizationIsGetter: typeof offlineOptimization === 'function',
-    unitIsGetter: typeof unit === 'function',
-    unit: lastUnit,
-    fiatCurrencyIsGetter: typeof fiatCurrency === 'function',
-    fiatSymbolIsGetter: typeof fiatSymbol === 'function',
-    hasFiatCurrency: !!getFiatCurrency(),
-    hasFiatSymbol: !!getFiatSymbol(),
-    hasAmountEnvelope: !!getAmountEnvelope,
-    suggestionsDisabled,
-  });
-
   /**
    * A unit switch mid-entry (account switcher, or the mint change following
    * pickHighestBalanceUnit) resets the draft: "1.5" must never be
@@ -170,12 +156,6 @@ export function createAmountActionManager(
   function ensureUnitCurrent(): void {
     const unitNow = getUnit();
     if (unitNow === lastUnit) return;
-    logger.info('amount.unit.reset', {
-      from: lastUnit,
-      to: unitNow,
-      hadInput: rawInput.length > 0,
-      previousMode: inputMode,
-    });
     lastUnit = unitNow;
     rawInput = '';
     inputMode = 'unit';
@@ -231,16 +211,6 @@ export function createAmountActionManager(
       fiatSymbol: getFiatSymbol(),
       config: quickSendConfig ?? undefined,
     });
-    // Logged so we can verify the "Send all" suggestion's amount matches the
-    // actual sum of available proofs. Mismatches indicate the wallet's
-    // proofAmounts cache is stale relative to coco's proof state.
-    const sendAll = result.find((s) => s.sendAll);
-    logger.info('amountActions.suggestion.derive', {
-      proofCount: proofs.length,
-      spendableTotal: proofs.reduce((a, b) => a + b, 0),
-      unit: unitNow,
-      displayedSendAll: sendAll?.amount.value ?? null,
-    });
     sugCache = { sig, price, unit: unitNow, result };
     return result;
   }
@@ -250,11 +220,6 @@ export function createAmountActionManager(
     // already promotes a new ref only when the resolution actually changed,
     // so notifying here without clearing the cache lets useSyncExternalStore
     // skip re-renders for setInput calls that produce structurally equal output.
-    logger.debug('amountActions.notify', {
-      listenerCount: listeners.size,
-      inputMode,
-      rawInputLength: rawInput.length,
-    });
     for (const fn of listeners) fn();
   }
 
@@ -437,34 +402,6 @@ export function createAmountActionManager(
     });
     if (computeLogKey !== prevComputeLogKey) {
       prevComputeLogKey = computeLogKey;
-      logger.info('amountActions.compute.result', {
-        inputMode: result.inputMode,
-        rawInputLength: result.rawInput.length,
-        numericValue: result.numericValue,
-        effectiveAmountValue: result.effectiveAmount.value,
-        effectiveAmountUnit: result.effectiveAmount.unit,
-        displayAmount: result.displayAmount,
-        hasDisplayFiat: result.displayFiat != null,
-        displayFiat: result.displayFiat,
-        autoOptimized: result.autoOptimized,
-        canSendOffline: result.canSendOffline,
-        unit: result.unit,
-        keyboardUnit: result.keyboardUnit,
-        hasSecondaryDisplay: result.secondaryDisplay != null,
-        hasFiatCurrency: result.fiatCurrency != null,
-        hasFiatSymbol: result.fiatSymbol != null,
-        btcPrice,
-        offlineOptimization: offlineOpt,
-        fiatToggleAvailable,
-        fiatToggleActive,
-        clampedToCap,
-        inputCapValue: inputCap?.value ?? null,
-        hasMintUrl: !!mintUrl,
-        mintUrlLength: mintUrl?.length ?? 0,
-        proofCount: proofAmounts.length,
-        proofTotal,
-        suggestionCount: suggestions.length,
-      });
     }
 
     computeCache = { key: computeKey, result };
@@ -495,20 +432,7 @@ export function createAmountActionManager(
     if (cap != null && rawToMinor(input) > cap) {
       next = capToRawInput(cap);
       clamped = true;
-      logger.info('amount.input.clamped', {
-        cap,
-        unit: getUnit(),
-        inputMode,
-        rejectedLength: input.length,
-      });
     }
-    logger.info('amountActions.setInput', {
-      previousRawInputLength: rawInput.length,
-      nextRawInputLength: next.length,
-      unchanged: next === rawInput,
-      clamped,
-      inputMode,
-    });
     rawInput = next;
     clampedToCap = clamped;
     notify();
@@ -517,29 +441,11 @@ export function createAmountActionManager(
   const setMode = (mode: AmountInputMode): void => {
     ensureUnitCurrent();
     if (mode === 'fiat' && !hasFiatToggleNow()) {
-      logger.info('amountActions.setMode.skipped', {
-        reason: 'fiat-toggle-unavailable',
-        requestedMode: mode,
-        inputMode,
-        unit: getUnit(),
-        rawInputLength: rawInput.length,
-      });
       return;
     }
     if (mode === inputMode) {
-      logger.debug('amountActions.setMode.skipped', {
-        reason: 'already-selected',
-        requestedMode: mode,
-        inputMode,
-        rawInputLength: rawInput.length,
-      });
       return;
     }
-    logger.info('amountActions.setMode.done', {
-      previousMode: inputMode,
-      nextMode: mode,
-      rawInputLength: rawInput.length,
-    });
     inputMode = mode;
     // Don't notify — caller will follow with setInput.
   };
@@ -547,28 +453,15 @@ export function createAmountActionManager(
   const toggle = (): void => {
     ensureUnitCurrent();
     if (!hasFiatToggleNow()) {
-      logger.info('amountActions.toggle.skipped', {
-        reason: 'fiat-toggle-unavailable',
-        inputMode,
-        unit: getUnit(),
-        rawInputLength: rawInput.length,
-      });
       return;
     }
 
     const btcPrice = getBtcPrice();
     if (btcPrice <= 0) {
-      logger.info('amountActions.toggle.skipped', {
-        reason: 'btc-price-unavailable',
-        inputMode,
-        rawInputLength: rawInput.length,
-        btcPrice,
-      });
       return;
     }
 
     const current = inspect();
-    const previousMode = inputMode;
 
     if (inputMode === 'unit') {
       // sat → fiat: convert current sats to fiat display value
@@ -591,29 +484,13 @@ export function createAmountActionManager(
         rawInput = '';
       }
     }
-    logger.info('amountActions.toggle.done', {
-      previousMode,
-      nextMode: inputMode,
-      previousRawInputLength: current.rawInput.length,
-      nextRawInputLength: rawInput.length,
-      btcPrice,
-      effectiveAmountValue: current.effectiveAmount.value,
-      hasDisplayFiat: current.displayFiat != null,
-      displayFiat: current.displayFiat,
-    });
     notify();
   };
 
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
-    logger.debug('amountActions.subscribe', {
-      listenerCount: listeners.size,
-    });
     return () => {
       listeners.delete(listener);
-      logger.debug('amountActions.unsubscribe', {
-        listenerCount: listeners.size,
-      });
     };
   };
 

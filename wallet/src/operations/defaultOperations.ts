@@ -136,9 +136,6 @@ async function findSendHistoryEntryByOperationId(
   mgr: Manager,
   operationId: string,
 ): Promise<string | null> {
-  logger.debug("operations.history.send.lookup.start", {
-    operationId,
-  });
   // Coco derives modern history directly from its operation projection.
   // Read this operation by its canonical history ID instead of scanning a page.
   const found = await mgr.history.getHistoryEntryById(
@@ -146,11 +143,6 @@ async function findSendHistoryEntryByOperationId(
   );
   const entry =
     found?.type === "send" && found.operationId === operationId ? found : null;
-  logger.debug("operations.history.send.lookup.done", {
-    operationId,
-    found: !!entry,
-    entryState: entry?.state ?? null,
-  });
   return entry ? JSON.stringify(entry) : null;
 }
 

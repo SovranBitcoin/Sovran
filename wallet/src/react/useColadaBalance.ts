@@ -170,10 +170,6 @@ function createBalanceStore(
           if (published && sameBreakdown(published, next)) continue;
           published = next;
           publish(next);
-          logger.debug("balance.breakdown.reload", {
-            unit,
-            mintCount: Object.keys(next.byMint).length,
-          });
         }
       }
       running = false;

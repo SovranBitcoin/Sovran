@@ -1,5 +1,5 @@
 import { resolveIntent } from "../intent";
-import { logger, mintUrlFields } from "../logger";
+import { logger } from "../logger";
 import { createAmountEntryMethodContext } from "../mint-capabilities";
 import { parsePaymentInput } from "../parse";
 import { isValidSatAmount } from "../guards";
@@ -130,10 +130,6 @@ function handleExecute(
 ): TransitionResult {
   const parsed = parsePaymentInput(input, detectors);
   const intent = resolveIntent(parsed, detectors, walletCtx);
-  logger.info("transitions.execute", {
-    parsedType: parsed.type,
-    intentType: intent.type,
-  });
 
   const ctx: FlowContext = {
     parsed,
@@ -380,12 +376,6 @@ function handleAmountEntered(
   walletCtx: WalletContext,
   enableEcashSendMemo: boolean,
 ): TransitionResult {
-  logger.info("transitions.amountEntered", {
-    amount: event.amount,
-    unit: event.unit ?? null,
-    ...mintUrlFields(event.mintUrl),
-    destination: event.destination ?? currentCtx.destination,
-  });
   // The amount screen resolves in the active unit, so a mismatch means a
   // stale draft crossed a unit switch. Reject rather than book a usd amount
   // into a sat flow (or vice versa).
@@ -523,7 +513,6 @@ function resolveLockPatch(
     };
   }
   if (requested === null) {
-    logger.info("transitions.amountEntered.lockCleared");
     return { p2pkLock: undefined, p2pkLockPubkey: undefined };
   }
   const lock = normalizeP2pkLock(requested);
@@ -536,10 +525,6 @@ function resolveLockPatch(
     });
     return null;
   }
-  logger.info("transitions.amountEntered.lockSet", {
-    hasLocktime: !!lock.locktimeSec,
-    refundKeyCount: lock.refundKeys?.length ?? 0,
-  });
   return { p2pkLock: lock, p2pkLockPubkey: lock.pubkey };
 }
 
@@ -549,13 +534,6 @@ function handleMintSelected(
   walletCtx: WalletContext,
   enableEcashSendMemo: boolean,
 ): TransitionResult {
-  logger.info("transitions.mintSelected", {
-    ...mintUrlFields(event.mintUrl),
-    amount: event.amount,
-    destination: event.destination ?? currentCtx.destination,
-    scope: event.scope,
-  });
-
   // A persist-only-scoped selection only sets which mint backs the npub.cash
   // address ('npc') or a receive rail's standing quote ('bolt12'/'onchain').
   // The wallet persists it via `onNpcMintChanged` / `onReceiveMethodMintChanged`
@@ -742,14 +720,6 @@ export function transition(
     case "REQUEST_MINT_SELECTOR":
       return stamp(requestMintSelector(event, currentCtx, walletCtx));
     case "START_SEND_ECASH":
-      logger.info("transitions.startSendEcash", {
-        unit,
-        offline: offline ?? false,
-        hasMeltTarget: !!event.meltTarget,
-        recipientPubkeyPresent: !!event.recipientPubkey,
-        recipientProfilePresent: !!event.recipientProfile,
-        p2pkLockPubkeyPresent: !!(event.p2pkLock ?? event.p2pkLockPubkey),
-      });
       return stamp(
         startSendEcashFlow(walletCtx, unit, {
           offline,
@@ -775,10 +745,6 @@ export function transition(
       return stamp(startSendFlow(unit));
     case "START_RECEIVE_LIGHTNING":
       const receiveLightning = startReceiveLightningFlow(walletCtx, unit);
-      logger.info("transitions.startReceiveLightning", {
-        unit,
-        ...mintUrlFields(receiveLightning.context.mintUrl),
-      });
       return stamp(receiveLightning);
     case "START_RECEIVE":
       return stamp(startReceiveFlow(walletCtx, unit));

@@ -21,7 +21,6 @@
 import type { HistoryEntry } from "@cashu/coco-core";
 
 import { getPaymentCopy } from "../copy";
-import { logger } from "../logger";
 import { isOnchainHistoryEntry } from "./filters";
 import {
   isTerminalFailureState,
@@ -306,17 +305,7 @@ export function transactionHeaderTitle(
       ? "receivePerson"
       : "payPerson"
     : rail;
-  const title = group
+  return group
     ? getPaymentCopy(`header.${group}.${phase}` as const, { name })
     : "";
-  logger.debug("history.header.title", {
-    type: String(entry?.type ?? ""),
-    state: String(entry?.state ?? ""),
-    rail: rail ?? null,
-    phase,
-    fromTimeline: !!timeline,
-    named: !!name,
-    title,
-  });
-  return title;
 }

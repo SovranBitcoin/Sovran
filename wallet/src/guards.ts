@@ -33,50 +33,6 @@ export function isValidSatAmount(n: unknown): n is number {
   );
 }
 
-function summarizeIntent(intent: ResolvedIntent): Record<string, unknown> {
-  switch (intent.type) {
-    case "receiveToken":
-      return {
-        optionKind: intent.option.kind,
-        optionSource: intent.option.source,
-      };
-    case "sendPaymentRequest":
-      return {
-        optionKind: intent.option.kind,
-        optionSource: intent.option.source,
-        requestedMintCount: intent.info.mints.length,
-        hasAmount: intent.info.amount != null,
-        unit: intent.info.unit,
-        transportTypes:
-          intent.info.transports?.map((transport) => transport.type) ?? [],
-      };
-    case "meltLightningInvoice":
-    case "meltBolt12Offer":
-    case "meltLightningAddress":
-    case "meltLnurlp":
-    case "meltOnchainAddress":
-      return {
-        optionKind: intent.option.kind,
-        optionSource: intent.option.source,
-        hasAmount: intent.option.amount != null,
-      };
-    case "openMint":
-      return { hasUrl: !!intent.url };
-    case "openProfile":
-      // Booleans only — a pubkey is public, but logging identities by default
-      // turns a diagnostic log into a contact graph.
-      return { hasNpub: !!intent.npub, fromP2pkKey: !!intent.p2pkPubkey };
-    case "chooseOption":
-      return {
-        optionCount: intent.options.length,
-        optionKinds: intent.options.map((option) => option.option.kind),
-        statuses: intent.options.map((option) => option.status),
-      };
-    case "ignore":
-      return { reasonCode: intent.reason.code };
-  }
-}
-
 function summarizeGuards(results: GuardResult[]): {
   guard: string;
   passed: boolean;
@@ -98,13 +54,6 @@ export function validateIntent(
   ctx: WalletContext,
 ): GuardResult[] {
   const results: GuardResult[] = [];
-  logger.debug("guards.validateIntent.start", {
-    intentType: intent.type,
-    trustedMintCount: ctx.trustedMintUrls.length,
-    balanceMintCount: Object.keys(ctx.mintBalances).length,
-    proofMintCount: Object.keys(ctx.proofAmounts).length,
-    ...summarizeIntent(intent),
-  });
 
   switch (intent.type) {
     case "sendPaymentRequest": {

@@ -22,7 +22,6 @@
 import * as nip19 from 'nostr-tools/nip19';
 import { getConversationKey } from 'nostr-tools/nip44';
 import { parseLightningAddress } from './lnurl';
-import { logger } from './logger';
 import { fetchNip05Pubkey } from './nip05';
 import { type RequestControls } from './safeFetch';
 
@@ -82,9 +81,5 @@ export async function resolveRecipientPubkey(
 ): Promise<string | null> {
   if (!parseLightningAddress(meltTarget)) return null;
 
-  const nip05 = await fetchNip05Pubkey(meltTarget, controls);
-  if (nip05) {
-    logger.debug('recipient.resolved.nip05');
-  }
-  return nip05;
+  return await fetchNip05Pubkey(meltTarget, controls);
 }

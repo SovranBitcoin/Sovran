@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import type { Manager } from "@cashu/coco-core";
-import { logger, setLogger, type CocoLogger } from "../logger";
+import { setLogger, type CocoLogger } from "../logger";
 import type { MachineOperations } from "../machine/types";
 import type {
   MintCatalogEntry,
@@ -148,25 +148,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
 
   if (config.logger) setLogger(config.logger);
 
-  logger.info("core.createColada.start", {
-    unit: config.unit ?? "sat",
-    hasLogger: !!config.logger,
-    hasOfflineGetter: !!config.getOffline,
-    hasLocaleGetter: !!config.getLocale,
-    hasBtcPriceGetter: !!config.getBtcPrice,
-    hasDisplayCurrencyGetter: !!config.getDisplayCurrency,
-    enableEcashSendMemo: config.enableEcashSendMemo === true,
-    hasPreferredMintGetter: !!config.getPreferredMintUrl,
-    hasFetchMintCatalog: !!config.fetchMintCatalog,
-    hasFetchMintInfo: !!config.fetchMintInfo,
-    hasEnrichMintReviewInfo: !!enrichMintReviewInfo,
-    hasSendNostrDM: !!sendNostrDM,
-    hasMockPaymentRequestFlag: !!config.shouldMockFailPaymentRequest,
-    hasMockMeltFlag: !!config.shouldMockFailMelt,
-    hasMockSendFlag: !!config.shouldMockFailSend,
-    lightningTimeoutMs: config.lightningTimeoutMs ?? null,
-  });
-
   const tracker = createWalletContextTracker(manager, {
     getPreferredMintUrl: config.getPreferredMintUrl,
     getActiveUnit: config.getActiveUnit,
@@ -201,14 +182,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
       return readHeldNotes(request);
     };
   }
-  logger.info("core.createColada.operations.ready", {
-    operationCount: Object.keys(operations).length,
-    hasExecuteSend: !!operations.executeSend,
-    hasExecuteOfflineSend: !!operations.executeOfflineSend,
-    hasExecuteMelt: !!operations.executeMelt,
-    hasExecutePaymentRequest: !!operations.executePaymentRequest,
-    hasExecuteNfcSend: !!operations.executeNfcSend,
-  });
 
   return {
     config,
@@ -217,7 +190,6 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     subscribeWalletContext: tracker.subscribe,
     operations,
     dispose: () => {
-      logger.info("core.createColada.dispose");
       tracker.dispose();
     },
   };

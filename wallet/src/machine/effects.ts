@@ -1100,12 +1100,6 @@ function buildMintUnreachableContextPatch(args: {
     !args.shouldCreateLocalTokenFirst;
 
   if (!mintUnreachableConfirmed || args.context.mintUnreachableConfirmed) {
-    logger.debug('effects.mintUnreachablePatch.skipped', {
-      mintUnreachableConfirmed,
-      alreadyConfirmed: args.context.mintUnreachableConfirmed === true,
-      forceLocalSend: args.forceLocalSend,
-      shouldCreateLocalTokenFirst: args.shouldCreateLocalTokenFirst,
-    });
     return undefined;
   }
 

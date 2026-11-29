@@ -13,10 +13,8 @@ import {
   buildMethodAwareMintCandidates,
   hasMintSupportingMethod,
 } from "./mint-capabilities";
-import { logger } from "./logger";
 import type {
   PaymentOption,
-  PaymentOptionKind,
   WalletContext,
   Detectors,
   PaymentRequestInfo,
@@ -302,30 +300,6 @@ const PROMOTION_SORT: Partial<Record<PaymentOption["kind"], number>> = {
 // Annotate a single option
 // ---------------------------------------------------------------------------
 
-function summarizeOption(option: PaymentOption): {
-  kind: PaymentOptionKind;
-  source: PaymentOption["source"];
-  paramKey: string | null;
-  hasAmount: boolean;
-} {
-  return {
-    kind: option.kind,
-    source: option.source,
-    paramKey: option.paramKey ?? null,
-    hasAmount: option.amount != null,
-  };
-}
-
-function summarizeContext(ctx: WalletContext): Record<string, unknown> {
-  return {
-    trustedMintCount: ctx.trustedMintUrls.length,
-    balanceMintCount: Object.keys(ctx.mintBalances).length,
-    proofMintCount: Object.keys(ctx.proofAmounts).length,
-    hasPreferredMint: !!ctx.preferredMintUrl,
-    hasMethodCapabilities: !!ctx.mintMethodCapabilities,
-  };
-}
-
 function annotateOption(
   option: PaymentOption,
   options: PaymentOption[],
@@ -335,7 +309,6 @@ function annotateOption(
 ): AnnotatedOption {
   const rules = RULES_BY_KIND[option.kind];
   if (!rules) {
-    logger.debug("annotate.option.noRules", summarizeOption(option));
     return { option, status: "available", reason: null };
   }
 
@@ -343,38 +316,17 @@ function annotateOption(
     option.kind === "paymentRequest"
       ? detectors.getPaymentRequestInfo(option.value)
       : null;
-  logger.debug("annotate.option.start", {
-    ...summarizeOption(option),
-    competingOptionKinds: options.map((candidate) => candidate.kind),
-    ruleCount: rules.length,
-    paymentRequestInfo: info
-      ? {
-          mintCount: info.mints.length,
-          hasAmount: info.amount != null,
-          unit: info.unit,
-          transportTypes:
-            info.transports?.map((transport) => transport.type) ?? [],
-        }
-      : null,
-  });
 
   if (
     option.kind === "paymentRequest" &&
     paymentRequestShouldPreferLightning(option, options, info)
   ) {
-    logger.info("annotate.option.preferLightning", summarizeOption(option));
     return { option, status: "available", reason: null };
   }
 
-  for (const [ruleIndex, rule] of rules.entries()) {
+  for (const rule of rules) {
     if (rule.applies(option, ctx, info)) {
       const reason = rule.reason(option, ctx, info, locale);
-      logger.info("annotate.option.ruleMatched", {
-        ...summarizeOption(option),
-        ruleIndex,
-        status: rule.status,
-        reasonCode: reason?.code,
-      });
       return {
         option,
         status: rule.status,
@@ -383,7 +335,6 @@ function annotateOption(
     }
   }
 
-  logger.info("annotate.option.defaultAvailable", summarizeOption(option));
   return { option, status: "available", reason: null };
 }
 
@@ -397,13 +348,6 @@ export function annotateOptions(
   detectors: Detectors,
   locale: string = "en",
 ): AnnotatedOption[] {
-  logger.debug("annotate.options.start", {
-    optionCount: options.length,
-    options: options.map(summarizeOption),
-    locale,
-    ...summarizeContext(ctx),
-  });
-
   const annotated = options
     .map((o) => annotateOption(o, options, ctx, detectors, locale))
     .sort((a, b) => STATUS_SORT[a.status] - STATUS_SORT[b.status]);
@@ -435,14 +379,5 @@ export function annotateOptions(
     result = annotated;
   }
 
-  logger.info("annotate.options.result", {
-    optionCount: result.length,
-    hasRecommended: result.some((option) => option.status === "recommended"),
-    options: result.map((option) => ({
-      ...summarizeOption(option.option),
-      status: option.status,
-      reasonCode: option.reason?.code,
-    })),
-  });
   return result;
 }

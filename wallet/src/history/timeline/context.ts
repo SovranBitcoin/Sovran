@@ -36,16 +36,8 @@ function getBip321OnchainAddress(value: string): string | null {
 
   try {
     const parsed = parsePaymentInput(value, defaultDetectors);
-    const address =
-      parsed.options.find((option) => option.kind === "onchainAddress")
+    return parsed.options.find((option) => option.kind === "onchainAddress")
         ?.value ?? null;
-    logger.debug("history.timeline.bip321.parse", {
-      inputLength: value.length,
-      optionCount: parsed.options.length,
-      hasOnchainAddress: !!address,
-      addressLength: address?.length ?? null,
-    });
-    return address;
   } catch {
     logger.warn("history.timeline.bip321.parseFailed", {
       inputLength: value.length,
@@ -58,10 +50,6 @@ export function getHistoryEntryOnchainMintAddress(
   entry: HistoryEntry | null | undefined,
 ): string | null {
   if (!entry || entry.type !== "mint") {
-    logger.debug("history.timeline.onchainMintAddress.result", {
-      reason: !entry ? "missing-entry" : "wrong-type",
-      type: entry?.type ?? null,
-    });
     return null;
   }
 
@@ -74,46 +62,20 @@ export function getHistoryEntryOnchainMintAddress(
   if (meta?.method === "onchain" && typeof metadataAddress === "string") {
     const address = metadataAddress.trim();
     if (address) {
-      logger.debug("history.timeline.onchainMintAddress.result", {
-        reason: "metadata",
-        type: entry.type,
-        state: String((entry as EntryRecord).state ?? ""),
-        addressLength: address.length,
-      });
       return address;
     }
   }
 
   const paymentRequest = (entry as EntryRecord).paymentRequest;
   if (typeof paymentRequest !== "string") {
-    logger.debug("history.timeline.onchainMintAddress.result", {
-      reason: "missing-payment-request",
-      type: entry.type,
-      state: String((entry as EntryRecord).state ?? ""),
-    });
     return null;
   }
   const address = paymentRequest.trim();
   const bip321Address = getBip321OnchainAddress(address);
   if (bip321Address) {
-    logger.debug("history.timeline.onchainMintAddress.result", {
-      reason: "bip321",
-      type: entry.type,
-      state: String((entry as EntryRecord).state ?? ""),
-      paymentRequestLength: address.length,
-      addressLength: bip321Address.length,
-    });
     return bip321Address;
   }
-  const directAddress = looksLikeBitcoinAddress(address) ? address : null;
-  logger.debug("history.timeline.onchainMintAddress.result", {
-    reason: directAddress ? "direct-address" : "not-onchain",
-    type: entry.type,
-    state: String((entry as EntryRecord).state ?? ""),
-    paymentRequestLength: address.length,
-    addressLength: directAddress?.length ?? null,
-  });
-  return directAddress;
+  return looksLikeBitcoinAddress(address) ? address : null;
 }
 
 /** The recipient bitcoin address of an onchain MELT (send) history entry, or
@@ -139,31 +101,13 @@ export function getOnchainConfirmationInfo(
   progress: OnchainConfirmationProgress,
 ): string {
   if (progress.hasUnconfirmedPayment && progress.currentConfirmations == null) {
-    logger.debug("history.timeline.onchainConfirmationInfo.result", {
-      reason: "waiting-first-confirmation",
-      currentConfirmations: progress.currentConfirmations,
-      requiredConfirmations: progress.requiredConfirmations,
-      isSatisfied: progress.isSatisfied,
-    });
     return getPaymentCopy("timeline.onchain.waitingFirstConfirmation");
   }
 
   if (progress.currentConfirmations == null) {
-    logger.debug("history.timeline.onchainConfirmationInfo.result", {
-      reason: "confirmed-no-count",
-      currentConfirmations: progress.currentConfirmations,
-      requiredConfirmations: progress.requiredConfirmations,
-      isSatisfied: progress.isSatisfied,
-    });
     return getPaymentCopy("timeline.onchain.paymentConfirmed");
   }
 
-  logger.debug("history.timeline.onchainConfirmationInfo.result", {
-    reason: "counted-confirmations",
-    currentConfirmations: progress.currentConfirmations,
-    requiredConfirmations: progress.requiredConfirmations,
-    isSatisfied: progress.isSatisfied,
-  });
   return getPaymentCopy("timeline.onchain.confirmations", {
     current: progress.currentConfirmations,
     required: progress.requiredConfirmations,
@@ -177,17 +121,9 @@ export function onchainPaidStepType(
   // received, so promote the step from 'next-pending' to 'current'. That lets
   // the connector line from "Waiting for payment" fill into "Payment received"
   // even though issuance is still pending the remaining confirmations.
-  const stepType =
-    progress?.currentConfirmations != null && progress.currentConfirmations >= 1
+  return progress?.currentConfirmations != null && progress.currentConfirmations >= 1
       ? "current"
       : "next-pending";
-  logger.debug("history.timeline.onchainPaidStepType.result", {
-    stepType,
-    currentConfirmations: progress?.currentConfirmations ?? null,
-    requiredConfirmations: progress?.requiredConfirmations ?? null,
-    isSatisfied: progress?.isSatisfied ?? null,
-  });
-  return stepType;
 }
 
 export function mintHistoryEntryExpired(
@@ -195,10 +131,6 @@ export function mintHistoryEntryExpired(
   currentTimeMs?: number,
 ): boolean {
   if (!historyEntry.paymentRequest) {
-    logger.debug("history.timeline.mintExpired.result", {
-      reason: "missing-payment-request",
-      expired: false,
-    });
     return false;
   }
 
@@ -214,14 +146,7 @@ export function mintHistoryEntryExpired(
   const timestampSec = decoded.timestampSec ?? 0;
   const expiresAt = (timestampSec + expirySec) * 1000;
 
-  const expired = (currentTimeMs ?? Date.now()) > expiresAt;
-  logger.debug("history.timeline.mintExpired.result", {
-    reason: "decoded",
-    expired,
-    expirySec,
-    paymentRequestLength: historyEntry.paymentRequest.length,
-  });
-  return expired;
+  return (currentTimeMs ?? Date.now()) > expiresAt;
 }
 
 type MintTimelineState = MintQuoteState | typeof FAILED_STATE | string;

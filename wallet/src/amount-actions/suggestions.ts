@@ -18,7 +18,6 @@ import {
   minorToRawInput,
   unitSymbol as symbolForUnit,
 } from "../formatting/units";
-import { logger } from "../logger";
 import type { QuickSendConfig, QuickSendSuggestion } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -157,13 +156,6 @@ function computeFiatUnitSuggestions(
     sendAll: true,
   });
 
-  logger.info("amount.suggestions.result", {
-    unit,
-    totalBalance,
-    collected: all.length,
-    totalSuggestions: picked.length,
-    includesSendAll: true,
-  });
   return picked;
 }
 
@@ -187,28 +179,12 @@ export function computeQuickSendSuggestions(
   const satTargets = config?.satTargets ?? DEFAULT_SAT_TARGETS;
   const limit = config?.limit ?? DEFAULT_LIMIT;
 
-  logger.debug("amount.suggestions.start", {
-    proofCount: proofAmounts.length,
-    unit,
-    hasBtcPrice: btcPrice > 0,
-    hasFiatCurrency: !!fiatCurrency,
-    hasFiatSymbol: !!fiatSymbol,
-    fiatTargetCount: fiatTargets.length,
-    satTargetCount: satTargets.length,
-    limit,
-  });
-
   if (proofAmounts.length === 0) {
-    logger.debug("amount.suggestions.empty", { reason: "no_proofs" });
     return [];
   }
 
   const totalBalance = proofAmounts.reduce((a, b) => a + b, 0);
   if (totalBalance <= 0) {
-    logger.debug("amount.suggestions.empty", {
-      reason: "non_positive_balance",
-      proofCount: proofAmounts.length,
-    });
     return [];
   }
 
@@ -244,11 +220,6 @@ export function computeQuickSendSuggestions(
       });
     }
   }
-  logger.debug("amount.suggestions.fiat.collected", {
-    enabled: hasFiat,
-    totalBalance,
-    collected: allFiat.length,
-  });
 
   // Collect ALL achievable sat suggestions
   const allSat: QuickSendSuggestion[] = [];
@@ -271,10 +242,6 @@ export function computeQuickSendSuggestions(
       amount: { value: satTarget, unit: "sat" },
     });
   }
-  logger.debug("amount.suggestions.sat.collected", {
-    totalBalance,
-    collected: allSat.length,
-  });
 
   // Small wallets with odd denominations compose almost no round targets —
   // fill the sat category with amounts that ARE composable so quick-send is
@@ -317,15 +284,5 @@ export function computeQuickSendSuggestions(
     });
   }
 
-  logger.info("amount.suggestions.result", {
-    unit,
-    totalBalance,
-    fiatCollected: allFiat.length,
-    satCollected: allSat.length,
-    pickedFiat: pickedFiat.length,
-    pickedSat: pickedSat.length,
-    totalSuggestions: sorted.length,
-    includesSendAll: totalBalance > 0,
-  });
   return sorted;
 }

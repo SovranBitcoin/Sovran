@@ -204,21 +204,6 @@ const ColadaContext = createContext<ColadaContextValue | null>(null);
 
 const EMPTY_SCREEN_ACTIONS = {} as ScreenActionHandlerMap;
 
-function summarizeWalletContext(
-  context: WalletContext,
-): Record<string, unknown> {
-  return {
-    trustedMintCount: context.trustedMintUrls.length,
-    balanceMintCount: Object.keys(context.mintBalances).length,
-    proofMintCount: Object.keys(context.proofAmounts).length,
-    readyProofCount: Object.values(context.proofAmounts).reduce(
-      (sum, proofs) => sum + proofs.length,
-      0,
-    ),
-    hasPreferredMint: !!context.preferredMintUrl,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
@@ -557,9 +542,6 @@ export function ColadaProvider({
       getOptionDismiss: () => optionDismissRef.current,
     });
     setHandlers(bound);
-    logger.debug("react.provider.handlers.bound", {
-      handlerCount: Object.keys(bound).length,
-    });
   }, [handlersFactory, machine, optionDismissRef, setHandlers]);
 
   // The effect below intentionally re-runs on the URL alone: `deepLinks` is a
@@ -593,21 +575,11 @@ export function ColadaProvider({
       ...(deepLinks.customSchemes ?? []).map((s) => s.toLowerCase()),
     ]);
     if (!accepted.has(scheme)) {
-      logger.debug("deepLink.ignored", {
-        reason: "scheme_not_accepted",
-        scheme,
-        hostLength: host.length,
-      });
       return;
     }
 
     const ignored = new Set(deepLinks.ignoredHosts ?? []);
     if (ignored.has(host)) {
-      logger.debug("deepLink.ignored", {
-        reason: "host_ignored",
-        scheme,
-        hostLength: host.length,
-      });
       return;
     }
 
@@ -801,10 +773,6 @@ export function usePaymentFlowMachine({
   // shared provider state with values that were never committed.
   useEffect(() => {
     ctx.bindings.setWalletContext(walletContext);
-    logger.debug("react.paymentFlowMachine.bindContext", {
-      unit: unit ?? null,
-      ...summarizeWalletContext(walletContext),
-    });
     if (unit === undefined) return;
     // Released when this binder unmounts (or changes unit), so a stale
     // explicit unit can't leak into a later flow's reset. The release is this
@@ -814,13 +782,8 @@ export function usePaymentFlowMachine({
 
   useEffect(() => {
     ctx.bindings.setOptionDismiss(onOptionDismiss);
-    logger.debug("react.paymentFlowMachine.bindOptionDismiss", {
-      hasOptionDismiss: !!onOptionDismiss,
-    });
     return () => {
-      if (ctx.bindings.clearOptionDismiss(onOptionDismiss)) {
-        logger.debug("react.paymentFlowMachine.clearOptionDismiss");
-      }
+      ctx.bindings.clearOptionDismiss(onOptionDismiss);
     };
   }, [ctx, onOptionDismiss]);
 

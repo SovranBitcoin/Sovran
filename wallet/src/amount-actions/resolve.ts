@@ -45,16 +45,6 @@ export function resolveAmount(input: ResolveAmountInput): CoreAmountResolution {
     btcPrice,
     offlineOptimization,
   } = input;
-  logger.debug("amount.resolve.start", {
-    inputMode,
-    rawInputLength: rawInput.length,
-    numericValue,
-    unit,
-    proofCount: proofAmounts.length,
-    proofTotal: proofAmounts.reduce((sum, amount) => sum + amount, 0),
-    hasBtcPrice: btcPrice > 0,
-    offlineOptimization,
-  });
 
   if (numericValue <= 0) {
     const result: CoreAmountResolution = {
@@ -67,11 +57,6 @@ export function resolveAmount(input: ResolveAmountInput): CoreAmountResolution {
       displayAmount: 0,
       autoOptimized: false,
     };
-    logger.debug("amount.resolve.zero", {
-      inputMode,
-      unit,
-      rawInputLength: rawInput.length,
-    });
     return result;
   }
 
@@ -134,12 +119,6 @@ function resolveSatUnitMode(
     displayAmount: sats,
     autoOptimized: false,
   };
-  logger.debug("amount.resolve.sat.result", {
-    sats,
-    displayFiat,
-    canSendOffline,
-    proofCount: proofAmounts.length,
-  });
   return result;
 }
 
@@ -174,13 +153,6 @@ function resolveFiatUnitMode(
     displayAmount: minor,
     autoOptimized: false,
   };
-  logger.debug("amount.resolve.fiatUnit.result", {
-    unit,
-    majorValue,
-    minor,
-    canSendOffline,
-    proofCount: proofAmounts.length,
-  });
   return result;
 }
 
@@ -229,12 +201,6 @@ function resolveFiatDisplayMode(
       displayAmount: centerSats,
       autoOptimized: false,
     };
-    logger.debug("amount.resolve.fiat.noOfflineOptimization", {
-      fiatAmount,
-      centerSats,
-      proofCount: proofAmounts.length,
-      offlineOptimization,
-    });
     return result;
   }
 
@@ -256,13 +222,6 @@ function resolveFiatDisplayMode(
       displayAmount: fiatResult.matchedSatoshis,
       autoOptimized: fiatResult.matchedSatoshis !== centerSats,
     };
-    logger.debug("amount.resolve.fiat.offlineMatch", {
-      fiatAmount,
-      centerSats,
-      matchedSatoshis: fiatResult.matchedSatoshis,
-      autoOptimized: result.autoOptimized,
-      proofCount: proofAmounts.length,
-    });
     return result;
   }
 
@@ -278,12 +237,6 @@ function resolveFiatDisplayMode(
     displayAmount: centerSats,
     autoOptimized: false,
   };
-  logger.debug("amount.resolve.fiat.fallbackCenter", {
-    fiatAmount,
-    centerSats,
-    canSendOffline: composition.exactMatch,
-    proofCount: proofAmounts.length,
-  });
   return result;
 }
 

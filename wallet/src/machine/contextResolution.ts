@@ -7,7 +7,7 @@ import {
 } from "../mint-capabilities";
 import { localizeReason } from "../formatting/locales";
 import { isValidSatAmount } from "../guards";
-import { logger, mintUrlFields } from "../logger";
+import { logger } from "../logger";
 import {
   getValidMintCandidates,
   pickPreferredCandidate,
@@ -45,97 +45,6 @@ interface ContextResolutionResult<S extends FlowStep = FlowStep> {
   data: StepDataMap[S];
 }
 
-function summarizeContext(ctx: FlowContext): Record<string, unknown> {
-  return {
-    destination: ctx.destination,
-    ...mintUrlFields(ctx.mintUrl),
-    unit: ctx.unit,
-    amount: ctx.amount,
-    offline: !!ctx.offline,
-    source: ctx.source,
-    supportedMintCount: ctx.supportedMintUrls?.length ?? 0,
-    hasPaymentRequest: !!ctx.paymentRequest,
-    paymentRequestLength: ctx.paymentRequest?.length,
-    hasMeltTarget: !!ctx.meltTarget,
-    meltTargetLength: ctx.meltTarget?.length,
-    hasP2pkLock: !!ctx.p2pkLockPubkey,
-    hasMemo: !!ctx.memo,
-    sendMemoHandled: !!ctx.sendMemoHandled,
-    hasRecipientPubkey: !!ctx.recipientPubkey,
-    hasRecipientProfile: !!ctx.recipientProfile,
-    mintQuoteMethod: ctx.mintQuoteMethod,
-    meltQuoteMethod: ctx.meltQuoteMethod,
-  };
-}
-
-function summarizeCandidates(
-  candidates: MintCandidate[],
-): Record<string, unknown>[] {
-  return candidates.map((candidate) => ({
-    ...mintUrlFields(candidate.mintUrl),
-    balance: candidate.balance,
-    status: candidate.status,
-    reasonCode: candidate.reason?.code,
-  }));
-}
-
-function summarizeResultData(
-  result: ContextResolutionResult,
-): Record<string, unknown> {
-  const data = result.data as Record<string, unknown>;
-  const suggestions = data.suggestions as
-    { roundDown?: unknown; roundUp?: unknown } | undefined;
-  const methodRequirement = data.methodRequirement as
-    MintMethodRequirement | undefined;
-  const candidates = Array.isArray(data.candidates)
-    ? (data.candidates as MintCandidate[])
-    : [];
-  return {
-    dataHasMintUrl: typeof data.mintUrl === "string",
-    dataMintUrlLength:
-      typeof data.mintUrl === "string" ? data.mintUrl.length : undefined,
-    dataAmount: typeof data.amount === "number" ? data.amount : undefined,
-    dataUnit: typeof data.unit === "string" ? data.unit : undefined,
-    candidateCount: candidates.length || undefined,
-    candidates: candidates.length ? summarizeCandidates(candidates) : undefined,
-    errorCode: typeof data.code === "string" ? data.code : undefined,
-    hasPaymentRequest: typeof data.paymentRequest === "string",
-    paymentRequestLength:
-      typeof data.paymentRequest === "string"
-        ? data.paymentRequest.length
-        : undefined,
-    hasMeltTarget: typeof data.meltTarget === "string",
-    meltTargetLength:
-      typeof data.meltTarget === "string" ? data.meltTarget.length : undefined,
-    proofCount: Array.isArray(data.proofAmounts)
-      ? data.proofAmounts.length
-      : undefined,
-    hasRoundDown: !!suggestions?.roundDown,
-    hasRoundUp: !!suggestions?.roundUp,
-    scope: data.scope,
-    methodRequirement: methodRequirement
-      ? {
-          operation: methodRequirement.operation,
-          method: methodRequirement.method,
-          unit: methodRequirement.unit,
-        }
-      : undefined,
-  };
-}
-
-function logContextResult<S extends FlowStep>(
-  reason: string,
-  result: ContextResolutionResult<S>,
-): ContextResolutionResult<S> {
-  logger.info("contextResolution.result", {
-    reason,
-    step: result.step,
-    ...summarizeContext(result.context),
-    ...summarizeResultData(result),
-  });
-  return result;
-}
-
 function needsSpendableBalance(destination: Destination): boolean {
   return destination !== "mintQuote";
 }
@@ -147,54 +56,32 @@ function buildMethodCandidates(
   allowedMints: string[] | undefined,
   destination: Destination,
 ): MintCandidate[] {
-  const candidates = buildMethodAwareMintCandidates(walletCtx, requirement, {
+  return buildMethodAwareMintCandidates(walletCtx, requirement, {
     amount,
     allowedMints,
     requireBalance: needsSpendableBalance(destination),
   });
-  logger.debug("contextResolution.methodCandidates", {
-    destination,
-    amount,
-    allowedMintCount: allowedMints?.length ?? 0,
-    operation: requirement.operation,
-    method: requirement.method,
-    unit: requirement.unit,
-    candidateCount: candidates.length,
-    availableCount: candidates.filter(
-      (candidate) => candidate.status !== "disabled",
-    ).length,
-  });
-  return candidates;
 }
 
 function hideMethodUnsupportedCandidates(
   candidates: MintCandidate[],
 ): MintCandidate[] {
-  const filtered = candidates.filter((candidate) => {
+  return candidates.filter((candidate) => {
     const code = candidate.reason?.code;
     return (
       code !== "MINT_METHOD_DISABLED" && code !== "MINT_METHOD_UNSUPPORTED"
     );
   });
-  logger.debug("contextResolution.hideUnsupportedCandidates", {
-    before: candidates.length,
-    after: filtered.length,
-  });
-  return filtered;
 }
 
 function hasOnlyBalanceFailures(candidates: MintCandidate[]): boolean {
-  const result =
+  return (
     candidates.length > 0 &&
     candidates.every((candidate) => {
       const code = candidate.reason?.code;
       return code === "INSUFFICIENT_BALANCE" || code === "NO_BALANCE";
-    });
-  logger.debug("contextResolution.onlyBalanceFailures", {
-    candidateCount: candidates.length,
-    result,
-  });
-  return result;
+    })
+  );
 }
 
 function isMintValidForFlow(
@@ -206,22 +93,9 @@ function isMintValidForFlow(
   ctx: FlowContext,
 ): boolean {
   if (!walletCtx.trustedMintUrls.includes(mintUrl)) {
-    logger.debug("contextResolution.mintInvalid", {
-      reason: "not_trusted",
-      ...mintUrlFields(mintUrl),
-      destination,
-      amount,
-    });
     return false;
   }
   if (supportedMintUrls?.length && !supportedMintUrls.includes(mintUrl)) {
-    logger.debug("contextResolution.mintInvalid", {
-      reason: "not_supported_by_request",
-      ...mintUrlFields(mintUrl),
-      destination,
-      amount,
-      supportedMintCount: supportedMintUrls.length,
-    });
     return false;
   }
   const requirement = methodRequirementForDestination(
@@ -237,54 +111,17 @@ function isMintValidForFlow(
       amount,
     );
     if (unavailableReason != null) {
-      logger.debug("contextResolution.mintInvalid", {
-        reason: "method_unavailable",
-        reasonCode: unavailableReason.code,
-        ...mintUrlFields(mintUrl),
-        destination,
-        amount,
-        operation: requirement.operation,
-        method: requirement.method,
-        unit: requirement.unit,
-      });
       return false;
     }
   }
   if (!needsSpendableBalance(destination)) {
-    logger.debug("contextResolution.mintValid", {
-      ...mintUrlFields(mintUrl),
-      destination,
-      amount,
-      reason: "no_spendable_balance_needed",
-    });
     return true;
   }
   const balance = walletCtx.mintBalances[mintUrl] ?? 0;
   if (amount != null && amount > 0) {
-    const result = balance >= amount;
-    logger.debug(
-      result ? "contextResolution.mintValid" : "contextResolution.mintInvalid",
-      {
-        reason: result ? "sufficient_balance" : "insufficient_balance",
-        ...mintUrlFields(mintUrl),
-        destination,
-        amount,
-        balance,
-      },
-    );
-    return result;
+    return balance >= amount;
   }
-  const result = balance > 0;
-  logger.debug(
-    result ? "contextResolution.mintValid" : "contextResolution.mintInvalid",
-    {
-      reason: result ? "positive_balance" : "no_balance",
-      ...mintUrlFields(mintUrl),
-      destination,
-      balance,
-    },
-  );
-  return result;
+  return balance > 0;
 }
 
 function buildSelectMintRedirect(
@@ -326,15 +163,6 @@ function buildSelectMintRedirect(
       methodRequirement: requirement ?? undefined,
     },
   };
-  logger.info("contextResolution.selectMintRedirect", {
-    destination,
-    amount,
-    inputCandidateCount: candidates.length,
-    finalCandidateCount: finalCandidates.length,
-    method: requirement?.method,
-    operation: requirement?.operation,
-    candidates: summarizeCandidates(finalCandidates),
-  });
   return result;
 }
 
@@ -354,15 +182,6 @@ function revalidateMintForAmount(
     ctx,
     ctx.unit,
   );
-  logger.debug("contextResolution.revalidate.start", {
-    destination,
-    amount,
-    hasCurrentMint: !!currentMint,
-    currentMintUrlLength: currentMint?.length ?? 0,
-    supportedMintCount: ctx.supportedMintUrls?.length ?? 0,
-    method: requirement?.method,
-    operation: requirement?.operation,
-  });
   if (
     currentMint &&
     isMintValidForFlow(
@@ -374,12 +193,6 @@ function revalidateMintForAmount(
       ctx,
     )
   ) {
-    logger.info("contextResolution.revalidate.ok", {
-      reason: "current_mint_valid",
-      destination,
-      amount,
-      ...mintUrlFields(currentMint),
-    });
     return { kind: "ok", mintUrl: currentMint };
   }
 
@@ -404,28 +217,9 @@ function revalidateMintForAmount(
           walletCtx.preferredMintUrl,
         );
         if (picked) {
-          logger.info("contextResolution.revalidate.ok", {
-            reason:
-              picked.mintUrl === walletCtx.preferredMintUrl
-                ? "preferred_melt_candidate"
-                : "highest_balance_melt_candidate",
-            destination,
-            amount,
-            ...mintUrlFields(picked.mintUrl),
-            method: requirement.method,
-            candidateCount: availableCandidates.length,
-          });
           return { kind: "ok", mintUrl: picked.mintUrl };
         }
       }
-      logger.info("contextResolution.revalidate.redirect", {
-        reason: "method_candidates_need_selection",
-        destination,
-        amount,
-        candidateCount: methodCandidates.length,
-        availableCount: availableCandidates.length,
-        method: requirement.method,
-      });
       return {
         kind: "redirect",
         result: buildSelectMintRedirect(
@@ -486,16 +280,6 @@ function revalidateMintForAmount(
   switch (selection.type) {
     case "selected":
       if (currentMint && selection.mintUrl !== currentMint) {
-        logger.info("contextResolution.revalidate.redirect", {
-          reason: "selected_mint_changed",
-          destination,
-          amount,
-          hasCurrentMint: !!currentMint,
-          currentMintUrlLength: currentMint?.length ?? 0,
-          hasSelectedMint: !!selection.mintUrl,
-          selectedMintUrlLength: selection.mintUrl.length,
-          fullAmountCandidateCount: fullAmountCandidates.length,
-        });
         return {
           kind: "redirect",
           result: buildSelectMintRedirect(
@@ -509,20 +293,8 @@ function revalidateMintForAmount(
           ),
         };
       }
-      logger.info("contextResolution.revalidate.ok", {
-        reason: "selected_mint",
-        destination,
-        amount,
-        ...mintUrlFields(selection.mintUrl),
-      });
       return { kind: "ok", mintUrl: selection.mintUrl };
     case "selectionNeeded":
-      logger.info("contextResolution.revalidate.redirect", {
-        reason: "selection_needed",
-        destination,
-        amount,
-        candidateCount: selection.validMints.length,
-      });
       return {
         kind: "redirect",
         result: buildSelectMintRedirect(
@@ -542,13 +314,6 @@ function revalidateMintForAmount(
         preferredMintUrl: walletCtx.preferredMintUrl,
       });
       if (fallback) {
-        logger.info("contextResolution.revalidate.redirect", {
-          reason: "choose_amount_fallback",
-          destination,
-          amount,
-          ...mintUrlFields(fallback.mintUrl),
-          proofCount: fallback.proofAmounts.length,
-        });
         return {
           kind: "redirect",
           result: {
@@ -604,10 +369,6 @@ export function requestMintSelector(
     currentCtx.destination && !persistOnly
       ? currentCtx
       : ({ unit: currentCtx.unit } as FlowContext);
-  logger.debug("contextResolution.requestMintSelector.start", {
-    scope: event.scope,
-    ...summarizeContext(ctx),
-  });
 
   const amount = ctx.amount;
   // Receive-rail scopes carry their method requirement directly (the rail IS
@@ -690,7 +451,7 @@ export function requestMintSelector(
       ? scopedCandidates
       : accountMintCandidates(walletCtx, scopedCandidates);
 
-  return logContextResult("request_mint_selector", {
+  return {
     step: "selectMint",
     context: ctx,
     data: {
@@ -706,7 +467,7 @@ export function requestMintSelector(
       meltQuoteMethod: ctx.meltQuoteMethod,
       methodRequirement: requirement ?? undefined,
     },
-  });
+  };
 }
 
 export function resolveFromContext(
@@ -720,15 +481,10 @@ export function resolveFromContext(
   // amount: back to amount entry, never on to a quote or send step.
   const amount = isValidSatAmount(ctx.amount) ? ctx.amount : undefined;
   const mintUrl = ctx.mintUrl;
-  logger.debug("contextResolution.resolve.start", {
-    enableEcashSendMemo,
-    resolvedDestination: destination,
-    ...summarizeContext(ctx),
-  });
 
   if (destination === "mintQuote") {
     if (amount == null) {
-      return logContextResult("mint_quote_enter_amount", {
+      return {
         step: "enterAmount",
         context: { ...ctx, destination },
         data: {
@@ -739,7 +495,7 @@ export function resolveFromContext(
             methodContext: createAmountEntryMethodContext(walletCtx),
           },
         },
-      });
+      };
     }
     if (
       mintUrl &&
@@ -752,11 +508,11 @@ export function resolveFromContext(
         ctx,
       )
     ) {
-      return logContextResult("mint_quote_create_with_current_mint", {
+      return {
         step: "createMintQuote",
         context: { ...ctx, destination },
         data: { mintUrl, amount, unit, method: ctx.mintQuoteMethod },
-      });
+      };
     }
 
     const requirement = methodRequirementForDestination(destination, ctx, unit);
@@ -774,32 +530,29 @@ export function resolveFromContext(
         (candidate) => candidate.status !== "disabled",
       ) ?? [];
     if (methodCandidates && availableCandidates.length > 0) {
-      return logContextResult(
-        "mint_quote_select_mint_for_method",
-        buildSelectMintRedirect(
-          ctx,
-          walletCtx,
-          destination,
-          methodCandidates,
-          amount,
-        ),
+      return buildSelectMintRedirect(
+        ctx,
+        walletCtx,
+        destination,
+        methodCandidates,
+        amount,
       );
     }
 
     if (!methodCandidates && !mintUrl) {
       const mint = walletCtx.preferredMintUrl;
       if (mint && walletCtx.trustedMintUrls.includes(mint)) {
-        return logContextResult("mint_quote_create_with_preferred_mint", {
+        return {
           step: "createMintQuote",
           context: { ...ctx, mintUrl: mint, destination },
           data: { mintUrl: mint, amount, unit, method: ctx.mintQuoteMethod },
-        });
+        };
       }
     }
     const reason = methodCandidates?.find(
       (candidate) => candidate.reason,
     )?.reason;
-    return logContextResult("mint_quote_no_valid_mint", {
+    return {
       step: "error",
       context: { ...ctx, destination },
       data: {
@@ -807,7 +560,7 @@ export function resolveFromContext(
         message:
           reason?.message ?? "No trusted mint supports this receive method",
       },
-    });
+    };
   }
 
   if (destination === "receivePaymentRequest") {
@@ -816,7 +569,7 @@ export function resolveFromContext(
     // amount we go straight to the auto-execution step. Mirrors the mintQuote
     // "enter amount first" guard.
     if (amount == null) {
-      return logContextResult("receive_payment_request_enter_amount", {
+      return {
         step: "enterAmount",
         context: { ...ctx, destination },
         data: {
@@ -827,28 +580,28 @@ export function resolveFromContext(
             methodContext: createAmountEntryMethodContext(walletCtx),
           },
         },
-      });
+      };
     }
-    return logContextResult("receive_payment_request_create", {
+    return {
       step: "createPaymentRequestReceive",
       context: { ...ctx, destination },
       data: { amount, unit },
-    });
+    };
   }
 
   if (destination === "meltQuote") {
     if (!ctx.meltTarget) {
-      return logContextResult("melt_quote_missing_target", {
+      return {
         step: "error",
         context: ctx,
         data: {
           code: "MISSING_MELT_TARGET",
           message: "Missing melt target for melt quote flow",
         },
-      });
+      };
     }
     if (amount == null) {
-      return logContextResult("melt_quote_enter_amount", {
+      return {
         step: "enterAmount",
         context: { ...ctx, destination },
         data: {
@@ -863,7 +616,7 @@ export function resolveFromContext(
             recipientProfile: ctx.recipientProfile,
           },
         },
-      });
+      };
     }
     const revalidated = revalidateMintForAmount(
       ctx,
@@ -872,20 +625,17 @@ export function resolveFromContext(
       amount,
     );
     if (revalidated.kind === "redirect") {
-      return logContextResult(
-        "melt_quote_revalidate_redirect",
-        revalidated.result,
-      );
+      return revalidated.result;
     }
     const at = { mintUrl: revalidated.mintUrl, amount, unit };
-    return logContextResult("melt_quote_preview", {
+    return {
       ...previewStep(destination, ctx, at),
       context: { ...ctx, mintUrl: revalidated.mintUrl, destination },
-    });
+    };
   }
 
   if (amount == null) {
-    return logContextResult("send_or_payment_enter_amount", {
+    return {
       step: "enterAmount",
       context: { ...ctx, destination },
       data: {
@@ -903,7 +653,7 @@ export function resolveFromContext(
           p2pkLockPubkey: ctx.p2pkLockPubkey,
         },
       },
-    });
+    };
   }
 
   const revalidated = revalidateMintForAmount(
@@ -913,10 +663,7 @@ export function resolveFromContext(
     amount,
   );
   if (revalidated.kind === "redirect") {
-    return logContextResult(
-      "send_or_payment_revalidate_redirect",
-      revalidated.result,
-    );
+    return revalidated.result;
   }
   const effectiveMintUrl = revalidated.mintUrl;
 
@@ -928,7 +675,7 @@ export function resolveFromContext(
     if (proofAmounts.length > 0 && ctx.offline) {
       const built = buildProofSuggestions(proofAmounts, amount);
       if (!built.exactMatch && built.hasSuggestion) {
-        return logContextResult("send_ecash_choose_proofs", {
+        return {
           step: "chooseProofs",
           context: { ...ctx, mintUrl: effectiveMintUrl, destination },
           data: buildChooseProofsData({
@@ -939,24 +686,24 @@ export function resolveFromContext(
             suggestions: built.suggestions,
             ctx: { ...ctx, mintUrl: effectiveMintUrl, destination },
           }),
-        });
+        };
       }
     }
   }
 
   if (destination === "paymentRequest" && ctx.paymentRequest) {
     const at = { mintUrl: effectiveMintUrl, amount, unit };
-    return logContextResult("payment_request_preview", {
+    return {
       ...previewStep(destination, ctx, at),
       context: { ...ctx, mintUrl: effectiveMintUrl, destination },
-    });
+    };
   }
   if (
     destination === "sendEcash" &&
     enableEcashSendMemo &&
     !ctx.sendMemoHandled
   ) {
-    return logContextResult("send_ecash_enter_memo", {
+    return {
       step: "enterSendMemo",
       context: { ...ctx, mintUrl: effectiveMintUrl, destination },
       data: {
@@ -965,9 +712,9 @@ export function resolveFromContext(
         unit,
         ...(ctx.memo ? { memo: ctx.memo } : {}),
       },
-    });
+    };
   }
-  return logContextResult("send_ecash_confirm", {
+  return {
     step: "confirmSend",
     context: { ...ctx, mintUrl: effectiveMintUrl, destination },
     data: {
@@ -975,5 +722,5 @@ export function resolveFromContext(
       amount,
       ...(ctx.memo ? { memo: ctx.memo } : {}),
     },
-  });
+  };
 }

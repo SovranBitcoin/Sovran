@@ -265,10 +265,6 @@ export function createScreenActionSession<S extends ScreenType>(
         if (!disposed && entry) manager.setEntry({ ...entry });
       }, Math.min(Math.min(...boundaries) - now, 0x7fffffff));
     }
-    logger.debug('screenActionSession.notify', {
-      screenType,
-      listenerCount: listeners.size,
-    });
     for (const listener of listeners) {
       listener();
     }
@@ -284,10 +280,6 @@ export function createScreenActionSession<S extends ScreenType>(
 
   function subscribeToEntryUpdates(): void {
     if (entryUpdateUnsubscribe || screenType === 'amountEntry') {
-      logger.debug('screenActionSession.entryUpdates.skipped', {
-        screenType,
-        reason: entryUpdateUnsubscribe ? 'already_subscribed' : 'amount_entry',
-      });
       return;
     }
 
@@ -299,10 +291,6 @@ export function createScreenActionSession<S extends ScreenType>(
         : undefined);
 
     if (!subscriber) {
-      logger.debug('screenActionSession.entryUpdates.skipped', {
-        screenType,
-        reason: 'no_subscriber',
-      });
       return;
     }
 
@@ -314,12 +302,6 @@ export function createScreenActionSession<S extends ScreenType>(
         bridge?.shouldApplyEntryUpdate ??
         defaultShouldApplyEntryUpdate;
       if (!shouldApply(currentEntry, updated)) {
-        logger.debug('screenActionSession.entryUpdates.skipped', {
-          screenType,
-          reason: 'should_apply_false',
-          current: summarizeEntry(currentEntry),
-          updated: summarizeEntry(updated),
-        });
         return;
       }
 
@@ -378,34 +360,13 @@ export function createScreenActionSession<S extends ScreenType>(
       source: source as ScreenActionSessionSnapshot<S>['source'],
       suggestions: getSuggestions(rawEntry),
     };
-    logger.debug('screenActionSession.inspect', {
-      screenType,
-      raw: summarizeEntry(rawEntry),
-      decorated: summarizeEntry(decoratedEntry),
-      error: parseError,
-      actionCount: Object.keys(snapshot.actions).length,
-      availableActionCount: (
-        Object.values(snapshot.actions) as ActionState[]
-      ).filter((action) => action.available).length,
-      suggestionCount: snapshot.suggestions.length,
-      hasSource: !!snapshot.source,
-      skipDecoration,
-    });
     return snapshot;
   }
 
   function subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    logger.debug('screenActionSession.subscribe', {
-      screenType,
-      listenerCount: listeners.size,
-    });
     return () => {
       listeners.delete(listener);
-      logger.debug('screenActionSession.unsubscribe', {
-        screenType,
-        listenerCount: listeners.size,
-      });
     };
   }
 

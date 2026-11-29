@@ -18,7 +18,6 @@
 // open slot inherits that slot's key, so it morphs in place.
 
 import { getPaymentCopy as text } from "../../copy";
-import { logger } from "../../logger";
 import { createTimelineContext } from "./context";
 import { TIMELINE_FLOWS } from "./flows";
 import type {
@@ -226,35 +225,7 @@ function buildModel(ctx: TimelineContext): TimelineModel {
 }
 
 export function buildTimelineModel(input: BuildTimelineInput): TimelineModel {
-  const ctx = createTimelineContext(input);
-  const model = buildModel(ctx);
-  const timeline = model.steps;
-  logger.info("history.timeline.build.result", {
-    type: input.historyEntry.type,
-    state: String(
-      (input.historyEntry as Record<string, unknown>).state ?? "",
-    ),
-    itemCount: timeline.length,
-    stepTypes: timeline.map((item) => item.stepType),
-    currentStates: timeline
-      .filter(
-        (item) =>
-          item.stepType === "current" ||
-          item.stepType === "waiting" ||
-          item.stepType === "next-pending" ||
-          item.stepType === "success" ||
-          item.stepType === "expired" ||
-          item.stepType === "rolled-back" ||
-          item.stepType === "already-spent",
-      )
-      .map((item) => item.state),
-    hasMeltQuote: !!input.meltQuote,
-    tokenCreated: input.tokenCreated ?? null,
-    nostrSent: input.nostrSent ?? null,
-    hasOnchainConfirmationProgress: !!input.onchainConfirmationProgress,
-    onchainSatisfied: input.onchainConfirmationProgress?.isSatisfied ?? null,
-  });
-  return model;
+  return buildModel(createTimelineContext(input));
 }
 
 /** Legacy consumer contract: the model's steps mapped onto the exact

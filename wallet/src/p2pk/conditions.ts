@@ -15,7 +15,6 @@
 
 import { parseP2PKSecret, parseSecret } from "@cashu/cashu-ts";
 
-import { logger } from "../logger";
 import { P2PK_RECLAIM_ENABLED } from "./reclaimGate";
 import { p2pkXOnly } from "./secret";
 
@@ -343,17 +342,6 @@ function assemble(
     limits,
     unknownTags: lock.unknownTags,
   };
-
-  logger.debug("p2pk.conditions.described", {
-    kind: conditions.kind,
-    phase: conditions.phase,
-    hasRefundTag: conditions.refund !== null,
-    mixed: conditions.mixed,
-    proofCount: conditions.proofCount,
-    lockedProofCount: conditions.lockedProofCount,
-    reclaimKind: conditions.reclaim.kind,
-    limits: conditions.limits,
-  });
 
   return conditions;
 }
