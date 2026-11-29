@@ -1,9 +1,11 @@
 /**
  * Junk QR frames for the loading placeholder — never real data.
  *
- * Every frame is a different pseudo-random payload of the SAME length, so all
- * frames share one QR version (module count) and cycling them reads as a
- * live, shimmering code of the density the real request will have. Frames
+ * One junk payload of the expected length is encoded for its module count and
+ * fixed patterns; each frame fills the rest with its own noise, so cycling
+ * them reads as a live, shimmering code of the density the real request will
+ * have. Nobody scans one, so no mask is chosen for it (most of the cost of
+ * encoding) and only the first is encoded at all. Frames
  * are generated once per (length, size) and cached for the session: the
  * placeholder must not re-encode on the JS thread while it plays, because it
  * plays precisely while the JS thread is busy building the real payload.
@@ -34,15 +36,21 @@ export interface QrPlaceholderFrame {
   modules: number;
 }
 
-/** Deterministic junk of `length` chars for `seed` (an LCG — no crypto, no
- * meaning). Same seed → same string, so cached frames are stable. */
-export function qrJunkPayload(seed: number, length: number): string {
+/** Deterministic noise for `seed` (an LCG — no crypto, no meaning). Same seed
+ * → same numbers, so cached frames are stable. */
+function noise(seed: number): () => number {
   let state = Math.imul(seed + 1, 0x9e3779b1) >>> 0;
-  let out = '';
-  for (let i = 0; i < length; i++) {
+  return () => {
     state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    out += JUNK_CHARSET[(state >>> 16) % JUNK_CHARSET.length];
-  }
+    return state >>> 16;
+  };
+}
+
+/** Deterministic junk of `length` chars for `seed`. */
+export function qrJunkPayload(seed: number, length: number): string {
+  const next = noise(seed);
+  let out = '';
+  for (let i = 0; i < length; i++) out += JUNK_CHARSET[next() % JUNK_CHARSET.length];
   return out;
 }
 
@@ -82,6 +90,24 @@ export function encodeQrPath(value: string, size: number): QrPlaceholderFrame {
   return { modules: modules.size, ...qrMatrixPath(modules.data, modules.size, size) };
 }
 
+/**
+ * `encodeQrPath`, remembering what it draws for `parts`: an animated code shows
+ * them over and over, several times a second, and each costs tens of
+ * milliseconds to encode. Anything else is encoded and not kept, so a static
+ * code (no parts) holds nothing, and a new payload's parts come with a new
+ * memory.
+ */
+export function createQrPathCache(parts: readonly string[]): typeof encodeQrPath {
+  const drawn = new Map<string, QrPlaceholderFrame>();
+  return (value, size) => {
+    if (!parts.includes(value)) return encodeQrPath(value, size);
+    const key = `${size}:${value}`;
+    const frame = drawn.get(key) ?? encodeQrPath(value, size);
+    drawn.set(key, frame);
+    return frame;
+  };
+}
+
 const frameCache = new Map<string, readonly QrPlaceholderFrame[]>();
 
 /** `count` junk frames mimicking a payload of `length` chars drawn at `size`
@@ -98,9 +124,15 @@ export function qrPlaceholderFrames(
   const key = `${junkLength}:${size}:${count}`;
   const cached = frameCache.get(key);
   if (cached) return cached;
-  const frames = Array.from({ length: count }, (_, seed) =>
-    encodeQrPath(qrJunkPayload(seed, junkLength), size)
-  );
+  const { modules } = createQrCode(qrJunkPayload(0, junkLength), {
+    errorCorrectionLevel: QR_ECL,
+    maskPattern: 0,
+  });
+  const frames = Array.from({ length: count }, (_, seed) => {
+    const next = noise(seed);
+    const data = modules.data.map((dark, i) => (modules.reservedBit[i] ? dark : next() & 1));
+    return { modules: modules.size, ...qrMatrixPath(data, modules.size, size) };
+  });
   frameCache.set(key, frames);
   return frames;
 }

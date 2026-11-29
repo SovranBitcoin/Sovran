@@ -10,6 +10,7 @@
 import { create as createQrCode } from 'qrcode';
 
 import {
+  createQrPathCache,
   encodeQrPath,
   qrJunkPayload,
   qrMatrixPath,
@@ -57,9 +58,59 @@ describe('qrPlaceholderFrames', () => {
     expect(qrPlaceholderFrames(200, 300)).toBe(frames);
   });
 
+  it('keeps the fixed patterns of a real code and about half the rest dark', () => {
+    const real = createQrCode(SAMPLE_UNIFIED_URI, { errorCorrectionLevel: 'M' }).modules;
+    for (const frame of qrPlaceholderFrames(SAMPLE_UNIFIED_URI.length, real.size)) {
+      const dark = new Set<number>();
+      for (const [, x, y, x2] of frame.d.matchAll(/M([\d.]+) ([\d.]+) L([\d.]+) /g)) {
+        for (let col = Number(x); col < Number(x2); col++) {
+          dark.add((Number(y) - 0.5) * real.size + col);
+        }
+      }
+      // The finder pattern's corner ring.
+      for (let i = 0; i < 7; i++) expect(dark.has(i) && dark.has(i * real.size)).toBe(true);
+      expect(dark.size / real.data.length).toBeGreaterThan(0.45);
+      expect(dark.size / real.data.length).toBeLessThan(0.55);
+    }
+  });
+
+  it('encodes one code however many frames it draws, and chooses no mask', () => {
+    const encode = jest.spyOn(jest.requireActual('qrcode/lib/core/mask-pattern'), 'getBestMask');
+    qrPlaceholderFrames(333, 300);
+    expect(encode).not.toHaveBeenCalled();
+    encode.mockRestore();
+  });
+
   it('clamps absurd hints into the encodable range', () => {
     expect(qrPlaceholderFrames(0, 300)[0].modules).toBe(21);
     expect(() => qrPlaceholderFrames(50_000, 300)).not.toThrow();
+  });
+});
+
+describe('createQrPathCache', () => {
+  const parts = Array.from({ length: 8 }, (_, i) => `ur:bytes/${i + 1}-8/${qrJunkPayload(i, 80)}`);
+
+  it('encodes each part of an animated code once, and draws what encodeQrPath draws', () => {
+    const encode = jest.spyOn(jest.requireActual('qrcode/lib/core/mask-pattern'), 'getBestMask');
+    const draw = createQrPathCache(parts);
+    const shown = parts.map((part) => draw(part, 300));
+    for (let lap = 0; lap < 4; lap++) {
+      parts.forEach((part, i) => expect(draw(part, 300)).toBe(shown[i]));
+    }
+    expect(encode).toHaveBeenCalledTimes(8);
+    parts.forEach((part, i) => expect(shown[i]).toEqual(encodeQrPath(part, 300)));
+    expect(draw(parts[0], 200)).toEqual(encodeQrPath(parts[0], 200));
+    encode.mockRestore();
+  });
+
+  it('keeps nothing of a static code', () => {
+    const draw = createQrPathCache([]);
+    expect(draw('lnbc1', 300)).toEqual(encodeQrPath('lnbc1', 300));
+    expect(draw('lnbc1', 300)).not.toBe(draw('lnbc1', 300));
+  });
+
+  it('throws on what encodeQrPath cannot encode', () => {
+    expect(() => createQrPathCache([''])('', 300)).toThrow();
   });
 });
 
