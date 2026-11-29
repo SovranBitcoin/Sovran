@@ -197,6 +197,20 @@ export class UnitRateUnavailableError extends Error {
   }
 }
 
+/**
+ * A refused send could not be cancelled, so it stays prepared and its notes
+ * reserved. History lists it with Cancel, which releases them.
+ */
+export class SendHeldError extends AuthoredError {
+  constructor(
+    readonly operationId: string,
+    cause: unknown,
+  ) {
+    super(getPaymentCopy("send.heldAfterRefusal.description"), { cause });
+    this.name = "SendHeldError";
+  }
+}
+
 /** A melt may still pay; Coco recovery owns it until its outcome is known. */
 export class MeltOutcomeUnknownError extends AuthoredError {
   readonly operationId: string;

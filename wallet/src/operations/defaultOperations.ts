@@ -56,6 +56,7 @@ import { parsePaymentInput } from "../parse";
 import {
   AuthoredError,
   OfflineSendRefused,
+  SendHeldError,
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
   PaymentRequestUndeliveredError,
@@ -258,7 +259,9 @@ async function executeSendWithRescue(
     !(await preparedSendIsSendable(mgr, operation))
   ) {
     logger.warn(`operations.${logPrefix}.refused`, { operationId: operation.id });
-    await mgr.ops.send.cancel(operation.id);
+    await mgr.ops.send.cancel(operation.id).catch((error: unknown) => {
+      throw new SendHeldError(operation.id, error);
+    });
     throw new OfflineSendRefused();
   }
   try {

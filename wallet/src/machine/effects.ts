@@ -5,6 +5,7 @@ import {
   failureText,
   isMintOfflineError,
   offlineSendRefusal,
+  SendHeldError,
   type OfflineSendRefusal,
 } from '../errors';
 import { t } from '../formatting/locales';
@@ -979,6 +980,16 @@ function toConfirmSendEffectError(args: {
             data: {
               ...(mintUnreachable ? { mintUnreachable: true } : {}),
               ...(failure.authored ? { authored: true } : {}),
+              ...(args.cause instanceof SendHeldError
+                ? {
+                    heldOperationId: args.cause.operationId,
+                    title: getPaymentCopy(
+                      'send.heldAfterRefusal.title',
+                      undefined,
+                      { locale: args.locale },
+                    ),
+                  }
+                : {}),
               ...(copy && refusal
                 ? {
                     offlineSendRefusal: refusal,
@@ -1058,6 +1069,13 @@ function handleConfirmSendFailure(args: {
   if (config.isStale('executeSend.catch')) {
     logger.info('effects.confirmSend.stale', { op: 'executeSend.catch' });
     return okAsync({ kind: 'stale' } as const);
+  }
+  // The refused send is still prepared and holds its notes: nothing else is
+  // tried over it, and the person is told where to release them.
+  if (args.cause instanceof SendHeldError) {
+    return errAsync(
+      toConfirmSendEffectError({ cause: args.cause, locale: args.locale }),
+    );
   }
 
   const contextPatch = buildMintUnreachableContextPatch({

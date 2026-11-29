@@ -183,6 +183,10 @@ export const paymentCopyDefaults = {
   "send.offlineRefused.unsupportedOption.description":
     "This kind of send needs the mint. Try again once the mint can be reached.",
 
+  "send.heldAfterRefusal.title": "Can't send this amount",
+  "send.heldAfterRefusal.description":
+    "This amount could not be sent. Your ecash is held until you cancel the pending send in History.",
+
   "history.refresh.sentWith": "Sent with",
   "history.refresh.sendingWith": "Sending with",
   "history.refresh.receivedWith": "Received with",

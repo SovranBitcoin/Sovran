@@ -696,4 +696,37 @@ describe("a local send whose notes changed between the amount screen and Send", 
       await manager.dispose();
     }
   });
+
+  it("says the ecash is held, and by which send, when the refused send cannot be cancelled", async () => {
+    const { manager, tracker, other, operations, confirm } = await freeNoteTaken(staleSec());
+    const cancel = manager.ops.send.cancel.bind(manager.ops.send);
+    vi.spyOn(manager.ops.send, "cancel").mockRejectedValueOnce(new Error("database is locked"));
+    try {
+      const result = await confirm(true);
+
+      expect(sentSecrets(result)).toBeNull();
+      const stuck = (await manager.ops.send.listPrepared()).find((op) => op.id !== other.id);
+      expect(stuck).toBeDefined();
+      expect(result.isErr() && result.error.data).toMatchObject({
+        code: "SEND_FAILED",
+        message:
+          "This amount could not be sent. Your ecash is held until you cancel the pending send in History.",
+        data: {
+          authored: true,
+          heldOperationId: stuck!.id,
+          title: "Can't send this amount",
+        },
+      });
+      // Both notes are held: one by the other send, one by the stuck one.
+      expect(await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" })).toEqual([]);
+
+      // Cancelling that send, as History offers, releases its note.
+      await cancel(stuck!.id);
+      expect(await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" })).toEqual([1]);
+      expect((await manager.ops.send.listPrepared()).map((op) => op.id)).toEqual([other.id]);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
 });

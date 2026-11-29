@@ -460,6 +460,23 @@ describe('a send the wallet could not make', () => {
     expect(staticPopup).not.toHaveBeenCalled();
   });
 
+  it('shows where the ecash is held when the refused send could not be cancelled', () => {
+    void createSovranNotifications().SEND_FAILED!({
+      code: 'SEND_FAILED',
+      message:
+        'This amount could not be sent. Your ecash is held until you cancel the pending send in History.',
+      data: { authored: true, heldOperationId: 'send-op-7', title: "Can't send this amount" },
+    });
+
+    expect(paramPopup).toHaveBeenCalledTimes(1);
+    expect(paramPopup).toHaveBeenCalledWith('action-unavailable', {
+      title: "Can't send this amount",
+      message:
+        'This amount could not be sent. Your ecash is held until you cancel the pending send in History.',
+    });
+    expect(staticPopup).not.toHaveBeenCalled();
+  });
+
   it('prefers that reason to "mint unreachable" when both are true', () => {
     void fail({
       authored: true,

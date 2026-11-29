@@ -187,7 +187,10 @@ export function createSovranNotifications(
       // The wallet refused to make this amount from the notes held, and says
       // so in its own words: shown as they are, ahead of "mint unreachable",
       // which leaves out why the offline send did not happen either.
-      if (typeof data?.offlineSendRefusal === 'string' && typeof data.title === 'string') {
+      // The same for a refused send whose ecash is still held: where to
+      // release it is the whole message.
+      const authoredReason = data?.offlineSendRefusal ?? data?.heldOperationId;
+      if (typeof authoredReason === 'string' && typeof data?.title === 'string') {
         paramPopup('action-unavailable', { title: data.title, message });
       } else if (data?.mintUnreachable) {
         staticPopup('mint-unreachable');
