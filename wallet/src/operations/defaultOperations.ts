@@ -245,8 +245,8 @@ async function executeSendWithRescue(
     executeOptions?: { memo?: string };
     /** Dev mock-fail gate — inside the try so the rescue path is exercised. */
     mockFail?: boolean;
-    /** FOLLOWUP(F291): the two request-paying sends are not checked yet. */
-    uncheckedSelection?: true;
+    /** How to prepare the send as a swap, where the mint may be asked. */
+    prepareSwap?: () => ReturnType<Manager["ops"]["send"]["prepare"]>;
   },
 ): Promise<Awaited<ReturnType<Manager["ops"]["send"]["execute"]>>> {
   const { logPrefix } = input;
@@ -254,7 +254,6 @@ async function executeSendWithRescue(
   // screen's rule first, whichever path prepared the send: Coco selected them
   // by face value from what was free at that moment. Nothing has left yet.
   if (
-    !input.uncheckedSelection &&
     operation.needsSwap !== true &&
     !(await preparedSendIsSendable(mgr, operation))
   ) {
@@ -262,7 +261,10 @@ async function executeSendWithRescue(
     await mgr.ops.send.cancel(operation.id).catch((error: unknown) => {
       throw new SendHeldError(operation.id, error);
     });
-    throw new OfflineSendRefused();
+    if (!input.prepareSwap) throw new OfflineSendRefused();
+    // With the mint to ask, the notes are swapped for fresh ones instead.
+    const swap = await input.prepareSwap();
+    return executeSendWithRescue(mgr, swap, { ...input, prepareSwap: undefined });
   }
   try {
     if (input.mockFail) {
@@ -868,6 +870,10 @@ export function createDefaultOperations(
         logPrefix: "executeSend",
         executeOptions: { memo: normalizeMemo(memo) },
         mockFail: mockFailEnabled("send"),
+        // A delivery is bound to the send already prepared, so it has no second one.
+        prepareSwap: bindDelivery
+          ? undefined
+          : () => mgr.ops.send.prepare({ mintUrl, amount, unit, forceSwap: true }),
       });
       const tokenWithMemo = applyTokenMemo(token, memo);
       logger.info("operations.executeSend.complete", {
@@ -1255,7 +1261,8 @@ export function createDefaultOperations(
       });
       const { operation, token } = await executeSendWithRescue(mgr, prepared, {
         logPrefix: "executeNfcSend",
-        uncheckedSelection: true,
+        prepareSwap: () =>
+          mgr.ops.send.prepare({ mintUrl, amount, unit, forceSwap: true }),
       });
       logger.info("operations.executeNfcSend.tokenCreated", {
         operationId: operation.id,
@@ -1992,7 +1999,8 @@ export function createDefaultOperations(
         // below.
         const { operation, token } = await executeSendWithRescue(mgr, prepared, {
           logPrefix: "executePaymentRequest.nostr",
-          uncheckedSelection: true,
+          prepareSwap: () =>
+            mgr.ops.send.prepare({ mintUrl, amount, unit, forceSwap: true }),
         });
         operationId = operation.id;
         logger.info("operations.executePaymentRequest.nostr.tokenCreated", {

@@ -215,6 +215,5 @@ reports) keep their evidence, and link here for anything still open.
 | [F259](F259.md) | medium | device | The offline send's new screens have not been run on a phone |
 | [F260](F260.md) | medium | upstream | Coco's offline selection ignores redemption fees, keyset expiry and keyset unit; revise cashubtc/coco#533 |
 | [F290](F290.md) | medium | fix | The simulator's spent-proof write still calls Coco's removed proofService |
-| [F291](F291.md) | medium | decision | The NFC and Nostr payment-request sends do not check the notes Coco selected |
 
 <!-- list:end -->

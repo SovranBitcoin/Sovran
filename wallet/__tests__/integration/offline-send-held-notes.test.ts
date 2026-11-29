@@ -684,13 +684,64 @@ describe("a local send whose notes changed between the amount screen and Send", 
       // Neither the local send nor the fallback made a token of that note.
       expect(sentSecrets(result)).toBeNull();
       expect(executed).not.toHaveBeenCalled();
+      // The swap that was tried instead cannot cover its fee from 1 sat. The
+      // person is not told to try again once the mint can be reached: it was.
       expect(result.isErr() && result.error.data).toMatchObject({
         code: "SEND_FAILED",
-        data: { offlineSendRefusal: "no_exact_match" },
+        message: expect.stringMatching(/./),
       });
+      expect(result.isErr() && result.error.data.data?.offlineSendRefusal).toBeUndefined();
       expect(await reservedCount(manager)).toBe(1);
       expect((await manager.ops.send.listPrepared()).map((op) => op.id)).toEqual([other.id]);
       expect(await operations.readHeldNotes!({ mintUrl: MINT_URL, unit: "sat" })).toEqual([1]);
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
+  it.each([
+    // One 2, so that Coco's randomized online selection must take the 4.
+    ["online, beside one sound 2", false, [2]],
+    ["offline, beside two sound 2s", true, [2, 2]],
+  ] as const)("%s: an expired 4 is not sent, and the 2 is offered", async (_name, offline, sound) => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: freshSec(),
+      keysets: { sound: { unit: "sat" }, expired: { unit: "sat", finalExpiry: 1_000 } },
+      proofs: [{ amount: 4, keyset: "expired" }, ...sound.map((amount) => ({ amount }))],
+    });
+    const tracker = createWalletContextTracker(manager);
+    await published(tracker);
+    const asked = vi.spyOn(manager.ops.send, "prepare");
+    try {
+      const screenNotes = heldNotes(tracker.getContext(), MINT_URL, "sat");
+      // Coco would take the expired 4, so 4 is not called exact.
+      expect(composeSatoshis(screenNotes, 4)).toMatchObject({
+        exactMatch: false,
+        nearestLower: 2,
+      });
+      const result = await runConfirmSendEffect({
+        data: { mintUrl: MINT_URL, amount: 4 },
+        operations: createDefaultOperations({
+          getManager: () => manager,
+        }) as Parameters<typeof runConfirmSendEffect>[0]["operations"],
+        context: { unit: "sat", offline },
+        proofAmounts: screenNotes,
+        getOffline: () => offline,
+        getLocale: () => "en",
+        isStale: () => false,
+      });
+
+      // Online the swap is asked of the mint (unreachable here); either way
+      // no token of the expired note exists and the 2 is offered.
+      expect(sentSecrets(result)).toBeNull();
+      expect(result.isOk() && result.value).toMatchObject({
+        kind: "chooseProofs",
+        data: { amount: 4, suggestions: { roundDown: { amount: 2 } } },
+      });
+      expect(asked.mock.calls.some(([input]) => input.forceSwap === true)).toBe(!offline);
+      // A swap whose answer never came is Coco's to recover, as for any send.
+      if (offline) expect(await reservedCount(manager)).toBe(0);
     } finally {
       tracker.dispose();
       await manager.dispose();

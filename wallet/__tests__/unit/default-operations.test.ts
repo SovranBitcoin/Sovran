@@ -241,7 +241,10 @@ describe("payment request recipient fees", () => {
   it("ignores redemption fees in unrelated units", async () => {
     const manager = createMockManager();
     manager.mintService.keysetRepo.getKeysetsByMintUrl.mockResolvedValue([
-      { id: "sat-free", unit: "sat", feePpk: 0 },
+      // Changed on 2026-11-29 with the owner's approval: was `sat-free`. The
+      // stand-in's selected proof is of `sat-keyset`, and the keyset of a note
+      // that leaves as it is must be stored.
+      { id: "sat-keyset", unit: "sat", feePpk: 0 },
       { id: "usd-charged", unit: "usd", feePpk: 100 },
     ]);
     mockGetPRInfo.mockReturnValue({
@@ -1597,7 +1600,12 @@ it.each(["sat", "usd"])(
     const mockManager = createMockManager({
       ops: {
         send: {
-          prepare: vi.fn().mockResolvedValue({ id: "prepared-send-1" }),
+          prepare: vi.fn().mockResolvedValue({
+            id: "prepared-send-1",
+            mintUrl: MINT1,
+            unit,
+            inputProofSecrets: ["def"],
+          }),
           execute: vi.fn().mockResolvedValue({
             operation: { id: "op-1", createdAt: Date.now() },
             token: {
@@ -1616,6 +1624,12 @@ it.each(["sat", "usd"])(
         },
       },
     });
+    // Changed on 2026-11-29 with the owner's approval: the prepared send was
+    // `{ id }` alone. Coco's lists the proofs it selected, and they are now
+    // read back before a token is made for a terminal too.
+    mockManager.proofRepository.getProofsBySecrets.mockResolvedValue([
+      { id: `${unit}-keyset`, amount: Amount.from(100), unit, secret: "def" },
+    ]);
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
     });
