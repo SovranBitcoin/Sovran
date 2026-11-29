@@ -15,6 +15,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { TransactionsScreen } from '@/features/transactions/screens/TransactionsScreen';
 import { DEFAULT_TRANSACTION_FILTERS } from '@/features/transactions/components/TransactionsFilterContext';
 import { useSwapTransactionsStore } from '@/shared/stores/profile/swapTransactionsStore';
+import { formatDate } from '@/shared/lib/date';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -456,12 +457,13 @@ const NOV = '2026-11';
 const OCT = '2026-10';
 const SEP = '2026-09';
 const AUG = '2026-08';
-const FIRST_DAY: Record<string, string> = {
-  [NOV]: '27 November 2026',
-  [OCT]: '27 October 2026',
-  [SEP]: '27 September 2026',
-  [AUG]: '27 August 2026',
-};
+// As the list words them: in the machine's locale.
+const FIRST_DAY: Record<string, string> = Object.fromEntries(
+  [NOV, OCT, SEP, AUG].map((month) => [
+    month,
+    formatDate(new Date(2026, Number(month.slice(5)) - 1, 27).getTime(), 'long-date'),
+  ])
+);
 
 const oldSwap = {
   id: 'old',
