@@ -46,6 +46,15 @@ describe('ownedMediaStore', () => {
     useOwnedMediaStore.getState().recordBlobs([blob], 'note2');
     expect(entry()?.deleteState).toBe('deleted');
   });
+
+  it('keeps an entry per host for the same file', () => {
+    const on = (host: string) => ({ sha256: SHA, url: `${host}/${SHA}`, host });
+    useOwnedMediaStore.getState().recordBlobs([on('https://a')]);
+    useOwnedMediaStore.getState().recordBlobs([on(HOST)]);
+    const { byBlob } = useOwnedMediaStore.getState();
+    expect(Object.keys(byBlob).sort()).toEqual([`https://a|${SHA}`, `${HOST}|${SHA}`]);
+    expect(byBlob[`https://a|${SHA}`]?.url).toBe(`https://a/${SHA}`);
+  });
 });
 
 describe('owned media purpose persistence', () => {

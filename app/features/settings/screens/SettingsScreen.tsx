@@ -287,7 +287,7 @@ export const SettingsScreen = () => {
                 <>
                   <SettingsToggleItem
                     title="Verbose logging"
-                    description="Log renders, layout shifts, and diagnostics. Turn off to reduce dev lag."
+                    description="Log detailed diagnostics. Turn off to reduce dev lag."
                     testID="settings-verbose-logging-toggle"
                     isSelected={verboseLoggingEnabled}
                     onSelectedChange={setVerboseLoggingEnabled}
