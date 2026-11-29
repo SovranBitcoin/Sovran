@@ -176,6 +176,7 @@ describe('LightningSendScreen dismissal', () => {
 
     expect(mockCancel).not.toHaveBeenCalled();
     expect(onCancel).toHaveBeenCalledTimes(1);
+    act(() => renderer.unmount());
   });
 
   it('rolls back a real unpaid quote before leaving', async () => {
@@ -194,5 +195,6 @@ describe('LightningSendScreen dismissal', () => {
     expect(mockCancel.mock.invocationCallOrder[0]).toBeLessThan(
       onCancel.mock.invocationCallOrder[0]
     );
+    act(() => renderer.unmount());
   });
 });
