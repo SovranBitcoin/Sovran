@@ -260,6 +260,15 @@ it.each(unsupportedLocks)("rejects a nutroot request before reserving proofs (%#
   expect(w.publish).not.toHaveBeenCalled();
 });
 
+it("keeps ordinary requests and the fee-only check payable, and refuses an undecodable request", async () => {
+  const { operations } = wallet();
+  const check = (paymentRequest?: string) =>
+    operations.paymentRequestPayabilityFrom!({ mintUrl: MINT, unit: "sat", paymentRequest });
+  expect(await check()).toEqual({ payable: true });
+  expect(await check(request())).toEqual({ payable: true });
+  expect(await check(unsupportedLocks[0])).toMatchObject({ payable: false });
+});
+
 describe("a tapped payment request is paid by writing one token to its tag", () => {
   // Whatever the request says about transports, the tag it was read from is
   // the way back (Numo's unified tab and macadamia both put a nostr request

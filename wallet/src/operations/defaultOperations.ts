@@ -1288,10 +1288,13 @@ export function createDefaultOperations(
     }) => {
       const mgr = requireManager();
       try {
-        await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
-        const info = paymentRequest
+        const info = paymentRequest !== undefined
           ? defaultDetectors.getPaymentRequestInfo(paymentRequest)
           : null;
+        if (paymentRequest !== undefined && !info) {
+          throw new AuthoredError("Invalid payment request");
+        }
+        await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
         if (info) {
           await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
         }
