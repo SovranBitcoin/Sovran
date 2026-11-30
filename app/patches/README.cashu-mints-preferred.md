@@ -50,14 +50,13 @@ durable operation's list. Both receive screens therefore emit strict requests
 and explain why Preferred is disabled. Enabling it needs an add/trust-mint
 claim workflow with durable resume; ordinary token recovery is insufficient.
 
-Coco's default send handler currently emits the gross requested amount and its
-public durable prepare API has no recipient-fee option. NFC, Nostr, and HTTP
-payment requests therefore require verified zero-fee keysets for the request
-unit before preparing proofs. This includes inactive keysets, whose existing
-proofs can be selected without a swap. Charged, missing, or unknown fee data
-stops the payment with an actionable alternative; fees in unrelated units do
-not block it. Ordinary token sends are unaffected. Supporting fee-bearing
-requests requires a durable implementation of NUT-18's net-amount contract.
+Pinned Coco already sets `coverReceiverFees: true` when preparing a payment
+through `manager.paymentRequests`. Sovran also sends through direct NFC and
+Nostr paths. Its shared payability check currently requires known, zero-fee
+keysets for the request unit across all three transports, including inactive
+keysets whose proofs can still be spent. To enable fee-bearing requests,
+verify the net amount and payer cost for each path before relaxing that check.
+[Coco preparation at the pin](https://github.com/cashubtc/coco/blob/58abfae8/packages/core/services/PaymentRequestService.ts#L219-L226)
 
 ## Installation and verification
 
@@ -71,6 +70,6 @@ ESM and declaration files, and ran the installed wallet's full tests and
 TypeScript check. Real Numo taps, fee-bearing settlement, and native timing
 remain separate device checks.
 
-Remove or revise the patch when a Coco-compatible SDK exposes `mintsPreferred`
-and method constraints. Merely decoding `sm` is insufficient: the wallet must
-honor it before sending. Recheck constructor compatibility on upgrades.
+Remove or revise the patch when the matched SDK and wallet enforce advisory
+mint lists, `sm` method constraints and the receiver lock for the selected
+output keyset. Recheck constructor compatibility on upgrades.
