@@ -10,7 +10,13 @@ import {
   type BitchatBLEIdentityMaterial,
 } from 'bitchat-module';
 import type { DefaultOperationsConfig } from 'wallet/operations';
-import { classifyMeshToken, isEvenHex, normalizeMintUrl } from 'wallet';
+import {
+  classifyMeshToken,
+  decodePaymentRequestInfo,
+  isEvenHex,
+  lockableMintsFromRequest,
+  normalizeMintUrl,
+} from 'wallet';
 import { NEARBY_PAYMENT_JOURNAL_KEY } from './nearbyPaymentStorage';
 import { createSecureVault } from '@/shared/lib/persist/secureVault';
 import { bitchatLog } from '@/shared/lib/logger';
@@ -73,6 +79,20 @@ const journalSchema = z.object({
 type Journal = z.infer<typeof journalSchema>;
 type Delivery = z.infer<typeof deliverySchema>;
 const services = new WeakMap<Manager, NearbyPayments>();
+
+function decodePendingDelivery({ creq, pubkey }: Delivery) {
+  try {
+    return decodePaymentRequest(creq);
+  } catch (error) {
+    // The proof lock already exists. Read the delivery fields from a compatible
+    // dual request even though the SDK refuses to decode its raw lock.
+    const info = decodePaymentRequestInfo(creq);
+    if (!info?.requiresPreV3Keyset || !lockableMintsFromRequest(creq, pubkey)?.length) {
+      throw error;
+    }
+    return { id: info.requestId, mints: info.requestedMints, transport: info.transports };
+  }
+}
 
 /** A profile-bound delivery journal. Coco remains the owner of funds and settlement. */
 class NearbyPayments {
@@ -310,7 +330,7 @@ class NearbyPayments {
       if (operation.state !== 'pending' || !operation.token || delivery.nextAttemptAt > Date.now())
         return;
       this.captured.get(operationId)?.renew();
-      const request = decodePaymentRequest(delivery.creq);
+      const request = decodePendingDelivery(delivery);
       const token = operation.token;
       const payload =
         delivery.payload ??
@@ -452,6 +472,7 @@ export const captureNearbyDelivery: NonNullable<DefaultOperationsConfig['capture
     lockPubkey !== `02${recipient.nostrPubkeyHex}`
   )
     throw new Error('Nearby recipient must be verified and locked');
+  // A new Nearby send must still pass raw decoding before reserving proofs.
   const request = decodePaymentRequest(recipient.creq);
   if (
     !request.id ||
