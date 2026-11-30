@@ -1,6 +1,7 @@
 import {
   accountMintCandidates,
   buildMethodAwareMintCandidates,
+  compareMintDisplayOrder,
   createAmountEntryMethodContext,
 } from "../mint-capabilities";
 import { localizeReason } from "../formatting/locales";
@@ -52,6 +53,7 @@ function buildSelectMintRedirect(
   destination: Destination,
   candidates: MintCandidate[],
   amount: number | undefined,
+  recentMintUrls?: readonly string[],
 ): FlowTransitionResult<"selectMint"> {
   const requirement = methodRequirementForDestination(
     destination,
@@ -66,12 +68,16 @@ function buildSelectMintRedirect(
       ? hideMethodUnsupportedCandidates(candidates)
       : candidates,
   );
+  if (recentMintUrls?.length) {
+    finalCandidates.sort((a, b) => compareMintDisplayOrder(a, b, recentMintUrls));
+  }
 
   const result: FlowTransitionResult<"selectMint"> = {
     step: "selectMint",
     context: { ...ctx, destination },
     data: {
       candidates: finalCandidates,
+      ...(recentMintUrls?.length ? { recentMintUrls } : {}),
       supportedMintUrls: ctx.supportedMintUrls,
       amount,
       unit: ctx.unit,
@@ -99,6 +105,7 @@ function revalidateMintForAmount(
   amount: number,
 ): RevalidateResult {
   const currentMint = ctx.mintUrl;
+  const recentAlternatives = currentMint ? walletCtx.recentMintUrls : undefined;
   const requirement = methodRequirementForDestination(
     destination,
     ctx,
@@ -151,6 +158,7 @@ function revalidateMintForAmount(
           destination,
           methodCandidates,
           amount,
+          recentAlternatives,
         ),
       };
     }
@@ -196,6 +204,7 @@ function revalidateMintForAmount(
   });
   const fullAmountCandidates = ctx.preferredMintUrls?.length
     ? getValidMintCandidates(walletCtx, {
+        allowedMints: ctx.supportedMintUrls,
         preferredMints: ctx.preferredMintUrls,
         minAmount: amount,
       })
@@ -213,6 +222,7 @@ function revalidateMintForAmount(
               ? fullAmountCandidates
               : [{ mintUrl: selection.mintUrl, balance: selection.balance }],
             amount,
+            recentAlternatives,
           ),
         };
       }
@@ -226,6 +236,7 @@ function revalidateMintForAmount(
           destination,
           selection.validMints,
           amount,
+          recentAlternatives,
         ),
       };
     case "noValidMint": {
@@ -373,12 +384,31 @@ export function requestMintSelector(
     event.scope === "selected"
       ? scopedCandidates
       : accountMintCandidates(walletCtx, scopedCandidates);
+  const recentAlternatives =
+    !skipBalanceFilter &&
+    ctx.destination &&
+    ctx.mintUrl &&
+    amount != null &&
+    !isMintValidForFlow(
+      ctx.mintUrl,
+      walletCtx,
+      amount,
+      ctx.supportedMintUrls,
+      ctx.destination,
+      ctx,
+    )
+      ? walletCtx.recentMintUrls
+      : undefined;
+  if (recentAlternatives?.length) {
+    finalCandidates.sort((a, b) => compareMintDisplayOrder(a, b, recentAlternatives));
+  }
 
   return {
     step: "selectMint",
     context: ctx,
     data: {
       candidates: finalCandidates,
+      ...(recentAlternatives?.length ? { recentMintUrls: recentAlternatives } : {}),
       supportedMintUrls: ctx.supportedMintUrls,
       amount,
       unit: ctx.unit,

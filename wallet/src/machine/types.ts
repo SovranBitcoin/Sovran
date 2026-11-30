@@ -227,6 +227,8 @@ export interface StepDataMap {
   };
   selectMint: {
     candidates: MintCandidate[];
+    /** Rank eligible replacement mints after the current mint could not serve the amount. */
+    recentMintUrls?: readonly string[];
     supportedMintUrls?: string[];
     amount?: number;
     unit: string;

@@ -933,7 +933,7 @@ export function createPaymentMachine(
           isPreferred: false,
         };
       })
-      .sort(compareMintDisplayOrder);
+      .sort((a, b) => compareMintDisplayOrder(a, b, data.recentMintUrls));
   }
 
   function startMintListEnrichment(

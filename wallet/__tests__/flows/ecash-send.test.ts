@@ -38,6 +38,7 @@ import { describe, it, expect } from 'vitest';
 import { createTestMachine, runScenario } from '../_harness';
 import { WALLETS, MINT1, MINT2, MINT3 } from '../_harness/fixtures';
 import type { FlowScenario } from '../_harness/types';
+import type { StepDataMap } from '../../src/machine/types';
 
 // ---------------------------------------------------------------------------
 // startSendEcash — direct entry
@@ -372,6 +373,40 @@ describe('ecash send — insufficient balance', () => {
     tm.assertContext({ amount: 200, mintUrl: MINT1, destination: 'sendEcash' });
     const opCall = tm.operationCalls.find((c) => c.name === 'executeSend');
     expect(opCall?.args).toEqual([{ mintUrl: MINT1, amount: 200, unit: 'sat' }]);
+  });
+
+  it('puts the most recently picked affordable mint first without bypassing the picker', async () => {
+    const outside = 'https://test.mint.example';
+    const removed = 'https://removed.mint.example';
+    const tm = createTestMachine({
+      wallet: {
+        trustedMintUrls: [MINT1, MINT2, MINT3, outside],
+        mintBalances: { [MINT1]: 5000, [MINT2]: 4000, [MINT3]: 100, [outside]: 6000, [removed]: 7000 },
+        preferredMintUrl: MINT3,
+        recentMintUrls: [MINT3, outside, removed, MINT2, MINT1],
+        mintMethodCapabilities: { [outside]: { outsideAccount: true, mint: {}, melt: {} } },
+      },
+    });
+
+    await tm.machine.startSendEcash();
+    await tm.machine.enterAmount({ value: 1000, unit: 'sat' }, MINT3);
+
+    tm.assertStep('selectMint');
+    tm.assertContext({ mintUrl: MINT3 });
+    expect(tm.operationCalls.some(({ name }) => name === 'executeSend')).toBe(false);
+    const expectAlternatives = () => {
+      const call = tm.handlerCalls.filter(({ step }) => step === 'selectMint').at(-1);
+      const data = call!.data as StepDataMap['selectMint'];
+      expect(data.candidates.map(({ mintUrl }) => mintUrl)).toEqual([MINT2, MINT1]);
+      expect(
+        data.mintListItems?.filter(({ status }) => status === 'available').map(({ mintUrl }) => mintUrl)
+      ).toEqual([MINT2, MINT1]);
+    };
+    expectAlternatives();
+
+    // The selector refreshes on focus so it can show newly trusted mints.
+    await tm.machine.requestMintSelector();
+    expectAlternatives();
   });
 
   it('shows chooseProofs with a real round-down when amount exceeds all mints', async () => {

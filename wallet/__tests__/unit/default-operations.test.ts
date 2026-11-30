@@ -1924,6 +1924,43 @@ it("retains receiver preference order and reason after mint-list enrichment", as
   });
 });
 
+it("keeps recent affordable alternatives first after mint-list enrichment", async () => {
+  const recent = "https://recent.example";
+  const current = "https://current.example";
+  const manager = createMockManager({
+    mint: {
+      getAllTrustedMints: vi.fn().mockResolvedValue(
+        [MINT1, current, recent].map((mintUrl) => ({ mintUrl })),
+      ),
+    },
+    wallet: {
+      balances: {
+        byMintAndUnit: vi.fn().mockResolvedValue({
+          [MINT1]: { usd: { total: 1000 } },
+          [recent]: { usd: { total: 100 } },
+          [current]: { usd: { total: 10 }, sat: { total: 5000 } },
+        }),
+      },
+    },
+  });
+  const ops = createDefaultOperations({
+    getManager: () => manager as unknown as Manager,
+  });
+  const items = await ops.buildMintListItems!({
+    unit: "usd",
+    destination: "sendEcash",
+    amount: 50,
+    candidates: [
+      { mintUrl: MINT1, balance: 1000 },
+      { mintUrl: recent, balance: 100 },
+    ],
+    recentMintUrls: [current, recent, MINT1],
+  });
+
+  expect(items.map(({ mintUrl }) => mintUrl)).toEqual([recent, MINT1, current]);
+  expect(items[2]).toMatchObject({ status: "disabled", reason: { code: "INSUFFICIENT_BALANCE" } });
+});
+
 describe("buildMintListItems testnut split", () => {
   const TESTNUT = "https://testnut.example";
   const info = {

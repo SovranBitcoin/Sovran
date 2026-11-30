@@ -1210,7 +1210,7 @@ export function createDefaultOperations(
         };
       });
 
-      items.sort(compareMintDisplayOrder);
+      items.sort((a, b) => compareMintDisplayOrder(a, b, data.recentMintUrls));
       const disabledReasons = items.reduce<Record<string, number>>(
         (acc, item) => {
           if (item.status !== "disabled") return acc;
