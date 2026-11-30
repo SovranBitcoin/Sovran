@@ -262,13 +262,9 @@ export function deriveMintMethodSupportFromInfo(
 }
 
 /**
- * Display order for mint pickers: available mints first, then below-minimum
- * mints (lowest minimum first), then other disabled mints. Eligible
- * replacements can be ranked by recent picks. Remaining ties use
- * descending balance, then incoming (trusted) order. This is the sort
- * for every "Select Mint" list — the machine's synchronous fallback rows
- * and the async enriched rows both use it, so unchanged capabilities keep
- * the same order when enrichment finishes.
+ * Available mints first, optionally ranked by recent picks. Below-minimum
+ * mints follow by ascending minimum, then the other disabled mints.
+ * Both initial and enriched rows use balance to break remaining ties.
  */
 export function compareMintDisplayOrder(
   a: Pick<MintCandidate, "mintUrl" | "status" | "balance" | "reason">,

@@ -19,7 +19,6 @@ import {
   buildChooseAmountFallback,
   buildChooseProofsData,
   buildProofSuggestions,
-  findFullAmountCandidates,
 } from "./amountFallback";
 import {
   buildMethodCandidates,
@@ -163,13 +162,8 @@ function revalidateMintForAmount(
       };
     }
 
-    if (
-      requirement.method === "bolt11" &&
-      hasOnlyBalanceFailures(methodCandidates)
-    ) {
-      // If the method is supported but the amount is too high, offer nearby
-      // proof amounts instead of reporting method incompatibility.
-    } else {
+    // For Lightning, balance failures fall through to nearby amount suggestions.
+    if (requirement.method !== "bolt11" || !hasOnlyBalanceFailures(methodCandidates)) {
       const reason = methodCandidates.find(
         (candidate) => candidate.reason,
       )?.reason;
@@ -197,18 +191,12 @@ function revalidateMintForAmount(
     }
   }
 
-  const selection = selectMint(walletCtx, {
+  const selectionConfig = {
     allowedMints: ctx.supportedMintUrls,
     preferredMints: ctx.preferredMintUrls,
     minAmount: amount,
-  });
-  const fullAmountCandidates = ctx.preferredMintUrls?.length
-    ? getValidMintCandidates(walletCtx, {
-        allowedMints: ctx.supportedMintUrls,
-        preferredMints: ctx.preferredMintUrls,
-        minAmount: amount,
-      })
-    : findFullAmountCandidates(walletCtx, amount, ctx.supportedMintUrls);
+  };
+  const selection = selectMint(walletCtx, selectionConfig);
   switch (selection.type) {
     case "selected":
       if (currentMint && selection.mintUrl !== currentMint) {
@@ -218,9 +206,7 @@ function revalidateMintForAmount(
             ctx,
             walletCtx,
             destination,
-            fullAmountCandidates.length > 0
-              ? fullAmountCandidates
-              : [{ mintUrl: selection.mintUrl, balance: selection.balance }],
+            getValidMintCandidates(walletCtx, selectionConfig),
             amount,
             recentAlternatives,
           ),

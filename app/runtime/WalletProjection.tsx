@@ -232,32 +232,18 @@ export function WalletProjection({ children }: { children: React.ReactNode }) {
   const notes = proofSnapshot?.scope === proofScope ? proofSnapshot.notes : EMPTY_NOTES;
   const proofAmounts = notes.amounts;
 
-  // Follow the preferred mint with the active unit: when the user switches
-  // mints and the new mint doesn't support the current ACCOUNT unit (a testnut
-  // mint never supports a real account, and vice versa), snap to the
-  // unit holding the highest balance AT THAT MINT (not blindly sat) —
-  // colada's pickHighestBalanceUnit, tie-broken sat-first. Derived from
-  // CACHED NUT-04 mintInfo in coco's DB, so this works offline — no
-  // info-endpoint call. Keyed on the mint URL (a ref, not an effect dep on
-  // activeUnit) so a manual unit switch is never fought by this rule; the
-  // switcher's own mint-follow (selectUnit) always lands on a supporting
-  // mint, so the two rules cannot ping-pong. The key includes the mint's
-  // testnut verdict, so a verdict arriving for the preferred mint moves the
-  // wallet to that mint's account instead of leaving it stranded.
+  // If a chosen mint cannot serve the current account unit, move to the unit
+  // holding the most at that mint. Sync once per mint and testnut verdict so
+  // a later manual unit switch is respected.
   const lastUnitSyncMintRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!preferredMintUrl) return;
     const preferredTestnut = isTestnutMint(preferredMintUrl);
     const syncKey = `${preferredMintUrl}|${preferredTestnut}`;
     if (lastUnitSyncMintRef.current === syncKey) return;
-    // Until the mint's info has loaded its units are unknown: consuming the
-    // key now would either retire a persisted `usd` to `sat` on a cold boot or
-    // skip the sync for this mint for good once the info arrives.
+    // Wait for cached info and keysets before marking the mint synced.
     const mint = rawTrustedMints.find((m) => m.mintUrl === preferredMintUrl);
     if (!mint || !mint.mintInfo) return;
-    // Likewise its keysets: info can advertise a unit the mint holds no keys
-    // for, and deciding on the advertisement alone would consume the key
-    // before the keyset read can correct it.
     if (!hasSettledKeysetRead(keysetUnitsByMint, preferredMintUrl)) return;
     lastUnitSyncMintRef.current = syncKey;
     const supported = deriveSupportedUnitsFromInfo(mint.mintInfo, keysetUnitsByMint[mint.mintUrl]);
