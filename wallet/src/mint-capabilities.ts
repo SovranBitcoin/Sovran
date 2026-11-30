@@ -372,10 +372,13 @@ export function pickMintForUnit(
   recent: readonly string[] = [],
 ): string | null {
   const normalized = normalizeUnit(unit);
-  const candidates = mints.filter((mint) =>
-    deriveSupportedUnitsFromInfo(mint.mintInfo, mint.keysetUnits).includes(
-      normalized,
-    ),
+  const candidates = mints.filter(
+    (mint) =>
+      (mint.keysetUnits == null ||
+        mint.keysetUnits.some((unit) => normalizeUnit(unit) === normalized)) &&
+      deriveSupportedUnitsFromInfo(mint.mintInfo, mint.keysetUnits).includes(
+        normalized,
+      ),
   );
   if (candidates.length === 0) {
     return null;

@@ -3,6 +3,7 @@ import { DrawerActions } from 'expo-router/react-navigation';
 import { MintSelector } from '@/features/wallet';
 import { useWalletMintListRequest } from '@/features/wallet/hooks/useWalletMintListRequest';
 import { useActiveUnit } from '@/features/wallet/hooks/useActiveUnit';
+import { useWalletContext } from '@/runtime/WalletProjection';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { supportsLiquidGlass } from '@/shared/lib/version';
 import { buildExpoRouterHeaderOptions } from '@/navigation/nativeTabs';
@@ -18,6 +19,7 @@ export default function HomeLayout() {
   const handleRequestMintList = useWalletMintListRequest();
   // The pill shows the preferred mint's balance in the wallet's active unit.
   const { realUnit } = useActiveUnit();
+  const { preferredMintUrl } = useWalletContext();
   const iconColor = useThemeColor('foreground');
   const navigation = useNavigation();
   const openDrawer = () => navigation.dispatch(DrawerActions.openDrawer());
@@ -43,6 +45,7 @@ export default function HomeLayout() {
           <MintSelector
             testID="wallet-mint-selector"
             unit={realUnit}
+            selectedMintUrl={preferredMintUrl ?? null}
             onRequestMintList={handleRequestMintList}
           />
         </View>

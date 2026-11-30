@@ -61,7 +61,10 @@ jest.mock('@/features/wallet/hooks/useActiveUnit', () => ({
     setUnit: jest.fn(),
   }),
 }));
-jest.mock('@/features/wallet/hooks/useMintKeysetUnits', () => ({ useMintKeysetUnits: () => ({}) }));
+jest.mock('@/features/wallet/hooks/useMintKeysetUnits', () => ({
+  ...jest.requireActual('@/features/wallet/hooks/useMintKeysetUnits'),
+  useMintKeysetUnits: () => ({}),
+}));
 jest.mock('@/shared/lib/logger', () => ({
   walletLog: {
     debug: jest.fn(),

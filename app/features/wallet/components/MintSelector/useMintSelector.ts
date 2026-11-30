@@ -15,8 +15,8 @@ import { useDefaultMintSetupStore } from '@/shared/stores/runtime/defaultMintSet
 export interface MintSelectorProps {
   /** Stable identifier forwarded to the interactive platform pill. */
   testID?: string;
-  /** Mint URL to display. When omitted, reads preferredMintUrl from store. */
-  selectedMintUrl?: string;
+  /** Mint URL to display. Null pins the empty state, undefined uses the store. */
+  selectedMintUrl?: string | null;
   /** Called when user taps to open the full mint list. Omit to render a non-interactive pill. */
   onRequestMintList?: () => void;
   /** Unit for balance display. Default: 'sat'. */
@@ -78,7 +78,7 @@ export function useMintSelector({
   // longer trusted, show the last mint picked that still is, else the
   // highest-balance trusted mint, rather than an empty "no current mint" pill.
   const fallbackMintUrl = useMemo(() => {
-    if (selectedMintUrl || mints.length === 0) return undefined;
+    if (selectedMintUrl !== undefined || mints.length === 0) return undefined;
     if (storedSelectedMint && mints.some((m) => m.mintUrl === storedSelectedMint)) return undefined;
     return pickPreferredCandidate(
       mints.map((m) => ({
@@ -101,7 +101,10 @@ export function useMintSelector({
     realUnit,
   ]);
 
-  const mintUrl = selectedMintUrl ?? fallbackMintUrl ?? storedSelectedMint;
+  const mintUrl =
+    selectedMintUrl === undefined
+      ? (fallbackMintUrl ?? storedSelectedMint)
+      : (selectedMintUrl ?? undefined);
   const balance = mintUrl ? balanceFor(mintUrl) : 0;
   const mintData = useMemo(
     () => (mintUrl ? mints.find((m) => m.mintUrl === mintUrl) : undefined),
