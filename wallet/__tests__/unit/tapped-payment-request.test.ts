@@ -260,6 +260,26 @@ it.each(unsupportedLocks)("rejects a nutroot request before reserving proofs (%#
   expect(w.publish).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["null", [0xf6]],
+  ["empty map", [0xa0]],
+  ["unknown kind", [0xa2, 0x61, 0x6b, 0x63, 0x42, 0x41, 0x44, 0x61, 0x64, 0x61, 0x78]],
+] as const)("refuses a nutroot request with an unusable NUT-10 alternative (%s)", async (_name, field) => {
+  // Add a fourth entry, "nut10", to the rc.14 nutroot-only CBOR fixture.
+  const bytes = Buffer.from(unsupportedLocks[0]!.slice(5), "base64url");
+  const malformed = Buffer.concat([
+    Buffer.from([0xa4]), bytes.subarray(1), Buffer.from([0x65]), Buffer.from("nut10"),
+    Buffer.from(field),
+  ]);
+  const paymentRequest = `creqA${malformed.toString("base64url")}`;
+  const w = wallet();
+  expect(decodePaymentRequestInfo(paymentRequest)).toBeNull();
+  await expect(w.operations.executePaymentRequest!({
+    paymentRequest, mintUrl: MINT, amount: 8, unit: "sat",
+  })).rejects.toThrow(/invalid payment request/i);
+  expect(w.coco.reservations()).toBe(0);
+});
+
 it("keeps ordinary requests and the fee-only check payable, and refuses an undecodable request", async () => {
   const { operations } = wallet();
   const check = (paymentRequest?: string) =>

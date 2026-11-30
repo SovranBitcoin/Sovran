@@ -1,20 +1,6 @@
-// ---------------------------------------------------------------------------
-// NUT-18 `sm` / NUT-26 `0x0a`: the payment methods a payee accepts
-//
-// The patched cashu-ts refuses any request that carries them, because it would
-// otherwise drop them silently. Refusing made every such request unpayable,
-// including the ones this wallet can honour. So the methods are split off
-// here, before the SDK sees the request: the caller gets them as data to
-// honour or refuse on (`supportedMethodsRefusal`), and the SDK gets the same
-// request without them. Nothing else in the request is rewritten.
-//
-// A request whose methods cannot be read is left as it was, so the SDK still
-// refuses it: unreadable constraints are never treated as none. That includes
-// a method entry that states its name or its fee twice: which one the payee
-// means cannot be told, and taking the last would let `mf: 0` hide `mf: 5`.
-// An empty `sm` list is read as a list: it names no method, so no mint meets
-// it.
-// ---------------------------------------------------------------------------
+// rc.4 rejects sm and nutroot. Split out payment methods for Sovran to enforce
+// and keep the entire NUT-10 alternative for its pre-v3 payer. Unreadable
+// constraints stay with the original request so the SDK still refuses them.
 
 import { bech32m } from "@scure/base";
 
@@ -28,22 +14,15 @@ import {
 import type { PaymentRequestSupportedMethod } from "./types";
 
 interface SplitRequest {
-  /** The request with its supported methods removed. */
+  /** The SDK copy retains the entire NUT-10 condition. */
   request: string;
-  methods: PaymentRequestSupportedMethod[];
+  methods?: PaymentRequestSupportedMethod[];
+  preV3Alternative?: true;
 }
 
 class Unreadable extends Error {}
 
-/**
- * A request this wallet declines outright, whatever the SDK would make of
- * it: one that states a top-level field twice (which one the payee means
- * cannot be told), or a null `sm`. NUT-18 lists `sm` as optional, to be left
- * out or stated; it gives a null one no meaning, and reading it as "no
- * constraint" would pay from a mint the payee may not be able to melt at.
- * (Other fields written as null are read as absent, as cashubtc/wallet
- * writes them; it never writes `sm`.)
- */
+/** Refuse explicitly even if canonicalizing the input would make the SDK accept it. */
 class Declined extends Error {}
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -67,15 +46,7 @@ function isCborNothing(bytes: Uint8Array, at: number): boolean {
   return bytes[at] === 0xf6 || bytes[at] === 0xf7;
 }
 
-/**
- * `sm`: an array of `{ mn: text, mf?: uint }`. Unknown keys are skipped; a
- * repeated `mn` or `mf` makes the entry unreadable.
- *
- * This reads the entry as it came, before the request is respelled for the
- * SDK. That respelling drops null-valued fields, so a repeat has to be
- * counted here: a null `mf` states no fee, but it is still an `mf`, and a
- * second one after it is a repeat.
- */
+/** Read mn/mf before canonicalization so a null entry cannot hide a duplicate. */
 function cborMethods(
   bytes: Uint8Array,
   at: number,
@@ -127,6 +98,7 @@ function splitCreqA(value: string): SplitRequest | null {
   let keptEntries = 0;
   let methods: PaymentRequestSupportedMethod[] | null = null;
   const stated = new Set<string>();
+  let nutroot = false;
   let next = top.size;
   for (let i = 0; i < top.arg; i++) {
     const valueAt = cborItemEnd(bytes, next);
@@ -140,18 +112,22 @@ function splitCreqA(value: string): SplitRequest | null {
     if (name === "sm") {
       if (isCborNothing(bytes, valueAt)) throw new Declined("null sm");
       methods = cborMethods(bytes, valueAt);
+    } else if (name === "nutroot" && !isCborNothing(bytes, valueAt)) {
+      nutroot = true;
     } else {
       kept.push(...bytes.subarray(next, end));
       keptEntries++;
     }
     next = end;
   }
-  if (next !== bytes.length || !methods) return null;
+  if (nutroot && !stated.has("nut10")) throw new Declined("nutroot only");
+  if (next !== bytes.length || (!methods && !nutroot)) return null;
   return {
     request: `${value.slice(0, 5)}${base64UrlEncode(
       Uint8Array.from([...encodeCborHeader(5, keptEntries), ...kept]),
     )}`,
-    methods,
+    methods: methods ?? undefined,
+    ...(nutroot && { preV3Alternative: true }),
   };
 }
 
@@ -160,10 +136,7 @@ function splitCreqA(value: string): SplitRequest | null {
 const HRP = "creqb";
 const TAG_SUPPORTED_METHOD = 0x0a;
 
-// `@scure/base` is what the SDK decodes NUT-26 with. Decoding with it here
-// means that what the SDK refuses (mixed case, a bad checksum, left-over bits
-// that are not zero padding) throws here too, so a request re-encoded without
-// its methods is never one the SDK would have refused as it came.
+// Validate case, checksum and padding before adapting the request.
 function creqBBytes(value: string): Uint8Array | null {
   if (!/^creqb1/i.test(value)) return null;
   const { prefix, words } = bech32m.decode(value as `${string}1${string}`, false);
@@ -215,31 +188,36 @@ function splitCreqB(value: string): SplitRequest | null {
   if (!bytes) return null;
   const kept: number[] = [];
   const methods: PaymentRequestSupportedMethod[] = [];
+  let nutroot = false;
+  let nut10 = false;
   for (const field of tlv(bytes)) {
     if (field.tag === TAG_SUPPORTED_METHOD) {
       methods.push(tlvMethod(bytes.subarray(field.from, field.to)));
+    } else if (field.tag === 0x0b) {
+      if (nutroot) throw new Declined("nutroot twice");
+      nutroot = true;
     } else {
+      if (field.tag === 0x08) nut10 = true;
       kept.push(...bytes.subarray(field.at, field.to));
     }
   }
-  if (methods.length === 0) return null;
+  if (nutroot && !nut10) throw new Declined("nutroot only");
+  if (!methods.length && !nutroot) return null;
   const request = creqBEncode(kept);
   // bech32m is all one case; keep the case the request came in.
   return {
     request: value === value.toUpperCase() ? request.toUpperCase() : request,
-    methods,
+    methods: methods.length ? methods : undefined,
+    ...(nutroot && { preV3Alternative: true }),
   };
 }
 
 /**
- * Splits the supported methods off a `creqA` or a `creqB` request, read as it
- * came: any spelling of the prefix and the base64, and before null-valued
- * fields are dropped (`canonicalizePaymentRequest` is for what this returns).
- * Null when it carries no `sm`, or when it cannot be read. `methods` is empty
- * for a `creqA` whose `sm` is an empty list. `"declined"` for a request that
- * must not be paid at all (see `Declined`).
+ * Reads the constraints from the original bytes, before canonicalization can
+ * remove null fields. A dual request keeps its NUT-10 field for validation.
+ * On unreadable input the caller leaves the bytes to the strict SDK decoder.
  */
-export function splitSupportedMethods(
+export function splitPaymentRequestConstraints(
   value: string,
 ): SplitRequest | "declined" | null {
   try {

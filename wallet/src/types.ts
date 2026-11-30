@@ -63,6 +63,8 @@ export interface PaymentRequestInfo {
   mintsPreferred?: boolean;
   /** True for any NUT-10 condition, including unsupported or malformed locks. */
   hasSpendingCondition?: boolean;
+  /** A dual-encoded lock is payable through its NUT-10 alternative only on pre-v3 keysets. */
+  requiresPreV3Keyset?: true;
   amount: number | undefined;
   unit: string;
   transports?: PaymentRequestTransport[];

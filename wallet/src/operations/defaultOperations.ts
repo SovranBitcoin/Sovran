@@ -1294,7 +1294,7 @@ export function createDefaultOperations(
         if (paymentRequest !== undefined && !info) {
           throw new AuthoredError("Invalid payment request");
         }
-        await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
+        await assertPaymentRequestFeesSupported(mgr, mintUrl, unit, info?.requiresPreV3Keyset);
         if (info) {
           await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
         }
@@ -1950,7 +1950,7 @@ export function createDefaultOperations(
         );
       }
 
-      await assertPaymentRequestFeesSupported(mgr, mintUrl, unit);
+      await assertPaymentRequestFeesSupported(mgr, mintUrl, unit, info.requiresPreV3Keyset);
       // Where the ecash goes; the screens asked the same function. A request
       // this wallet cannot deliver is refused before anything is reserved.
       const delivery = paymentRequestDelivery(info);

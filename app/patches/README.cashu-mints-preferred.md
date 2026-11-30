@@ -20,11 +20,18 @@ The change to `sm` and net input-fee handling is in
 The wallet regression uses its published preferred-mint/method-fee test vector
 and an independently constructed NUT-26 supported-method TLV.
 
-The rc.4 decoder also refuses a nutroot receiver lock in either encoding (CBOR
-`nutroot` or TLV tag `0x0b`). This payer cannot create the requested outputs.
-The source backport and its two rc.14 conformance vectors live in
-[sources/cashu-ts](sources/cashu-ts/0001-refuse-unsupported-nutroot.patch).
-Keep the refusal until all outgoing transports can honour the lock.
+The rc.4 decoder refuses CBOR `nutroot` and TLV tag `0x0b`. The
+[source backport](sources/cashu-ts/0001-refuse-unsupported-nutroot.patch)
+includes two fixtures generated with rc.14. A nutroot-only request is unpayable.
+
+rc.14's semantic lock builder normally writes both nutroot and NUT-10.
+Its payer selects the encoding by the bound output keyset. rc.4 understands
+keyset versions `00`, `01` and `02` but lacks nutroot outputs. Sovran can
+use the P2PK alternative because pinned Coco 58abfae filters `02` from both
+cached and refreshed Send metadata before selecting active keys. Its P2PK
+handler forces a swap to locked outputs before reserving inputs. Sovran
+checks for active, verified pre-v3 keys in the request unit. Recheck these
+invariants when upgrading Coco or cashu-ts.
 
 ## Supported behavior and limits
 
@@ -34,10 +41,9 @@ NFC currency switching. The wallet removes only the advisory list in the
 private input copy passed to Coco's legacy outgoing parser.
 
 Nostr payment payloads use the request's `i` field and explicitly prepare proofs
-in its unit. An absent identifier is omitted. NFC and Nostr request sends
-reject all NUT-10 conditions before preparing proofs because these direct send
-adapters do not preserve the complete lock contract. HTTP preparation retains
-Coco's supported P2PK validation path.
+in its unit. An absent identifier is omitted. NFC refuses locked requests before
+reserving proofs. Nostr sends can apply an untagged P2PK lock. HTTP and in-band
+preparation use Coco's P2PK validation and retain the requested tags.
 
 Incoming Coco 2.0.0 request claims reject untrusted mints and mints outside the
 durable operation's list. Both receive screens therefore emit strict requests

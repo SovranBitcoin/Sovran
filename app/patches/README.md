@@ -14,7 +14,7 @@ The bottom sheets and toasts are the app's own (`shared/ui/composed/Sheet.tsx`,
 
 | Patch | Purpose | Remove when |
 | --- | --- | --- |
-| `@cashu/cashu-ts@5.0.0-rc.4` | Backports NUT-18 `mp` and NUT-26 tag `0x09`, keeping the positional constructor. See [README.cashu-mints-preferred.md](README.cashu-mints-preferred.md). | Coco accepts a cashu-ts release with `mintsPreferred` |
+| `@cashu/cashu-ts@5.0.0-rc.4` | Backports advisory mint lists and refuses unsupported method and nutroot fields at the SDK boundary. See [README.cashu-mints-preferred.md](README.cashu-mints-preferred.md). | Coco and Sovran enforce the mint, method and lock constraints with an unpatched SDK |
 | `@cashu/coco-core@0.0.0-nightly-20261120132306-58abfae` | Prepares exact sends offline and fixes NUT-18 HTTP delivery. See the [offline send notes](README.coco-offline-send.md) and [HTTP delivery source patch](sources/coco-core/0002-http-payment-request-delivery.patch). | A published Coco contains [cashubtc/coco#533](https://github.com/cashubtc/coco/pull/533) and sends the NUT-18 HTTP payload with redirect blocking and 2xx delivery confirmation |
 | `expo-modules-jsi@56.0.12` | Replaces `weak let` declarations unsupported by the older Swift toolchain. | Xcode 26.4+ is the minimum |
 

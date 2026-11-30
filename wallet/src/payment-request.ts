@@ -1,12 +1,4 @@
-// ---------------------------------------------------------------------------
-// NUT-18 payment request (`creq…`) decoding
-//
-// The single canonical place colada decodes a payment request. `defaultDetectors`
-// delegates here, and wallet apps import these instead of `@cashu/cashu-ts`
-// directly. A request can carry accepted mints, a fixed amount, transports, and
-// a `nut10` P2PK lock — all surfaced on `PaymentRequestInfo`.
-// ---------------------------------------------------------------------------
-
+// Canonical wallet decoder for NUT-18 and NUT-26 payment requests.
 import { decodePaymentRequest } from "@cashu/cashu-ts";
 
 import { amountToNumberOrUndefined } from "./amount";
@@ -22,7 +14,7 @@ import {
   canonicalizePaymentRequest,
   cborValue,
 } from "./payment-request-canonical";
-import { splitSupportedMethods } from "./payment-request-methods";
+import { splitPaymentRequestConstraints } from "./payment-request-methods";
 import type {
   MeltMethodOffer,
   PaymentRequestInfo,
@@ -94,16 +86,7 @@ const isNut18Request = mapOf({
   nut10: mapOf({ k: text, d: text, t: tags }, ["k", "d"]),
 });
 
-/**
- * Whether a `creqA`, read as it was written, gives every NUT-18 field the
- * type the spec does. Checked on the raw CBOR, not on what the SDK decodes:
- * the SDK turns `t: false` or `nut10: 0` into "not stated", so the request
- * would read as one to hand over, and it throws nothing a caller could see.
- * A request is untrusted input: a field of the wrong type ends as "not a
- * payment request", never as a thrown error or a field read as absent. (Null
- * fields were dropped when the request was respelled, so they are absent
- * here; `creqB` cannot write a field of another type.)
- */
+/** Check the CBOR types before trusting SDK fields. rc.4 treats e.g. nut10: 0 as absent. */
 function isWellTypedCreqA(request: string): boolean {
   const bytes = base64UrlDecode(request.slice(5));
   return (
@@ -120,15 +103,12 @@ function isWellTypedCreqA(request: string): boolean {
 export function decodePaymentRequestInfo(
   value: string,
 ): PaymentRequestInfo | null {
-  // NUT-18 `sm` is read here, not by the SDK (see payment-request-methods),
-  // and from the request as it came: respelling it first would drop a null
-  // field that a repeated one hides behind.
-  const { request: trimmed, methods, declined } = splitForSdk(value);
+  const { request: trimmed, methods, declined, preV3Alternative } = splitForSdk(value);
   if (!CREQ_PREFIX.test(trimmed)) return null;
   if (declined) {
     logger.warn("paymentRequest.decode.failed", {
       inputLength: trimmed.length,
-      reason: "null_sm_or_repeated_field",
+      reason: "unsupported_or_ambiguous_request",
     });
     return null;
   }
@@ -179,6 +159,7 @@ export function decodePaymentRequestInfo(
       : {}),
     mints: [...new Set(requestedMints.map(canonicalMintUrl))],
     requestedMints,
+    ...(preV3Alternative && { requiresPreV3Keyset: true }),
     ...(decoded.nut10 ? { hasSpendingCondition: true } : {}),
     mintsPreferred:
       typeof decoded.mintsPreferred === "boolean"
@@ -289,35 +270,35 @@ function supportedMethodsProblem(
 }
 
 /**
- * The request as the SDK (cashu-ts, and Coco through it) can decode it. Only
- * a request with NUT-18 supported methods differs from its input: those are
- * removed, having been read into `PaymentRequestInfo.supportedMethods`. A
- * caller that hands this on must have checked `supportedMethodsRefusal`.
+ * Input for Coco after the caller checks method and output-keyset constraints.
+ * Preserve the original spelling when no field needs adapting.
  */
 export function sdkPaymentRequest(value: string): string {
-  const { request, methods } = splitForSdk(value);
-  return methods ? request : value;
+  const { request, methods, preV3Alternative, declined } = splitForSdk(value);
+  return !declined && (methods || preV3Alternative) ? request : value;
 }
 
-/**
- * A request in the spelling the SDK accepts, with its supported methods
- * split off. The methods are split from the request as it came and the rest
- * is respelled after: in the other order, the respelling's dropped nulls
- * would be gone before a repeated `mn` or `mf` could be seen.
- */
+/** Split constraints before canonicalization drops nulls that can hide a repeated field. */
 function splitForSdk(value: string): {
   request: string;
   methods?: PaymentRequestSupportedMethod[];
-  /** The request must not be paid: see `splitSupportedMethods`. */
+  preV3Alternative?: true;
+  /** The request must not be paid: see `splitPaymentRequestConstraints`. */
   declined?: true;
 } {
   const raw = value.trim();
-  const split = splitSupportedMethods(raw);
+  const split = splitPaymentRequestConstraints(raw);
   if (split === "declined") return { request: raw, declined: true };
-  return {
-    request: canonicalizePaymentRequest(split?.request ?? raw),
-    ...(split ? { methods: split.methods } : {}),
-  };
+  const request = canonicalizePaymentRequest(split?.request ?? raw);
+  if (split?.preV3Alternative) {
+    // Never hand a caller a cleaned request unless rc.4 can build its P2PK
+    // condition. In particular, a null or malformed nut10 is no alternative.
+    const options = tryDecode(() => decodePaymentRequest(request).toP2PKOptions());
+    if (options?.kind !== "P2PK" || (/^creqa/i.test(request) && !isWellTypedCreqA(request))) {
+      return { request: raw, declined: true };
+    }
+  }
+  return { ...split, request };
 }
 
 /**
@@ -385,6 +366,18 @@ export function lockableMintsFromRequest(
   if (!value || !nostrPubkeyHex) return null;
   const info = decodePaymentRequestInfo(value);
   if (!info) return null;
+  // Nearby projects a capability to just a mint list and a permanent key.
+  // Only accept a dual request here when those are its entire payment terms.
+  if (
+    info.requiresPreV3Keyset &&
+    (info.unit !== "sat" ||
+      info.amount !== undefined ||
+      info.supportedMethods !== undefined ||
+      decodePaymentRequest(sdkPaymentRequest(value)).nut10?.tags?.length ||
+      info.lockP2pkPubkey !== `02${nostrPubkeyHex.toLowerCase()}`)
+  ) {
+    return null;
+  }
   // Compare x coordinates, not whole keys: NUT-11 treats `02<x>` and `03<x>`
   // as the same key, and only the x coordinate is carried by NIP-01.
   const expected = nostrPubkeyHex.toLowerCase();
