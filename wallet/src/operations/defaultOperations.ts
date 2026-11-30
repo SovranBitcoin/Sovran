@@ -27,7 +27,11 @@ import type {
   Mint,
   SendHistoryEntry,
 } from "@cashu/coco-core";
-import { getEncodedToken, operationHistoryId } from "@cashu/coco-core";
+import {
+  getEncodedToken,
+  HttpPaymentRequestDeliveryError,
+  operationHistoryId,
+} from "@cashu/coco-core";
 import { emitPaymentRequestCreated } from "../paymentRequestEvents";
 import { normalizeP2pkLock } from "../p2pk";
 import type {
@@ -73,6 +77,7 @@ import {
 } from "../amount";
 import { toAccountUnit, toRealUnit } from "../units/accounts";
 import {
+  canonicalMintUrl,
   paymentRequestDelivery,
   sdkPaymentRequest,
   supportedMethodsRefusal,
@@ -581,6 +586,7 @@ async function sendEntryWithToken(
 async function attemptRollback(
   mgr: Manager,
   operationId: string,
+  options?: { preparedOnly: boolean },
 ): Promise<boolean> {
   try {
     const operation = await mgr.ops.send.get(operationId);
@@ -588,6 +594,7 @@ async function attemptRollback(
       logger.info("operations.attemptRollback.cancelPrepared", { operationId });
       await mgr.ops.send.cancel(operationId);
     } else if (
+      !options?.preparedOnly &&
       operation &&
       ["executing", "pending"].includes(operation.state)
     ) {
@@ -684,13 +691,18 @@ async function assertSupportedMethodsHonoured(
 }
 
 /** The request as Coco's payment-request API takes it. */
-function requestForCoco(paymentRequest: string, info: RequestInfo): string {
+function requestForCoco(
+  paymentRequest: string,
+  info: RequestInfo,
+  mintUrl: string,
+): string {
   // Coco decodes with the SDK, which refuses supported methods; they were
   // checked by `assertSupportedMethodsHonoured` and are left out of its copy.
   const sdkReadable = sdkPaymentRequest(paymentRequest);
   if (!info.mintsPreferred) return sdkReadable;
-  // Coco 2.0.0 treats every m list as strict. Remove only the advisory
-  // list in its input copy; the original request remains the flow identity.
+  // Coco treats every mint list as strict. Keep a matching list so it can
+  // echo the requested mint spelling. Outside the list it must be omitted.
+  if (info.mints.includes(canonicalMintUrl(mintUrl))) return sdkReadable;
   const sdkRequest = decodePaymentRequest(sdkReadable);
   sdkRequest.mints = undefined;
   return sdkRequest.toEncodedRequest();
@@ -2111,7 +2123,7 @@ export function createDefaultOperations(
         });
         // HTTP / transport-less payment request: use the paymentRequests API
         const parsed = await mgr.paymentRequests.parse(
-          requestForCoco(paymentRequest, info),
+          requestForCoco(paymentRequest, info, mintUrl),
         );
         logger.info("operations.executePaymentRequest.http.parsed", {
           ...mintUrlFields(mintUrl),
@@ -2146,7 +2158,13 @@ export function createDefaultOperations(
             operationId,
             error: errField(deliveryErr),
           });
-          const rollbackResult = await attemptRollback(mgr, operationId);
+          // A receiver can spend the proofs even on a non-2xx or lost
+          // response. For POST, only cancel a send that is still prepared.
+          const rollbackResult =
+            !(deliveryErr instanceof HttpPaymentRequestDeliveryError) &&
+            (await attemptRollback(mgr, operationId, {
+              preparedOnly: delivery.via === "post",
+            }));
           if (rollbackResult) {
             const errorMessage =
               deliveryErr instanceof Error

@@ -160,9 +160,8 @@ export type MeltPreviewPhase =
 
 /**
  * Where a payment request preview is. Besides `preview` and `settled`
- * (delivered), `undelivered` means its ecash left the wallet, was not
- * confirmed delivered and could not be taken back: the recipient may hold
- * it, so this preview must not send again.
+ * (delivered), `undelivered` means the recipient may already hold the ecash
+ * and delivery was not confirmed. This preview must not send again.
  */
 export type PaymentRequestPreviewPhase =
   | Exclude<MeltPreviewPhase, { kind: "unconfirmed" }>
@@ -1472,8 +1471,8 @@ export interface CreateMachineConfig {
  *   the machine moved on to show its token for the payer to hand over.
  * - `rolledBack`: delivery failed and the ecash was taken back.
  * - `failed`: it failed before any ecash existed; Pay can be tried again.
- * - `undelivered`: ecash was created, delivery failed and taking it back
- *   failed too. It may already be out, so Pay must not be offered again.
+ * - `undelivered`: ecash was created and delivery was not confirmed. The
+ *   recipient may already hold it, so Pay must not be offered again.
  * - `ignored`: this call did not run the send (another one was in flight,
  *   the step was not the preview, or the flow was reset meanwhile).
  */

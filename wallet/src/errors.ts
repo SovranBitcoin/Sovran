@@ -171,9 +171,8 @@ export function failedOperationOf(error: unknown): FailedOperation | undefined {
 }
 
 /**
- * A payment request's ecash was created, its delivery failed, and taking it
- * back failed too. The ecash may already be out, so the payment must not be
- * offered again. Carries the delivery failure's message and authorship.
+ * A payment request's ecash may already be with the recipient, but delivery
+ * was not confirmed. The preview must not offer another payment.
  */
 export class PaymentRequestUndeliveredError extends Error {
   readonly operationId: string;

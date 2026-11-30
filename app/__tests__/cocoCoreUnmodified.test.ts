@@ -3,7 +3,7 @@
  */
 
 /**
- * The wallet core ships as its maintainers published it, with one exception.
+ * The wallet core ships with one Bun patch built from two Coco source commits.
  *
  * It used to carry a patch that let a P2PK send be reclaimed with a refund
  * key. Upstream says such a send cannot be reclaimed, the patch had never run
@@ -11,11 +11,8 @@
  * something to carry on our own word. The app now withholds what the core
  * cannot do (`wallet/src/p2pk/reclaimGate.ts`) instead of changing the core.
  *
- * The exception is ADR 0019: `ops.send.prepare({ offline: true })`, which
- * prepares an exact-match send from stored mint data without contacting the
- * mint. The patch is the compiled output of the coco commit kept in
- * `app/patches/sources/coco-core/` (upstream cashubtc/coco#533); see
- * `app/patches/README.coco-offline-send.md`.
+ * The source patches cover offline exact sends (ADR 0019, cashubtc/coco#533)
+ * and NUT-18 delivery over HTTP. See `app/patches/sources/coco-core/`.
  *
  * This fails if any other patch arrives, or if that one reaches further: the
  * patch file and every file it leaves installed are pinned by their SHA-256.
@@ -35,7 +32,7 @@ const bundlePath = CANDIDATES.find((candidate) => existsSync(candidate));
 const bundle = bundlePath ? readFileSync(bundlePath, 'utf8') : '';
 
 const COCO_VERSION = '0.0.0-nightly-20261120132306-58abfae';
-const OFFLINE_SEND_PATCH = `@cashu+coco-core+${COCO_VERSION}.patch`;
+const COCO_CORE_PATCH = `@cashu+coco-core+${COCO_VERSION}.patch`;
 const PATCHES_DIR = resolve(__dirname, '..', 'patches');
 
 /**
@@ -44,18 +41,18 @@ const PATCHES_DIR = resolve(__dirname, '..', 'patches');
  * these can. They change only when the patch is rebuilt from its source
  * commits: step 4 of "Rebuild" in app/patches/README.coco-offline-send.md.
  */
-const PATCH_SHA256 = 'da609751aeb80f7c8be396653a22083e86fd9659ba487ec76ecdb52492d4295a';
+const PATCH_SHA256 = '262215633766bb352892d3bd79694b25ff0dca0443ff59dbe5fc9a6c2f2f49d0';
 const PATCHED_FILE_SHA256: Record<string, string> = {
   'dist/MeltMethodHandler-7IvqU9hi.js':
-    '5d793c9c393ae86329c7854dc1b76da8e42bc776cf4b8468a799a37cabf92cb2',
+    '6da58af3b317a9acce3e5fd8d30935297063eb5131c0c7039df05605807bffca',
   'dist/MintSwapErrors-BWp0d7b2.d.ts':
-    '2a61cf2ef11f0acd2c8c1d648b95c443cfe6c94aca5b3a8af94a7cbb47630e8f',
-  'dist/adapter.d.ts': '00acb828110a2d04dc4aa46fa6cd4787a3b01a03bbdc8ed81604d300cdd6c6f4',
-  'dist/adapter.js': '1e456958e9e7ae0fff6d309dd6f944806cf00f4a3407100e750dacf77710b0b9',
-  'dist/index-40_H-rgL.d.ts': '36e518deab1500352e4e864cbc757498a4a223bd753929b95e684b724c9c25e0',
-  'dist/index.d.ts': 'b7fc350ae305bdc4b235dcfb15c7e288d185636e39c9d3242b786032ea1e7b3b',
-  'dist/index.js': 'ebc0069edae5b783822b29c5e5fe29b0fe90fb1c2e576a17741d7649ba7659f6',
-  'dist/plugin-DCD3Ju3j.d.ts': '0f17e6861ddf70db469e37f7ee3c9ca7e81a934214f2acf13af78f27d7ff380d',
+    '2a97545d7ee96a4c00c1778a95e10d55aa31d12408c526050abb2d007aec049e',
+  'dist/adapter.d.ts': '23e92f3c9ce1abb75fd17cb28a60901f18be370eef4983288648186438d8f719',
+  'dist/adapter.js': '47e9d91a5faf4153e669df8596a27db60924b7467a42e43a61de7eb3ae59e499',
+  'dist/index-40_H-rgL.d.ts': 'd74ae7288209535c104cf03cfe1009595e8154d11e9c5bec11abd082e81f2d3a',
+  'dist/index.d.ts': '2c8dc96f726e8b1b7640dde128b57790262fdfc723bf3dc035d8fd5e476023f1',
+  'dist/index.js': '79766c8a24f07af2d2f9f30b9c37e73e9678e60311f3f10cf6ae9e61070d2a5d',
+  'dist/plugin-DCD3Ju3j.d.ts': 'd1ddedb437d6b2ad4a40ac1e4b9f45f09c7ee511fe60f1daceba5282ffc6d7b4',
 };
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -65,7 +62,7 @@ describe('@cashu/coco-core carries one patch', () => {
     expect(bundlePath).toBeTruthy();
   });
 
-  it('has only the offline-send patch registered against a coco package', () => {
+  it('has only the pinned core patch registered against a coco package', () => {
     const root = JSON.parse(
       readFileSync(resolve(__dirname, '..', '..', 'package.json'), 'utf8')
     ) as { patchedDependencies?: Record<string, string> };
@@ -73,7 +70,7 @@ describe('@cashu/coco-core carries one patch', () => {
       name.startsWith('@cashu/coco-')
     );
     expect(patched).toEqual([
-      [`@cashu/coco-core@${COCO_VERSION}`, `app/patches/${OFFLINE_SEND_PATCH}`],
+      [`@cashu/coco-core@${COCO_VERSION}`, `app/patches/${COCO_CORE_PATCH}`],
     ]);
   });
 
@@ -81,11 +78,11 @@ describe('@cashu/coco-core carries one patch', () => {
     const files = readdirSync(PATCHES_DIR).filter(
       (name) => /coco/i.test(name) && /\.patch$/.test(name)
     );
-    expect(files).toEqual([OFFLINE_SEND_PATCH]);
+    expect(files).toEqual([COCO_CORE_PATCH]);
   });
 
   it('changes only the published bundle and its type declarations', () => {
-    const patch = readFileSync(resolve(PATCHES_DIR, OFFLINE_SEND_PATCH), 'utf8');
+    const patch = readFileSync(resolve(PATCHES_DIR, COCO_CORE_PATCH), 'utf8');
     const files = patch
       .split('\n')
       .filter((line) => line.startsWith('diff --git '))
@@ -97,7 +94,7 @@ describe('@cashu/coco-core carries one patch', () => {
   });
 
   it('is the patch that was reviewed, byte for byte', () => {
-    expect(sha256(resolve(PATCHES_DIR, OFFLINE_SEND_PATCH))).toBe(PATCH_SHA256);
+    expect(sha256(resolve(PATCHES_DIR, COCO_CORE_PATCH))).toBe(PATCH_SHA256);
   });
 
   it.each(Object.entries(PATCHED_FILE_SHA256))(
