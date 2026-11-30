@@ -9,6 +9,7 @@ import {
   failureText,
   isMeltUserCancelledError,
   isMintOfflineError,
+  PaymentRequestRepeatError,
   PaymentRequestUndeliveredError,
   MeltOutcomeUnknownError,
   NFC_LOCKED_REQUEST_UNSUPPORTED,
@@ -832,9 +833,9 @@ export function createPaymentMachine(
       }),
     );
 
-    // The ecash left the wallet and could not be taken back, so the recipient
-    // may already hold it. Offering another option could pay them twice.
-    if (opts?.undelivered) return;
+    // This or an earlier payment may have reached the recipient. Offering
+    // another option automatically could pay them twice.
+    if (opts?.undelivered || err instanceof PaymentRequestRepeatError) return;
 
     // BIP321 multi-option: route to fallback or exhausted error.
     if (flowCtx.originalOptions && flowCtx.originalOptions.length > 1) {

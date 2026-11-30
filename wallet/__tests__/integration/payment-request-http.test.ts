@@ -23,6 +23,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe("HTTP payment request confirmation", () => {
   it.each([
     { reply: "accepted", status: 204, allowedMint: SEEDED_MINT_URL },
@@ -44,6 +52,12 @@ describe("HTTP payment request confirmation", () => {
       preferred: true,
     },
     { reply: "rejected", status: 422, allowedMint: SEEDED_MINT_URL },
+    {
+      reply: "rejected anonymous request does not block a separate anonymous bill",
+      status: 422,
+      allowedMint: SEEDED_MINT_URL,
+      anonymous: true,
+    },
     { reply: "receiver error", status: 500, allowedMint: SEEDED_MINT_URL },
     { reply: "redirected", status: 307, allowedMint: SEEDED_MINT_URL },
     {
@@ -51,13 +65,28 @@ describe("HTTP payment request confirmation", () => {
       status: null,
       allowedMint: SEEDED_MINT_URL,
     },
-  ])("$reply", async ({ status, allowedMint, preferred }) => {
+    {
+      reply: "receiver times out after receiving proofs",
+      status: null,
+      allowedMint: SEEDED_MINT_URL,
+      timeout: true,
+    },
+    {
+      reply: "single-use request with a lost response is spent before the rescan",
+      status: null,
+      allowedMint: SEEDED_MINT_URL,
+      singleUse: true,
+    },
+  ])("$reply", async ({ status, allowedMint, preferred, anonymous, singleUse, timeout }) => {
     const posts: {
       path?: string;
       method?: string;
       contentType?: string;
       body: string;
     }[] = [];
+    let replyStatus = status;
+    const firstPost = latch();
+    const concurrentReply = latch();
     const server = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -67,11 +96,16 @@ describe("HTTP payment request confirmation", () => {
         contentType: request.headers["content-type"],
         body: Buffer.concat(chunks).toString(),
       });
+      if (posts.length === 1) {
+        firstPost.resolve();
+        if (timeout) return;
+        if (status === 202) await concurrentReply.promise;
+      }
       if (request.url !== "/pay") response.writeHead(200).end();
-      else if (status === null) request.socket.destroy();
-      else if (status === 307)
-        response.writeHead(status, { Location: "/other" }).end();
-      else response.writeHead(status).end();
+      else if (replyStatus === null) request.socket.destroy();
+      else if (replyStatus === 307)
+        response.writeHead(replyStatus, { Location: "/other" }).end();
+      else response.writeHead(replyStatus).end();
     });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
@@ -96,23 +130,26 @@ describe("HTTP payment request confirmation", () => {
     );
     vi.stubGlobal("fetch", fetchSpy);
 
-    const { manager, secrets, keysetIds } = await seedCoco({
+    const seed = () => seedCoco({
       mintUpdatedAtSec: freshSec(),
       keysets: { usd: { unit: UNIT } },
       // A second note makes it possible to send again if the UI incorrectly offers Pay.
       proofs: [{ amount: 4 }, { amount: 4 }],
     });
+    const { manager, secrets, keysetIds } = await seed();
     try {
       const creq = new PaymentRequest(
         [{ type: PaymentRequestTransportType.POST, target: TARGET }],
-        "order-42",
+        anonymous ? undefined : "order-42",
         Amount.from(4),
         UNIT,
         [allowedMint],
+        undefined,
+        singleUse,
       );
       if (preferred) creq.mintsPreferred = true;
-      const operations = createDefaultOperations({ getManager: () => manager });
-      const tm = createTestMachine({
+      // New machines and adapters model separately opened previews.
+      const newPreview = (activeManager = manager) => createTestMachine({
         unit: UNIT,
         wallet: {
           trustedMintUrls: [SEEDED_MINT_URL],
@@ -120,14 +157,42 @@ describe("HTTP payment request confirmation", () => {
           mintBalances: { [SEEDED_MINT_URL]: 8 },
           unitBalances: { [UNIT]: { [SEEDED_MINT_URL]: 8 } },
         },
-        operations: { executePaymentRequest: operations.executePaymentRequest },
+        operations: createDefaultOperations({ getManager: () => activeManager }),
       });
 
-      await tm.machine.execute(creq.toEncodedRequest(), { reset: true });
+      const tm = newPreview();
+      const encoded = creq.toEncodedRequest();
+      const rescan = async (request = encoded, activeManager = manager) => {
+        const preview = newPreview(activeManager);
+        await preview.machine.execute(request, { reset: true });
+        expect(preview.machine.getStep()).toBe("navigateToPaymentRequest");
+        return preview.machine.confirmPaymentRequest();
+      };
+      await tm.machine.execute(encoded, { reset: true });
       expect(tm.machine.getStep(), JSON.stringify(tm.handlerCalls)).toBe(
         "navigateToPaymentRequest",
       );
-      const outcome = await tm.machine.confirmPaymentRequest();
+      if (timeout) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const confirmation = tm.machine.confirmPaymentRequest();
+      if (timeout) {
+        try {
+          await firstPost.promise;
+          await vi.advanceTimersByTimeAsync(15_000);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+      if (status === 202) {
+        await firstPost.promise;
+        try {
+          expect(await rescan()).toEqual({ kind: "failed" });
+          expect(posts).toHaveLength(1);
+          expect(await readyBalance(manager, UNIT)).toBe(4);
+        } finally {
+          concurrentReply.resolve();
+        }
+      }
+      const outcome = await confirmation;
       const accepted = status !== null && status >= 200 && status < 300;
       expect(outcome.kind).toBe(accepted ? "delivered" : "undelivered");
       expect(await tm.machine.confirmPaymentRequest()).toEqual({
@@ -142,7 +207,7 @@ describe("HTTP payment request confirmation", () => {
       });
       const payload = JSON.parse(posts[0]!.body);
       expect(payload).toEqual({
-        id: "order-42",
+        ...(anonymous ? {} : { id: "order-42" }),
         mint: allowedMint.startsWith(SEEDED_MINT_URL)
           ? allowedMint
           : SEEDED_MINT_URL,
@@ -179,6 +244,14 @@ describe("HTTP payment request confirmation", () => {
             ?.data,
         ).toMatchObject({ outcomeUnknown: true, operationId: inFlight[0]?.id });
       }
+      if (!anonymous && (status === 422 || status === null)) {
+        // Changing the encoding does not change which bill the POST pays.
+        const differentlyEncoded = encoded.replace(/^creqA/, "CREQa");
+        expect(await rescan(differentlyEncoded)).toEqual({ kind: "failed" });
+        expect(posts).toHaveLength(1);
+        expect(await readyBalance(manager, UNIT)).toBe(4);
+        expect(await manager.ops.send.listInFlight()).toEqual(inFlight);
+      }
       if (status === null) {
         // The receiver spent the proofs before the response was lost.
         checkSpentProofs = true;
@@ -190,6 +263,28 @@ describe("HTTP payment request confirmation", () => {
         });
         expect(posts).toHaveLength(1);
         expect(await readyBalance(manager, UNIT)).toBe(4);
+      }
+      if (singleUse) {
+        expect(await rescan()).toEqual({ kind: "failed" });
+        expect(posts).toHaveLength(1);
+        expect(await readyBalance(manager, UNIT)).toBe(4);
+      } else if (status === 204 || status === null || anonymous) {
+        replyStatus = 204;
+        expect(await rescan()).toEqual({ kind: "delivered" });
+        expect(posts).toHaveLength(2);
+        expect(await readyBalance(manager, UNIT)).toBe(0);
+      } else if (status === 422) {
+        // A different manager has its own custody and unresolved sends.
+        const { manager: other } = await seed();
+        try {
+          replyStatus = 204;
+          expect(await rescan(encoded, other)).toEqual({ kind: "delivered" });
+          expect(await readyBalance(other, UNIT)).toBe(4);
+          expect(await readyBalance(manager, UNIT)).toBe(4);
+          expect(await manager.ops.send.listInFlight()).toEqual(inFlight);
+        } finally {
+          await other.dispose();
+        }
       }
     } finally {
       await manager.dispose();

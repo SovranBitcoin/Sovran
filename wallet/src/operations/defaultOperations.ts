@@ -62,6 +62,7 @@ import {
   MeltUserCancelledError,
   MeltOutcomeUnknownError,
   NFC_LOCKED_REQUEST_UNSUPPORTED,
+  PaymentRequestRepeatError,
   PaymentRequestUndeliveredError,
   PaymentSupersededError,
   markReservationHeld,
@@ -650,6 +651,25 @@ async function releaseReservation(
 type RequestInfo = NonNullable<
   ReturnType<typeof defaultDetectors.getPaymentRequestInfo>
 >;
+
+type HttpPaymentAttempt =
+  | { kind: "running" }
+  | { kind: "accepted"; operationId: string }
+  | { kind: "unconfirmed"; operationId: string; singleUse: boolean };
+
+// FOLLOWUP(F309): Coco persists sends without their payment request. Until
+// recovery can match them, previews and adapters share these per-manager records.
+const httpPaymentAttempts = new WeakMap<Manager, Map<string, HttpPaymentAttempt>>();
+
+function httpPaymentKey(info: RequestInfo): string | undefined {
+  // Anonymous requests can have identical contents while describing different bills.
+  if (!info.requestId) return undefined;
+  const target = info.transports?.find(({ type }) => type === "post")?.target;
+  if (!target) return undefined;
+  const endpoint = new URL(target);
+  endpoint.hash = ""; // Fragments never reach the HTTP receiver.
+  return JSON.stringify([endpoint.href, info.requestId]);
+}
 
 /**
  * NUT-18 `sm`: the ecash must come from a mint that melts the request unit by
@@ -1950,15 +1970,17 @@ export function createDefaultOperations(
         );
       }
 
-      await assertPaymentRequestFeesSupported(mgr, mintUrl, unit, info.requiresPreV3Keyset);
       // Where the ecash goes; the screens asked the same function. A request
       // this wallet cannot deliver is refused before anything is reserved.
       const delivery = paymentRequestDelivery(info);
-      if (delivery.via === "none") {
-        logger.warn("operations.executePaymentRequest.undeliverable");
-        throw new AuthoredError(delivery.reason);
-      }
-      await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
+      const validateMintForRequest = async () => {
+        await assertPaymentRequestFeesSupported(mgr, mintUrl, unit, info.requiresPreV3Keyset);
+        if (delivery.via === "none") {
+          logger.warn("operations.executePaymentRequest.undeliverable");
+          throw new AuthoredError(delivery.reason);
+        }
+        await assertSupportedMethodsHonoured(mgr, info, mintUrl, unit, amount);
+      };
 
       let operationId: string;
       let handOver: Extract<
@@ -1967,6 +1989,7 @@ export function createDefaultOperations(
       > | null = null;
 
       if (delivery.via === "nostr") {
+        await validateMintForRequest();
         // Sovran creates plain permanent P2PK requests. Reject conditions we
         // cannot preserve rather than silently stripping their tags.
         const nut10 = info.lockP2pkPubkey
@@ -2121,72 +2144,126 @@ export function createDefaultOperations(
           );
         }
       } else {
-        logger.info("operations.executePaymentRequest.transport", {
-          transport: "http",
-        });
-        // HTTP / transport-less payment request: use the paymentRequests API
-        const parsed = await mgr.paymentRequests.parse(
-          requestForCoco(paymentRequest, info, mintUrl),
-        );
-        logger.info("operations.executePaymentRequest.http.parsed", {
-          ...mintUrlFields(mintUrl),
-          amount,
-          paymentRequestLength: paymentRequest.length,
-        });
-        // The amount travels with its unit: Coco refuses one that is not the
-        // request's, where a bare number would take the request's unit unasked.
-        const transaction = await mgr.paymentRequests.prepare(parsed, {
-          mintUrl,
-          amount: { amount, unit: requireUnit(unit) },
-        });
-        operationId = transaction.sendOperation.id;
-        logger.info("operations.executePaymentRequest.http.prepared", {
-          operationId,
-          ...mintUrlFields(mintUrl),
-          amount,
-        });
+        const key = delivery.via === "post" ? httpPaymentKey(info) : undefined;
+        let attempts = httpPaymentAttempts.get(mgr);
+        if (key && !attempts) {
+          attempts = new Map();
+          httpPaymentAttempts.set(mgr, attempts);
+        }
+        let previous = key ? attempts?.get(key) : undefined;
+        if (previous?.kind === "running") {
+          throw new PaymentRequestRepeatError(
+            "This payment request is already being paid.",
+          );
+        }
+        if (key) attempts?.set(key, { kind: "running" });
         try {
-          if (mockFailEnabled("paymentRequest")) {
-            throw new Error("Mock delivery failure (dev)");
+          if (previous) {
+            // Read only. Coco's normal history refresh and reclaim own settlement.
+            const state = await mgr.ops.send.get(previous.operationId).then(
+              (operation) => operation?.state,
+              () => undefined,
+            );
+            if (state === "rolled_back") {
+              previous = undefined;
+            } else if (
+              previous.kind === "accepted" ||
+              (state === "finalized" && previous.singleUse)
+            ) {
+              throw new PaymentRequestRepeatError(
+                "This single-use payment request has already been paid.",
+              );
+            } else if (state === "finalized") {
+              previous = undefined;
+            } else {
+              throw new PaymentRequestRepeatError(
+                "An earlier payment for this request is still unconfirmed. Check it in your transaction history.",
+              );
+            }
           }
-          const executed = await mgr.paymentRequests.execute(transaction);
-          logger.info("operations.executePaymentRequest.http.executed", {
-            operationId,
+          await validateMintForRequest();
+          logger.info("operations.executePaymentRequest.transport", {
+            transport: "http",
           });
-          if (delivery.via === "handOver" && executed.type === "inband") {
-            handOver = executed;
-          }
-        } catch (deliveryErr) {
-          logger.warn("operations.executePaymentRequest.http.deliveryFailed", {
-            operationId,
-            error: errField(deliveryErr),
+          // HTTP / transport-less payment request: use the paymentRequests API
+          const parsed = await mgr.paymentRequests.parse(
+            requestForCoco(paymentRequest, info, mintUrl),
+          );
+          logger.info("operations.executePaymentRequest.http.parsed", {
+            ...mintUrlFields(mintUrl),
+            amount,
+            paymentRequestLength: paymentRequest.length,
           });
-          // A receiver can spend the proofs even on a non-2xx or lost
-          // response. For POST, only cancel a send that is still prepared.
-          const rollbackResult =
-            !(deliveryErr instanceof HttpPaymentRequestDeliveryError) &&
-            (await attemptRollback(mgr, operationId, {
-              preparedOnly: delivery.via === "post",
-            }));
-          if (rollbackResult) {
-            const errorMessage =
-              deliveryErr instanceof Error
-                ? deliveryErr.message
-                : "HTTP delivery failed";
-            return buildRolledBackResult(
+          // The amount travels with its unit: Coco refuses one that is not the
+          // request's, where a bare number would take the request's unit unasked.
+          const transaction = await mgr.paymentRequests.prepare(parsed, {
+            mintUrl,
+            amount: { amount, unit: requireUnit(unit) },
+          });
+          operationId = transaction.sendOperation.id;
+          logger.info("operations.executePaymentRequest.http.prepared", {
+            operationId,
+            ...mintUrlFields(mintUrl),
+            amount,
+          });
+          try {
+            if (mockFailEnabled("paymentRequest")) {
+              throw new Error("Mock delivery failure (dev)");
+            }
+            const executed = await mgr.paymentRequests.execute(transaction);
+            if (key && parsed.paymentRequest.singleUse) {
+              previous = { kind: "accepted", operationId };
+            }
+            logger.info("operations.executePaymentRequest.http.executed", {
               operationId,
-              mintUrl,
-              amount,
-              unit,
-              paymentRequest,
-              "http",
-              errorMessage,
+            });
+            if (delivery.via === "handOver" && executed.type === "inband") {
+              handOver = executed;
+            }
+          } catch (deliveryErr) {
+            logger.warn("operations.executePaymentRequest.http.deliveryFailed", {
+              operationId,
+              error: errField(deliveryErr),
+            });
+            // A receiver can spend the proofs even on a non-2xx or lost
+            // response. For POST, only cancel a send that is still prepared.
+            const rollbackResult =
+              !(deliveryErr instanceof HttpPaymentRequestDeliveryError) &&
+              (await attemptRollback(mgr, operationId, {
+                preparedOnly: delivery.via === "post",
+              }));
+            if (rollbackResult) {
+              const errorMessage =
+                deliveryErr instanceof Error
+                  ? deliveryErr.message
+                  : "HTTP delivery failed";
+              return buildRolledBackResult(
+                operationId,
+                mintUrl,
+                amount,
+                unit,
+                paymentRequest,
+                "http",
+                errorMessage,
+              );
+            }
+            if (key) {
+              previous = {
+                kind: "unconfirmed",
+                operationId,
+                singleUse: parsed.paymentRequest.singleUse,
+              };
+            }
+            throw tagFailedOperation(
+              new PaymentRequestUndeliveredError(operationId, deliveryErr),
+              { mintUrl, operationId },
             );
           }
-          throw tagFailedOperation(
-            new PaymentRequestUndeliveredError(operationId, deliveryErr),
-            { mintUrl, operationId },
-          );
+        } finally {
+          if (key && attempts) {
+            if (previous) attempts.set(key, previous);
+            else attempts.delete(key);
+          }
         }
       }
 

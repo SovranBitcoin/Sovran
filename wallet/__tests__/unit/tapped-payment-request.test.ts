@@ -112,7 +112,10 @@ function fakeCoco() {
   // Coco's payment-request API for a request without a Nostr transport: it
   // creates the token and, with no transport at all, hands it back in-band.
   const paymentRequests = {
-    parse: vi.fn(async (encoded: string) => ({ encoded })),
+    parse: vi.fn(async (encoded: string) => ({
+      encoded,
+      paymentRequest: PaymentRequest.fromEncodedRequest(encoded),
+    })),
     prepare: vi.fn(async (_parsed: unknown, { mintUrl, amount }: { mintUrl: string; amount: { amount: number; unit: string } }) => ({
       sendOperation: reserve(mintUrl, amount.amount, amount.unit),
     })),
