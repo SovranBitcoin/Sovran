@@ -1,5 +1,3 @@
-import { SettingsDesignSystemLoadingScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default function DesignSystemLoadingRoute() {
-  return <SettingsDesignSystemLoadingScreen />;
-}
+export default previewRoute('SettingsDesignSystemLoadingScreen');

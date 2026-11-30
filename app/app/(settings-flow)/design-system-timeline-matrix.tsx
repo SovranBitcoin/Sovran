@@ -1,5 +1,3 @@
-import { SettingsDesignSystemTimelineMatrixScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default function DesignSystemTimelineMatrixRoute() {
-  return <SettingsDesignSystemTimelineMatrixScreen />;
-}
+export default previewRoute('SettingsDesignSystemTimelineMatrixScreen');

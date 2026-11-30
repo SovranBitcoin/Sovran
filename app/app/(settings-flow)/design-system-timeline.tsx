@@ -1,5 +1,3 @@
-import { SettingsDesignSystemTimelineScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default function DesignSystemTimelineRoute() {
-  return <SettingsDesignSystemTimelineScreen />;
-}
+export default previewRoute('SettingsDesignSystemTimelineScreen');

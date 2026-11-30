@@ -241,21 +241,25 @@ export const SettingsScreen = () => {
         {devMode ? (
           <Section title="Developer">
             <ListGroup variant="secondary">
-              <SettingsListActionItem
-                title="Preview call-to-action"
-                testID="settings-dev-cta"
-                onPress={() =>
-                  actionMenuPopup({
-                    title: 'Preview call-to-action',
-                    buttons: CTA_DEFINITIONS.map((cta) => ({
-                      text: cta.content.title,
-                      testID: `settings-dev-cta-${cta.id}`,
-                      onPress: () => useCtaStore.getState().preview(cta.id),
-                    })),
-                  })
-                }
-              />
-              <Separator className="mx-4" />
+              {__DEV__ && (
+                <>
+                  <SettingsListActionItem
+                    title="Preview call-to-action"
+                    testID="settings-dev-cta"
+                    onPress={() =>
+                      actionMenuPopup({
+                        title: 'Preview call-to-action',
+                        buttons: CTA_DEFINITIONS.map((cta) => ({
+                          text: cta.content.title,
+                          testID: `settings-dev-cta-${cta.id}`,
+                          onPress: () => useCtaStore.getState().preview(cta.id),
+                        })),
+                      })
+                    }
+                  />
+                  <Separator className="mx-4" />
+                </>
+              )}
               <SettingsListActionItem
                 title="Export database"
                 testID="settings-export-database-row"
@@ -276,13 +280,17 @@ export const SettingsScreen = () => {
                 description="View persisted storage keys and coco database files"
               />
               <Separator className="mx-4" />
-              <SettingsListLinkItem
-                href="/(settings-flow)/design-system"
-                title="Design system"
-                description="Preview shared UI components"
-                testID="settings-design-system-row"
-              />
-              <Separator className="mx-4" />
+              {__DEV__ && (
+                <>
+                  <SettingsListLinkItem
+                    href="/(settings-flow)/design-system"
+                    title="Design system"
+                    description="Preview shared UI components"
+                    testID="settings-design-system-row"
+                  />
+                  <Separator className="mx-4" />
+                </>
+              )}
               {SHOW_LOGS ? (
                 <>
                   <SettingsToggleItem

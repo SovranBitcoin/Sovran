@@ -1,3 +1,3 @@
-import { SettingsDesignSystemWalletControlsScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default SettingsDesignSystemWalletControlsScreen;
+export default previewRoute('SettingsDesignSystemWalletControlsScreen');

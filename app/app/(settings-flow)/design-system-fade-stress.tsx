@@ -1,5 +1,3 @@
-import { SettingsDesignSystemFadeStressScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default function DesignSystemFadeStressRoute() {
-  return <SettingsDesignSystemFadeStressScreen />;
-}
+export default previewRoute('SettingsDesignSystemFadeStressScreen');

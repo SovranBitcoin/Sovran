@@ -1,1 +1,3 @@
-export { SettingsDesignSystemHeadersScreen as default } from '@/features/settings/screens/SettingsDesignSystemHeadersScreen';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
+
+export default previewRoute('SettingsDesignSystemHeadersScreen');

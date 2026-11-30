@@ -1,3 +1,3 @@
-import { SettingsDesignSystemScrubberScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default SettingsDesignSystemScrubberScreen;
+export default previewRoute('SettingsDesignSystemScrubberScreen');
