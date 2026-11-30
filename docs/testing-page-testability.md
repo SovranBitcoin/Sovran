@@ -6,6 +6,8 @@ Page IDs come from the screenshot registry. Route aliases are files relative to 
 
 The briefs draw on the Sovran cleanup audit's core, send/receive, and mint/settings page briefs and the current route implementations. Run `bun run --cwd app e2e:test` to check that the rows, aliases and smoke plan match the code.
 
+The design-system pages and the root CTA preview are available in development builds. Their 18 route files redirect to Settings in production. Swap routing remains a Developer setting in production.
+
 | Page | Route aliases | Content and actions |
 | --- | --- | --- |
 | `settings-design-system-headers` | `(settings-flow)/design-system-headers.tsx` | Header samples for gradients, identity morphs, sticky tabs and long titles. Scroll the examples to inspect the transitions. |
