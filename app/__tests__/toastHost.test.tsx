@@ -206,6 +206,24 @@ describe('ToastHost', () => {
     );
   });
 
+  it('keeps an in-progress drag independent of the entrance and exit transforms', () => {
+    const r = mountHost();
+    showNamed('drag', { durationMs: 'persistent' });
+    const detector = r.root.find((node) => (node.type as unknown) === 'GestureDetector');
+    act(() => detector.props.gesture.handlers.onUpdate({ translationY: -24 }));
+    const layout = r.root.find((node) => Boolean(node.props.entering && node.props.exiting));
+    expect(StyleSheet.flatten(layout.props.style)?.transform).toBeUndefined();
+    expect(
+      layout.findAll((node) =>
+        StyleSheet.flatten(node.props.style)?.transform?.some?.(
+          (t: { translateY?: number }) => t.translateY === -24
+        )
+      ).length
+    ).toBeGreaterThan(0);
+    act(() => detector.props.gesture.handlers.onEnd({ translationY: -24, velocityY: 0 }));
+    expect(drawn(r, 'drag')).toBe(1);
+  });
+
   it('makes room by taking down the oldest toast that does not ask to be kept', () => {
     const r = mountHost();
     act(() => {
