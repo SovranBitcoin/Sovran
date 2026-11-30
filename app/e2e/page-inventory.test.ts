@@ -36,7 +36,10 @@ test('the inventory lists every canonical page and its current aliases with a br
 
 test('every Expo page file appears exactly once in PAGE_ROUTES', () => {
   const navigationFiles = ['_layout.tsx', '+native-intent.tsx', '+html.tsx'];
-  const routes = readdirSync(resolve(import.meta.dir, '../app'), { recursive: true })
+  const routes = readdirSync(resolve(import.meta.dir, '../app'), {
+    recursive: true,
+    encoding: 'utf8',
+  })
     .filter((file) => file.endsWith('.tsx') && !navigationFiles.includes(basename(file)))
     .map((file) => file.split(sep).join('/'));
   expect(Object.values(PAGE_ROUTES).flat().sort()).toEqual(routes.sort());
