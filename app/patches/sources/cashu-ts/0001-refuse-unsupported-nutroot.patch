@@ -33,7 +33,7 @@ index 1d26096c..525e3ef4 100644
  const TAG_TRANSPORT = 0x07;
  const TAG_NUT10 = 0x08;
 +const TAG_NUTROOT = 0x0b;
- 
+
  /**
   * Transport Sub-TLV Tag definitions.
 @@ -131,6 +132,8 @@ export function decodeTLV(data: Uint8Array): DecodedTLVPaymentRequest {
