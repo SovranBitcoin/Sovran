@@ -15,6 +15,11 @@ import { createSharedReadStore, type SharedReadStore } from "./sharedReadStore";
 // (matches how the app previously filtered usePaginatedHistory()).
 const PENDING_PAGE_SIZE = 100;
 
+type BalanceRead = WalletBalanceBreakdown & (
+  | { status: "loading" | "ready" }
+  | { status: "error"; retry: () => void }
+);
+
 /** Same figures and per-mint amounts: consumers may keep the old object. */
 function sameBreakdown(
   a: WalletBalanceBreakdown,
@@ -106,7 +111,7 @@ async function readBreakdown(
 export function useColadaBalance(
   unit = "sat",
   includeMint?: (mintUrl: string) => boolean,
-): WalletBalanceBreakdown {
+): BalanceRead {
   const manager = useColadaManager();
 
   const store = balanceStore(manager, unit, includeMint);
@@ -116,15 +121,15 @@ export function useColadaBalance(
 // Predicate keys are weak too: a retired caller's predicate must not stay
 // alive for the manager's lifetime. Inactive stores retain only an empty value.
 const balances = new WeakMap<Manager, Map<string, {
-  all: SharedReadStore<WalletBalanceBreakdown>;
-  filtered: WeakMap<(mintUrl: string) => boolean, SharedReadStore<WalletBalanceBreakdown>>;
+  all: SharedReadStore<BalanceRead>;
+  filtered: WeakMap<(mintUrl: string) => boolean, SharedReadStore<BalanceRead>>;
 }>>();
 
 function balanceStore(
   manager: Manager,
   unit: string,
   includeMint?: (mintUrl: string) => boolean,
-): SharedReadStore<WalletBalanceBreakdown> {
+): SharedReadStore<BalanceRead> {
   let units = balances.get(manager);
   if (!units) {
     units = new Map();
@@ -148,8 +153,9 @@ function createBalanceStore(
   manager: Manager,
   unit: string,
   includeMint?: (mintUrl: string) => boolean,
-): SharedReadStore<WalletBalanceBreakdown> {
-  return createSharedReadStore(emptyBalanceBreakdown, (publish) => {
+): SharedReadStore<BalanceRead> {
+  const initial = (): BalanceRead => ({ ...emptyBalanceBreakdown(), status: "loading" });
+  return createSharedReadStore(initial, (publish) => {
     // A subscription lifetime owns both the read and its trailing refresh.
     let cancelled = false;
     let running = false;
@@ -166,10 +172,13 @@ function createBalanceStore(
         const next = await readBreakdown(manager, unit, includeMint);
         // Events received during a read invalidate it. Collapse their work
         // into one trailing read, and never paint the outdated snapshot.
-        if (next && !requested && !cancelled) {
+        if (requested || cancelled) continue;
+        if (next) {
           if (published && sameBreakdown(published, next)) continue;
           published = next;
-          publish(next);
+          publish({ ...next, status: "ready" });
+        } else if (!published) {
+          publish({ ...emptyBalanceBreakdown(), status: "error", retry: onChange });
         }
       }
       running = false;

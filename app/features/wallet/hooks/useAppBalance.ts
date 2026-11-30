@@ -11,9 +11,9 @@ import { useColadaBalance } from 'wallet/react';
 import { useMockDataStore } from '@/shared/stores/runtime/mockDataStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 
-export function useAppBalance(): number {
+export function useAppBalance(): number | null {
   const mockMode = useSettingsStore((s) => s.mockMode);
   const mockBalance = useMockDataStore((s) => s.mockBalance);
-  const { total } = useColadaBalance();
-  return mockMode ? mockBalance : total;
+  const { status, total } = useColadaBalance();
+  return mockMode ? mockBalance : status === 'ready' ? total : null;
 }

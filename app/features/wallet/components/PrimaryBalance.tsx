@@ -9,6 +9,7 @@ import { UnitSwitcherPill } from '@/features/wallet/components/UnitSwitcherPill'
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { useSettingsStore, DisplayCurrency } from '@/shared/stores/global/settingsStore';
 import { SELECTION_HAPTICS } from '@/shared/ui/primitives/Haptics';
+import { Text } from '@/shared/ui/primitives/Text';
 import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { useBtcPrice } from '@/shared/stores/global/pricelistStore';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
@@ -252,7 +253,14 @@ export function PrimaryBalance({
   };
 
   const demoBalance = getMockFiatBalance(realUnit) ?? mockBalance;
-  const balance = mockMode ? demoBalance : breakdown.total;
+  const balance = mockMode ? demoBalance : breakdown.status === 'ready' ? breakdown.total : null;
+  const readFailed = !mockMode && breakdown.status === 'error';
+  const balanceLabel =
+    balance !== null
+      ? `Balance, ${balance.toLocaleString()} ${accountUnitLabel(account.unit)}`
+      : readFailed
+        ? 'Balance unavailable'
+        : 'Loading balance';
   const reservedTotal = mockMode ? 0 : breakdown.reserved;
   const pendingTotal = mockMode ? (isSatUnit ? mockPendingAmount : 0) : breakdown.pending;
   const lockedTotal = mockMode ? 0 : breakdown.redeeming;
@@ -282,7 +290,8 @@ export function PrimaryBalance({
     });
   }, [account.unit, mockMode, pendingTotal, reservedTotal, lockedTotal]);
 
-  const displayText = approximateFiatText(balance, btcPrice, currencyConfig.symbol);
+  const displayText =
+    balance === null ? '—' : approximateFiatText(balance, btcPrice, currencyConfig.symbol);
   const handlePendingPress = () => {
     walletLog.info('wallet.pending.press', {
       pendingTotal,
@@ -345,30 +354,42 @@ export function PrimaryBalance({
           displayUnit={isAccountUnit(account.unit) ? account.unit : undefined}
         />
         <Pressable
-          onPress={toggleUnit}
+          onPress={readFailed ? breakdown.retry : toggleUnit}
+          disabled={!readFailed && (!isSatUnit || balance === null)}
           haptics={isSatUnit ? SELECTION_HAPTICS : false}
           testID={`wallet-balance-toggle-${account.unit}`}
           accessibilityRole="button"
-          accessibilityLabel={`Balance, ${balance.toLocaleString()} ${accountUnitLabel(account.unit)}`}
-          accessibilityHint={isSatUnit ? 'Cycles the balance display format' : undefined}
-          accessibilityState={{ disabled: !isSatUnit }}
+          accessibilityLabel={balanceLabel}
+          accessibilityHint={
+            readFailed
+              ? 'Retries the balance read'
+              : isSatUnit && balance !== null
+                ? 'Cycles the balance display format'
+                : undefined
+          }
           style={[
             styles.balancePressable,
             { height: Math.max(BALANCE_TAP_HEIGHT, balanceLineHeight) },
           ]}>
-          <AmountFormatter
-            amount={balance}
-            unit={realUnit}
-            size={balanceSize}
-            lineHeight={balanceLineHeight}
-            weight={glass ? 'heavy' : 'bold'}
-            // Changed digits roll in; a format switch (tap) snaps.
-            animated
-            liquid={glass}
-            glassVariant={LIQUID_GLASS_BALANCE_VARIANT}
-            // The paint's ink, so the figure follows a colour block it sits on.
-            color={glass ? balanceTint : inkText.primary}
-          />
+          {balance === null ? (
+            <Text family="mona" size={readFailed ? 16 : balanceSize} color={inkText.primary}>
+              {readFailed ? 'Balance unavailable · Retry' : '—'}
+            </Text>
+          ) : (
+            <AmountFormatter
+              amount={balance}
+              unit={realUnit}
+              size={balanceSize}
+              lineHeight={balanceLineHeight}
+              weight={glass ? 'heavy' : 'bold'}
+              // Changed digits roll in; a format switch (tap) snaps.
+              animated
+              liquid={glass}
+              glassVariant={LIQUID_GLASS_BALANCE_VARIANT}
+              // The paint's ink, so the figure follows a colour block it sits on.
+              color={glass ? balanceTint : inkText.primary}
+            />
+          )}
         </Pressable>
         {/* Fiat conversion of a sat balance is meaningless when the wallet
             is already denominated in a fiat unit — but the SLOT stays (an

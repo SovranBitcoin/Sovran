@@ -568,10 +568,10 @@ test.each(["manager", "unit", "predicate"])(
     let unit = "sat";
     let include: (url: string) => boolean = (url) =>
       url === "https://one.example";
-    const rendered: number[] = [];
+    const rendered: string[] = [];
     const mounted = await mount(() => {
       const value = useColadaBalance(unit, include);
-      rendered.push(value.total);
+      rendered.push(value.status);
       return value;
     });
     expect(mounted.values[0].total).toBe(120);
@@ -593,7 +593,7 @@ test.each(["manager", "unit", "predicate"])(
     rendered.length = 0;
     await mounted.update();
     expect(rendered).not.toEqual([]);
-    expect(rendered.every((value) => value === 0)).toBe(true);
+    expect(rendered.every((status) => status === "loading")).toBe(true);
     await act(async () =>
       pending.resolve({
         "https://one.example": balance(10),
