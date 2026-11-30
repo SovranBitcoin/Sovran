@@ -118,7 +118,6 @@ nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .downloads-compact .store-card-integrity { display: none; }
 /* In the hero the rows must not change height when availability resolves. */
 .downloads-compact .store-card-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-.downloads-compact .download-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 899px) {
   .download-options-layout { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .download-qr-card { width: 196px; }
