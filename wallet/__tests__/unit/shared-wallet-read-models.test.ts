@@ -486,6 +486,83 @@ const balanceReads = () => [
   fixture.manager.ops.receive.listInFlight.mock.calls.length,
 ];
 
+test("profile sync and the filtered wallet home read the same Coco change once", async () => {
+  const coco = await onCocoBus(5);
+  const inAccount = (url: string) => url === "https://one.example";
+  const mounted = await mount(() => [useColadaBalance(), useColadaBalance("sat", inAccount)]);
+  try {
+    await coco.settle();
+    const initialReads = balanceReads();
+    expect(fixture.manager.on).toHaveBeenCalledTimes(9);
+    expect(mounted.values[0].map((view) => view.total)).toEqual([350, 120]);
+    fixture.manager.wallet.balances.byMint.mockResolvedValue({
+      "https://one.example": balance(10),
+      "https://two.example": balance(20),
+    });
+    await coco.publish(["proofs:reserved"]);
+    expect(mounted.values[0].map((view) => view.total)).toEqual([30, 10]);
+    expect([initialReads, balanceReads()]).toEqual([[1, 1, 1], [2, 2, 2]]);
+  } finally {
+    await coco.dispose();
+  }
+});
+
+test("a filtered subscriber joining after invalidation cannot reuse the older read", async () => {
+  const byMint = fixture.manager.wallet.balances.byMint;
+  type ByMint = Awaited<ReturnType<typeof byMint>>;
+  const older = deferred<ByMint>();
+  const fresh = deferred<ByMint>();
+  byMint.mockReturnValueOnce(older.promise).mockReturnValueOnce(fresh.promise);
+  const profile = await mount(() => useColadaBalance());
+  await act(async () => fixture.emit("proofs:saved"));
+  const inAccount = (url: string) => url === "https://one.example";
+  const home = await mount(() => useColadaBalance("sat", inAccount));
+  expect(balanceReads()).toEqual([2, 2, 2]);
+  await act(async () => older.resolve({
+    "https://one.example": balance(900),
+    "https://two.example": balance(900),
+  }));
+  expect([profile.values[0].status, home.values[0].status]).toEqual(["loading", "loading"]);
+  expect(balanceReads()).toEqual([2, 2, 2]);
+  await act(async () => fresh.resolve({
+    "https://one.example": balance(10),
+    "https://two.example": balance(20),
+  }));
+  expect([profile.values[0].total, home.values[0].total]).toEqual([30, 10]);
+});
+
+test("remount after the final unsubscribe starts a fresh read even without a Coco event", async () => {
+  const byMint = fixture.manager.wallet.balances.byMint;
+  const retired = deferred<Awaited<ReturnType<typeof byMint>>>();
+  byMint.mockReturnValueOnce(retired.promise);
+  const inAccount = (url: string) => url === "https://one.example";
+  const old = await mount(() => [useColadaBalance(), useColadaBalance("sat", inAccount)]);
+  expect(balanceReads()).toEqual([1, 1, 1]);
+  await old.unmount();
+  expect(fixture.listenerCount()).toBe(0);
+  const fresh = await mount(() => useColadaBalance("sat", inAccount));
+  expect(fresh.values[0]).toMatchObject({ status: "ready", total: 120 });
+  await act(async () => retired.resolve({
+    "https://one.example": balance(900),
+    "https://two.example": balance(900),
+  }));
+  expect(fresh.values[0].total).toBe(120);
+  expect(balanceReads()).toEqual([2, 2, 2]);
+});
+
+test("retrying one view after a shared failure reads fresh and preserves the other view", async () => {
+  fixture.manager.wallet.balances.byMint.mockRejectedValueOnce(new Error("busy"));
+  const inAccount = (url: string) => url === "https://one.example";
+  const mounted = await mount(() => [useColadaBalance(), useColadaBalance("sat", inAccount)]);
+  const [profile, home] = mounted.values[0];
+  expect(profile.status).toBe("error");
+  if (home.status !== "error") throw new Error("expected home retry");
+  await act(async () => home.retry());
+  expect(mounted.values[0][0]).toBe(profile);
+  expect(mounted.values[0][1]).toMatchObject({ status: "ready", total: 120 });
+  expect(balanceReads()).toEqual([2, 2, 2]);
+});
+
 test("a coco receive on coco's own bus re-reads every figure, with one trailing read, and publishes only a change", async () => {
   const coco = await onCocoBus(5);
   const mounted = await mount(() => useColadaBalance(), 3);
