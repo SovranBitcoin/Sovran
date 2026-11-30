@@ -190,6 +190,12 @@ describe('openToastTransaction', () => {
     expect(mockReadPage).not.toHaveBeenCalled();
   });
 
+  it('finds a saved receive even if the adapter cannot resolve its legacy ID directly', async () => {
+    mockReadById.mockResolvedValueOnce(null);
+    const { call } = await open({ type: 'receive', entryId: ENTRIES.receive.id });
+    expect(JSON.parse(call!.params.receiveHistoryEntry!)).toEqual(ENTRIES.receive);
+  });
+
   it('stops before opening an old payment when the account changes on the second page', async () => {
     mockHistory.unshift(
       ...Array.from({ length: 100 }, (_, i) => ({ ...ENTRIES.send, id: String(i) }))

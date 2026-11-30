@@ -58,7 +58,6 @@ async function findToastEntry(
   if (id) {
     const entry = await history.getHistoryEntryById(id);
     if (entry && isToastTarget(entry, target, mintUrl)) return entry;
-    if (entryId && !operationId) return;
   }
 
   // Quote-only toasts and older history rows may have no operation-derived ID.
