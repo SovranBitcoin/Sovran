@@ -72,6 +72,45 @@ describe("Coco internals the wallet reads", () => {
     }
   });
 
+  it("offers payment methods only for units backed by the mint's stored keys", async () => {
+    const { manager } = await seedCoco({
+      mintUpdatedAtSec: staleSec(),
+      keysets: { bitcoin: { unit: "sat" } },
+      proofs: [],
+    });
+    const mints = await manager.mint.getAllTrustedMints();
+    const advertised = {
+      methods: ["sat", "usd"].map((unit) => ({
+        method: "bolt11", unit, method_name: null, min_amount: null, max_amount: null,
+      })),
+      disabled: false,
+    };
+    vi.spyOn(manager.mint, "getAllTrustedMints").mockResolvedValue(
+      mints.map((mint) => ({
+        ...mint,
+        mintInfo: { ...mint.mintInfo, nuts: { "4": advertised, "5": advertised } },
+      })),
+    );
+    let unit = "usd";
+    const tracker = createWalletContextTracker(manager, { getActiveUnit: () => unit });
+    try {
+      await published(tracker);
+      const capability = () => tracker.getContext().mintMethodCapabilities?.[MINT_URL];
+      expect(capability()).toMatchObject({
+        mint: { bolt11: { supported: false } },
+        melt: { bolt11: { supported: false } },
+      });
+      unit = "sat";
+      expect(capability()).toMatchObject({
+        mint: { bolt11: { supported: true } },
+        melt: { bolt11: { supported: true } },
+      });
+    } finally {
+      tracker.dispose();
+      await manager.dispose();
+    }
+  });
+
   it("a prepared offline send says which proofs it selected, and they can be read back", async () => {
     // The check made before a token exists (`preparedSendIsSendable`) depends
     // on both. An operation that stopped listing its inputs would go unchecked.
