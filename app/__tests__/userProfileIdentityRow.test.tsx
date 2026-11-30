@@ -38,7 +38,6 @@ jest.mock('@/shared/ui/composed/SkeletonExitShimmer', () => ({}));
 jest.mock('@/shared/lib/cashu/npc', () => ({}));
 jest.mock('@/shared/stores/global/mintMetadataStore', () => ({}));
 jest.mock('@/shared/lib/nostr/profileLightningTarget', () => ({}));
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({}));
 jest.mock('@/runtime/WalletProjection', () => ({}));
 jest.mock('@/shared/hooks/useModerationActions', () => ({}));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({}));

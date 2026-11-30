@@ -51,7 +51,6 @@ jest.mock('@/features/send/screens/AmountSelector', () => ({
     return null;
   },
 }));
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EActionMenuProbe: () => null }));
 let mockShownError: string | null = null;
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({
   ScreenErrorState: ({ message }: { message: string }) => {

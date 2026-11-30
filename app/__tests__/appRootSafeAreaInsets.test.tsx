@@ -37,8 +37,8 @@ const passthrough = ({ children }: { children?: React.ReactNode }) => <>{childre
 jest.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: passthrough }));
 jest.mock('react-native-keyboard-controller', () => ({ KeyboardProvider: passthrough }));
 jest.mock('@/shared/hooks/useFonts', () => ({ useFonts: () => [true, null] }));
-jest.mock('@/shared/lib/logger', () => ({ IS_E2E_LOG_BUILD: false, initLog: () => {} }));
-jest.mock('@/shared/lib/e2e/E2EStateMirror', () => ({ E2EStateMirror: () => null }));
+jest.mock('@/shared/lib/logger', () => ({ initLog: () => {} }));
+jest.mock('@/runtime/registerStartupStores', () => ({}));
 jest.mock('@/shared/blocks/GlobalMigrationGate', () => passthrough);
 jest.mock('@/shared/blocks/NativeSplashLayoutGate', () => ({
   NativeSplashLayoutGate: passthrough,

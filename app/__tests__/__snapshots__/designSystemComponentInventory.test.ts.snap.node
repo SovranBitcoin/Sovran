@@ -116,7 +116,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "features/transactions/components/detail/HistoryEntryRefresh.tsx",
     "features/transactions/components/detail/TransactionDetailShell.tsx",
     "features/transactions/components/detail/TransactionDetailSkeleton.tsx",
-    "features/transactions/components/detail/TransactionProbe.tsx",
     "features/transactions/components/detail/TransactionSourceSection.tsx",
     "features/transactions/components/detail/ZappedPostSection.tsx",
     "features/transactions/components/detail/timeline/ExpiryCountdown.tsx",
@@ -237,6 +236,6 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/primitives/Slider.tsx",
     "shared/ui/primitives/View/Stack.tsx",
   ],
-  "total": 231,
+  "total": 230,
 }
 `;

@@ -1,11 +1,11 @@
 import { PaymentIdentity } from '@/shared/ui/composed/Nip05Identity';
 import { useAppStyle } from '@/shared/styles/appStyle';
 import React, { useCallback, useEffect, useRef } from 'react';
-import { StyleSheet, type ScrollView, type View as NativeView } from 'react-native';
+import { type ScrollView, type View as NativeView } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { useIdentityHeader, type HeaderIdentity } from '@/shared/ui/composed/IdentityHeader';
-import { transactionHeaderTitle, type SpendingConditions } from 'wallet';
+import { transactionHeaderTitle } from 'wallet';
 
 import { useDeferredMount } from '@/shared/hooks/useDeferredMount';
 import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata';
@@ -22,14 +22,13 @@ import {
   useTimelineModel,
   type ResolvedTimeline,
 } from '@/features/transactions/components/detail/timeline';
-import { TransactionProbe } from '@/features/transactions/components/detail/TransactionProbe';
+
 import {
   transactionIdentitySnapshot,
   useTransactionIdentity,
 } from '@/features/transactions/lib/transactionIdentity';
 import { CounterpartyTransactions } from '@/features/transactions/components/CounterpartyTransactions';
-import { E2EActionMenuProbe } from '@/shared/lib/popup/E2EActionMenuProbe';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
+
 import { useFocusedTransaction } from '@/features/transactions/lib/useFocusedTransaction';
 
 type DetailEntry = ResolvedTimeline['historyEntry'];
@@ -41,8 +40,6 @@ interface TransactionDetailShellProps {
   cancelling?: boolean;
   /** Screen telemetry/name. */
   screenName: string;
-  /** Stable per-entry testID (e.g. `send-token-id-${entry.id}`). */
-  testID: string;
   /**
    * The decorated history entry; fed to the default header/refresh/timeline.
    * Optional: composite views (e.g. a swap group, which isn't a single coco
@@ -51,14 +48,10 @@ interface TransactionDetailShellProps {
   entry?: DetailEntry;
   /** Mint info for the refresh row. */
   mintInfo?: MintInfo;
-  /** Safe presentation source used by the structured device-test probe. */
-  source?: string | null;
   /** Whether the header shows the recipient avatar (sends with a recipient). */
   showRecipientAvatar?: boolean;
   /** See `HistoryEntryHeader.badge` — what the avatar's corner disc says. */
   headerBadge?: 'direction' | 'lock' | 'none';
-  /** The send's spending conditions, surfaced to the device harness as enums. */
-  conditions?: SpendingConditions | null;
   /** Footer (bottom buttons). */
   footer: React.ReactNode;
   /**
@@ -114,7 +107,7 @@ function DeferredCounterpartyTransactions(
 
 /**
  * Shared scaffold for transaction detail screens (Receive/Send/Lightning/
- * Onchain/PaymentRequest). Owns the Screen wrapper, entry-id marker, and the
+ * Onchain/PaymentRequest). Owns the Screen wrapper and the
  * header → [beforeStatus] → refresh → timeline → [children] spine so each
  * screen only supplies its variable pieces (warnings, details, buttons).
  *
@@ -128,13 +121,10 @@ export function TransactionDetailShell({
   timelineFocusKey,
   cancelling,
   screenName,
-  testID,
   entry,
   mintInfo,
-  source,
   showRecipientAvatar = false,
   headerBadge = 'direction',
-  conditions = null,
   footer,
   headerIdentity,
   headerTitle,
@@ -229,37 +219,16 @@ export function TransactionDetailShell({
       scrollViewRef={scrollViewRef}
       scrollContentRef={scrollContentRef}
       onHeaderHeightChange={recordHeaderHeight}>
-      {identity ? morph.probe : null}
-      <E2EToastProbe />
-      <E2EActionMenuProbe />
-      <View
-        testID={testID}
-        accessible
-        accessibilityRole="text"
-        accessibilityLabel="Transaction detail ready"
-        importantForAccessibility="yes"
-        collapsable={false}
-        pointerEvents="none"
-        style={styles.routeReadyProbe}
-      />
       <View>
         <VStack gap={style.space.item}>
           {entry ? (
-            <>
-              <TransactionProbe
-                entry={entry}
-                source={source}
-                transactionId={entry.id}
-                conditions={conditions}
-              />
-              <HistoryEntryHeader
-                historyEntry={entry}
-                showRecipientAvatar={showRecipientAvatar}
-                badge={headerBadge}
-                identity={headerIdentity}
-                identityStyle={morph.contentStyle}
-              />
-            </>
+            <HistoryEntryHeader
+              historyEntry={entry}
+              showRecipientAvatar={showRecipientAvatar}
+              badge={headerBadge}
+              identity={headerIdentity}
+              identityStyle={morph.contentStyle}
+            />
           ) : null}
           {/* The domain claim captured when the payment was made, and only
               that: the bare key lives on the Details page. */}
@@ -303,13 +272,3 @@ export function TransactionDetailShell({
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  routeReadyProbe: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    width: 1,
-    height: 1,
-  },
-});

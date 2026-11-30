@@ -162,7 +162,6 @@ export function SearchLayout({ title, placeholder, searchTestID }: SearchLayoutP
       : {};
 
   const screenOptions = buildExpoRouterHeaderOptions({
-    iconColor: foreground,
     headerRight,
     options: {
       title,

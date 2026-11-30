@@ -31,7 +31,6 @@ export {
   createLogger,
   monotonicNow,
   SHOW_LOGS,
-  IS_E2E_LOG_BUILD,
   applyVerboseLogging,
   log,
   initLog,

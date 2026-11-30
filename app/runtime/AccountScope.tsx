@@ -27,7 +27,6 @@ import { cashuLog, initLog, paymentLog, useInitMount } from '@/shared/lib/logger
 import AppGate from '@/shared/blocks/AppGate';
 import PopupHost from '@/shared/blocks/popup/PopupHost';
 import { ActionMenuHost } from '@/shared/blocks/popup/ActionMenuHost';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { NostrKeysProvider } from '@/shared/providers/NostrKeysProvider';
 import { hasFeature } from '@/shared/config/features';
 import { BackupFlowProvider } from '@/features/backup/BackupFlowProvider';
@@ -92,7 +91,6 @@ function Gate({ children }: { children: React.ReactNode }) {
     <AppGate>
       <AccountListeners />
       {children}
-      <E2EToastProbe />
       {/* Same-window host for the Android feed media lightbox; must sit
           BEFORE PopupHost so popups triggered from inside the lightbox stack
           above it. No-op on iOS / when empty. */}

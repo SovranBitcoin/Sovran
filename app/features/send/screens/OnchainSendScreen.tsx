@@ -321,10 +321,8 @@ export function OnchainSendScreen({ meltHistoryEntry, onCancel }: OnchainSendScr
   return (
     <TransactionDetailShell
       screenName="OnchainSendScreen"
-      testID={`onchain-send-id-${entry.id}`}
       entry={asHistoryEntry(entry)}
       mintInfo={mintInfo}
-      source={source}
       footer={bottomButtons}
       timeline={timeline}
       afterTimeline={

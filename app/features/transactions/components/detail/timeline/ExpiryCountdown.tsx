@@ -14,7 +14,6 @@ import type { HistoryEntry } from '@cashu/coco-core';
 import { isMeltQuoteExpired, isTerminalFailureState } from 'wallet';
 
 import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
-import { IS_ANDROID_E2E } from '@/shared/lib/e2e/isAndroidE2E';
 import { Text } from '@/shared/ui/primitives/Text';
 import {
   getMeltQuoteTimeUntilExpiry,
@@ -105,10 +104,7 @@ export function ExpiryCountdown({
     (historyEntry.type === 'mint' && !isOnchainMint && mintState === MintQuoteState.UNPAID) ||
     (historyEntry.type === 'send' && !!unlockAtMs);
 
-  // The 1s tick keeps uiautomator from ever reaching idle, blinding every AX
-  // dump on unpaid-quote screens — same class as the QRCode/LoadingIndicator/
-  // Skeleton gates. The badge still renders its initial value once. Expiry is
-  // final, so the tick also stops once the badge has gone.
+  // Stop ticking once the badge goes away.
   useVisualActivityEffect(
     useCallback(() => {
       setCurrentTime(Date.now());
@@ -117,7 +113,7 @@ export function ExpiryCountdown({
       }, 1000);
       return () => clearInterval(interval);
     }, []),
-    shouldUpdate && expiryBadge != null && !IS_ANDROID_E2E
+    shouldUpdate && expiryBadge != null
   );
 
   // Countdown badge: log appear/disappear (with the value at the flip), not

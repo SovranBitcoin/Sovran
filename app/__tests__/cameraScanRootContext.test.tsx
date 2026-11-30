@@ -141,8 +141,6 @@ jest.mock('@/features/wallet/hooks/useWalletTabFocusPublisher', () => ({
 jest.mock('@/features/wallet/hooks/useActiveUnit', () => ({
   useActiveUnit: () => ({ unit: 'sat' }),
 }));
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EHerouiMenuProbe: mockNothing }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EToastProbe: mockNothing }));
 jest.mock('@/shared/config/features', () => ({
   hasFeature: () => false,
   shipsSendMethod: () => true,

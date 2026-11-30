@@ -90,9 +90,6 @@ interface SkeletonContentCrossfadeProps {
   crossfadeContent?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
-  /** FOLLOWUP(F308): ignored; HistoryEntryRefresh still passes both. */
-  visualKey?: string;
-  visualSurface?: string;
 }
 
 export function SkeletonContentCrossfade({

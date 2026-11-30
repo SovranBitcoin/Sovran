@@ -40,7 +40,6 @@ jest.mock('@/shared/ui/composed/IdentityHeader', () => {
   return {
     useIdentityHeader: ({ title }: { title: string }) => ({
       headerTitle: title,
-      probe: null,
       contentStyle: undefined,
     }),
   };
@@ -113,14 +112,9 @@ jest.mock('@/features/transactions/components/detail/HistoryEntryHeader', () => 
 jest.mock('@/features/transactions/components/detail/HistoryEntryRefresh', () => ({
   HistoryEntryRefresh: () => null,
 }));
-jest.mock('@/features/transactions/components/detail/TransactionProbe', () => ({
-  TransactionProbe: () => null,
-}));
 jest.mock('@/features/transactions/components/CounterpartyTransactions', () => ({
   CounterpartyTransactions: () => null,
 }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EToastProbe: () => null }));
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({ E2EActionMenuProbe: () => null }));
 jest.mock('@/shared/ui/primitives/View/View', () => ({
   View: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));
@@ -144,7 +138,6 @@ function shellFor(node: TimelineSpaceNode) {
   return (
     <TransactionDetailShell
       screenName="DetailFixture"
-      testID="detail-fixture"
       entry={node.input.historyEntry}
       footer={null}
       cancelling={node.input.cancelling}>
@@ -163,7 +156,6 @@ function ScreenFixture({ node }: { node: TimelineSpaceNode }) {
   return (
     <TransactionDetailShell
       screenName="DetailFixture"
-      testID="detail-fixture"
       entry={historyEntry}
       footer={null}
       timeline={timeline}>
@@ -323,7 +315,6 @@ describe('transaction detail title', () => {
         return (
           <TransactionDetailShell
             screenName="LightningSendScreen"
-            testID="late"
             entry={unpaid}
             footer={null}
             timeline={timeline}>
@@ -373,7 +364,6 @@ describe('transaction detail title', () => {
       return (
         <TransactionDetailShell
           screenName="OnchainSendScreen"
-          testID="stale"
           entry={unpaid}
           footer={null}
           timeline={timeline}>
@@ -420,11 +410,7 @@ describe('transaction detail title', () => {
       updatedAt: at - 1_000,
     } as unknown as HistoryEntry;
     const shell = (entry: HistoryEntry) => (
-      <TransactionDetailShell
-        screenName="LightningSendScreen"
-        testID="reused"
-        entry={entry}
-        footer={null}>
+      <TransactionDetailShell screenName="LightningSendScreen" entry={entry} footer={null}>
         {null}
       </TransactionDetailShell>
     );
@@ -466,11 +452,7 @@ describe('timeline identity', () => {
       ...fields,
     }) as unknown as HistoryEntry;
   const shell = (entry: HistoryEntry) => (
-    <TransactionDetailShell
-      screenName="LightningSendScreen"
-      testID="reused"
-      entry={entry}
-      footer={null}>
+    <TransactionDetailShell screenName="LightningSendScreen" entry={entry} footer={null}>
       {null}
     </TransactionDetailShell>
   );

@@ -171,10 +171,8 @@ export function ReceiveTokenScreen({ receiveHistoryEntry }: ReceiveTokenScreenPr
   return (
     <TransactionDetailShell
       screenName="ReceiveTokenScreen"
-      testID={`receive-token-id-${entry.id}`}
       entry={entry}
       mintInfo={mintInfo}
-      source={source}
       footer={bottomButtons}
       beforeStatus={
         isRedeemed ? <TransactionLocationSection transactionId={entry.id} /> : feePreview

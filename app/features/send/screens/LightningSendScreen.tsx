@@ -272,9 +272,7 @@ export function LightningSendScreen({
   return (
     <TransactionDetailShell
       screenName="LightningSendScreen"
-      testID={`melt-quote-id-${entry.id}`}
       entry={entry}
-      source={source}
       footer={bottomButtons}
       timeline={timeline}
       headerIdentity={

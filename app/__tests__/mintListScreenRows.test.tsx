@@ -46,7 +46,6 @@ jest.mock('@/shared/ui/composed/SkeletonContentCrossfade', () => ({
   }) => (loading ? renderSkeleton() : renderContent()),
 }));
 jest.mock('@/shared/ui/primitives/Text', () => ({ Text: 'Text' }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EToastProbe: () => null }));
 jest.mock('@/features/mint/components/MintCurrencyTabs', () => ({ MINT_CURRENCY_TABS_HEIGHT: 0 }));
 jest.mock('@/features/mint/hooks/useStickyCurrencyTabs', () => ({
   useStickyCurrencyTabs: () => ({

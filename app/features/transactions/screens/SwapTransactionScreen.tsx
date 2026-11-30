@@ -387,10 +387,7 @@ export function SwapTransactionScreen({ groupId }: Props) {
   );
 
   return (
-    <TransactionDetailShell
-      screenName="SwapTransactionScreen"
-      testID={`swap-id-${group.id}`}
-      footer={null}>
+    <TransactionDetailShell screenName="SwapTransactionScreen" footer={null}>
       <VStack gap={12}>
         {/* ── Header: amount + swap icon (matches HistoryEntryHeader pattern) ── */}
         <HStack align="center" justify="space-between" className="p-5 pb-0 pt-0">

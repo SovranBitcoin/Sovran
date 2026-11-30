@@ -225,6 +225,5 @@ reports) keep their evidence, and link here for anything still open.
 | [F304](F304.md) | low | decision | A request listing POST and Nostr is paid over POST whatever order it lists them in |
 | [F305](F305.md) | low | device | Feel the haptics defaults on device; decide pull-to-refresh, sheet/toast swipe thresholds and menu copy rows |
 | [F306](F306.md) | medium | decision | A deposit minted in a Coco batch does not rotate the standing on-chain address |
-| [F308](F308.md) | low | fix | Remove the last native-test probe mounts from the startup, transaction and keyring screens |
 
 <!-- list:end -->
