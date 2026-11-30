@@ -10,7 +10,7 @@
  * kept or consulted.
  */
 import { takeRollbackIntent } from "../../src/operations/rollbackIntent";
-import { Amount, PaymentRequest, PaymentRequestTransportType } from "@cashu/cashu-ts";
+import { Amount, decodePaymentRequest, PaymentRequest, PaymentRequestTransportType } from "@cashu/cashu-ts";
 import { operationHistoryId, type HistoryEntry, type Manager } from "@cashu/coco-core";
 import { nip19 } from "nostr-tools";
 import { describe, expect, it, vi } from "vitest";
@@ -237,6 +237,28 @@ function wallet({
 
 const tap = (w: ReturnType<typeof wallet>, encoded = request()) =>
   w.tm.machine.scan!(encoded, { source: "nfc" });
+
+// A public receiver key with no funds. cashu-ts rc.14 encoded the same
+// 8-sat receiver lock in both wire formats. The rc.4 payer cannot honour it.
+const unsupportedLocks = [
+  "creqAo2FhCGF1Y3NhdGdudXRyb290oWFreEIwMmY5MzA4YTAxOTI1OGMzMTA0OTM0NGY4NWY4OWQ1MjI5YjUzMWM4NDU4MzZmOTliMDg2MDFmMTEzYmNlMDM2Zjk=",
+  "CREQB1QGQQSQQQQQQQQQQQPQPSQQGQPVQZGQGQYYP0JVY2QXF93SCSFY6YLP0CN4FZNDF3EPZCXMUEKZRQRUGNHNSRD7GU3UDJE",
+];
+
+it.each(unsupportedLocks)("rejects a nutroot request before reserving proofs (%#)", async (paymentRequest) => {
+  const w = wallet();
+  const payment = { paymentRequest, mintUrl: MINT, amount: 8, unit: "sat" };
+  // Stop at the reservation boundary even on a broken implementation.
+  vi.mocked(w.coco.manager.ops.send.prepare).mockRejectedValue(new Error("unexpected reservation"));
+  vi.mocked(w.coco.manager.paymentRequests.prepare).mockRejectedValue(new Error("unexpected reservation"));
+
+  expect(() => decodePaymentRequest(paymentRequest)).toThrow(/nutroot/i);
+  expect(decodePaymentRequestInfo(paymentRequest)).toBeNull();
+  await expect(w.operations.executeNfcSend!(payment)).rejects.toThrow(/invalid payment request/i);
+  await expect(w.operations.executePaymentRequest!(payment)).rejects.toThrow(/invalid payment request/i);
+  expect(w.coco.reservations()).toBe(0);
+  expect(w.publish).not.toHaveBeenCalled();
+});
 
 describe("a tapped payment request is paid by writing one token to its tag", () => {
   // Whatever the request says about transports, the tag it was read from is

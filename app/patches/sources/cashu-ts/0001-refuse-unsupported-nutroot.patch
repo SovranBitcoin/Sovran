@@ -1,0 +1,66 @@
+From dce016e3722e4047ad04bd2972e6c84956a19e89 Mon Sep 17 00:00:00 2001
+From: Kevin Kelbie <kevin@kelbie.me>
+Date: Mon, 30 Nov 2026 17:46:25 +0000
+Subject: [PATCH] fix: refuse receiver locks the rc.4 payer cannot enforce
+
+---
+ src/model/PaymentRequest.ts               |  3 +++
+ src/utils/tlv.ts                          |  3 +++
+ test/model/PaymentRequest.nutroot.test.ts | 13 +++++++++++++
+ 3 files changed, 19 insertions(+)
+ create mode 100644 test/model/PaymentRequest.nutroot.test.ts
+
+diff --git a/src/model/PaymentRequest.ts b/src/model/PaymentRequest.ts
+index 676ae904..3eedafee 100644
+--- a/src/model/PaymentRequest.ts
++++ b/src/model/PaymentRequest.ts
+@@ -183,6 +183,9 @@ export class PaymentRequest {
+    * @throws An error if the raw payment request is not supported.
+    */
+   static fromRawRequest(rawPaymentRequest: RawPaymentRequest): PaymentRequest {
++    if ('nutroot' in rawPaymentRequest && rawPaymentRequest.nutroot != null) {
++      throw new CTSError('unsupported pr: nutroot lock');
++    }
+     const transports = rawPaymentRequest.t
+       ? rawPaymentRequest.t.map((t: RawTransport) => ({
+           type: t.t,
+diff --git a/src/utils/tlv.ts b/src/utils/tlv.ts
+index 1d26096c..525e3ef4 100644
+--- a/src/utils/tlv.ts
++++ b/src/utils/tlv.ts
+@@ -49,6 +49,7 @@ const TAG_MINT = 0x05;
+ const TAG_DESCRIPTION = 0x06;
+ const TAG_TRANSPORT = 0x07;
+ const TAG_NUT10 = 0x08;
++const TAG_NUTROOT = 0x0b;
+ 
+ /**
+  * Transport Sub-TLV Tag definitions.
+@@ -131,6 +132,8 @@ export function decodeTLV(data: Uint8Array): DecodedTLVPaymentRequest {
+         }
+         result.transports.push(parseTransport(part.value));
+         break;
++      case TAG_NUTROOT:
++        throw new CTSError('unsupported pr: nutroot lock');
+       case TAG_NUT10:
+         // NUT-26 tag 0x08 is not repeatable (unlike mint/transport). A second
+         // nut10 makes the requested lock ambiguous, so reject rather than guess.
+diff --git a/test/model/PaymentRequest.nutroot.test.ts b/test/model/PaymentRequest.nutroot.test.ts
+new file mode 100644
+index 00000000..a37c26ab
+--- /dev/null
++++ b/test/model/PaymentRequest.nutroot.test.ts
+@@ -0,0 +1,13 @@
++import { expect, it } from 'vitest';
++
++import { PaymentRequest } from '../../src/model/PaymentRequest';
++
++// cashu-ts rc.14, the same 8-sat receiver lock in both payment-request encodings.
++const unsupportedLocks = [
++  'creqAo2FhCGF1Y3NhdGdudXRyb290oWFreEIwMmY5MzA4YTAxOTI1OGMzMTA0OTM0NGY4NWY4OWQ1MjI5YjUzMWM4NDU4MzZmOTliMDg2MDFmMTEzYmNlMDM2Zjk=',
++  'CREQB1QGQQSQQQQQQQQQQQPQPSQQGQPVQZGQGQYYP0JVY2QXF93SCSFY6YLP0CN4FZNDF3EPZCXMUEKZRQRUGNHNSRD7GU3UDJE',
++];
++
++it.each(unsupportedLocks)('refuses a locking option this payer cannot enforce', (encoded) => {
++  expect(() => PaymentRequest.fromEncodedRequest(encoded)).toThrow(/nutroot/i);
++});

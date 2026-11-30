@@ -20,6 +20,12 @@ The change to `sm` and net input-fee handling is in
 The wallet regression uses its published preferred-mint/method-fee test vector
 and an independently constructed NUT-26 supported-method TLV.
 
+The rc.4 decoder also refuses a nutroot receiver lock in either encoding (CBOR
+`nutroot` or TLV tag `0x0b`). This payer cannot create the requested outputs.
+The source backport and its two rc.14 conformance vectors live in
+[sources/cashu-ts](sources/cashu-ts/0001-refuse-unsupported-nutroot.patch).
+Keep the refusal until all outgoing transports can honour the lock.
+
 ## Supported behavior and limits
 
 Strict requests restrict payment to their listed mints. Advisory requests rank
