@@ -406,6 +406,20 @@ describe('overlapping payments', () => {
     expect(screen()).toEqual([]);
   });
 
+  it('hands a toast a new view when what it draws changes', () => {
+    const { machine } = setup();
+    machine.start('melt:send', 'pay');
+    advance(spinnerDelayMs);
+    const [before] = machine.views();
+    machine.start('mint:receive', 'receiving');
+    advance(spinnerDelayMs);
+    advance(minVisibleMs);
+    machine.report('melt:send', 'done', 'paid');
+    const after = machine.views().find((view) => view.key === 'melt:send');
+    expect(after).not.toBe(before);
+    expect(after).toMatchObject({ id: before.id, phase: 'done', content: 'paid' });
+  });
+
   it('does not let another toast appearing or leaving move a result timer', () => {
     const { machine, screen } = setup();
     machine.report('melt:a', 'done', 'paid');
