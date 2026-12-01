@@ -2,7 +2,7 @@ import React from 'react';
 import { Text, View } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
-import { injectParts } from '@/shared/lib/injectParts';
+import { createPartInjector } from '@/shared/lib/injectParts';
 
 function Part({ label, active = false }: { label: string; active?: boolean }) {
   const [initialLabel] = React.useState(label);
@@ -10,7 +10,7 @@ function Part({ label, active = false }: { label: string; active?: boolean }) {
 }
 
 function Group({ children }: React.PropsWithChildren) {
-  return <View>{injectParts(children, [Part], { active: true })}</View>;
+  return <View>{injectGroup(children, { active: true })}</View>;
 }
 
 test('injects static and nested parts without key warnings and preserves keyed state on reorder', async () => {
@@ -42,3 +42,5 @@ test('injects static and nested parts without key warnings and preserves keyed s
     errors.mockRestore();
   }
 });
+
+const injectGroup = createPartInjector(Part);

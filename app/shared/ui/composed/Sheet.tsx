@@ -23,7 +23,7 @@ import { FullWindowOverlay } from 'react-native-screens';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { cn } from '@/shared/lib/classNames';
-import { injectParts } from '@/shared/lib/injectParts';
+import { createPartInjector } from '@/shared/lib/injectParts';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
@@ -237,7 +237,7 @@ export function Sheet({
                 fixedHeight != null && 'flex-1',
                 contentClassName
               )}>
-              {injectParts(children, [SheetScrollView], { sheet: scroll })}
+              {injectScroll(children, { sheet: scroll })}
             </View>
             {footer ? <View className="absolute bottom-0 left-0 right-0">{footer}</View> : null}
           </Animated.View>
@@ -263,3 +263,5 @@ export function SheetScrollView({ sheet, ...props }: ScrollViewProps & { sheet?:
     </ScrollHapticsBoundary>
   );
 }
+
+const injectScroll = createPartInjector(SheetScrollView);
