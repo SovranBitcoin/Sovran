@@ -152,6 +152,7 @@ const stub =
 jest.mock('@/shared/ui/composed/ListRow', () => ({ ListRow: stub('ListRow') }));
 jest.mock('@/shared/ui/composed/ContactRow', () => ({
   ContactRow: stub('ContactRow'),
+  PersonSearchResultRow: stub('ContactRow'),
   nostrIdentity: (pubkey: string, profile: unknown, opts: unknown) => ({
     kind: 'nostr',
     pubkey,

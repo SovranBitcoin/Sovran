@@ -28,6 +28,22 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+it('does not subscribe until a row has a domain and keeps the subscription during enrichment', () => {
+  const cache = jest.requireActual<typeof import('@/shared/lib/nostr/profile/nip05Verification')>(
+    '@/shared/lib/nostr/profile/nip05Verification'
+  );
+  const subscribe = jest.spyOn(cache, 'subscribeNip05Check');
+  const pubkey = 'a'.repeat(64);
+  act(() => {
+    renderer = TestRenderer.create(<Probe address="" pubkey={pubkey} />);
+  });
+  expect(subscribe).not.toHaveBeenCalled();
+  const address = 'progressive@search.example';
+  act(() => renderer.update(<Probe address={address} pubkey={pubkey} />));
+  act(() => renderer.update(<Probe address={address} pubkey={pubkey} />));
+  expect(subscribe).toHaveBeenCalledTimes(1);
+});
+
 it('never flashes a previous recipient check after the selected key changes', async () => {
   jest
     .mocked(verifyNip05)

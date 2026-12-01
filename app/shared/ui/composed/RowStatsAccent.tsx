@@ -22,8 +22,9 @@
  */
 
 import React from 'react';
-import { Nip05Identity } from '@/shared/ui/composed/Nip05Identity';
-import { View } from 'react-native';
+import type { Nip05State } from '@/shared/hooks/useNip05Verification';
+import { Nip05Identity, Nip05Status } from '@/shared/ui/composed/Nip05Identity';
+import { useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { withAlpha } from '@/shared/lib/color';
 
@@ -85,20 +86,30 @@ interface RowStatsAccentProps {
   /** Trailing note appended below the stats (e.g. a disabled reason). */
   note?: string;
   /** Domain assertion is verified against this exact key before showing a check. */
-  nip05?: { handle: string; pubkey: string };
+  nip05?: { handle: string; pubkey: string; state?: Nip05State };
 }
 
-/**
- * One icon + value stat pill. Each pill owns a single `useCountRollIn` instance
- * (keyed by the parent on `stat.icon`, the stable semantic) so the hook count is
- * constant as the stat set grows/shrinks. When `animate` is set, the value rolls
- * in on change; otherwise the plain `Text` renders unchanged.
- */
-function RowStatPill({ stat, animate }: { stat: RowStat; animate?: boolean }) {
-  // Hook is always called (rules-of-hooks); `animate` only decides the wrapper.
-  const rollIn = useCountRollIn(`${stat.value}|${stat.meta ?? ''}`);
+function AnimatedStatValue({ value, children }: React.PropsWithChildren<{ value: string }>) {
+  const style = useCountRollIn(value);
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+function RowStatPill({
+  stat,
+  animate,
+  singleLine,
+}: {
+  stat: RowStat;
+  animate?: boolean;
+  singleLine?: boolean;
+}) {
   const inner = (
-    <Text size={12} bold color={stat.color}>
+    <Text
+      size={12}
+      bold
+      color={stat.color}
+      numberOfLines={singleLine ? 1 : undefined}
+      className={singleLine ? 'shrink' : undefined}>
       {stat.value}
       {stat.meta ? (
         <Text size={12} color={withAlpha(stat.color, 0.7)}>
@@ -112,8 +123,55 @@ function RowStatPill({ stat, animate }: { stat: RowStat; animate?: boolean }) {
   return (
     <HStack align="center" style={{ gap: 3 }} accessibilityLabel={stat.accessibilityLabel}>
       <Icon name={stat.icon} size={12} color={stat.color} />
-      {animate ? <Animated.View style={rollIn}>{inner}</Animated.View> : inner}
+      {animate ? (
+        <AnimatedStatValue value={`${stat.value}|${stat.meta ?? ''}`}>{inner}</AnimatedStatValue>
+      ) : (
+        inner
+      )}
     </HStack>
+  );
+}
+
+/** Stable columns for progressively enriched people, with a full domain line at large text sizes. */
+export function PersonSearchStats({
+  stats,
+  nip05,
+  loading,
+  seed,
+}: Pick<RowStatsAccentProps, 'stats' | 'nip05'> & { loading: boolean; seed?: string }) {
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale >= 1.35;
+  const domain = nip05?.state ? (
+    <Nip05Status address={nip05.handle} state={nip05.state} />
+  ) : nip05 ? (
+    <Nip05Identity address={nip05.handle} pubkey={nip05.pubkey} />
+  ) : null;
+  const statsLine =
+    stats.length || (domain && !stacked) ? (
+      <HStack className="mt-0.5 gap-1">
+        {!stacked && <View className="min-w-0 flex-1">{domain}</View>}
+        {[STAT_ICONS.reputation, STAT_ICONS.followers].map((icon) => {
+          const stat = stats.find((item) => item.icon === icon);
+          return (
+            <View key={icon} className={stacked ? 'min-w-0 flex-1' : 'w-1/5 min-w-0'}>
+              {stat && <RowStatPill stat={stat} singleLine />}
+            </View>
+          );
+        })}
+      </HStack>
+    ) : loading ? (
+      <RowStatsAccentSkeleton seed={seed} />
+    ) : (
+      <RowStatsAccentSpacer />
+    );
+
+  return stacked ? (
+    <View>
+      {domain ? <View className="mt-0.5">{domain}</View> : <RowStatsAccentSpacer />}
+      {statsLine}
+    </View>
+  ) : (
+    statsLine
   );
 }
 
@@ -124,11 +182,10 @@ export function RowStatsAccent({ stats, note, nip05, animate }: RowStatsAccentPr
   if (stats.length === 0 && !note && !hasNip05) return null;
 
   const resolvedNoteColor = withAlpha(foreground, 0.6);
-  const hasStatsOrNip05 = stats.length > 0 || hasNip05;
 
   return (
     <>
-      {hasStatsOrNip05 && (
+      {(stats.length > 0 || hasNip05) && (
         <HStack align="center" style={{ gap: 4, marginTop: 2 }}>
           {stats.map((stat, i) => (
             <React.Fragment key={`${stat.icon}-${i}`}>

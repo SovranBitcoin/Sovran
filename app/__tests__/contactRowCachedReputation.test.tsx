@@ -14,7 +14,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 
 import { ContactRow, mintIdentity, nostrIdentity } from '@/shared/ui/composed/ContactRow';
 import { ListRow } from '@/shared/ui/composed/ListRow';
-import type { RowStat } from '@/shared/ui/composed/RowStatsAccent';
+import { RowStatsAccent, type RowStat } from '@/shared/ui/composed/RowStatsAccent';
 
 let mockCachedStats: { score?: number; followersCount?: number } | undefined;
 jest.mock('@/shared/lib/nostr/useEntityCache', () => ({
@@ -142,6 +142,9 @@ jest.mock('@/shared/ui/composed/AmountFormatter', () => ({
 }));
 
 jest.mock('@/shared/ui/composed/RowStatsAccent', () => ({
+  PersonSearchStats: function PersonSearchStats() {
+    return null;
+  },
   RowStatsAccent: function RowStatsAccent() {
     return null;
   },
@@ -264,7 +267,7 @@ describe('ContactRow cached reputation', () => {
 // WHICH node the row renders; pixel heights are not measurable in this
 // environment.)
 describe('ContactRow reserved accent line', () => {
-  const accentOf = (element: React.ReactElement): string | undefined => {
+  const accentOf = (element: React.ReactElement) => {
     let renderer: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(element);
@@ -274,8 +277,7 @@ describe('ContactRow reserved accent line', () => {
     act(() => {
       renderer.unmount();
     });
-    const type = props?.accent?.type as { name?: string } | undefined;
-    return type?.name;
+    return props?.accent;
   };
 
   beforeEach(() => {
@@ -291,7 +293,7 @@ describe('ContactRow reserved accent line', () => {
           reserveAccentLine
         />
       )
-    ).toBe('RowStatsAccentSkeleton');
+    ).toMatchObject({ props: { loading: true, stats: [] } });
   });
 
   it('shows the pills once the person has a NIP-05', () => {
@@ -302,7 +304,7 @@ describe('ContactRow reserved accent line', () => {
           reserveAccentLine
         />
       )
-    ).toBe('RowStatsAccent');
+    ).toMatchObject({ props: { loading: false, nip05: { handle: 'ann@example.com' } } });
   });
 
   it('keeps an empty line of the same height when the person has neither NIP-05 nor stats', () => {
@@ -310,7 +312,7 @@ describe('ContactRow reserved accent line', () => {
       accentOf(
         <ContactRow identity={nostrIdentity('someone', { name: 'Ann' })} reserveAccentLine />
       )
-    ).toBe('RowStatsAccentSpacer');
+    ).toMatchObject({ props: { loading: false, nip05: undefined, stats: [] } });
   });
 
   it('shows the pills, not the empty line, when stats arrive from the cache later', () => {
@@ -323,7 +325,7 @@ describe('ContactRow reserved accent line', () => {
           reserveAccentLine
         />
       )
-    ).toBe('RowStatsAccent');
+    ).toMatchObject({ props: { loading: false, stats: [{ value: '77' }, { value: '12' }] } });
   });
 
   it('does not hold a line the list hides', () => {
@@ -335,7 +337,7 @@ describe('ContactRow reserved accent line', () => {
           hideMetadata
         />
       )
-    ).toBe('RowStatsAccent');
+    ).toMatchObject({ type: RowStatsAccent });
   });
 
   it('leaves rows that did not opt in exactly as they were', () => {
@@ -343,9 +345,9 @@ describe('ContactRow reserved accent line', () => {
       accentOf(
         <ContactRow identity={nostrIdentity('someone', undefined, { isLoadingProfile: true })} />
       )
-    ).toBe('RowStatsAccent');
-    expect(accentOf(<ContactRow identity={nostrIdentity('someone', { name: 'Ann' })} />)).toBe(
-      'RowStatsAccent'
-    );
+    ).toMatchObject({ type: RowStatsAccent });
+    expect(
+      accentOf(<ContactRow identity={nostrIdentity('someone', { name: 'Ann' })} />)
+    ).toMatchObject({ type: RowStatsAccent });
   });
 });

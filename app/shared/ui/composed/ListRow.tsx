@@ -74,7 +74,7 @@ interface ListRowProps {
    */
   title?: string | ReactNode;
 
-  /** Secondary line. String → 14 @ 0.5 opacity. */
+  /** Secondary line. Pass null to omit its loading placeholder too. */
   subtitle?: string | ReactNode;
   /** Allow string subtitles to wrap instead of ellipsizing to one line. */
   wrapSubtitle?: boolean;
@@ -260,7 +260,7 @@ export function ListRow({
 
   const subtitleIsNode = typeof subtitle !== 'string' && subtitle != null;
   const subtitleEl =
-    subtitle == null && !loading ? null : subtitleIsNode ? (
+    subtitle === null || (subtitle === undefined && !loading) ? null : subtitleIsNode ? (
       subtitle
     ) : (
       <Text
