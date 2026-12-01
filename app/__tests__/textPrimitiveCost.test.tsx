@@ -89,6 +89,14 @@ describe('text content', () => {
   });
 });
 
+describe('the cost of a text', () => {
+  it('is one component over the host text and reads the theme once', () => {
+    const renderer = create(<Text>hi</Text>);
+    expect(renderer.root.findAll(() => true)).toHaveLength(2);
+    expect(mockUseThemeColor).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('loading text', () => {
   it('draws a faint bar over hidden text the size of the placeholder', () => {
     const tree = render(<Text loading placeholder="Username" size={18} />);
