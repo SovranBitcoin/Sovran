@@ -7,6 +7,7 @@ import {
 } from 'bitchat-module';
 import { classifyMeshToken, meshTokenDedupeKey } from 'wallet';
 
+import { isSovranProtocolMessage } from '@/features/bitchat/lib/sovranProtocol';
 import { drainNutDropRedeemQueue } from '@/features/nearPay/lib/nutDropAutoRedeem';
 import { cashuP2pkPubkeyFromNostrHex } from '@/shared/lib/protocolIds';
 import { paymentLog, mintUrlLogFields, redactError } from '@/shared/lib/logger';
@@ -86,7 +87,8 @@ export function useNutDropAutoRedeem(): void {
 
     paymentLog.info('near_pay.redeem.listener_mounted');
     const subscription = addBLEPrivateMessageListener((event) => {
-      if (event.isOwn) return;
+      // Capabilities and payments are never a bare token; skip the scan.
+      if (event.isOwn || isSovranProtocolMessage(event.content)) return;
       const token = extractCashuToken(event.content);
       if (!token || token.trim() !== event.content.trim()) return;
 
