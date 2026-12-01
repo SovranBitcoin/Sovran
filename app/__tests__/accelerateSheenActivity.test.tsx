@@ -83,4 +83,14 @@ describe('AccelerateSection sheen', () => {
     renderSection();
     expect(jest.mocked(withRepeat)).toHaveBeenCalledTimes(1);
   });
+
+  it('does not start sweeping on a screen that is not in front, and stops when it leaves', () => {
+    const screen = renderSection();
+    const started = jest.mocked(withRepeat).mock.calls.length;
+    const cancelled = jest.mocked(cancelAnimation).mock.calls.length;
+    screen.setFocused(false);
+    expect(jest.mocked(cancelAnimation).mock.calls.length).toBeGreaterThan(cancelled);
+    screen.setFocused(true);
+    expect(jest.mocked(withRepeat).mock.calls.length).toBe(started + 1);
+  });
 });
