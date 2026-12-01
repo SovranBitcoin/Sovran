@@ -30,6 +30,12 @@ const SATS_PER_BTC = 100_000_000;
 /** The display-currency keypad (fiat mode on the sat account) takes cents. */
 const FIAT_INPUT_DECIMALS = 2;
 
+const satsFormat = new Intl.NumberFormat('en-US');
+const fiatFormat = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 const RAW_AMOUNT_INPUT = /^(\d*)(?:\.(\d*))?$/;
 
 /**
@@ -82,12 +88,12 @@ function formatSecondaryDisplay(
 ): string {
   if (inputMode === 'fiat') {
     if (displayAmount > 0) {
-      return `≈ ${displayAmount.toLocaleString('en-US')} sats`;
+      return `≈ ${satsFormat.format(displayAmount)} sats`;
     }
     return '≈ 0 sats';
   }
   if (displayFiat != null && displayFiat > 0) {
-    return `≈ ${fiatSymbol}${displayFiat.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `≈ ${fiatSymbol}${fiatFormat.format(displayFiat)}`;
   }
   return `≈ ${fiatSymbol}0.00`;
 }

@@ -38,4 +38,15 @@ describe("amount manager secondary line", () => {
     m.inspect();
     expect(stringify).not.toHaveBeenCalled();
   });
+
+  it("builds no number formatter while resolving a keypress", () => {
+    const m = manager();
+    const locale = vi.spyOn(Number.prototype, "toLocaleString");
+    m.setInput("21000");
+    m.inspect();
+    m.toggle();
+    m.setInput("5");
+    m.inspect();
+    expect(locale).not.toHaveBeenCalled();
+  });
 });
