@@ -21,15 +21,16 @@ const mockManager = {
     return () => mockHandlers.delete(handler);
   },
 };
-const mockTrustedMints = [{ mintUrl: MINT }];
+let mockTrustedMints = [{ mintUrl: MINT }];
 let mockUnits = ['sat'];
 
 jest.mock('@cashu/coco-react', () => ({
   useManager: () => mockManager,
   useMints: () => ({ trustedMints: mockTrustedMints }),
 }));
+const mockRead = jest.fn(async (_manager: unknown, _mintUrl: string) => mockUnits);
 jest.mock('@/shared/lib/cashu/managerInternals', () => ({
-  getMintKeysetUnits: async () => mockUnits,
+  getMintKeysetUnits: (manager: unknown, mintUrl: string) => mockRead(manager, mintUrl),
 }));
 jest.mock('@/shared/lib/logger', () => ({
   walletLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn() },
@@ -60,4 +61,43 @@ test('every holder re-reads its units when a recovery ends', async () => {
 
   first.unmount();
   second.unmount();
+});
+
+test('a holder that left during the recovery is not read for when it ends', async () => {
+  mockUnits = ['sat'];
+  const stays = renderHook(() => useMintKeysetUnits());
+  const leaves = renderHook(() => useMintKeysetUnits());
+  await settle();
+
+  const endRecovery = beginRecoverySuppression();
+  await act(async () => mockHandlers.forEach((handler) => handler()));
+  leaves.unmount();
+  mockRead.mockClear();
+  await act(async () => endRecovery());
+  await settle();
+
+  expect(mockRead).toHaveBeenCalledTimes(1);
+  stays.unmount();
+});
+
+test('a holder whose mint list changed during the recovery still re-reads at its end', async () => {
+  const MINT_B = 'https://mint-b.example';
+  mockUnits = ['sat'];
+  mockTrustedMints = [{ mintUrl: MINT }];
+  const holder = renderHook(() => useMintKeysetUnits());
+  await settle();
+
+  const endRecovery = beginRecoverySuppression();
+  await act(async () => mockHandlers.forEach((handler) => handler()));
+  mockTrustedMints = [{ mintUrl: MINT }, { mintUrl: MINT_B }];
+  await act(async () => holder.rerender({}));
+  await settle();
+  // The keysets change after the holder's own re-read, with no further event.
+  mockUnits = ['sat', 'usd'];
+  await act(async () => endRecovery());
+  await settle();
+
+  expect(holder.result.current).toEqual({ [MINT]: ['sat', 'usd'], [MINT_B]: ['sat', 'usd'] });
+  holder.unmount();
+  mockTrustedMints = [{ mintUrl: MINT }];
 });

@@ -5,6 +5,7 @@
 import {
   beginRecoverySuppression,
   deferWhileRecovering,
+  withdrawDeferred,
 } from '@/shared/lib/cashu/recoverySuppression';
 
 jest.mock('@/shared/lib/logger', () => ({
@@ -47,6 +48,18 @@ describe('recovery suppression', () => {
 
     expect(stale).not.toHaveBeenCalled();
     expect(fresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replay a refresh its subscriber withdrew', () => {
+    const refresh = jest.fn();
+    const end = beginRecoverySuppression();
+    deferWhileRecovering('mints', refresh);
+
+    expect(withdrawDeferred('mints')).toBe(true);
+    expect(withdrawDeferred('mints')).toBe(false);
+    end();
+
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it('does not replay anything a second time', () => {

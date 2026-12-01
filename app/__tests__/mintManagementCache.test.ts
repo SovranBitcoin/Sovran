@@ -236,6 +236,23 @@ describe('wallet events and adding or removing a mint', () => {
     expect(urls(second.result.current.mints)).toEqual(['https://a.example']);
   });
 
+  it('a consumer that unmounted during a recovery is not reloaded for when it ends', async () => {
+    renderHook(() => useMintManagement());
+    const leaves = renderHook(() => useMintManagement());
+    await flush();
+    const end = beginRecoverySuppression();
+    try {
+      await act(async () => mockManager.emit('mint:trusted'));
+      leaves.unmount();
+      mockManager.mint.getAllTrustedMints.mockClear();
+    } finally {
+      await act(async () => end());
+    }
+    await flush();
+
+    expect(mockManager.mint.getAllTrustedMints).toHaveBeenCalledTimes(1);
+  });
+
   it('unmount stops listening', async () => {
     const { unmount } = renderHook(() => useMintManagement());
     await flush();
