@@ -46,7 +46,8 @@ function Badge({ className, variant, icon, size = 12, color, children }: BadgePr
     backgroundColor: withAlpha(fillColor, 0.2),
     borderColor: 'transparent',
   };
-  const textColor = color ?? contentColor;
+  // An empty override is no override.
+  const textColor = color || contentColor;
   // Layout properties
   const isIconOnly = icon && !children;
 

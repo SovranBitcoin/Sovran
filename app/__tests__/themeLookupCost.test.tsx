@@ -103,3 +103,15 @@ describe('PresenceDot', () => {
     expect(render(<PresenceDot size={40} />).toJSON()).toBeNull();
   });
 });
+
+describe('a badge given an empty colour', () => {
+  it('draws its variant colour, as it does with none', () => {
+    const text = (color?: string) =>
+      render(
+        <Badge variant="secondary" color={color}>
+          Pending
+        </Badge>
+      ).root.findByType('RNText' as never).props.style;
+    expect(flat(text(''))).toEqual(flat(text(undefined)));
+  });
+});
