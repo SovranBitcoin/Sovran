@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { useEffect } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import { HStack } from '@/shared/ui/primitives/View/HStack';
@@ -132,5 +133,50 @@ describe('a view that draws blur', () => {
     const tree = render(<VStack blur blurTint="prominent" className="bg-surface gap-2" />);
     expect(tree.props.className).toBe('gap-2');
     expect(children(tree)[0].props.tint).toBe('prominent');
+  });
+});
+
+describe('turning blur on', () => {
+  it.each([
+    ['View', View],
+    ['VStack', VStack],
+    ['HStack', HStack],
+  ])('keeps a %s’s host view and its keyed children mounted', (_name, Component) => {
+    const mounts = jest.fn();
+    const refs = jest.fn();
+    function Child() {
+      useEffect(() => mounts(), []);
+      return null;
+    }
+    const element = (blur: boolean) => (
+      <Component blur={blur} ref={refs}>
+        <Child key="child" />
+      </Component>
+    );
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(element(false), { createNodeMock: () => ({}) });
+    });
+    act(() => renderer.update(element(true)));
+    expect(mounts).toHaveBeenCalledTimes(1);
+    expect(refs).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a blurred stack', () => {
+  it('drops a background class wherever it sits in the class string', () => {
+    // Joined here because the class sorter rewrites a literal with a newline in it.
+    const classes = ['p-4', 'bg-surface'].join('\n');
+    expect(render(<VStack blur className={classes} />).props.className).toBe('p-4');
+  });
+});
+
+describe('a row', () => {
+  it('centres when align is null as well as when it is absent', () => {
+    const align = null as unknown as undefined;
+    expect(render(<HStack align={align} />).props.style).toEqual({
+      flexDirection: 'row',
+      alignItems: 'center',
+    });
   });
 });

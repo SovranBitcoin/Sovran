@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderStack, StackProps } from './Stack';
+import { renderStack, type StackProps } from './render';
 
 type HStackProps = StackProps;
 

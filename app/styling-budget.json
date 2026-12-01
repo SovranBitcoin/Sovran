@@ -136,7 +136,6 @@
     "stack-layout-props": 1
   },
   "features/send/screens/PaymentRequestScreen.tsx": {
-    "stylesheet-create": 1,
     "stack-layout-props": 2
   },
   "features/send/screens/SendScreen.tsx": {
@@ -367,7 +366,6 @@
     "stylesheet-create": 1
   },
   "features/transactions/components/detail/TransactionDetailShell.tsx": {
-    "stylesheet-create": 1,
     "stack-layout-props": 1
   },
   "features/transactions/components/detail/TransactionSourceSection.tsx": {
@@ -768,7 +766,7 @@
   "shared/ui/primitives/View/Spacer.tsx": {
     "inline-style": 1
   },
-  "shared/ui/primitives/View/View.tsx": {
-    "inline-style": 2
+  "shared/ui/primitives/View/render.tsx": {
+    "inline-style": 1
   }
 }
