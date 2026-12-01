@@ -7,7 +7,7 @@ import {
   type MintMethodAmountAvailability,
 } from "../mint-capabilities";
 import { describeSendLock } from "../annotations";
-import { logger } from "../logger";
+import { isLogLevelEnabled, logger } from "../logger";
 import { LOCK_CLOCK_SKEW_MS } from "../p2pk";
 import { meltMethodForTarget } from "../melt-target";
 import { decodePaymentRequestEntryPhase } from "./paymentRequestPhase";
@@ -89,17 +89,13 @@ function getAmountAvailability(
   if (!methodContext) {
     return null;
   }
-  return evaluateMintMethodAmountAvailability(
-    methodContext,
-    requirement,
-    {
-      amount,
-      ...(selectedMintUrl ? { selectedMintUrl } : {}),
-      ...(options.requireBalance != null
-        ? { requireBalance: options.requireBalance }
-        : {}),
-    },
-  );
+  return evaluateMintMethodAmountAvailability(methodContext, requirement, {
+    amount,
+    ...(selectedMintUrl ? { selectedMintUrl } : {}),
+    ...(options.requireBalance != null
+      ? { requireBalance: options.requireBalance }
+      : {}),
+  });
 }
 
 function hasCompatibleCandidate(
@@ -171,7 +167,8 @@ function sendTokenCancelAvailability(
   // A prepared send has reserved ecash and made no token yet (a send that
   // stopped before it could, and could not release what it held). Its cancel
   // is the only way to get that ecash back, so it does not wait for a token.
-  if (ctx.state === "prepared" && ctx.hasOperationId) return { available: true };
+  if (ctx.state === "prepared" && ctx.hasOperationId)
+    return { available: true };
   if (!ctx.canAct) return { available: false };
   if (!ctx.hasOperationId) {
     return { available: false, reason: "Missing operation ID — cannot cancel" };
@@ -844,93 +841,97 @@ function amountEntryAvailability(
     hasMeltTarget,
     meltTargetMethod,
   };
-  logger.info("screenActions.availability.amountEntry.method.ecash", {
-    id: "ecash",
-    flow,
-    shown: true,
-    available: ecashAvailable,
-    reason: ecashReason ?? null,
-    rule: isMintQuote
-      ? "nextCanFire && hasAccountMint"
-      : isPaymentRequest || isSendEcash
-        ? "nextCanFire"
-        : isMeltQuote
-          ? "never: a melt target is paid over its own rail, not as ecash"
-          : "never: unknown destination",
-    conditions: { ...sharedConditions, hasAccountMint },
-    mints: null,
-  });
-  const lightningUsesReceiveRail = isMintQuote;
-  const lightningUsesSendRail =
-    (isMeltQuote && !meltTargetIsOnchain) || (isSendEcash && hasMeltTarget);
-  logger.info("screenActions.availability.amountEntry.method.lightning", {
-    id: "lightning",
-    flow,
-    shown: true,
-    available: lightningAvailable,
-    reason: lightningReason ?? null,
-    rule: lightningUsesReceiveRail
-      ? "nextCanFire && receiveLightningCompatible"
-      : lightningUsesSendRail
-        ? "nextCanFire && sendLightningCompatible"
-        : isMeltQuote
-          ? "never: the melt target is a bitcoin address"
-          : isPaymentRequest
-            ? "never: payment requests are ecash only"
-            : isSendEcash
-              ? "never: no Lightning target on this send"
-              : "never: unknown destination",
-    conditions: {
-      ...sharedConditions,
-      // With no method context the Lightning rails assume a compatible mint.
-      receiveLightningCompatible,
-      sendLightningCompatible,
-      sendRequiresBalance: true,
-      amountBoundsReasonCode:
-        (lightningUsesReceiveRail
-          ? receiveLightningAvailability
-          : sendLightningAvailability
-        )?.amountBoundsReason?.code ?? null,
-    },
-    mints: lightningUsesReceiveRail
-      ? describeMints(receiveLightningAvailability)
-      : lightningUsesSendRail
-        ? describeMints(sendLightningAvailability)
-        : null,
-  });
-  logger.info("screenActions.availability.amountEntry.method.onchain", {
-    id: "onchain",
-    flow,
-    shown: showOnchainReceive || showOnchainSend,
-    available: onchainAvailable,
-    reason: onchainReason ?? null,
-    rule: showOnchainReceive
-      ? "nextCanFire && receiveOnchainCompatible"
-      : showOnchainSend
-        ? "nextCanFire && sendOnchainSupported && sendOnchainCompatible"
+  if (isLogLevelEnabled("info")) {
+    logger.info("screenActions.availability.amountEntry.method.ecash", {
+      id: "ecash",
+      flow,
+      shown: true,
+      available: ecashAvailable,
+      reason: ecashReason ?? null,
+      rule: isMintQuote
+        ? "nextCanFire && hasAccountMint"
+        : isPaymentRequest || isSendEcash
+          ? "nextCanFire"
+          : isMeltQuote
+            ? "never: a melt target is paid over its own rail, not as ecash"
+            : "never: unknown destination",
+      conditions: { ...sharedConditions, hasAccountMint },
+      mints: null,
+    });
+    const lightningUsesReceiveRail = isMintQuote;
+    const lightningUsesSendRail =
+      (isMeltQuote && !meltTargetIsOnchain) || (isSendEcash && hasMeltTarget);
+    logger.info("screenActions.availability.amountEntry.method.lightning", {
+      id: "lightning",
+      flow,
+      shown: true,
+      available: lightningAvailable,
+      reason: lightningReason ?? null,
+      rule: lightningUsesReceiveRail
+        ? "nextCanFire && receiveLightningCompatible"
+        : lightningUsesSendRail
+          ? "nextCanFire && sendLightningCompatible"
+          : isMeltQuote
+            ? "never: the melt target is a bitcoin address"
+            : isPaymentRequest
+              ? "never: payment requests are ecash only"
+              : isSendEcash
+                ? "never: no Lightning target on this send"
+                : "never: unknown destination",
+      conditions: {
+        ...sharedConditions,
+        // With no method context the Lightning rails assume a compatible mint.
+        receiveLightningCompatible,
+        sendLightningCompatible,
+        sendRequiresBalance: true,
+        amountBoundsReasonCode:
+          (lightningUsesReceiveRail
+            ? receiveLightningAvailability
+            : sendLightningAvailability
+          )?.amountBoundsReason?.code ?? null,
+      },
+      mints: lightningUsesReceiveRail
+        ? describeMints(receiveLightningAvailability)
+        : lightningUsesSendRail
+          ? describeMints(sendLightningAvailability)
+          : null,
+    });
+    logger.info("screenActions.availability.amountEntry.method.onchain", {
+      id: "onchain",
+      flow,
+      shown: showOnchainReceive || showOnchainSend,
+      available: onchainAvailable,
+      reason: onchainReason ?? null,
+      rule: showOnchainReceive
+        ? "nextCanFire && receiveOnchainCompatible"
+        : showOnchainSend
+          ? "nextCanFire && sendOnchainSupported && sendOnchainCompatible"
+          : isMintQuote
+            ? "hidden: shown on receive only when receiveOnchainImplemented && receiveOnchainSupported"
+            : "hidden: shown on send only when the melt target is a bitcoin address",
+      conditions: {
+        ...sharedConditions,
+        receiveOnchainImplemented,
+        receiveOnchainSupported,
+        // With no method context onchain receive assumes NO compatible mint.
+        receiveOnchainCompatible,
+        meltTargetIsOnchain,
+        sendOnchainSupported,
+        sendOnchainCompatible,
+        sendRequiresBalance: true,
+        amountBoundsReasonCode:
+          (showOnchainSend
+            ? sendOnchainAvailability
+            : receiveOnchainAvailability
+          )?.amountBoundsReason?.code ?? null,
+      },
+      mints: showOnchainSend
+        ? describeMints(sendOnchainAvailability)
         : isMintQuote
-          ? "hidden: shown on receive only when receiveOnchainImplemented && receiveOnchainSupported"
-          : "hidden: shown on send only when the melt target is a bitcoin address",
-    conditions: {
-      ...sharedConditions,
-      receiveOnchainImplemented,
-      receiveOnchainSupported,
-      // With no method context onchain receive assumes NO compatible mint.
-      receiveOnchainCompatible,
-      meltTargetIsOnchain,
-      sendOnchainSupported,
-      sendOnchainCompatible,
-      sendRequiresBalance: true,
-      amountBoundsReasonCode:
-        (showOnchainSend ? sendOnchainAvailability : receiveOnchainAvailability)
-          ?.amountBoundsReason?.code ?? null,
-    },
-    mints: showOnchainSend
-      ? describeMints(sendOnchainAvailability)
-      : isMintQuote
-        ? describeMints(receiveOnchainAvailability)
-        : null,
-  });
+          ? describeMints(receiveOnchainAvailability)
+          : null,
+    });
+  }
 
   return {
     setInput: { available: true },
