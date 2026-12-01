@@ -4,7 +4,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { getScreenCornerRadius } from '@/shared/lib/screenCornerRadius';
 import { isNestedStackAtRoot } from '@/navigation/drawerGesture';
-import { DrawerContent } from '@/navigation/DrawerContent';
+import { AccountSwitcherDrawer } from '@/navigation/AccountSwitcherDrawer';
 import { computeDrawerWidth } from '@/navigation/DrawerSceneOverlay';
 
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
@@ -52,7 +52,8 @@ export default function DrawerLayout() {
           swipeEdgeWidth: 32,
           swipeMinDistance: 10,
         }}
-        drawerContent={(props) => <DrawerContent {...props} />}>
+        // The drawer is the account switcher (ADR 0035); Wallet, Settings and Search are tabs.
+        drawerContent={({ navigation }) => <AccountSwitcherDrawer navigation={navigation} />}>
         <Drawer.Screen
           name="(tabs)"
           options={{
