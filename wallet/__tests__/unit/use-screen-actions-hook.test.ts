@@ -749,3 +749,26 @@ describe("entry lifecycle", () => {
     expect(wallet.unsubscribeEntryUpdates).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("what the hook does on each snapshot", () => {
+  it("serves the new entry without summarising the snapshot into a key nobody reads", async () => {
+    const wallet = walletFixture();
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      const mounted = await mount(wallet, "sendToken", sendEntry());
+      await act(async () =>
+        wallet.pushEntryUpdate({ ...sendEntry(), state: "finalized" }),
+      );
+      expect(mounted.current!.entry).toMatchObject({ state: "finalized" });
+      const summaries = stringify.mock.calls.filter(
+        ([value]) =>
+          typeof value === "object" &&
+          value !== null &&
+          "actionCount" in value,
+      );
+      expect(summaries).toHaveLength(0);
+    } finally {
+      stringify.mockRestore();
+    }
+  });
+});
