@@ -13,7 +13,6 @@ import { useCameraPermissionGate } from '../../hooks/useHandleCameraPermission';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useWalletContextWithOverride } from '@/runtime/WalletProjection';
 import { clearPaymentContext, scanRootToken } from '@/shared/stores/runtime/clearPaymentContext';
-import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log, log, useLifecycleLogger } from '@/shared/lib/logger';
 import { EnhancedHaptics } from '@/shared/ui/primitives/Haptics';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
@@ -95,7 +94,6 @@ function LiveCameraScreen() {
   const { unit, root } = params ?? {};
   const selectedMint = useMintStore((state) => state.selectedMint);
   const walletContext = useWalletContextWithOverride(selectedMint);
-  const foreground = useThemeColor('foreground');
   const insets = useSafeAreaInsets();
   const [progress, setProgress] = useState(0);
   const [flashlightOn, setFlashlightOn] = useState<boolean | null>(null);
@@ -227,7 +225,6 @@ function LiveCameraScreen() {
   };
 
   const shared = {
-    foreground,
     insets,
     progress,
     flashlightOn,
