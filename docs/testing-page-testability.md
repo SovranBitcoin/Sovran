@@ -2,7 +2,7 @@
 
 ## Current inventory
 
-Page IDs come from the screenshot registry. Route aliases are files relative to `app/app`. A row can include several entry points, such as a flow screen and its history view. Rows marked **Non-route surface** are registry entries without a route file. Layouts and the native deep-link rewriter support navigation. [Page registry](../app/e2e/schema/pages.ts) · [Route aliases](../app/e2e/schema/page-routes.ts) · [Navigation ADR](../app/docs/adr/0041-four-flow-stacks-and-root-routes.md)
+Page IDs come from the screenshot registry. Route aliases are files relative to `app/app`. A row can include several entry points, such as a flow screen and its history view. Rows marked **Non-route surface** are registry entries without a route file. Layouts and the native deep-link rewriter support navigation. [Page registry](https://github.com/SovranBitcoin/Sovran/blob/main/app/e2e/schema/pages.ts) · [Route aliases](https://github.com/SovranBitcoin/Sovran/blob/main/app/e2e/schema/page-routes.ts) · [Navigation ADR](https://github.com/SovranBitcoin/Sovran/blob/main/app/docs/adr/0041-four-flow-stacks-and-root-routes.md)
 
 The briefs draw on the Sovran cleanup audit's core, send/receive, and mint/settings page briefs and the current route implementations. Run `bun run --cwd app e2e:test` to check that the rows, aliases and smoke plan match the code.
 
@@ -101,7 +101,7 @@ The design-system pages and the root CTA preview are available in development bu
 
 ## Current smoke plan
 
-The visual-parity runner plans direct navigation and screenshots for the following screens on iOS and Android, in light and dark appearances. `bun run --cwd app e2e:parity -- --plan` prints the plan without opening a device. These entries specify intended captures. Interaction results, including payment completion and gestures, need separate evidence. [Runner](../app/e2e/smoke.mjs) · [Run instructions](../app/e2e/README.md)
+The visual-parity runner plans direct navigation and screenshots for the following screens on iOS and Android, in light and dark appearances. `bun run --cwd app e2e:parity -- --plan` prints the plan without opening a device. These entries specify intended captures. Interaction results, including payment completion and gestures, need separate evidence. [Runner](https://github.com/SovranBitcoin/Sovran/blob/main/app/e2e/smoke.mjs) · [Run instructions](https://github.com/SovranBitcoin/Sovran/blob/main/app/e2e/README.md)
 
 | Page | Smoke URL |
 | --- | --- |
@@ -121,4 +121,4 @@ The retired harness catalog listed authored iPhone and Android screenshot journe
 
 This inventory records no native run against the current routes. For a run, record the platform, device or simulator model and OS, app revision/build, and captured artifacts. Record a functional pass only for interactions with an observed result. The smoke runner writes screenshots and a parity report under `app/e2e/.artifacts`.
 
-The checked-in press manifest records older iOS captures with run and build provenance. Its published captures carry `functionalResult: not-established`. [Press screenshot manifest](../press/screenshots/manifest.json)
+The checked-in press manifest records older iOS captures with run and build provenance. Its published captures carry `functionalResult: not-established`. [Press screenshot manifest](https://github.com/SovranBitcoin/Sovran/blob/main/press/screenshots/manifest.json)
