@@ -3,7 +3,6 @@ import { StyleSheet } from 'react-native';
 
 import { GlassView } from 'expo-glass-effect';
 
-import { Log } from '@/shared/lib/logger';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { supportsLiquidGlass } from '@/shared/lib/version';
@@ -42,7 +41,7 @@ export const GlassSearchBar = memo(function GlassSearchBar({
   );
 
   return (
-    <Log name="GlassSearchBar">
+    <>
       <View style={{ alignItems: 'center', ...(width != null ? { width } : { flex: 1 }) }}>
         {liquid ? (
           <GlassView
@@ -54,7 +53,7 @@ export const GlassSearchBar = memo(function GlassSearchBar({
           input
         )}
       </View>
-    </Log>
+    </>
   );
 });
 

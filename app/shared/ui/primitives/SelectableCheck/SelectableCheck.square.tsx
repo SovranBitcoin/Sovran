@@ -6,6 +6,14 @@ import { View } from '@/shared/ui/primitives/View/View';
 
 import type { SelectableCheckProps } from './types';
 
+const FILL_TOKEN = {
+  default: 'foreground',
+  primary: 'blue-300',
+  success: 'green-400',
+  warning: 'warning',
+  error: 'danger',
+} as const;
+
 /**
  * Native-feeling square checkbox — bordered square that fills with the
  * variant color when selected. Used by surfaces that want a familiar
@@ -30,23 +38,15 @@ export function SelectableCheckSquare({
   accessibilityHint,
   testID,
 }: SelectableCheckProps) {
-  const [foreground, muted, surface, danger, blue300, green400, warning] = useThemeColor([
-    'foreground',
+  const [muted, fillColor, markColor] = useThemeColor([
     'muted',
+    FILL_TOKEN[variant],
     'surface',
-    'danger',
-    'blue-300',
-    'green-400',
-    'warning',
   ] as const);
-
-  const palette = {
-    default: { border: muted, fill: foreground, mark: surface },
-    primary: { border: blue300, fill: blue300, mark: 'white' },
-    success: { border: green400, fill: green400, mark: 'white' },
-    warning: { border: warning, fill: warning, mark: 'white' },
-    error: { border: danger, fill: danger, mark: 'white' },
-  }[variant];
+  const palette =
+    variant === 'default'
+      ? { border: muted, fill: fillColor, mark: markColor }
+      : { border: fillColor, fill: fillColor, mark: 'white' };
 
   const iconSize = Math.round(size * 0.6);
 

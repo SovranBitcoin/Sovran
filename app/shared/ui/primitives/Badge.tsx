@@ -27,93 +27,27 @@ interface BadgeProps {
   children?: React.ReactNode;
 }
 
+/** The two theme tokens each variant draws: the tint behind and the content on it. */
+const VARIANT_TOKENS = {
+  primary: { fill: 'default-foreground', content: 'foreground' },
+  secondary: { fill: 'default-foreground', content: 'surface-secondary' },
+  warning: { fill: 'danger', content: 'red-500' },
+  error: { fill: 'danger', content: 'red-500' },
+  success: { fill: 'green-500', content: 'success' },
+  star: { fill: 'yellow-300', content: 'yellow-300' },
+  default: { fill: 'default-foreground', content: 'surface' },
+} as const;
+
 function Badge({ className, variant, icon, size = 12, color, children }: BadgeProps) {
-  const [
-    foreground,
-    defaultForeground,
-    surfaceSecondary,
-    surface,
-    danger,
-    success,
-    warning,
-    red500,
-    green500,
-  ] = useThemeColor([
-    'foreground',
-    'default-foreground',
-    'surface-secondary',
-    'surface',
-    'danger',
-    'success',
-    'yellow-300',
-    'red-500',
-    'green-500',
-  ] as const);
+  const { fill, content } = VARIANT_TOKENS[variant ?? 'default'];
+  const [fillColor, contentColor] = useThemeColor([fill, content] as const);
 
-  const getVariantStyles = (): ViewStyle => {
-    switch (variant) {
-      case 'primary':
-        return {
-          backgroundColor: withAlpha(defaultForeground, 0.2),
-          borderColor: 'transparent',
-        };
-      case 'secondary':
-        return {
-          backgroundColor: withAlpha(defaultForeground, 0.2),
-          borderColor: 'transparent',
-        };
-      case 'warning':
-        return {
-          backgroundColor: withAlpha(danger, 0.2),
-          borderColor: 'transparent',
-        };
-      case 'error':
-        return {
-          backgroundColor: withAlpha(danger, 0.2),
-          borderColor: 'transparent',
-        };
-      case 'success':
-        return {
-          backgroundColor: withAlpha(green500, 0.2),
-          borderColor: 'transparent',
-        };
-      case 'star':
-        return {
-          backgroundColor: withAlpha(warning, 0.2),
-          borderColor: 'transparent',
-        };
-      default:
-        return {
-          backgroundColor: withAlpha(defaultForeground, 0.2),
-          borderColor: 'transparent',
-        };
-    }
+  const variantStyles: ViewStyle = {
+    backgroundColor: withAlpha(fillColor, 0.2),
+    borderColor: 'transparent',
   };
-
-  const getTextColor = () => {
-    if (color) return color;
-
-    switch (variant) {
-      case 'primary':
-        return foreground;
-      case 'secondary':
-        return surfaceSecondary;
-      case 'warning':
-        return red500;
-      case 'error':
-        return red500;
-      case 'success':
-        return success;
-      case 'star':
-        return warning;
-      default:
-        return surface;
-    }
-  };
-
-  // Calculate styles and layout properties
-  const variantStyles = getVariantStyles();
-  const textColor = getTextColor();
+  const textColor = color ?? contentColor;
+  // Layout properties
   const isIconOnly = icon && !children;
 
   return (

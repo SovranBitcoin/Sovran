@@ -4,7 +4,7 @@ import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
 import Animated, { measure } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
-import { Log, initLog } from '@/shared/lib/logger';
+import { initLog } from '@/shared/lib/logger';
 import { setQRButtonAnchor } from '@/shared/lib/qrButtonAnchor';
 import {
   DEFAULT_SIZE,
@@ -59,7 +59,7 @@ export function QRButton(props: QRButtonProps): React.ReactElement {
   useQRButtonAnchorRegistration(publishAnchor);
 
   return (
-    <Log name="QRButton">
+    <>
       <Animated.View
         ref={animatedRef}
         onLayout={publishAnchor}
@@ -83,7 +83,7 @@ export function QRButton(props: QRButtonProps): React.ReactElement {
           </PressableFeedback>
         </Animated.View>
       </Animated.View>
-    </Log>
+    </>
   );
 }
 

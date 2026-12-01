@@ -24,7 +24,6 @@ import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import Icon from 'assets/icons';
-import { Log } from '@/shared/lib/logger';
 
 interface TransferEntryRowProps {
   /** Whether this row represents a send or receive */
@@ -128,7 +127,7 @@ export const TransferEntryRow = React.memo(
 
     if (onPress) {
       return (
-        <Log name="TransferEntryRow">
+        <>
           <Pressable
             style={styles.entryRow}
             onPress={onPress}
@@ -140,14 +139,14 @@ export const TransferEntryRow = React.memo(
             }>
             {content}
           </Pressable>
-        </Log>
+        </>
       );
     }
 
     return (
-      <Log name="TransferEntryRow">
+      <>
         <View style={styles.entryRow}>{content}</View>
-      </Log>
+      </>
     );
   }
 );

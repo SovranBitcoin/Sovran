@@ -10,7 +10,6 @@ import {
 import { useHeaderHeight } from 'expo-router/react-navigation';
 
 import { AnimatedBackgroundView } from '@/shared/ui/composed/BackgroundView';
-import { Log } from '@/shared/lib/logger';
 import { useScreenInsets } from '@/shared/hooks/useScreenInsets';
 import { spacing } from '@/shared/styles/tokens';
 
@@ -46,7 +45,7 @@ export function LayoutDebugWrapper({
       : contentContainerStyle;
 
   return (
-    <Log name="LayoutDebugWrapper">
+    <>
       <AnimatedBackgroundView>
         <ScrollView
           className="flex-1"
@@ -60,6 +59,6 @@ export function LayoutDebugWrapper({
           {children}
         </ScrollView>
       </AnimatedBackgroundView>
-    </Log>
+    </>
   );
 }

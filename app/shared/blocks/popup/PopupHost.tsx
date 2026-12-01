@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Log, log } from '@/shared/lib/logger';
+import { log } from '@/shared/lib/logger';
 import { TouchIndicatorLayer } from '@/shared/ui/composed/TouchIndicator';
 import { Keyboard, Text as RNText, View } from 'react-native';
 import { Button } from '@/shared/ui/primitives/Button';
@@ -293,9 +293,9 @@ function SheetPopup() {
 
 export default function PopupHost() {
   return (
-    <Log name="PopupHost">
+    <>
       <SheetPopup />
       <ToastHost />
-    </Log>
+    </>
   );
 }

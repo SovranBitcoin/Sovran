@@ -11,7 +11,6 @@
 
 import React from 'react';
 import { Notice } from '@/shared/ui/composed/Notice';
-import { Log } from '@/shared/lib/logger';
 
 interface TransferErrorBannerProps {
   /** Error message to display */
@@ -19,7 +18,7 @@ interface TransferErrorBannerProps {
 }
 
 export const TransferErrorBanner = React.memo(({ message }: TransferErrorBannerProps) => (
-  <Log name="TransferErrorBanner">
+  <>
     <Notice
       status="danger"
       tone="soft"
@@ -27,6 +26,6 @@ export const TransferErrorBanner = React.memo(({ message }: TransferErrorBannerP
       description={message}
       className="mx-4 mb-2 items-center rounded-md py-2"
     />
-  </Log>
+  </>
 ));
 TransferErrorBanner.displayName = 'TransferErrorBanner';

@@ -34,7 +34,7 @@ import { isBackgroundImageTheme } from '@/config/backgroundImageThemes';
 import { View } from '@/shared/ui/primitives/View/View';
 import { BlurView } from 'expo-blur';
 import { supportsBlur } from '@/shared/lib/version';
-import { Log, log, useRenderLogger } from '@/shared/lib/logger';
+import { log, useRenderLogger } from '@/shared/lib/logger';
 import AnimatedSpriteBackground from './SpriteView';
 
 const styles = StyleSheet.create({
@@ -150,7 +150,7 @@ export function ScrollableGradientOverlay({ contentHeight }: ScrollableGradientO
   }
 
   return (
-    <Log name="ScrollableGradientOverlay">
+    <>
       <View
         style={{
           position: 'absolute',
@@ -184,7 +184,7 @@ export function ScrollableGradientOverlay({ contentHeight }: ScrollableGradientO
           />
         )}
       </View>
-    </Log>
+    </>
   );
 }
 
@@ -259,7 +259,7 @@ export function AnimatedBackgroundView({ children }: { children?: ReactNode }) {
   }));
 
   return (
-    <Log name="AnimatedBackgroundView">
+    <>
       <View style={styles.container}>
         {/* Base background color */}
         <Animated.View style={[StyleSheet.absoluteFill, backgroundColorAnimatedStyle]} />
@@ -303,7 +303,7 @@ export function AnimatedBackgroundView({ children }: { children?: ReactNode }) {
 
         <View style={[styles.content]}>{children}</View>
       </View>
-    </Log>
+    </>
   );
 }
 

@@ -17,7 +17,6 @@ import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { View } from '@/shared/ui/primitives/View/View';
 import { SquircleView } from '@/shared/ui/primitives/SquircleView';
 import { BlurCardFrame } from '@/shared/ui/composed/BlurCardFrame';
-import { Log } from '@/shared/lib/logger';
 import { zIndex } from '@/shared/styles/tokens';
 
 interface TransferCardProps {
@@ -37,13 +36,13 @@ export const TransferCard = React.memo(
     const borderColor = useMemo(() => withAlpha(accentColor, 0.3), [accentColor]);
 
     return (
-      <Log name="TransferCard">
+      <>
         <SquircleView style={[styles.card, { borderColor }]}>
           <BlurCardFrame accentColor={accentColor}>
             <View style={styles.content}>{children}</View>
           </BlurCardFrame>
         </SquircleView>
-      </Log>
+      </>
     );
   }
 );

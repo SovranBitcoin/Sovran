@@ -5,7 +5,6 @@ import type { GlassVariant } from 'liquid-glass-text';
 
 import { formatDisplayAmount } from '@/shared/lib/amountDisplay';
 import { amountToNumber, type AmountValue } from 'wallet/amount';
-import { Log } from '@/shared/lib/logger';
 import { cn } from '@/shared/lib/classNames';
 import { useCapabilities } from '@/shared/ui/capability';
 import { useColorScheme } from '@/shared/hooks/useColorScheme';
@@ -122,7 +121,7 @@ export function AmountFormatter({
   const containerClass = centered ? 'items-center justify-center' : 'flex-row items-center';
 
   return (
-    <Log name="AmountFormatter">
+    <>
       <View className={cn(containerClass, className)} style={style}>
         {useGlass ? (
           // Overlay pattern: a transparent RNText drives the Yoga
@@ -174,7 +173,7 @@ export function AmountFormatter({
           </RNText>
         )}
       </View>
-    </Log>
+    </>
   );
 }
 

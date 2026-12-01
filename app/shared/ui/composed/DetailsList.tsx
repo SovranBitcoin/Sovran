@@ -1,4 +1,3 @@
-import { Log } from '@/shared/lib/logger';
 import { Text } from '@/shared/ui/primitives/Text';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
@@ -16,7 +15,7 @@ export function DetailsList({ items }: { items: DetailsListItem[] }) {
   const foreground = useThemeColor('foreground');
 
   return (
-    <Log name="DetailsList">
+    <>
       <View className="overflow-hidden rounded-lg" style={{ marginHorizontal: 16 }}>
         <VStack className="bg-surface-secondary" style={{ borderRadius: 8, padding: 8 }}>
           {items.map(({ title, value }) => (
@@ -38,6 +37,6 @@ export function DetailsList({ items }: { items: DetailsListItem[] }) {
           ))}
         </VStack>
       </View>
-    </Log>
+    </>
   );
 }
