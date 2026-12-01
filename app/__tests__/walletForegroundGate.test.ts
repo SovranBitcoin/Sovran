@@ -466,8 +466,51 @@ describe('NPC sync behind the foreground gate', () => {
 });
 
 describe('createWalletForegroundGate', () => {
-  it('stops NPC before coco and brings it back after coco', async () => {
+  const amount = (value: number) => ({
+    value,
+    greaterThanOrEqual: (other: { value: number }) => value >= other.value,
+  });
+
+  /** A wallet with one pending mint operation per mint, each quote paid as told. */
+  function wallet(paid: Record<string, number>, calls: string[]) {
+    return {
+      ensureSubscriptions: async () => void calls.push('coco.ensure'),
+      ops: {
+        mint: {
+          listPending: async () =>
+            Object.keys(paid).map((id) => ({ id, mintUrl: id, quoteId: id, amount: amount(10) })),
+          refresh: jest.fn(
+            async (id: string): Promise<void> => void calls.push(`coco.refresh ${id}`)
+          ),
+        },
+      },
+      quotes: {
+        mint: {
+          get: async ({ quoteId }: { quoteId: string }) => ({ amountPaid: amount(paid[quoteId]) }),
+        },
+      },
+      mint: { isTrustedMint: async (mintUrl: string) => mintUrl !== 'untrusted' },
+    };
+  }
+
+  function open(manager: ReturnType<typeof wallet>, npcAccount: unknown = null) {
     const app = createAppState();
+    const gate = createWalletForegroundGate({
+      appState: app.appState,
+      manager: manager as never,
+      npcAccount: () => npcAccount as never,
+      socketCloses: null,
+    });
+    const leaveAndReturn = async () => {
+      app.set('background');
+      await settle();
+      app.set('active');
+      await settle();
+    };
+    return { app, gate, leaveAndReturn };
+  }
+
+  it('stops NPC before coco and brings it back after coco', async () => {
     const calls: string[] = [];
     const record = (name: string) => async () => {
       calls.push(name);
@@ -477,18 +520,7 @@ describe('createWalletForegroundGate', () => {
       start: () => void calls.push('npc.start'),
       sync: record('npc.sync'),
     };
-    createWalletForegroundGate({
-      appState: app.appState,
-      manager: {
-        ensureSubscriptions: record('coco.ensure'),
-        requeuePaidMintQuotes: async () => {
-          calls.push('coco.requeue');
-          return { requeued: [] };
-        },
-      },
-      npcAccount: () => account as never,
-      socketCloses: null,
-    });
+    const { app } = open(wallet({ paid: 10 }, calls), account);
 
     app.set('background');
     await settle();
@@ -497,6 +529,56 @@ describe('createWalletForegroundGate', () => {
     calls.length = 0;
     app.set('active');
     await settle();
-    expect(calls).toEqual(['coco.ensure', 'npc.start', 'npc.sync', 'coco.requeue']);
+    expect(calls).toEqual(['coco.ensure', 'npc.start', 'npc.sync', 'coco.refresh paid']);
+  });
+
+  it('asks only trusted mints, and only about payments already seen', async () => {
+    const calls: string[] = [];
+    const t = open(wallet({ unpaid: 0, short: 9, untrusted: 10, paid: 10 }, calls));
+    await t.leaveAndReturn();
+    expect(calls).toEqual(['coco.ensure', 'coco.refresh paid']);
+  });
+
+  it('claims the next payment when one cannot be claimed', async () => {
+    const calls: string[] = [];
+    const manager = wallet({ first: 10, second: 10 }, calls);
+    manager.ops.mint.refresh.mockRejectedValueOnce(new Error('Network request failed'));
+    await open(manager).leaveAndReturn();
+    expect(calls).toEqual(['coco.ensure', 'coco.refresh second']);
+  });
+
+  it('is not held by a mint that does not answer', async () => {
+    const calls: string[] = [];
+    const manager = wallet({ first: 10, second: 10 }, calls);
+    const answer = deferred();
+    manager.ops.mint.refresh.mockImplementationOnce(async () => void (await answer.promise));
+    const t = open(manager);
+    await t.leaveAndReturn();
+    await t.leaveAndReturn();
+    // Repaired on both returns, with the one claim still waiting.
+    expect(calls).toEqual(['coco.ensure', 'coco.ensure']);
+    expect(manager.ops.mint.refresh).toHaveBeenCalledTimes(1);
+
+    let closed = false;
+    void t.gate.dispose().then(() => (closed = true));
+    await settle();
+    expect(closed).toBe(false);
+    answer.resolve();
+    await settle();
+    expect(closed).toBe(true);
+    // Nothing more is claimed for a wallet that is closing.
+    expect(manager.ops.mint.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes after a bounded wait when a mint never answers', async () => {
+    const manager = wallet({ first: 10 }, []);
+    manager.ops.mint.refresh.mockImplementation(() => new Promise(() => undefined));
+    const t = open(manager);
+    await t.leaveAndReturn();
+    let closed = false;
+    void t.gate.dispose().then(() => (closed = true));
+    await settle();
+    await advance(3_000);
+    expect(closed).toBe(true);
   });
 });

@@ -263,20 +263,47 @@ export function trackSocketCloses(create: WebSocketFactory): {
   };
 }
 
+type PaidMintOwner = Pick<Manager, 'ops' | 'quotes' | 'mint'>;
+
+/**
+ * Claim the mint operations whose payment Coco has already seen. Coco publishes
+ * nothing for a paid quote it sees paid again, so a claim that failed before it
+ * started would otherwise wait for the next launch. Reads locally; only a known
+ * payment at a trusted mint is refreshed, which asks the mint and then claims.
+ */
+async function claimKnownPaidMints(
+  manager: PaidMintOwner,
+  isStopped: () => boolean
+): Promise<void> {
+  for (const { id, mintUrl, quoteId, amount } of await manager.ops.mint.listPending()) {
+    if (isStopped()) return;
+    try {
+      const quote = await manager.quotes.mint.get({ mintUrl, quoteId });
+      if (!quote?.amountPaid.greaterThanOrEqual(amount)) continue;
+      if (!(await manager.mint.isTrustedMint(mintUrl)) || isStopped()) continue;
+      await manager.ops.mint.refresh(id);
+    } catch (error) {
+      cashuLog.warn('cashu.manager.paid_mint_claim_failed', { error });
+    }
+  }
+}
+
 /**
  * Pause NPC sync in the background. On foreground return, repair transport
- * for Coco's live owners, requeue cached paid quotes and resume NPC sync.
+ * for Coco's live owners, claim known payments and resume NPC sync.
  */
 export function createWalletForegroundGate(options: {
   appState: ForegroundSignal;
-  manager: Pick<Manager, 'ensureSubscriptions' | 'requeuePaidMintQuotes'>;
+  manager: Pick<Manager, 'ensureSubscriptions'> & PaidMintOwner;
   npcAccount: () => NPCAccountApi | null;
   socketCloses: ReturnType<typeof trackSocketCloses> | null;
   pauseAfterMs?: number;
 }): { dispose: () => Promise<void> } {
   const { manager } = options;
+  let disposed = false;
+  let claims: Promise<void> | null = null;
 
-  return createForegroundGate({
+  const gate = createForegroundGate({
     appState: options.appState,
     pauseAfterMs: options.pauseAfterMs,
     async pause() {
@@ -294,16 +321,22 @@ export function createWalletForegroundGate(options: {
           cashuLog.warn('cashu.manager.npc_sync_failed', { error })
         );
       }
-      try {
-        await manager.requeuePaidMintQuotes();
-      } catch (error) {
-        cashuLog.warn('cashu.manager.paid_mint_quote_requeue_failed', { error });
-      }
+      // Not awaited: a mint that does not answer must not hold the next pause.
+      claims ??= claimKnownPaidMints(manager, () => disposed)
+        .catch((error) => cashuLog.warn('cashu.manager.paid_mint_claims_failed', { error }))
+        .finally(() => (claims = null));
       cashuLog.info('cashu.manager.foreground_resume.done', {
         duration_ms: Math.round((performance.now() - t0) * 100) / 100,
       });
     },
   });
+  return {
+    async dispose() {
+      disposed = true;
+      await gate.dispose();
+      if (claims) await settleWithin(claims, BACKGROUND_DRAIN_MS);
+    },
+  };
 }
 
 interface Signer {
@@ -1468,11 +1501,11 @@ export class CocoManager {
     try {
       // Bounded. `catch` handles rejection, not latency, and this is the only
       // network call between plugin init and every funds-recovery step that
-      // follows (reconcileLegacyMintQuotes, the mint-operation watcher,
-      // requeuePaidMintQuotes, the send/melt/receive recovery runs). The SDK
-      // uses a bare fetch with no AbortSignal, and React Native sets OkHttp to
-      // no timeout at all on Android, so a blackholed npub.cash host would
-      // otherwise never settle — leaving background work counted as running, which
+      // follows (reconcileLegacyMintQuotes, the mint-operation watcher, the
+      // send/melt/receive recovery runs). The SDK uses a bare fetch with no
+      // AbortSignal, and React Native sets OkHttp to no timeout at all on
+      // Android, so a blackholed npub.cash host would otherwise never settle —
+      // leaving background work counted as running, which
       // getCleanupReadiness() uses to refuse profile switches.
       const info = await withTimeout(account.getInfo(), NPC_UNLOCK_CHECK_TIMEOUT_MS, 'npc.getInfo');
       if (!info.lockQuote) {
