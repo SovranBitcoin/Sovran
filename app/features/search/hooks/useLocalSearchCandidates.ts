@@ -11,6 +11,7 @@
 import { useMemo } from 'react';
 import { accountMintUrls } from 'wallet';
 
+import { useHasBeenFocused } from '@/navigation/useHasBeenFocused';
 import { ownEntry } from '@/shared/lib/ownEntry';
 import { useQuickPayPeople } from '@/features/send/hooks/useQuickPayPeople';
 import { useProfileRecordsMany } from '@/shared/lib/nostr/useEntityCache';
@@ -20,13 +21,22 @@ import { useMintMetadataStore } from '@/shared/stores/global/mintMetadataStore';
 import { useNostrSocialStore } from '@/shared/stores/profile/nostrSocialStore';
 import type { LocalMintCandidate, LocalPersonCandidate } from '../lib/localSearch';
 
+const NO_PUBKEYS: string[] = [];
+
 export function useLocalSearchCandidates(): {
   people: LocalPersonCandidate[];
   mints: LocalMintCandidate[];
 } {
   const recents = useQuickPayPeople();
   const followingPubkeys = useNostrSocialStore((state) => state.followingPubkeys);
-  const following = useMemo(() => Object.keys(followingPubkeys), [followingPubkeys]);
+  // Native tabs mount this tab at launch, long before anyone searches. The
+  // follow list runs into the thousands and each key is a profile-cache read,
+  // so it is read once the tab has been opened, and kept after.
+  const opened = useHasBeenFocused();
+  const following = useMemo(
+    () => (opened ? Object.keys(followingPubkeys) : NO_PUBKEYS),
+    [opened, followingPubkeys]
+  );
   const followedProfiles = useProfileRecordsMany(following);
 
   const people = useMemo<LocalPersonCandidate[]>(() => {
