@@ -37,12 +37,10 @@ interface AiConversationSectionProps {
 
 export function AiConversationSection({ group }: AiConversationSectionProps) {
   const foreground = useThemeColor('foreground');
-  const sessions = useRoutstrStore((state) => state.sessions);
-
   const sessionId = group.sessionId;
-  const session = useMemo(
-    () => (sessionId ? sessions.find((candidate) => candidate.id === sessionId) : undefined),
-    [sessions, sessionId]
+  // This one session, so another conversation changing does not render the card.
+  const session = useRoutstrStore((state) =>
+    sessionId ? state.sessions.find((candidate) => candidate.id === sessionId) : undefined
   );
   const preview = useMemo(
     () => (session ? aiConversationPreview(session.messages, group.messageId) : null),

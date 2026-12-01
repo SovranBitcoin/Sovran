@@ -74,4 +74,13 @@ describe('AiConversationSection', () => {
     });
     expect(mockRenders).toBeGreaterThan(first);
   });
+
+  it('does not draw the card again when another conversation changes', () => {
+    const first = mount();
+    act(() => {
+      const [a] = mockStore.getState().sessions;
+      mockStore.setState({ sessions: [a, session('b', 'streamed')] });
+    });
+    expect(mockRenders).toBe(first);
+  });
 });
