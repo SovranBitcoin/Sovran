@@ -103,9 +103,6 @@ const COCO_TIMED_NAMESPACES = [
 
 const MINT_OPERATION_PROCESSOR_OPTIONS = {
   processIntervalMs: 5000,
-  maxRetries: 3,
-  baseRetryDelayMs: 1000,
-  initialEnqueueDelayMs: 2000,
 };
 
 const FOREGROUND_GATE_ATTEMPTS = 3;
