@@ -9,7 +9,7 @@
  * the card to set it apart from the static detail sections without shouting.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -27,6 +27,7 @@ import { withAlpha } from '@/shared/lib/color';
 import { formatAmount } from '@/shared/lib/currency';
 import { paymentLog } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
+import { useVisualActivityEffect } from '@/shared/hooks/useVisualActivityEffect';
 import { Surface } from '@/shared/ui/composed/Surface';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { Text } from '@/shared/ui/primitives/Text';
@@ -130,20 +131,23 @@ function AccelerateSheen({ color }: { color: string }) {
   const [width, setWidth] = useState(0);
   const progress = useSharedValue(0);
 
-  useEffect(() => {
-    progress.set(0);
-    progress.set(
-      withRepeat(
-        withDelay(
-          SHEEN_GAP_MS,
-          withTiming(1, { duration: SHEEN_DURATION_MS, easing: Easing.inOut(Easing.cubic) })
-        ),
-        -1,
-        false
-      )
-    );
-    return () => cancelAnimation(progress);
-  }, [progress]);
+  // Sweeps only while the screen and app are in front.
+  useVisualActivityEffect(
+    useCallback(() => {
+      progress.set(0);
+      progress.set(
+        withRepeat(
+          withDelay(
+            SHEEN_GAP_MS,
+            withTiming(1, { duration: SHEEN_DURATION_MS, easing: Easing.inOut(Easing.cubic) })
+          ),
+          -1,
+          false
+        )
+      );
+      return () => cancelAnimation(progress);
+    }, [progress])
+  );
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const w = Math.round(event.nativeEvent.layout.width);
