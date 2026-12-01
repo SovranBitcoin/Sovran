@@ -36,7 +36,6 @@ export function CircleActionButtonShell({
   onPressOut,
   children,
 }: CircleActionButtonShellProps): React.ReactElement {
-  const [foreground] = useThemeColor(['foreground'] as const);
   const interactive = !disabled && !!(onPress || onPressIn || onPressOut);
   const a11yLabel = accessibilityLabel ?? label;
   // The shell is the single accessible element, but the tap handler lives on
@@ -68,15 +67,18 @@ export function CircleActionButtonShell({
         { opacity: disabled ? 0.4 : 1 },
       ]}>
       {children}
-      {label ? (
-        <Text
-          size={12}
-          weight="medium"
-          style={[styles.label, { color: withAlpha(foreground, 0.7) }]}>
-          {label}
-        </Text>
-      ) : null}
+      {label ? <CircleActionLabel label={label} /> : null}
     </View>
+  );
+}
+
+// Its own component so the theme is read only by buttons that draw a caption.
+function CircleActionLabel({ label }: { label: string }) {
+  const foreground = useThemeColor('foreground');
+  return (
+    <Text size={12} weight="medium" style={[styles.label, { color: withAlpha(foreground, 0.7) }]}>
+      {label}
+    </Text>
   );
 }
 
