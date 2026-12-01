@@ -25,3 +25,23 @@ describe('isKnownTestnutHost', () => {
     expect(isKnownTestnutHost(mintUrl)).toBe(false);
   });
 });
+
+describe('isKnownTestnutHost cost', () => {
+  it('parses a mint URL once, however often it is asked about', () => {
+    const RealURL = globalThis.URL;
+    const parsed: string[] = [];
+    // Counts constructions; delegates so the answers stay real.
+    const CountingURL = function (this: unknown, ...args: ConstructorParameters<typeof URL>) {
+      parsed.push(String(args[0]));
+      return new RealURL(...args);
+    } as unknown as typeof URL;
+    globalThis.URL = CountingURL;
+    try {
+      const mintUrl = 'https://mint.example.invalid/Bitcoin';
+      for (let i = 0; i < 50; i += 1) expect(isKnownTestnutHost(mintUrl)).toBe(false);
+      expect(parsed.filter((value) => value.includes('mint.example.invalid'))).toHaveLength(1);
+    } finally {
+      globalThis.URL = RealURL;
+    }
+  });
+});
