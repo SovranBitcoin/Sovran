@@ -4,7 +4,6 @@ export interface ScanningData {
 }
 
 export interface CameraScreenShared {
-  foreground: string;
   insets: { bottom: number; top: number; left: number; right: number };
   progress: number;
   flashlightOn: boolean | null;
