@@ -95,9 +95,11 @@ export function disabledFeatureForRoute(
 ): Feature | null {
   if (segments.some((segment) => EXEMPT_GROUPS.has(segment))) return null;
   const leaf = segments.at(-1);
-  if (!leaf || isHistoryEntry(leaf, params)) return null;
-  const feature = ROUTE_FEATURE[leaf];
-  return feature && !enabled(feature) ? feature : null;
+  const feature = leaf ? ROUTE_FEATURE[leaf] : undefined;
+  // A history row is read only for a rail that is off: the guard runs on every
+  // route change, and a shipped rail never needs the row.
+  if (!leaf || !feature || enabled(feature) || isHistoryEntry(leaf, params)) return null;
+  return feature;
 }
 
 /** Send any navigation into a disabled module back to the wallet. */

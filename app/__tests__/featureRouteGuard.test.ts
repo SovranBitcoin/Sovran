@@ -15,4 +15,14 @@ describe('disabledFeatureForRoute', () => {
     expect(disabledFeatureForRoute(['sendToken'], () => false, { historyView: '1' })).toBe('ecash');
     expect(disabledFeatureForRoute(['index'], () => false, params)).toBeNull();
   });
+
+  it('parses no history row while the rail ships', () => {
+    const parse = jest.spyOn(JSON, 'parse');
+    try {
+      for (let i = 0; i < 20; i += 1) disabledFeatureForRoute(['sendToken'], () => true, params);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
 });
