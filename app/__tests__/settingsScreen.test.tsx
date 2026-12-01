@@ -22,6 +22,8 @@ const mockSetRestartOnProfileSwitch = jest.fn();
 let mockVerboseLoggingEnabled = true;
 const mockSetVerboseLoggingEnabled = jest.fn();
 let mockPolicy = 'RELAXED';
+const mockSetMockMode = jest.fn();
+const mockStoreReads = new Set<string>();
 
 jest.mock('@/shared/hooks/useProfileDisplay', () => ({
   useProfileDisplay: () => ({ displayName: mockDisplayName }),
@@ -30,14 +32,25 @@ jest.mock('@/shared/providers/NostrKeysProvider', () => ({
   useNostrKeysContext: () => ({ keys: mockKeys }),
 }));
 jest.mock('@/shared/stores/global/settingsStore', () => ({
-  useSettingsStore: (select: (state: object) => unknown) =>
-    select({
+  useSettingsStore: (select: (state: object) => unknown) => {
+    const state: Record<string, unknown> = {
       experimental: mockDevMode,
       restartOnProfileSwitch: mockRestartOnProfileSwitch,
       setRestartOnProfileSwitch: mockSetRestartOnProfileSwitch,
       verboseLoggingEnabled: mockVerboseLoggingEnabled,
       setVerboseLoggingEnabled: mockSetVerboseLoggingEnabled,
-    }),
+      mockMode: false,
+      setMockMode: mockSetMockMode,
+    };
+    return select(
+      new Proxy(state, {
+        get: (target, key: string) => {
+          mockStoreReads.add(key);
+          return target[key];
+        },
+      })
+    );
+  },
 }));
 jest.mock('@/shared/stores/profile/notificationPolicyStore', () => ({
   useNotificationPolicyStore: (select: (state: object) => unknown) =>
@@ -97,6 +110,8 @@ beforeEach(() => {
   mockVerboseLoggingEnabled = true;
   mockSetVerboseLoggingEnabled.mockClear();
   mockPolicy = 'RELAXED';
+  mockSetMockMode.mockClear();
+  mockStoreReads.clear();
 });
 afterEach(() => act(() => tree?.unmount()));
 
@@ -226,4 +241,22 @@ it('exposes the Verbose logging switch under Developer and toggles it', () => {
     toggle().props.onPress();
   });
   expect(mockSetVerboseLoggingEnabled).toHaveBeenLastCalledWith(false);
+});
+
+it('toggles Mock Mode under Developer', () => {
+  mockDevMode = true;
+  render();
+  act(() => {
+    control('settings-mock-mode-toggle').props.onPress();
+  });
+  expect(mockSetMockMode).toHaveBeenCalledWith(true);
+});
+
+it('reads no developer setting from the store while developer mode is off', () => {
+  render();
+  expect(
+    [...mockStoreReads].filter((key) => key !== 'experimental' && key !== 'setExperimental')
+  ).toEqual(
+    expect.not.arrayContaining(['mockMode', 'restartOnProfileSwitch', 'verboseLoggingEnabled'])
+  );
 });

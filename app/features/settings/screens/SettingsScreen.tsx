@@ -91,16 +91,8 @@ const ProfileButton = () => {
   );
 };
 
-// e2e simulator taps arrive ~2s apart (one HID session per tap), which can
-// never satisfy a human triple-tap window — the owned e2e Metro widens it.
-const TRIPLE_TAP_WINDOW_MS = 1500;
-
-export const SettingsScreen = () => {
-  useLifecycleLogger('SettingsScreen');
-  const sendLocationEnabled = useSettingsStore((state) => state.sendLocationEnabled);
-  const setSendLocationEnabled = useSettingsStore((state) => state.setSendLocationEnabled);
-  const devMode = useSettingsStore((state) => state.experimental);
-  const setDevMode = useSettingsStore((state) => state.setExperimental);
+/** Mounted only in developer mode, so its store subscriptions never run for most people. */
+function DeveloperSection() {
   const mockMode = useSettingsStore((state) => state.mockMode);
   const setMockMode = useSettingsStore((state) => state.setMockMode);
   const mockOffline = useSettingsStore((state) => state.mockOffline);
@@ -122,6 +114,162 @@ export const SettingsScreen = () => {
   const verboseLoggingEnabled = useSettingsStore((state) => state.verboseLoggingEnabled);
   const setVerboseLoggingEnabled = useSettingsStore((state) => state.setVerboseLoggingEnabled);
 
+  const handleExportDatabase = async () => {
+    log.info('settings.export_database.start');
+    try {
+      await CocoManager.exportDatabase();
+      log.info('settings.export_database.success');
+    } catch (error) {
+      log.error('settings.export_database.error', {
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      Alert.alert('Export Failed', describeError(error, 'cashu').text);
+    }
+  };
+
+  return (
+    <Section title="Developer">
+      <ListGroup variant="secondary">
+        {__DEV__ && (
+          <>
+            <SettingsListActionItem
+              title="Preview call-to-action"
+              testID="settings-dev-cta"
+              onPress={() =>
+                actionMenuPopup({
+                  title: 'Preview call-to-action',
+                  buttons: CTA_DEFINITIONS.map((cta) => ({
+                    text: cta.content.title,
+                    testID: `settings-dev-cta-${cta.id}`,
+                    onPress: () => useCtaStore.getState().preview(cta.id),
+                  })),
+                })
+              }
+            />
+            <Separator className="mx-4" />
+          </>
+        )}
+        <SettingsListActionItem
+          title="Export database"
+          testID="settings-export-database-row"
+          onPress={handleExportDatabase}
+        />
+        <Separator className="mx-4" />
+        {/* Every setting here is live, but tunes what most people never change. */}
+        <SettingsListLinkItem
+          href="/(settings-flow)/routing"
+          title="Swap routing"
+          testID="settings-routing-row"
+        />
+        <Separator className="mx-4" />
+        <SettingsListLinkItem
+          href="/(settings-flow)/storage"
+          title="Storage inventory"
+          testID="settings-storage-row"
+          description="View persisted storage keys and coco database files"
+        />
+        <Separator className="mx-4" />
+        {__DEV__ && (
+          <>
+            <SettingsListLinkItem
+              href="/(settings-flow)/design-system"
+              title="Design system"
+              description="Preview shared UI components"
+              testID="settings-design-system-row"
+            />
+            <Separator className="mx-4" />
+          </>
+        )}
+        {SHOW_LOGS ? (
+          <>
+            <SettingsToggleItem
+              title="Verbose logging"
+              description="Log detailed diagnostics. Turn off to reduce dev lag."
+              testID="settings-verbose-logging-toggle"
+              isSelected={verboseLoggingEnabled}
+              onSelectedChange={setVerboseLoggingEnabled}
+            />
+            <Separator className="mx-4" />
+          </>
+        ) : null}
+        <SettingsToggleItem
+          title="Layout guides"
+          testID="settings-layout-guides-toggle"
+          isSelected={layoutGuides}
+          onSelectedChange={setLayoutGuides}
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Show taps"
+          testID="settings-show-taps-toggle"
+          isSelected={showTouches}
+          onSelectedChange={setShowTouches}
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Mock Mode"
+          testID="settings-mock-mode-toggle"
+          isSelected={mockMode}
+          onSelectedChange={setMockMode}
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Mock Offline"
+          isSelected={mockOffline}
+          onSelectedChange={setMockOffline}
+          testID="settings-mock-offline-toggle"
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Mock Fail Send"
+          isSelected={mockFailSend}
+          onSelectedChange={setMockFailSend}
+          testID="settings-mock-fail-send-toggle"
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Mock Fail Melt"
+          isSelected={mockFailMelt}
+          onSelectedChange={setMockFailMelt}
+          testID="settings-mock-fail-melt-toggle"
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Mock Fail Payment Request"
+          testID="settings-mock-fail-payment-request-toggle"
+          isSelected={mockFailPaymentRequest}
+          onSelectedChange={setMockFailPaymentRequest}
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Restart app on profile switch"
+          testID="settings-restart-on-profile-switch-toggle"
+          isSelected={restartOnProfileSwitch}
+          onSelectedChange={setRestartOnProfileSwitch}
+        />
+        <Separator className="mx-4" />
+        <SettingsToggleItem
+          title="Mock no-glass"
+          testID="settings-mock-no-glass-toggle"
+          isSelected={mockNoGlass}
+          onSelectedChange={setMockNoGlass}
+        />
+      </ListGroup>
+    </Section>
+  );
+}
+
+// e2e simulator taps arrive ~2s apart (one HID session per tap), which can
+// never satisfy a human triple-tap window — the owned e2e Metro widens it.
+const TRIPLE_TAP_WINDOW_MS = 1500;
+
+export const SettingsScreen = () => {
+  useLifecycleLogger('SettingsScreen');
+  const sendLocationEnabled = useSettingsStore((state) => state.sendLocationEnabled);
+  const setSendLocationEnabled = useSettingsStore((state) => state.setSendLocationEnabled);
+  const devMode = useSettingsStore((state) => state.experimental);
+  const setDevMode = useSettingsStore((state) => state.setExperimental);
+
   const tapCountRef = useRef(0);
   const lastTapRef = useRef(0);
 
@@ -141,19 +289,6 @@ export const SettingsScreen = () => {
       paramPopup('dev-mode', newMode);
     }
   }, [devMode, setDevMode]);
-
-  const handleExportDatabase = async () => {
-    log.info('settings.export_database.start');
-    try {
-      await CocoManager.exportDatabase();
-      log.info('settings.export_database.success');
-    } catch (error) {
-      log.error('settings.export_database.error', {
-        error: error instanceof Error ? error : new Error(String(error)),
-      });
-      Alert.alert('Export Failed', describeError(error, 'cashu').text);
-    }
-  };
 
   return (
     <ScreenWrapper name="SettingsScreen" scroll="custom" safeArea="scroll">
@@ -238,136 +373,7 @@ export const SettingsScreen = () => {
           </ListGroup>
         </Section>
 
-        {devMode ? (
-          <Section title="Developer">
-            <ListGroup variant="secondary">
-              {__DEV__ && (
-                <>
-                  <SettingsListActionItem
-                    title="Preview call-to-action"
-                    testID="settings-dev-cta"
-                    onPress={() =>
-                      actionMenuPopup({
-                        title: 'Preview call-to-action',
-                        buttons: CTA_DEFINITIONS.map((cta) => ({
-                          text: cta.content.title,
-                          testID: `settings-dev-cta-${cta.id}`,
-                          onPress: () => useCtaStore.getState().preview(cta.id),
-                        })),
-                      })
-                    }
-                  />
-                  <Separator className="mx-4" />
-                </>
-              )}
-              <SettingsListActionItem
-                title="Export database"
-                testID="settings-export-database-row"
-                onPress={handleExportDatabase}
-              />
-              <Separator className="mx-4" />
-              {/* Every setting here is live, but tunes what most people never change. */}
-              <SettingsListLinkItem
-                href="/(settings-flow)/routing"
-                title="Swap routing"
-                testID="settings-routing-row"
-              />
-              <Separator className="mx-4" />
-              <SettingsListLinkItem
-                href="/(settings-flow)/storage"
-                title="Storage inventory"
-                testID="settings-storage-row"
-                description="View persisted storage keys and coco database files"
-              />
-              <Separator className="mx-4" />
-              {__DEV__ && (
-                <>
-                  <SettingsListLinkItem
-                    href="/(settings-flow)/design-system"
-                    title="Design system"
-                    description="Preview shared UI components"
-                    testID="settings-design-system-row"
-                  />
-                  <Separator className="mx-4" />
-                </>
-              )}
-              {SHOW_LOGS ? (
-                <>
-                  <SettingsToggleItem
-                    title="Verbose logging"
-                    description="Log detailed diagnostics. Turn off to reduce dev lag."
-                    testID="settings-verbose-logging-toggle"
-                    isSelected={verboseLoggingEnabled}
-                    onSelectedChange={setVerboseLoggingEnabled}
-                  />
-                  <Separator className="mx-4" />
-                </>
-              ) : null}
-              <SettingsToggleItem
-                title="Layout guides"
-                testID="settings-layout-guides-toggle"
-                isSelected={layoutGuides}
-                onSelectedChange={setLayoutGuides}
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Show taps"
-                testID="settings-show-taps-toggle"
-                isSelected={showTouches}
-                onSelectedChange={setShowTouches}
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Mock Mode"
-                testID="settings-mock-mode-toggle"
-                isSelected={mockMode}
-                onSelectedChange={setMockMode}
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Mock Offline"
-                isSelected={mockOffline}
-                onSelectedChange={setMockOffline}
-                testID="settings-mock-offline-toggle"
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Mock Fail Send"
-                isSelected={mockFailSend}
-                onSelectedChange={setMockFailSend}
-                testID="settings-mock-fail-send-toggle"
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Mock Fail Melt"
-                isSelected={mockFailMelt}
-                onSelectedChange={setMockFailMelt}
-                testID="settings-mock-fail-melt-toggle"
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Mock Fail Payment Request"
-                testID="settings-mock-fail-payment-request-toggle"
-                isSelected={mockFailPaymentRequest}
-                onSelectedChange={setMockFailPaymentRequest}
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Restart app on profile switch"
-                testID="settings-restart-on-profile-switch-toggle"
-                isSelected={restartOnProfileSwitch}
-                onSelectedChange={setRestartOnProfileSwitch}
-              />
-              <Separator className="mx-4" />
-              <SettingsToggleItem
-                title="Mock no-glass"
-                testID="settings-mock-no-glass-toggle"
-                isSelected={mockNoGlass}
-                onSelectedChange={setMockNoGlass}
-              />
-            </ListGroup>
-          </Section>
-        ) : null}
+        {devMode ? <DeveloperSection /> : null}
 
         <Section title="Danger Zone" isDanger>
           <ListGroup variant="secondary">
