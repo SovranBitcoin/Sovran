@@ -45,10 +45,7 @@ export type PaymentRequestRole = "payer" | "payee";
  *  receive ingest reports `inband`/`post`). Distinct name from types.ts's
  *  `PaymentRequestTransport` (the decoded `{type, target}` transport entry). */
 export type PaymentRequestAnnotationTransport =
-  | "nostr"
-  | "http"
-  | "inband"
-  | "post";
+  "nostr" | "http" | "inband" | "post";
 /** Who produced a persisted onchain-melt outpoint: the mint's quote row, or
  *  our own mempool.space destination-address match (best-effort). */
 export type OnchainOutpointSource = "mint" | "heuristic";
@@ -278,7 +275,9 @@ const bool: Codec = {
   decode: (raw) => (raw == null ? undefined : raw === "1"),
 };
 
-type Fields<T> = { [F in keyof Required<T>]: readonly [key: string, codec: Codec] };
+type Fields<T> = {
+  [F in keyof Required<T>]: readonly [key: string, codec: Codec];
+};
 
 /** Every field's flat key and codec. The keys are what is stored: never rename one. */
 const GROUPS: {
@@ -390,12 +389,32 @@ export function encodeAnnotation(
       const raw = codec.encode(values[field]);
       return raw === undefined ? [] : [[key, raw] as const];
     });
-    if (WHOLE_GROUPS.has(group) && written.length < Object.keys(fields).length) {
+    if (
+      WHOLE_GROUPS.has(group) &&
+      written.length < Object.keys(fields).length
+    ) {
       continue;
     }
     for (const [key, raw] of written) record[key] = raw;
   }
   return record;
+}
+
+/** One group of a flat record, or undefined when too few of its fields decoded. */
+export function decodeAnnotationGroup<G extends keyof TransactionAnnotation>(
+  group: G,
+  record: AnnotationRecord,
+): TransactionAnnotation[G] | undefined {
+  const fields: Fields<Record<string, unknown>> = GROUPS[group];
+  const values: Record<string, unknown> = {};
+  let present = 0;
+  for (const [field, [key, codec]] of Object.entries(fields)) {
+    const value = codec.decode(record[key]);
+    if (value !== undefined) values[field] = value;
+    if (codec.present?.(record[key]) ?? value !== undefined) present += 1;
+  }
+  const needed = WHOLE_GROUPS.has(group) ? Object.keys(fields).length : 1;
+  return present >= needed ? (values as TransactionAnnotation[G]) : undefined;
 }
 
 /**
@@ -406,17 +425,10 @@ export function encodeAnnotation(
 export function decodeAnnotation(
   record: AnnotationRecord,
 ): TransactionAnnotation {
-  const annotation: Record<string, Record<string, unknown>> = {};
-  for (const [group, fields] of Object.entries(GROUPS)) {
-    const values: Record<string, unknown> = {};
-    let present = 0;
-    for (const [field, [key, codec]] of Object.entries(fields)) {
-      const value = codec.decode(record[key]);
-      if (value !== undefined) values[field] = value;
-      if (codec.present?.(record[key]) ?? value !== undefined) present += 1;
-    }
-    const needed = WHOLE_GROUPS.has(group) ? Object.keys(fields).length : 1;
-    if (present >= needed) annotation[group] = values;
+  const annotation: Record<string, unknown> = {};
+  for (const group of Object.keys(GROUPS) as (keyof TransactionAnnotation)[]) {
+    const values = decodeAnnotationGroup(group, record);
+    if (values) annotation[group] = values;
   }
   return annotation as TransactionAnnotation;
 }

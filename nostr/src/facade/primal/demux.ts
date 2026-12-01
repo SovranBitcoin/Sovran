@@ -66,6 +66,8 @@ export function demuxPrimalSocialGraph(
 ): SocialGraph {
   const feedEvents: NaggFeedEvent[] = [];
   for (const raw of events) {
+    // The bundled kind-0s (thousands) are read for names below, not as lists.
+    if (raw.kind === PRIMAL_KIND.metadata) continue;
     const event = toFeedEvent(raw);
     if (event) feedEvents.push(event);
   }
