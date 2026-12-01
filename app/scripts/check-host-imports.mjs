@@ -9,6 +9,10 @@
  * and fails when a file gains one. Same idea as `check-styling.mjs`: every entry
  * is debt, and the only allowed direction is down.
  *
+ * Counting is textual and deliberately crude, like `check-styling.mjs`: an import
+ * named in a comment counts too. The entry and build files outside the roots
+ * below (`index.js`, `shim.js`, Metro and Expo config) are the host's own.
+ *
  *   node scripts/check-host-imports.mjs            # check (exits 1 on regression)
  *   node scripts/check-host-imports.mjs --update   # re-record after reducing debt
  */
@@ -23,7 +27,8 @@ const BUDGET_FILE = 'host-imports-budget.json';
 
 const HOST =
   /^(react-native($|-)|expo($|-)|@expo\/|@shopify\/|@react-native|uniwind$|bitchat-module$|liquid-glass-|@cashu\/coco-expo-sqlite$)/;
-const IMPORT = /(?:from|require\(|import\()\s*['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]/gm;
+const IMPORT =
+  /(?:from|require\s*\(|import\s*\(|^\s*import)\s*(?:\/\*[\s\S]*?\*\/\s*)?['"`]([^'"`]+)['"`]/gm;
 const SKIP = /(^|\/)(__tests__|__mocks__|node_modules)\/|\.test\.|\.d\.ts$/;
 
 /** `@scope/name/sub` → `@scope/name`; `name/sub` → `name`. */
@@ -45,7 +50,7 @@ function measure() {
       scanned += 1;
       const host = new Set();
       for (const match of readFileSync(file, 'utf8').matchAll(IMPORT)) {
-        const name = packageOf(match[1] ?? match[2]);
+        const name = packageOf(match[1]);
         if (HOST.test(name)) host.add(name);
       }
       if (host.size > 0) found[file] = [...host].sort();
