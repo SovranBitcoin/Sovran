@@ -4,6 +4,7 @@ import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  useReducedMotion,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -44,6 +45,7 @@ interface BootEntranceProps {
  * the entrance — appropriate for a profile transition.
  */
 export function BootEntrance({ children, style }: BootEntranceProps): React.ReactElement {
+  const reducedMotion = useReducedMotion();
   const handoff = useBootSplashHandoff();
   const [initialHandoff] = useState(getBootSplashHandoff);
   const scale = useSharedValue(1);
@@ -51,7 +53,7 @@ export function BootEntrance({ children, style }: BootEntranceProps): React.Reac
   const hasArmedRef = useRef(initialHandoff);
 
   useEffect(() => {
-    if (!handoff || hasArmedRef.current) return;
+    if (reducedMotion || !handoff || hasArmedRef.current) return;
     hasArmedRef.current = true;
     // Step 1: snap to the entrance start state. This happens UNDER the
     // still-opaque splash overlay, so the snap itself is invisible.
@@ -79,7 +81,7 @@ export function BootEntrance({ children, style }: BootEntranceProps): React.Reac
     }, 800);
 
     return () => clearTimeout(fallback);
-  }, [handoff, scale, opacity]);
+  }, [handoff, scale, opacity, reducedMotion]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.get(),

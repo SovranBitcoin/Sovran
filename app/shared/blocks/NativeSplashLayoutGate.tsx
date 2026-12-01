@@ -8,8 +8,8 @@
  * `app/_layout.tsx` only composes providers and configures navigation.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated from 'react-native-reanimated';
+import { Image, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import * as SplashScreen from 'expo-splash-screen';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -22,7 +22,7 @@ import {
   dockTarget,
   getQRButtonAnchor,
   getWalletTabFocused,
-  requestQRButtonRemeasure,
+  useQRButtonRemeasure,
   setBootMorphCompleted,
   setBootSplashHandoff,
   shouldFastForwardBootOverlay,
@@ -44,13 +44,7 @@ const MORPH_DURATION_MS = 750;
 // Reanimated CSS transitions on Android only accept predefined timing names.
 // `ease-out` keeps the splash → QR-button morph soft without tripping runtime validation.
 const MORPH_TIMING = 'ease-out';
-// Generous wait for the QR anchor to publish. The morph overlay covers the
-// screen for the entire window, so the user sees a continuous splash — this
-// budget just bounds how long we hold before falling back to a plain fade
-// when the wallet home never arrives and nothing said so (the pages AppGate
-// shows in its place do say so, and fade at once). Sized to comfortably cover cold-start init on a
-// first launch (legacy migration + global migration + nostr + coco) plus
-// WalletScreen mount.
+// Maximum wait for a missing QR measurement while the app can show content.
 const MORPH_FALLBACK_TIMEOUT_MS = 8000;
 // The morph starts once the QR button has not moved for this long. The timer is
 // re-armed whenever the anchor changes, and the button is measured throughout
@@ -60,10 +54,8 @@ const LAYOUT_STILL_MS = 150;
 // A button that keeps moving is not waited for longer than this: the morph
 // follows it from there (`dockTarget`).
 const LAYOUT_SETTLE_CAP_MS = 500;
-// Hard wall-clock cap on the overlay's life, measured from `await_anchor`
-// entry (native splash hidden). Anchor republishes restart the morph
-// tween/timer by design; the cap guarantees restarts can only ever SHORTEN
-// the remaining overlay life, never extend it indefinitely.
+// Cap retargeting across layout shifts. A wallet that opens late still gets
+// its first full tween after its initial measurement settles.
 const OVERLAY_LIFETIME_CAP_MS = 10_000;
 // Poll cadence for `measureInWindow`, until the splash has docked. Cheap call —
 // the store dedupes redundant anchor publishes via field-level equality.
@@ -78,68 +70,29 @@ const LAYOUT_POLL_INTERVAL_MS = 50;
 const DOCK_FADE_DELAY_MS = 100;
 const DOCK_FADE_MS = 150;
 
-/**
- * Splash container geometry: a square (longest screen edge on each side),
- * centered, so width spills off-screen and it's invariant under uniform scale.
- * Frozen at first mount — the rectangle is the morph's source, so a viewport
- * change mid-animation must not move it.
- */
-function useSplashGeometry() {
-  const window = useWindowDimensions();
-  const [geometry] = useState(() => {
-    const square = Math.max(window.width, window.height);
-    return {
-      screenWidth: window.width,
-      screenHeight: window.height,
-      square,
-      initialLeft: (window.width - square) / 2,
-      initialTop: (window.height - square) / 2,
-    };
-  });
-  return geometry;
-}
-
-// Linear phase machine for the boot splash → QR-button handoff.
-//   await_init    — splash visible; waiting for our root view to lay out
-//   await_anchor  — native splash hidden; waiting for the QR-button anchor
-//                   (or MORPH_FALLBACK_TIMEOUT_MS, whichever comes first)
-//   morphing      — animating the overlay to the QR-button position
-//   fading        — animating the overlay to opacity 0 (no anchor available)
-//   unmounted     — overlay fully gone; real QR button takes over
-//
-// Each phase owns exactly one effect that drives its own forward transition,
-// so there is no way to wedge: every phase either advances on a condition or
-// on a fixed timer.
-//
-// IMPORTANT: we do NOT gate `await_init` on `useInitializationState`'s
-// `isInitializing`. The startup gate chain registers stages one-at-a-
-// time as each prior gate completes, so `isInitializing` flickers true→false
-// between every gate handoff. Watching for the first false would have us
-// hide the native splash before WalletScreen has even mounted, leaving the
-// morph overlay to fade out over a black screen while the rest of the gate
-// chain unrolls. The overlay covers the viewport for the whole `await_*`
-// window, so it is always safe to hide the native splash once our own
-// layout is ready — the QR anchor IS the "WalletScreen ready" signal we
-// want to wait on.
+// Native splash hides once our root has size. The JS overlay then docks to
+// the wallet's measured button or fades to expose the alternate destination.
 type SplashPhase = 'await_init' | 'await_anchor' | 'morphing' | 'fading' | 'unmounted';
 
 export function NativeSplashLayoutGate({ children }: { children: React.ReactNode }) {
   useInitMount('NativeSplashLayoutGate');
-  const { isInitializing, hasFailedStage, profileSwitchHeld } = useInitializationState();
+  const { isInitializing, hasPendingBlockingStage, hasFailedStage, profileSwitchHeld } =
+    useInitializationState();
+  const reducedMotion = useReducedMotion();
   const pageInsteadOfWallet = usePageInsteadOfWallet();
-  const splash = useSplashGeometry();
+  const remeasure = useQRButtonRemeasure();
   const [surfaceTertiary] = useThemeColor(['surface-tertiary'] as const);
   const rootViewRef = useRef<View>(null);
   const splashOverlayRef = useRef<View>(null);
 
   const [phase, setPhase] = useState<SplashPhase>('await_init');
   const [anchor, setAnchor] = useState<QRButtonAnchor | null>(getQRButtonAnchor());
-  // Absolute deadline for the overlay's current cycle; armed on await_anchor
-  // entry, consulted by the (restartable) morphing timer.
-  const overlayDeadlineRef = useRef<number | null>(null);
+  const anchorWaitStarted = useRef(0);
+  const dockDeadline = useRef(0);
   // How the overlay left, for the log: shrinking into the QR button, or fading.
   const leavingBy = useRef<'morph' | 'fade'>('fade');
-  const [hasRootLaidOut, setHasRootLaidOut] = useState(false);
+  const [{ width, height }, setViewport] = useState({ width: 0, height: 0 });
+  const hasRootLaidOut = width > 0 && height > 0;
   // Window-relative offset of the splash overlay's parent View. The QRButton
   // publishes its anchor in window coords (pageX/pageY); to position the
   // overlay at that exact spot we need to subtract our own window offset
@@ -162,14 +115,19 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
   // Measured from the moment the button can appear until the splash has docked
   // on it: a late wallpaper or inset change moves the button without laying it
   // out again.
+  const measuring = phase === 'morphing' || (phase === 'await_anchor' && !hasPendingBlockingStage);
   useEffect(() => {
-    if ((phase !== 'await_anchor' && phase !== 'morphing') || profileSwitchHeld) return;
-    const poll = setInterval(requestQRButtonRemeasure, LAYOUT_POLL_INTERVAL_MS);
+    if (!measuring || !remeasure || profileSwitchHeld) return;
+    const poll = setInterval(remeasure, LAYOUT_POLL_INTERVAL_MS);
     return () => clearInterval(poll);
-  }, [phase, profileSwitchHeld]);
+  }, [measuring, remeasure, profileSwitchHeld]);
 
-  const onLayoutRootView = useCallback(() => {
-    setHasRootLaidOut(true);
+  const onLayoutRootView = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    if (!width || !height) return;
+    setViewport((prev) =>
+      prev.width === width && prev.height === height ? prev : { width, height }
+    );
     rootViewRef.current?.measureInWindow((x, y) => {
       setParentOffset((prev) => (prev.x === x && prev.y === y ? prev : { x, y }));
       initLog('SplashMorph', `parent offset measured — x=${x} y=${y}`);
@@ -193,49 +151,43 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
     }
   }, [isInitializing, phase, profileSwitchHeld]);
 
-  // Phase 1 — await_init: hide the native splash as soon as our root view
-  // has laid out. The morph overlay is rendered the same frame, covering the
-  // viewport, so the visual transition from native splash → overlay is
-  // seamless. Do NOT gate on `isInitializing` here — see the SplashPhase
-  // type comment for why; the QR anchor in await_anchor is the real
-  // "WalletScreen ready" signal.
+  // Hide native only after the full-size JS overlay has committed.
   useEffect(() => {
     if (phase !== 'await_init') return;
     if (!hasRootLaidOut) return;
     initLog('SplashMorph', 'root laid out — hiding native splash');
     void SplashScreen.hideAsync();
-    overlayDeadlineRef.current = Date.now() + OVERLAY_LIFETIME_CAP_MS;
+    anchorWaitStarted.current = Date.now();
     setPhase('await_anchor');
   }, [phase, hasRootLaidOut]);
-
-  // A blocking stage failed: its recovery screen is what the app has to show,
-  // and the wallet screen's anchor will never be published. Waiting out the
-  // anchor fallback would keep that screen behind the splash for eight seconds.
-  useEffect(() => {
-    if (phase !== 'await_anchor' || profileSwitchHeld || !hasFailedStage) return;
-    initLog('SplashMorph', 'a blocking stage failed — fading out');
-    setPhase('fading');
-  }, [phase, hasFailedStage, profileSwitchHeld]);
-
-  // The same for a page the app shows in place of the wallet home: Terms on a
-  // first launch, onboarding, key recovery, the restore prompt. On a first
-  // launch the Terms page was ready after two seconds and stayed behind the
-  // splash for nine.
-  useEffect(() => {
-    if (phase !== 'await_anchor' || profileSwitchHeld || !pageInsteadOfWallet) return;
-    initLog('SplashMorph', 'a page is shown in place of the wallet home — fading out');
-    setPhase('fading');
-  }, [phase, pageInsteadOfWallet, profileSwitchHeld]);
 
   // Phase 2 — await_anchor: wait for the QR button to publish a stable
   // anchor. We poll `measureInWindow` until it has been still for
   // `LAYOUT_STILL_MS` because ancestor layout (safe-area, wallpaper image load)
   // can shift the button's window position without firing a fresh `onLayout` on
   // the button itself.
-  // If we still have no anchor after `MORPH_FALLBACK_TIMEOUT_MS`, fall back to
-  // a plain fade so we never strand the user on the splash.
+  // A blocking migration or wallet open renders no destination yet. After it
+  // releases, allow the QR button to lay out, then fade if it never measures.
   useEffect(() => {
     if (phase !== 'await_anchor' || profileSwitchHeld) return;
+    // Terms, recovery and a failed startup have a visible destination immediately.
+    if (hasFailedStage || pageInsteadOfWallet) {
+      setPhase('fading');
+      return;
+    }
+
+    // Cold migrations, key derivation and wallet open can render null past the
+    // original deadline. Allow one layout budget after they release the tree.
+    const fallbackAt = Math.max(
+      anchorWaitStarted.current + MORPH_FALLBACK_TIMEOUT_MS,
+      Date.now() + LAYOUT_SETTLE_CAP_MS
+    );
+    const fadeIfMissing = () => {
+      if (!getQRButtonAnchor()) setPhase('fading');
+    };
+    const fallback = hasPendingBlockingStage
+      ? undefined
+      : setTimeout(fadeIfMissing, fallbackAt - Date.now());
 
     let cancelled = false;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -248,28 +200,34 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
 
     let settleDeadline: number | null = null;
     const settleAnchor = () => {
-      if (cancelled || !getQRButtonAnchor()) return;
+      if (cancelled) return;
+      clearSettleTimer();
+      if (!getQRButtonAnchor()) {
+        settleDeadline = null;
+        if (!hasPendingBlockingStage && Date.now() >= fallbackAt) setPhase('fading');
+        return;
+      }
+      if (reducedMotion) {
+        setPhase('fading');
+        return;
+      }
       if (settleDeadline === null) {
         settleDeadline = Date.now() + LAYOUT_SETTLE_CAP_MS;
-        requestQRButtonRemeasure();
         initLog('SplashMorph', 'anchor published — morph once it is still');
       }
-      clearSettleTimer();
       settleTimer = setTimeout(
         () => {
           if (cancelled) return;
           const latest = getQRButtonAnchor();
           if (latest) {
-            initLog(
-              'SplashMorph',
-              `morph start — target=${JSON.stringify(latest)} screen=${splash.screenWidth}x${splash.screenHeight}`
+            initLog('SplashMorph', `morph start — target=${JSON.stringify(latest)}`);
+            dockDeadline.current = Math.max(
+              anchorWaitStarted.current + OVERLAY_LIFETIME_CAP_MS,
+              Date.now() + MORPH_DURATION_MS + 30
             );
             setAnchor(latest);
             setPhase('morphing');
-            return;
           }
-          initLog('SplashMorph', 'anchor disappeared during settle — fading out');
-          setPhase('fading');
         },
         Math.min(LAYOUT_STILL_MS, Math.max(0, settleDeadline - Date.now()))
       );
@@ -277,26 +235,20 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
 
     const unsubscribe = subscribeQRButtonAnchor(settleAnchor);
     settleAnchor();
-    if (!getQRButtonAnchor()) {
-      initLog(
-        'SplashMorph',
-        `init done but no anchor yet — waiting up to ${MORPH_FALLBACK_TIMEOUT_MS}ms`
-      );
-    }
-
-    const fallback = setTimeout(() => {
-      if (cancelled || settleTimer) return;
-      initLog('SplashMorph', 'no anchor — fading out');
-      setPhase('fading');
-    }, MORPH_FALLBACK_TIMEOUT_MS);
-
     return () => {
       cancelled = true;
       unsubscribe();
       clearTimeout(fallback);
       clearSettleTimer();
     };
-  }, [phase, splash, profileSwitchHeld]);
+  }, [
+    phase,
+    profileSwitchHeld,
+    hasPendingBlockingStage,
+    hasFailedStage,
+    pageInsteadOfWallet,
+    reducedMotion,
+  ]);
 
   // Phase 3 — morphing: signal the handoff (so destination screens can start
   // their own entrance animation), then advance to `done` after the CSS
@@ -316,9 +268,7 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
     setBootSplashHandoff(true);
     // Clamp the (restartable) completion timer to the overlay's absolute
     // deadline so anchor-republish restarts can't extend its life forever.
-    const remaining = overlayDeadlineRef.current
-      ? Math.max(0, overlayDeadlineRef.current - Date.now())
-      : MORPH_DURATION_MS + 30;
+    const remaining = Math.max(0, dockDeadline.current - Date.now());
     const holdMs = Math.min(MORPH_DURATION_MS + 30, remaining);
     if (holdMs < MORPH_DURATION_MS + 30) {
       initLog('SplashMorph', `lifetime cap — clamping morph hold to ${holdMs}ms`);
@@ -390,12 +340,17 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
     if (phase !== 'fading') return;
     leavingBy.current = 'fade';
     setBootSplashHandoff(true);
-    const id = setTimeout(() => {
+    const finish = () => {
       setBootMorphCompleted(true);
       setPhase('unmounted');
-    }, MORPH_DURATION_MS + 30);
+    };
+    if (reducedMotion) {
+      finish();
+      return;
+    }
+    const id = setTimeout(finish, MORPH_DURATION_MS + 30);
     return () => clearTimeout(id);
-  }, [phase]);
+  }, [phase, reducedMotion]);
 
   const showSplash = phase !== 'unmounted';
   const isMorphing = phase === 'morphing';
@@ -417,7 +372,7 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
       overflow: 'hidden' as const,
       zIndex: 9999,
       transitionProperty: ['top', 'left', 'width', 'height', 'borderRadius', 'opacity'],
-      transitionDuration: `${MORPH_DURATION_MS}ms`,
+      transitionDuration: isMorphing || isFading ? `${MORPH_DURATION_MS}ms` : '0ms',
       transitionTimingFunction: MORPH_TIMING,
     };
 
@@ -438,16 +393,17 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
         opacity: 1,
       };
     }
+    const square = Math.max(width, height);
     return {
       ...base,
-      top: splash.initialTop - parentOffset.y,
-      left: splash.initialLeft - parentOffset.x,
-      width: splash.square,
-      height: splash.square,
+      top: (height - square) / 2,
+      left: (width - square) / 2,
+      width: square,
+      height: square,
       borderRadius: 0,
       opacity: isFading ? 0 : 1,
     };
-  }, [isMorphing, isFading, anchor, parentOffset, splash]);
+  }, [isMorphing, isFading, anchor, parentOffset, width, height]);
 
   // Content layer: owns the opaque white fill, centering, and every visual
   // child. Once the morph starts, it schedules its own UI-thread fade-out

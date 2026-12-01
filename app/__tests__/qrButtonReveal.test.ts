@@ -1,16 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { useReducedMotion } from 'react-native-reanimated';
 import { act, renderHook } from '@testing-library/react-native';
 
 import { setBootMorphCompleted, setBootSplashHandoff } from '@/shared/lib/qrButtonAnchor';
 import { useQRButtonReveal } from '@/shared/ui/composed/QRButton/useQRButtonReveal';
+
+jest.mock('react-native-reanimated', () => ({
+  useReducedMotion: jest.fn(() => false),
+}));
 
 const BOOT_MORPH_FAILSAFE_MS = 1500;
 
 describe('useQRButtonReveal', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    jest.mocked(useReducedMotion).mockReturnValue(false);
     setBootMorphCompleted(false);
     setBootSplashHandoff(false);
   });
@@ -46,6 +52,13 @@ describe('useQRButtonReveal', () => {
     act(() => setBootMorphCompleted(true));
     expect(result.current.opacity).toBe(1);
     expect(result.current.transitionProperty).toContain('opacity');
+  });
+
+  it('reveals immediately when reduced motion is enabled', () => {
+    jest.mocked(useReducedMotion).mockReturnValue(true);
+    const { result } = renderHook(() => useQRButtonReveal());
+    act(() => setBootSplashHandoff(true));
+    expect(result.current).toMatchObject({ opacity: 1, transitionDuration: '0ms' });
   });
 
   it('reveals via the failsafe when the morph never completes', () => {

@@ -11,9 +11,8 @@
  *  - **Non-blocking** stages (`blocking: false`) run in the background and do
  *    not contribute to `isInitializing`.
  *
- * `NativeSplashLayoutGate` reads `isInitializing` and hides the native splash
- * once it flips false and the root view has laid out. Profile transitions hold
- * the splash through `initializationStages`.
+ * The native splash leaves at root layout. The JS splash waits for a destination
+ * while a blocking stage runs. A profile transition holds it through the reset.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { initLog, log } from '@/shared/lib/logger';
@@ -92,12 +91,15 @@ const listeners = new Set<() => void>();
 const stageStartTimes = new Map<string, number>();
 let lastLoggedInitializing: boolean | null = null;
 
-function isInitializingIn(g: StageGraph): boolean {
-  if (g.awaitingStages || g.profileSwitchHeld) return true;
+function hasPendingBlockingStage(g: StageGraph): boolean {
   for (const stage of g.stages.values()) {
     if (stage.blocking && (stage.status === 'loading' || stage.status === 'pending')) return true;
   }
   return false;
+}
+
+function isInitializingIn(g: StageGraph): boolean {
+  return g.awaitingStages || g.profileSwitchHeld || hasPendingBlockingStage(g);
 }
 
 function hasFailedStageIn(g: StageGraph): boolean {
@@ -250,6 +252,7 @@ export function useInitializationState() {
   }, [current]);
   return {
     isInitializing: isInitializingIn(current),
+    hasPendingBlockingStage: hasPendingBlockingStage(current),
     hasFailedStage: hasFailedStageIn(current),
     profileSwitchHeld: current.profileSwitchHeld,
   };

@@ -19,21 +19,29 @@ export type QRButtonAnchor = {
 let currentAnchor: QRButtonAnchor | null = null;
 const anchorListeners = new Set<(anchor: QRButtonAnchor | null) => void>();
 
-// QRButton registers a "remeasure now" callback on mount. The boot splash
-// gate calls it just before kicking off the morph so we use the freshest
-// position (after every above-the-button row has settled), not the stale
-// one captured on the very first onLayout pass.
+// Only a mounted QR button can measure. Notify the splash when its native
+// measurement callback becomes available or goes away.
 let remeasureCallback: (() => void) | null = null;
+const remeasureListeners = new Set<() => void>();
 
 export function registerQRButtonRemeasure(cb: () => void): () => void {
   remeasureCallback = cb;
+  remeasureListeners.forEach((listener) => listener());
   return () => {
-    if (remeasureCallback === cb) remeasureCallback = null;
+    if (remeasureCallback !== cb) return;
+    remeasureCallback = null;
+    remeasureListeners.forEach((listener) => listener());
   };
 }
 
-export function requestQRButtonRemeasure(): void {
-  remeasureCallback?.();
+function subscribeRemeasure(listener: () => void) {
+  remeasureListeners.add(listener);
+  return () => remeasureListeners.delete(listener);
+}
+
+const getRemeasure = () => remeasureCallback;
+export function useQRButtonRemeasure() {
+  return useSyncExternalStore(subscribeRemeasure, getRemeasure, getRemeasure);
 }
 
 let bootMorphCompleted = false;
