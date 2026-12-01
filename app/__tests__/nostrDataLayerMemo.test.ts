@@ -94,4 +94,12 @@ describe('buildNostrDataLayer', () => {
     mockPubkey = ACCOUNT_B;
     expect(buildNostrDataLayer()).not.toBe(layer);
   });
+
+  it('does not serialise the tier configuration on a call that changes nothing', () => {
+    buildNostrDataLayer();
+    const stringify = jest.spyOn(JSON, 'stringify');
+    for (let i = 0; i < 50; i += 1) buildNostrDataLayer();
+    expect(stringify).not.toHaveBeenCalled();
+    expect(mockConfigReads).toBeGreaterThan(0);
+  });
 });
