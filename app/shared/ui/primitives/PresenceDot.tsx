@@ -29,6 +29,8 @@ type Presence = 'online' | 'degraded' | 'offline';
 const DOT_SCALE = 0.3;
 const MIN_DOT = 9;
 
+const PRESENCE_TOKEN = { online: 'success', degraded: 'warning', offline: 'danger' } as const;
+
 const PRESENCE_LABEL: Record<Presence, string> = {
   online: 'Online',
   degraded: 'Having problems',
@@ -44,25 +46,16 @@ export function PresenceDot({
   /** The avatar's size. The dot scales with it. */
   size: number;
 }) {
-  const [background, success, warning, danger] = useThemeColor([
+  const [background, color] = useThemeColor([
     'background',
-    'success',
-    'warning',
-    'danger',
+    PRESENCE_TOKEN[presence ?? 'offline'],
   ] as const);
   const dotSize = Math.max(MIN_DOT, Math.round(size * DOT_SCALE));
-  const color =
-    presence === 'online'
-      ? success
-      : presence === 'degraded'
-        ? warning
-        : presence === 'offline'
-          ? danger
-          : null;
+  const showing = presence != null;
 
   const style = useMemo(
     () =>
-      color
+      showing
         ? {
             width: dotSize,
             height: dotSize,
@@ -71,7 +64,7 @@ export function PresenceDot({
             borderColor: background,
           }
         : null,
-    [background, color, dotSize]
+    [background, color, dotSize, showing]
   );
 
   if (!style || !presence) return null;
