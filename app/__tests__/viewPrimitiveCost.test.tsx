@@ -7,7 +7,11 @@ import { VStack } from '@/shared/ui/primitives/View/VStack';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const mockUseThemeColor = jest.fn((_token: string) => '#000000');
+// eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
+const DARK = '#000000';
+// eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
+const LIGHT = '#ffffff';
+const mockUseThemeColor = jest.fn((_token: string) => DARK);
 jest.mock('@/shared/hooks/useThemeColor', () => ({
   useThemeColor: (token: string) => mockUseThemeColor(token),
 }));
@@ -117,7 +121,7 @@ describe('a view that draws blur', () => {
   });
 
   it('tints for a light theme and paints the colour overlay first', () => {
-    mockUseThemeColor.mockReturnValue('#ffffff');
+    mockUseThemeColor.mockReturnValue(LIGHT);
     const tree = render(<View blur colorBlur="rgba(0,0,0,0.2)" blurIntensity={40} />);
     const [overlay, blur] = children(tree);
     expect(overlay.props.style).toMatchObject({ backgroundColor: 'rgba(0,0,0,0.2)' });

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import Icon from '@/assets/icons';
-import { Text, UntranslatedText } from '@/shared/ui/primitives/Text';
+import { Text } from '@/shared/ui/primitives/Text';
 import { UserProfileIdentityRow } from '@/features/user/screens/UserProfileScreen';
 import { staticColor } from '@/shared/lib/themeEngine';
 
@@ -58,6 +58,10 @@ jest.mock('@/shared/stores/runtime/clearPaymentContext', () => ({}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let tree: TestRenderer.ReactTestRenderer;
+/** What the row's text draws: the first host element under it. */
+const drawnText = (view: TestRenderer.ReactTestRenderer) =>
+  view.root.findByType(Text).findAll((node) => typeof node.type === 'string')[0].props.children;
+
 function render(element: ReactElement) {
   act(() => {
     tree = TestRenderer.create(element);
@@ -88,7 +92,7 @@ describe('UserProfileIdentityRow', () => {
     ).toContain('w-5');
     expect(view.root.findAllByType(Icon)).toHaveLength(0);
     expect(view.root.findByType(Text).props.children).toBeUndefined();
-    expect(view.root.findByType(UntranslatedText).props.children).toBe('\u00A0');
+    expect(drawnText(view)).toBe('\u00A0');
   });
 
   it.each([false, true])(
@@ -108,7 +112,7 @@ describe('UserProfileIdentityRow', () => {
         size: 16,
       });
       expect(view.root.findByType(Text).props.children).toBe('a@b.c');
-      if (!isLoading) expect(view.root.findByType(UntranslatedText).props.children).toBe('a@b.c');
+      if (!isLoading) expect(drawnText(view)).toBe('a@b.c');
     }
   );
 

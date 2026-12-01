@@ -6,6 +6,7 @@ import { Text, UntranslatedText } from '@/shared/ui/primitives/Text';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
 const FOREGROUND = '#eeeeee';
 const mockUseThemeColor = jest.fn((_token: string) => FOREGROUND);
 jest.mock('@/shared/hooks/useThemeColor', () => ({
