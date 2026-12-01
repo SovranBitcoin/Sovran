@@ -101,10 +101,6 @@ function asGetter<T>(value: T | (() => T)): () => T {
   return typeof value === 'function' ? (value as () => T) : () => value;
 }
 
-function sumAmounts(amounts: number[]): number {
-  return amounts.reduce((total, amount) => total + amount, 0);
-}
-
 export function createAmountActionManager(
   config: CreateAmountActionManagerConfig,
 ): AmountActionManager {
@@ -144,7 +140,6 @@ export function createAmountActionManager(
   let lastUnit = getUnit();
   let clampedToCap = false;
   let prevResolution: AmountResolution | null = null;
-  let prevComputeLogKey: string | null = null;
   const listeners = new Set<() => void>();
 
   /**
@@ -375,34 +370,6 @@ export function createAmountActionManager(
       clampedToCap,
       inputCap,
     };
-
-    const proofTotal = sumAmounts(proofAmounts);
-    const computeLogKey = JSON.stringify({
-      inputMode: result.inputMode,
-      rawInputLength: result.rawInput.length,
-      numericValue: result.numericValue,
-      effectiveAmountValue: result.effectiveAmount.value,
-      effectiveAmountUnit: result.effectiveAmount.unit,
-      displayAmount: result.displayAmount,
-      displayFiat: result.displayFiat,
-      autoOptimized: result.autoOptimized,
-      canSendOffline: result.canSendOffline,
-      unit: result.unit,
-      keyboardUnit: result.keyboardUnit,
-      btcPrice,
-      offlineOpt,
-      fiatToggleAvailable,
-      fiatToggleActive,
-      clampedToCap,
-      inputCapValue: inputCap?.value ?? null,
-      hasMintUrl: !!mintUrl,
-      proofCount: proofAmounts.length,
-      proofTotal,
-      suggestionCount: suggestions.length,
-    });
-    if (computeLogKey !== prevComputeLogKey) {
-      prevComputeLogKey = computeLogKey;
-    }
 
     computeCache = { key: computeKey, result };
     return result;
