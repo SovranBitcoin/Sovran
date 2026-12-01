@@ -20,6 +20,7 @@ jest.mock('@/shared/hooks/useThemeColor', () => ({
   useThemeColor: (tokens: string | string[]) => {
     const list = Array.isArray(tokens) ? tokens : [tokens];
     requested.push(...list);
+    // eslint-disable-next-line no-restricted-syntax -- parseable theme fixture color
     const colors = list.map((token) => COLORS[token] ?? '#555555');
     return Array.isArray(tokens) ? colors : colors[0];
   },

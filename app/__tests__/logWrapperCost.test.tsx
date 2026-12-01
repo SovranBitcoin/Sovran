@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import TestRenderer, { act } from 'react-test-renderer';
@@ -58,9 +59,7 @@ describe('defineVariants', () => {
  */
 describe('Log wrappers in shared UI', () => {
   const root = join(__dirname, '..', 'shared');
-  const sources = (
-    require('node:child_process').execSync(`find ${root}/ui ${root}/blocks -name '*.tsx'`) as Buffer
-  )
+  const sources = (execSync(`find ${root}/ui ${root}/blocks -name '*.tsx'`) as Buffer)
     .toString()
     .trim()
     .split('\n');
