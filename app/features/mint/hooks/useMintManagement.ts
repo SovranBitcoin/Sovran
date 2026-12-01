@@ -1,5 +1,5 @@
 import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 
 import type { Mint } from '@cashu/coco-core';
 import { useManager } from '@cashu/coco-react';
@@ -103,6 +103,8 @@ export function useMintManagement() {
   const cachedMints = lastLoad?.manager === manager ? lastLoad.mints : null;
   const [mints, setMints] = useState<Mint[]>(() => cachedMints ?? []);
   const [isLoading, setIsLoading] = useState(false);
+  // One held reload per consumer: a shared key would keep only the last consumer's.
+  const deferKey = `mint-management:${useId()}`;
 
   const loadMints = useCallback(
     (reason: string = 'manual') => loadMintsImpl(manager, reason, { setIsLoading, setMints }),
@@ -132,7 +134,7 @@ export function useMintManagement() {
       // A recovery run fires these continuously while trusting mints it
       // discovers; reloading the whole trusted-mint list per event is pure
       // waste on the thread restore is already saturating.
-      if (deferWhileRecovering('mint-management', () => void loadMints('recovery-flush'))) return;
+      if (deferWhileRecovering(deferKey, () => void loadMints('recovery-flush'))) return;
       log.debug('mint.list.event', { reason });
       void loadMints(reason);
     };
@@ -152,7 +154,7 @@ export function useMintManagement() {
       manager.off('mint:trusted', onTrusted);
       manager.off('mint:untrusted', onUntrusted);
     };
-  }, [loadMints, manager]);
+  }, [loadMints, manager, deferKey]);
 
   return {
     mints,

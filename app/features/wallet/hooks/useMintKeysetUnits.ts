@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useManager, useMints } from '@cashu/coco-react';
 
 import { getMintKeysetUnits } from '@/shared/lib/cashu/managerInternals';
@@ -34,6 +34,8 @@ export function useMintKeysetUnits(): Record<string, string[] | undefined> {
   const manager = useManager();
   const { trustedMints } = useMints();
   const [unitsByMint, setUnitsByMint] = useState<Record<string, string[] | undefined>>({});
+  // One held reload per holder: a shared key would keep only the last holder's.
+  const deferKey = `mint-keyset-units:${useId()}`;
 
   useEffect(() => {
     if (!manager) return;
@@ -87,7 +89,7 @@ export function useMintKeysetUnits(): Record<string, string[] | undefined> {
     // growing, and each reload re-reads (and JSON-parses) every mint's
     // keysets, so hold them for one pass at the end instead.
     const reload = () => {
-      if (deferWhileRecovering('mint-keyset-units', () => void load())) return;
+      if (deferWhileRecovering(deferKey, () => void load())) return;
       void load();
     };
     const offAdded = manager.on('mint:added', reload);
@@ -97,7 +99,7 @@ export function useMintKeysetUnits(): Record<string, string[] | undefined> {
       offAdded();
       offUpdated();
     };
-  }, [manager, trustedMints]);
+  }, [manager, trustedMints, deferKey]);
 
   return unitsByMint;
 }
