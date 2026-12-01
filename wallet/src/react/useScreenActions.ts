@@ -13,7 +13,6 @@
 import {
   useEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
   type MutableRefObject,
@@ -68,55 +67,6 @@ export type UseScreenActionsResult<
   source: S extends 'amountEntry' ? null : string | null;
   suggestions: QuickSendSuggestion[];
 };
-
-function summarizeEntryParam(
-  entryParam: Record<string, unknown> | string | null | undefined,
-): Record<string, unknown> {
-  if (entryParam == null) return { entryKind: 'none' };
-  if (typeof entryParam === 'string') {
-    return { entryKind: 'string', entryLength: entryParam.length };
-  }
-
-  const keys = Object.keys(entryParam);
-  const normalized = keys.map((key) => key.toLowerCase());
-  return {
-    entryKind: 'object',
-    entryKeyCount: keys.length,
-    hasAmount: normalized.includes('amount'),
-    hasMintUrl: normalized.includes('minturl'),
-    hasToken: normalized.some((key) => key.includes('token')),
-    hasPaymentRequest: normalized.some((key) => key.includes('paymentrequest')),
-    hasMeltTarget: normalized.some((key) => key.includes('melttarget')),
-    hasQuoteId: normalized.some((key) => key.includes('quoteid')),
-    hasOperationId: normalized.some((key) => key.includes('operationid')),
-  };
-}
-
-function summarizeActionStates(
-  actions: Record<string, ActionState>,
-): Record<string, unknown> {
-  const entries = Object.entries(actions);
-  let availableCount = 0;
-  let loadingCount = 0;
-  let variantCount = 0;
-  let unavailableCount = 0;
-
-  for (const [, state] of entries) {
-    if (state.available) availableCount += 1;
-    else unavailableCount += 1;
-    if (state.loading) loadingCount += 1;
-    variantCount += state.variants?.length ?? 0;
-  }
-
-  return {
-    actionCount: entries.length,
-    availableCount,
-    unavailableCount,
-    loadingCount,
-    variantCount,
-    actionNames: entries.map(([name]) => name).sort(),
-  };
-}
 
 /**
  * The provider context, as a type. Everything below takes the ref OBJECTS off
@@ -492,7 +442,6 @@ export function useScreenActions(
       subscriptionBusRef,
     ),
   );
-  const snapshotKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     session.setEntrySeed(entryParam);
@@ -526,22 +475,6 @@ export function useScreenActions(
     session.inspect,
     session.inspect,
   );
-
-  useEffect(() => {
-    const actionSummary = summarizeActionStates(snapshot.actions);
-    const key = JSON.stringify({
-      screenType,
-      isAmountEntry,
-      error: snapshot.error,
-      mintUrlLength: snapshot.mintUrl?.length ?? 0,
-      sourceLength: snapshot.source?.length ?? 0,
-      suggestionCount: snapshot.suggestions.length,
-      ...actionSummary,
-      ...summarizeEntryParam(snapshot.entry),
-    });
-    if (snapshotKeyRef.current === key) return;
-    snapshotKeyRef.current = key;
-  }, [isAmountEntry, screenType, snapshot]);
 
   const actions = useMemo(() => {
     const bound = {} as Record<ScreenActionName[ScreenType], BoundAction>;
