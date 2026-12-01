@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleProp, ViewStyle } from 'react-native';
-import { Log, log } from '@/shared/lib/logger';
+import { log } from '@/shared/lib/logger';
 import { Button } from '@/shared/ui/primitives/Button';
 import type { PressHaptics } from '@/shared/ui/primitives/Haptics';
 import { FOOTER_GAP } from '@/shared/ui/composed/footerInset';
@@ -163,7 +163,7 @@ export function ButtonHandler({ buttons, style, className }: ButtonHandlerProps)
     runButtonAction(button, idx, setLoadingIdx);
 
   return (
-    <Log name="ButtonHandler">
+    <>
       <HStack
         align="center"
         justify="space-between"
@@ -223,6 +223,6 @@ export function ButtonHandler({ buttons, style, className }: ButtonHandlerProps)
           </View>
         )}
       </HStack>
-    </Log>
+    </>
   );
 }

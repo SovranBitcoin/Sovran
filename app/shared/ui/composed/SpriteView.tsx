@@ -8,7 +8,7 @@ import { View } from '@/shared/ui/primitives/View/View';
 import { Image } from '@/shared/ui/primitives/Image';
 import { backgroundImageThemes } from 'config/backgroundImageThemes';
 import { useTheme } from '@/runtime/theme';
-import { Log, log } from '@/shared/lib/logger';
+import { log } from '@/shared/lib/logger';
 import { describeImageLoadError } from '@/shared/lib/imageError';
 
 interface AnimatedSpriteBackgroundProps {
@@ -134,14 +134,14 @@ const AnimatedSpriteBackground = React.memo(function AnimatedSpriteBackground({
 
   if (!backgroundImageSource) {
     return (
-      <Log name="SpriteView">
+      <>
         <View style={[StyleSheet.absoluteFill, { backgroundColor }]}></View>
-      </Log>
+      </>
     );
   }
 
   return (
-    <Log name="SpriteView">
+    <>
       {/* Solid own-surface underlay: keeps the layer fully opaque before the
           image decodes and under parallax translation, so a fading layer
           never lets the backdrop bleed through. */}
@@ -191,7 +191,7 @@ const AnimatedSpriteBackground = React.memo(function AnimatedSpriteBackground({
           }}
         />
       </Animated.View>
-    </Log>
+    </>
   );
 });
 

@@ -2,7 +2,6 @@ import { memo } from 'react';
 import Icon from 'assets/icons';
 import { withAlpha } from '@/shared/lib/color';
 
-import { Log } from '@/shared/lib/logger';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
@@ -23,7 +22,7 @@ export const GlassSearchBar = memo(function GlassSearchBar({
   ] as const);
 
   return (
-    <Log name="GlassSearchBar">
+    <>
       <View
         style={{
           // A definite width is REQUIRED inside Android native-header title
@@ -61,6 +60,6 @@ export const GlassSearchBar = memo(function GlassSearchBar({
           </Pressable>
         ) : null}
       </View>
-    </Log>
+    </>
   );
 });

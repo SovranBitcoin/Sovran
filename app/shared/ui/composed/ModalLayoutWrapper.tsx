@@ -33,7 +33,7 @@ import {
 import { useSettledHeaderHeight } from '@/shared/ui/composed/settledHeaderHeight';
 
 import { ScrollEdgeFade } from './ScrollEdgeFade';
-import { Log, log } from '@/shared/lib/logger';
+import { log } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { zIndex } from '@/shared/styles/tokens';
 import { useScreenInsets } from '@/shared/hooks/useScreenInsets';
@@ -240,7 +240,7 @@ export function ModalLayoutWrapper({
   };
 
   return (
-    <Log name="ModalLayoutWrapper">
+    <>
       <View className="flex-1" style={{ backgroundColor: background }}>
         {/* Keep the page scroller first in the native view hierarchy. Header
             overlays are siblings after it and never intercept its touches. */}
@@ -329,7 +329,7 @@ export function ModalLayoutWrapper({
 
         {bottomContent}
       </View>
-    </Log>
+    </>
   );
 }
 

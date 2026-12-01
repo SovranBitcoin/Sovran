@@ -8,7 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useAnimatedQrFrames } from '@/shared/hooks/useAnimatedQrFrames';
 import { PressableFeedback } from '@/shared/ui/primitives/PressableFeedback';
-import { log, Log } from '@/shared/lib/logger';
+import { log } from '@/shared/lib/logger';
 import { Surface } from '@/shared/ui/composed/Surface';
 import { View } from '@/shared/ui/primitives/View/View';
 import { Text } from '@/shared/ui/primitives/Text';
@@ -223,7 +223,7 @@ export const AnimatedQRCode = memo(function AnimatedQRCode({
   );
 
   return (
-    <Log name="AnimatedQRCode">
+    <>
       <View style={{ alignItems: 'center' }}>
         {/* QR + centered logo overlay */}
         <View style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -276,7 +276,7 @@ export const AnimatedQRCode = memo(function AnimatedQRCode({
           </View>
         </View>
       </View>
-    </Log>
+    </>
   );
 });
 

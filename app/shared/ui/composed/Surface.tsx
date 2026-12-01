@@ -6,7 +6,6 @@ import { SquircleView } from '@/shared/ui/primitives/SquircleView';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useStylePaint } from '@/shared/styles/appStyle';
 import { withAlpha } from '@/shared/lib/color';
-import { Log } from '@/shared/lib/logger';
 import { zIndex } from '@/shared/styles/tokens';
 
 type GlowVariant = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight' | 'diagonal' | 'right';
@@ -67,7 +66,7 @@ export function Surface({
   // edge is the material's own highlight rather than a second separator.
   if (paint.style.surface === 'glass') {
     return (
-      <Log name="Surface">
+      <>
         <SurfaceInsetContext.Provider value={paint.style.space.pad}>
           <SquircleView
             testID={testID}
@@ -77,12 +76,12 @@ export function Surface({
             </BlurCardFrame>
           </SquircleView>
         </SurfaceInsetContext.Provider>
-      </Log>
+      </>
     );
   }
 
   return (
-    <Log name="Surface">
+    <>
       <SurfaceInsetContext.Provider value={paint.cardIsBare && !media ? 0 : paint.style.space.pad}>
         <RNView
           testID={testID}
@@ -96,7 +95,7 @@ export function Surface({
           {content}
         </RNView>
       </SurfaceInsetContext.Provider>
-    </Log>
+    </>
   );
 }
 

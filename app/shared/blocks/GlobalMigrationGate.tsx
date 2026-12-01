@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 
 import { signalMigrationsComplete } from '@/shared/lib/cashu/profileScopedStorage';
 import { migrateThenLoad } from '@/shared/lib/migrations/migrateThenLoad';
-import { initLog, log, Log, useInitMount, useLifecycleLogger } from '@/shared/lib/logger';
+import { initLog, log, useInitMount, useLifecycleLogger } from '@/shared/lib/logger';
 import { useInitializationStage } from '@/runtime/initializationStages';
 import { StartupFailedScreen } from '@/shared/blocks/StartupFailedScreen';
 
@@ -96,5 +96,5 @@ export default function GlobalMigrationGate({ children }: GlobalMigrationGatePro
   }
   if (status !== 'complete') return null;
 
-  return <Log name={TAG}>{children}</Log>;
+  return <>{children}</>;
 }
