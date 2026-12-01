@@ -196,11 +196,9 @@ export const Button = ({
     accessibilityHint,
     accessibilityState: { ...accessibilityState, disabled: disabled || loading, busy: loading },
   };
-  const [foreground, foregroundSecondary, danger] = useThemeColor([
-    'foreground',
-    'muted',
-    'danger',
-  ] as const);
+  // Only the dangerous fill and the underline label sit outside the style's
+  // paint, and no variant uses both, so one lookup serves them.
+  const variantColor = useThemeColor(variant === 'underline' ? 'muted' : 'danger');
 
   const shouldUseBlur = blur && variant !== 'underline';
 
@@ -237,7 +235,7 @@ export const Button = ({
           ? paint.primary.container
           : variant === 'secondary'
             ? paint.secondary.container
-            : { backgroundColor: danger };
+            : { backgroundColor: variantColor };
       return {
         ...base,
         borderWidth: 0,
@@ -258,7 +256,7 @@ export const Button = ({
   const getTextColor = () => {
     if (variant === 'primary') return paint.primary.content;
     if (variant === 'secondary') return paint.secondary.content;
-    return variant === 'underline' ? foregroundSecondary : foreground;
+    return variant === 'underline' ? variantColor : paint.text.primary;
   };
 
   // Re-entrancy guard, haptic timing, and opacity feedback all live in
