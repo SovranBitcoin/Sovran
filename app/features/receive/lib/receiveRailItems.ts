@@ -66,7 +66,7 @@ export interface ReceiveRailItem {
   linkEntry?: HistoryEntry;
   /**
    * Whether this reusable surface is still live for an incoming payment.
-   * Coco (58abfae) watches a pending mint quote only while its mint is
+   * Coco (540cb2f) watches a pending mint quote only while its mint is
    * trusted, with no expiry gate (`MintOperationWatcherService` skips
    * untrusted mints on start and drops their subscriptions on untrust), so the
    * per-row signal is "mint trusted and not expired" by `isExpiryElapsed`
