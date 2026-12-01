@@ -249,13 +249,25 @@ export function createPaymentToastMachine<C>(options: MachineOptions<C>) {
   const suppressed = (rec: Rec<C>) =>
     focus !== null && (rec.focusToken === focus.token || focus.keys.includes(rec.key));
 
+  /** The view last handed out per toast: it stays the same object while what is drawn does. */
+  let handedOut = new Map<string, ToastView<C>>();
+
   function views(): ToastView<C>[] {
     const list: ToastView<C>[] = [];
+    const next = new Map<string, ToastView<C>>();
     const account = options.owner?.() ?? null;
     for (const rec of recs.values()) {
       if (!rec.shown || rec.owner !== account) continue;
-      list.push({ id: rec.id, key: rec.key, phase: rec.shown.phase, content: rec.shown.content });
+      const { phase, content } = rec.shown;
+      const last = handedOut.get(rec.id);
+      const view =
+        last?.key === rec.key && last.phase === phase && last.content === content
+          ? last
+          : { id: rec.id, key: rec.key, phase, content };
+      next.set(rec.id, view);
+      list.push(view);
     }
+    handedOut = next;
     return list;
   }
 
