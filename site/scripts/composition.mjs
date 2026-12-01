@@ -13,16 +13,20 @@ async function renderingRuntime() {
   return { sharp: sharp.default, opentype: opentype.default };
 }
 
-/** The published lockup, rasterized from the approved brand SVG and measured by
- * its ink so an anchor means the visible logo, not its padded canvas. */
-async function brandWatermark(catalog, repoRoot, sharp, { lockup, scale }, background, unit) {
-  const layout = lockup === 'symbol' ? 'symbol' : 'wordmark-lockup';
+export function compositionLogo(catalog, { brand = DEFAULT_BRAND, background }) {
+  if (brand.placement === 'none') return null;
+  const layout = brand.lockup === 'symbol' ? 'symbol' : 'wordmark-lockup';
   const theme = background === 'paper' ? 'black-on-transparent' : 'white-on-transparent';
   const logo = catalog.logos.find(item => item.layout === layout && item.theme === theme);
   const output = logo?.outputs.find(item => item.format === 'svg');
   if (!logo?.viewBox || !logo.bounds?.length || !output) throw new Error(`Brand ${layout}/${theme} is unavailable. Run bun run assets:brand, then render again.`);
-  const bytes = await readSourceFile(repoRoot, output.file);
-  if (sha256(bytes) !== output.sha256) throw new Error('Brand artwork changed during render. Refresh and try again.');
+  return { file: output.file, sha256: output.sha256, viewBox: logo.viewBox, bounds: logo.bounds };
+}
+
+/** The logo's ink bounds locate its anchor within its padded canvas. */
+async function brandWatermark(logo, repoRoot, sharp, scale, unit) {
+  const bytes = await readSourceFile(repoRoot, logo.file);
+  if (sha256(bytes) !== logo.sha256) throw new Error('Brand artwork changed during render. Refresh and try again.');
   const [, , boxWidth, boxHeight] = logo.viewBox;
   const left = Math.min(...logo.bounds.map(bound => bound.x));
   const top = Math.min(...logo.bounds.map(bound => bound.y));
@@ -73,7 +77,7 @@ export async function renderComposition(input, { repoRoot, catalog } = {}) {
     embedded.push(`data:image/png;base64,${bytes.toString('base64')}`);
   }
   const poses = recipe.phones.some(phone => phone.pose) ? recipe.phones.map((phone, i) => ({ ...SCENE_PRESETS[recipe.preset].poses[i], ...phone.pose })) : undefined;
-  const scene = createScene(sources.map((source, i) => ({ key: source.id, width: source.width, height: source.height, frameId: recipe.phones[i].frameId })), { preset: recipe.preset, poses, shadow: recipe.shadow });
+  const scene = sources.length ? createScene(sources.map((source, i) => ({ key: source.id, width: source.width, height: source.height, frameId: recipe.phones[i].frameId })), { preset: recipe.preset, poses, shadow: recipe.shadow }) : null;
   if (poses) {
     // Keep the authored camera when shrinking/moving a phone, rather than fitting
     // away the edit. Expand only as necessary to keep the full chassis visible.
@@ -87,14 +91,15 @@ export async function renderComposition(input, { repoRoot, catalog } = {}) {
   const ink = recipe.background === 'paper' ? '#171916' : '#f5f7f2';
   const draft = Boolean(recipe.draft);
   const brand = { ...DEFAULT_BRAND, ...(recipe.brand ?? {}) };
-  const mark = brand.placement === 'none' ? undefined : await brandWatermark(catalog, repoRoot, sharp, brand, recipe.background, unit);
+  const logoSource = compositionLogo(catalog, recipe);
+  const mark = logoSource ? await brandWatermark(logoSource, repoRoot, sharp, brand.scale, unit) : undefined;
   // The watermark and any draft badge own a reserved band, so copy and phones
   // are laid out inside what is left rather than on top of the logo.
   const bandHeight = Math.max(mark?.inkHeight ?? 0, draft ? unit * 0.03 : 0);
   const band = bandHeight ? bandHeight + margin * 0.75 : 0;
   const atTop = mark ? brand.placement.startsWith('top') : false;
   const topBand = atTop ? band : 0;
-  const disclosure = draft ? 'DRAFT - capture freshness not verified for publication' : 'App-source matched - native build freshness unverified';
+  const disclosure = draft ? 'DRAFT - capture freshness not verified for publication' : scene ? 'App-source matched - native build freshness unverified' : 'Brand artwork without app captures';
   // disclosure describes the render; imageLabel is what the viewer actually sees,
   // and a publishable image shows none of it.
   const provenance = { version: 1, recipe, recipeSha256: sha256(JSON.stringify(recipe)), draft,
@@ -194,8 +199,8 @@ export async function renderComposition(input, { repoRoot, catalog } = {}) {
   // beside it. Whichever renders the phones larger wins, so a tall subject never
   // sits in a wide empty band and a wide one never squeezes under a column of
   // copy. The canvas alone cannot decide that; the scene's aspect is half the answer.
-  const candidates = [];
-  for (const beside of [false, true]) {
+  const candidates = scene ? [] : [{ beside: true, block: setCopy(content.width, 3), area: 0 }];
+  for (const beside of scene ? [false, true] : []) {
     const columnWidth = beside ? content.width * 0.42 : content.width;
     let block;
     try { block = setCopy(columnWidth, beside ? 5 : 3); } catch (error) { if (!candidates.length && beside) throw error; continue; }
@@ -235,9 +240,10 @@ export async function renderComposition(input, { repoRoot, catalog } = {}) {
   const box = chosen.stage;
   // Every shadow is painted before every phone: they all lie on one plane
   // behind the devices, so a shadow can never fall across a chassis in front.
-  const shadowSvg = scene.ground ? scene.phones.map(phone => renderShadow(phone, { id: `phone-${phone.index}`, plane: scene.ground })).join('') : '';
-  const phoneSvg = scene.phones.map(phone => renderPhone(phone, { id: `phone-${phone.index}`, href: embedded[phone.index], alt: sources[phone.index].title })).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><title>${escape(recipe.title)}</title><metadata>${escape(JSON.stringify(provenance))}</metadata><rect width="${width}" height="${height}" fill="${BACKGROUNDS[recipe.background]}"/>${copy.join('')}${foot.join('')}<svg x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" viewBox="${scene.viewBox}" preserveAspectRatio="xMidYMid meet">${shadowSvg}${phoneSvg}</svg>${logo}${badge}</svg>`;
+  const shadowSvg = scene?.ground ? scene.phones.map(phone => renderShadow(phone, { id: `phone-${phone.index}`, plane: scene.ground })).join('') : '';
+  const phoneSvg = scene?.phones.map(phone => renderPhone(phone, { id: `phone-${phone.index}`, href: embedded[phone.index], alt: sources[phone.index].title })).join('') ?? '';
+  const phones = scene ? `<svg x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" viewBox="${scene.viewBox}" preserveAspectRatio="xMidYMid meet">${shadowSvg}${phoneSvg}</svg>` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><title>${escape(recipe.title)}</title><metadata>${escape(JSON.stringify(provenance))}</metadata><rect width="${width}" height="${height}" fill="${BACKGROUNDS[recipe.background]}"/>${copy.join('')}${foot.join('')}${phones}${logo}${badge}</svg>`;
   return { svg, provenance };
 }
 

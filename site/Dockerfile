@@ -17,6 +17,8 @@ COPY site/scripts/production-boundary.mjs site/scripts/website-config.mjs site/s
 COPY site/scripts/source-catalog.mjs ./scripts/
 COPY site/scripts/website-assets.mjs site/scripts/composition.mjs ./scripts/
 COPY scripts/site-brand.mjs /build/scripts/site-brand.mjs
+COPY app/assets/brand/generated/manifest.json /build/app/assets/brand/generated/manifest.json
+COPY app/assets/brand/generated/wordmark-lockup/white-on-transparent/artwork.svg /build/app/assets/brand/generated/wordmark-lockup/white-on-transparent/artwork.svg
 COPY app/assets/brand/source/symbol.svg /build/app/assets/brand/source/symbol.svg
 COPY app/assets/fonts/MonaSans/MonaSans-ExtraBold.ttf app/assets/fonts/MonaSans/MonaSans-Medium.ttf /build/app/assets/fonts/MonaSans/
 COPY scripts/lib/phone-frame.mjs /build/scripts/lib/phone-frame.mjs

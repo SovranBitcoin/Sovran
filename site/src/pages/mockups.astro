@@ -6,7 +6,7 @@ const { outputs } = await websiteAssetStatus(import.meta.env.SOVRAN_REPO_ROOT);
 ---
 <Dev title="Website artwork">
   <h1>Website artwork</h1>
-  <p>Only selected public deliverables from <code>press/website.json</code>. Named phones and scenes also drive the homepage. No automatic poster or mockup batches.</p>
+  <p>Only selected public deliverables from <code>press/website.json</code>.</p>
   <p>Generate with <code>node site/scripts/website-assets.mjs</code>. Check without writing with <code>node site/scripts/website-assets.mjs --check</code>.</p>
   <div class="dev-atlas">
     {outputs.map(({ output, recipe, scene, current, blockers }) => <article>

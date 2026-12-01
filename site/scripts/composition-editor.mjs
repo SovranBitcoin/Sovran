@@ -311,9 +311,9 @@ export function mountCompositionEditor() {
   get('canvas').addEventListener('change', () => { if (recipe && catalog.formats[get('canvas').value]) selectRecipe({ ...recipe, ...catalog.formats[get('canvas').value] }, false); });
   get('preset').addEventListener('change', () => {
     if (!recipe) return;
-    const count = catalog.presets[get('preset').value].poses.length;
+    const count = get('preset').value === 'brand' ? 0 : catalog.presets[get('preset').value].poses.length;
     const phones = recipe.phones.map(({ captureId, frameId }) => ({ captureId, ...(frameId ? { frameId } : {}) })).slice(0, count);
-    const candidates = catalog.concepts.find(concept => concept.captureIds.includes(phones[0].captureId))?.captureIds ?? [];
+    const candidates = catalog.concepts.find(concept => concept.captureIds.includes(phones[0]?.captureId))?.captureIds ?? [];
     for (const captureId of candidates) if (phones.length < count && !phones.some(phone => phone.captureId === captureId)) phones.push({ captureId });
     if (phones.length !== count) { get('preset').value = recipe.preset; renderStatus.textContent = 'This concept has too few related captures. Choose a larger template from the gallery.'; return; }
     selectRecipe({ ...recipe, preset: get('preset').value, phones }, false);
@@ -336,7 +336,7 @@ export function mountCompositionEditor() {
   window.addEventListener('pagehide', () => { clearTimeout(renderTimer); if (outputUrl) URL.revokeObjectURL(outputUrl); for (const url of thumbnailUrls) URL.revokeObjectURL(url); observer?.disconnect(); });
   fetchSources().then(value => {
     catalog = value;
-    setOptions(get('preset'), Object.entries(catalog.presets).map(([id, preset]) => [id, preset.name]), 'single-tilt');
+    setOptions(get('preset'), [['brand', 'Brand only'], ...Object.entries(catalog.presets).map(([id, preset]) => [id, preset.name])], 'single-tilt');
     setOptions(get('concept-layout'), [['', 'Signature layouts'], ...Object.entries(catalog.presets).map(([id, preset]) => [id, `${preset.name} / ${preset.poses.length}`])], '');
     setOptions(get('concept-state'), [['default', 'Default subjects'],
       ...[...new Set(catalog.concepts.map(concept => concept.state))].filter(state => state !== 'default').sort().map(state => [state, state]),

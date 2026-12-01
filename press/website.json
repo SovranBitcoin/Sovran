@@ -5,17 +5,19 @@
     "receive": { "captureId": "ios/receive-qr" }
   },
   "scenes": {
-    "hero": { "preset": "duo-depth", "phones": ["receive", "wallet"] }
+    "hero": { "preset": "duo-depth", "phones": ["receive", "wallet"] },
+    "brand": { "preset": "brand", "phones": [] }
   },
   "recipes": [
     {
       "output": "social/og.png",
-      "scene": "hero",
+      "scene": "brand",
       "version": 1,
       "id": "og",
       "title": "Sovran Bitcoin and Cashu wallet",
       "headline": "Private Bitcoin and ecash, in your pocket.",
       "subtitle": "Cashu ecash, Lightning, contacts, and independent mints with no Sovran backend.",
+      "brand": { "placement": "top-left", "lockup": "wordmark", "scale": 1.4 },
       "background": "black",
       "width": 1200,
       "height": 630

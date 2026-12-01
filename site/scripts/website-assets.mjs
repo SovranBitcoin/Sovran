@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSourceCatalog, readSourceFile, sha256 } from './source-catalog.mjs';
-import { renderComposition, rasterize } from './composition.mjs';
+import { compositionLogo, renderComposition, rasterize } from './composition.mjs';
 import { resolveCapture } from './composition-recipe.mjs';
 import { websiteRecipes } from './website-config.mjs';
 
@@ -33,7 +33,7 @@ export async function websiteAssetStatus(repoRoot = root) {
       capturedAt: capture.capturedAt, appSource: capture.appSource, nativeBuild: capture.nativeBuild, recordSha256: capture.recordSha256,
       source: capture.source, evidenceClass: capture.evidenceClass, captureEvidence: capture.captureEvidence,
       publicationEligibility: capture.publicationEligibility, publicationReview: capture.publicationReview } : null);
-    const sourceSha256 = sha256(JSON.stringify({ renderer, sources }));
+    const sourceSha256 = sha256(JSON.stringify({ renderer, sources, logo: compositionLogo(catalog, recipe) }));
     const previous = manifest?.outputs?.[output];
     let matches = false;
     try { matches = sha256(await readSourceFile(repoRoot, `site/public/${output}`)) === previous?.sha256; }

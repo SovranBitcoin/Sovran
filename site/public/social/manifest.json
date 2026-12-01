@@ -1,115 +1,46 @@
 {
   "version": 1,
   "renderer": "composition-v1",
-  "appSourceFingerprint": "ee6f95d53c7427bb76f8bfd470d0b6b32f7424cf8e8cfe53755708bfc64aa96e",
+  "appSourceFingerprint": "8bca8ee801e42b66f43e4406d4906e2466818c4baa14c738c6b95508e643626b",
   "outputs": {
     "social/og.png": {
-      "recipeSha256": "d302ec8ca6f7ae072338314bf11df98244728feed738cec1b0ef241ec7dacaa6",
-      "sourceSha256": "d250ae496616088c123590cfd27c2ee753502e17ec3331434d79c0cb95ce794d",
-      "sha256": "5f26d8077feab50143832ee8832e9c50fcd8758916a018d027a0e1b191ea6d4b",
+      "recipeSha256": "51d6771cceee768d603080c1cf56034a478950b170db53308b7d3a6a7f057859",
+      "sourceSha256": "bff08dfc54db0300dc4278a020112cf34563ede24c1a58ee899536c0d140cb14",
+      "sha256": "a17565993ca270d31d4c1e99b120291b296a14594b2fa48756cc72627c3d2d06",
       "provenance": {
         "version": 1,
         "recipe": {
           "version": 1,
           "id": "og",
-          "title": "Sovran wallet and feed",
-          "headline": "Sound money meets freedom of expression.",
-          "subtitle": "Payments and conversations in one app.",
+          "title": "Sovran Bitcoin and Cashu wallet",
+          "headline": "Private Bitcoin and ecash, in your pocket.",
+          "subtitle": "Cashu ecash, Lightning, contacts, and independent mints with no Sovran backend.",
           "background": "black",
           "width": 1200,
           "height": 630,
-          "preset": "duo-depth",
-          "phones": [
-            {
-              "captureId": "ios/feed"
-            },
-            {
-              "captureId": "ios/wallet"
-            }
-          ]
+          "preset": "brand",
+          "phones": [],
+          "brand": {
+            "placement": "top-left",
+            "lockup": "wordmark",
+            "scale": 1.4
+          }
         },
-        "recipeSha256": "d302ec8ca6f7ae072338314bf11df98244728feed738cec1b0ef241ec7dacaa6",
+        "recipeSha256": "51d6771cceee768d603080c1cf56034a478950b170db53308b7d3a6a7f057859",
         "draft": false,
-        "disclosure": "App-source matched - native build freshness unverified",
+        "disclosure": "Brand artwork without app captures",
         "imageLabel": null,
         "brand": {
-          "placement": "bottom-left",
+          "placement": "top-left",
           "lockup": "wordmark",
-          "scale": 1
+          "scale": 1.4
         },
-        "appSourceFingerprint": "ee6f95d53c7427bb76f8bfd470d0b6b32f7424cf8e8cfe53755708bfc64aa96e",
-        "captures": [
-          {
-            "captureId": "ios/feed",
-            "canonicalId": "ios/feed",
-            "source": "library",
-            "sha256": "868c6af788011549dd009d59f52965d86f4ea8890fd3da5d4a604a77d52b18ca",
-            "freshness": "current",
-            "evidenceClass": "native-fixture",
-            "captureEvidence": {
-              "scenario": "marketing.screenshots",
-              "occurrence": 1,
-              "stepId": "T32",
-              "sourceFingerprint": "8a3f1fa1cc9d0ce7fdac6b6f99c582a2e3ee86ff27338274a1522588c68fd3ea",
-              "recipeSha256": "56d44d0eadaa6543d2e523b16adbb1a9b666a02495f5af4bfd3a2cda760d26e6",
-              "manifestSha256": "3c7e49c22c9f5a6ea7fcb08b666733dc08976f71858efba1208fbd108f1e0286",
-              "eventsSha256": "11b079aa089bdea4e33499660af70d0f441431c9df8563453036b45788cfbf68",
-              "originalSha256": "7db86b21fdd4e828c6306b1bd06072efd21ade6dbfc1066052accd78db5a4e78",
-              "sessionSha256": "1c3409882a0898b94dcacf96d3ebeb22ac85be91bbb89b40d5dabc44a8bbf683"
-            },
-            "functionalResult": "not-established",
-            "publicationEligibility": "eligible",
-            "publicationReview": "not-established",
-            "frameId": "iphone-17-pro-max",
-            "capturedAt": "2026-11-12T02:16:49.412Z",
-            "run": "2026-11-12T02-11-40-025Z-902ef0bc",
-            "nativeBuild": {
-              "fingerprint": "d51602077f110915e1aec6936856ed12d907da93",
-              "appVersion": "0.1.3",
-              "buildNumber": "1",
-              "gitSha": "27c4c586e9aee26aab2ade4b5ad11a3539a06d8b",
-              "builtAt": "2026-11-12T01:57:25.941Z",
-              "artifactSha256": "4704571dbf1184d0629768a085b1fd7097af00f174fd67446bab5c4a7f79b683"
-            }
-          },
-          {
-            "captureId": "ios/wallet",
-            "canonicalId": "ios/wallet",
-            "source": "library",
-            "sha256": "1fa9abca0b6a8e78dc6a41c3de333badcf32ee70218c1a54341ba9dcb2ba5731",
-            "freshness": "current",
-            "evidenceClass": "native-fixture",
-            "captureEvidence": {
-              "scenario": "store.screenshots",
-              "occurrence": 1,
-              "stepId": "T01",
-              "sourceFingerprint": "f478d6df5d9ba168f6adfd7f80c7698603fd985aab598a5cad9c472e3a603133",
-              "recipeSha256": "a52bc34fb965b292b3cd6a120fcfd6e562f29d09993f54abddb8d45ca6ce5880",
-              "manifestSha256": "a29172ef00eb400c9d682fc620963481e35247dec0bddadbff1a0484c13f35ff",
-              "eventsSha256": "60a87b9d6c8c1c3bb208aa9b18e0d561448f00d2cdd1a6fd68d0c08b997c981b",
-              "originalSha256": "2f3ccbb50c72379ecca06bb2744f85df47fa18042529c63a3482a243eb2feee8",
-              "sessionSha256": "1bc42a95cf4898c1c8678739c67f37dfb54306aa5f801fa014dcac0602d4bce3"
-            },
-            "functionalResult": "not-established",
-            "publicationEligibility": "eligible",
-            "publicationReview": "not-established",
-            "frameId": "iphone-17-pro-max",
-            "capturedAt": "2026-11-12T02:29:26.636Z",
-            "run": "2026-11-12T02-26-40-784Z-41a69cc9",
-            "nativeBuild": {
-              "fingerprint": "d51602077f110915e1aec6936856ed12d907da93",
-              "appVersion": "0.1.3",
-              "buildNumber": "1",
-              "gitSha": "27c4c586e9aee26aab2ade4b5ad11a3539a06d8b",
-              "builtAt": "2026-11-12T01:57:25.941Z",
-              "artifactSha256": "4704571dbf1184d0629768a085b1fd7097af00f174fd67446bab5c4a7f79b683"
-            }
-          }
-        ]
+        "appSourceFingerprint": "8bca8ee801e42b66f43e4406d4906e2466818c4baa14c738c6b95508e643626b",
+        "captures": []
       }
     }
   },
   "images": {
-    "og.png": "5f26d8077feab50143832ee8832e9c50fcd8758916a018d027a0e1b191ea6d4b"
+    "og.png": "a17565993ca270d31d4c1e99b120291b296a14594b2fa48756cc72627c3d2d06"
   }
 }

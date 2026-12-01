@@ -82,7 +82,9 @@ and cropped above the capture's tab bar, so the shipped bytes never contain it.
 Rerun the script after replacing that capture and commit the four files.
 
 `press/website.json` owns the OG scene and its saved output. It is the only
-approved saved website composition: `site/public/social/og.png`.
+approved saved website composition: `site/public/social/og.png`. The selected
+card uses the Sovran wordmark and copy. The two-phone scene remains available
+for future selection once both native captures match the app source.
 
 `site:assets` validates sources, stages the PNG and manifest, verifies dimensions
 and provenance, and replaces only unchanged owned outputs. Failed rendering,
