@@ -43,8 +43,10 @@ const PATCHES_DIR = resolve(__dirname, '..', 'patches');
  */
 const PATCH_SHA256 = '3ddc2e818941754c01661ea98d6c1c60b15432ad54aae546c0ee981eaca0bd6f';
 const PATCHED_FILE_SHA256: Record<string, string> = {
-  'dist/MeltMethodHandler-7IvqU9hi.js': '6da58af3b317a9acce3e5fd8d30935297063eb5131c0c7039df05605807bffca',
-  'dist/MintSwapErrors-Dnz-ViCz.d.ts': 'a789c38701428a10437a24e4bbf7d91416d84bab92e210625095ce156f352532',
+  'dist/MeltMethodHandler-7IvqU9hi.js':
+    '6da58af3b317a9acce3e5fd8d30935297063eb5131c0c7039df05605807bffca',
+  'dist/MintSwapErrors-Dnz-ViCz.d.ts':
+    'a789c38701428a10437a24e4bbf7d91416d84bab92e210625095ce156f352532',
   'dist/adapter.d.ts': '8124c93c23cb9831936e1e3109799b9bbf3681dd107bb8817f73b45cd0fb248e',
   'dist/adapter.js': '47e9d91a5faf4153e669df8596a27db60924b7467a42e43a61de7eb3ae59e499',
   'dist/index-DL94ebwI.d.ts': '89df914d944e17a8bbcee7c091df9ccb88b7fa10c716d13832895c0e263955ee',

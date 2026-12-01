@@ -137,7 +137,7 @@ function fakeMint() {
         removeEventListener(type: string, listener: (event: never) => void) {
           listeners.get(type)?.delete(listener);
         },
-      } as WebSocketLike;
+      };
     },
   };
   return mint;

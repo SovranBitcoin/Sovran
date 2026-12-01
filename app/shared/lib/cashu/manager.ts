@@ -101,10 +101,6 @@ const COCO_TIMED_NAMESPACES = [
   'ext',
 ] as const satisfies readonly (keyof Manager)[];
 
-const MINT_OPERATION_PROCESSOR_OPTIONS = {
-  processIntervalMs: 5000,
-};
-
 const FOREGROUND_GATE_ATTEMPTS = 3;
 const FOREGROUND_GATE_RETRY_MS = 2_000;
 /**
@@ -260,8 +256,6 @@ export function trackSocketCloses(create: WebSocketFactory): {
   };
 }
 
-type PaidMintOwner = Pick<Manager, 'ops' | 'quotes' | 'mint'>;
-
 /**
  * Claim the mint operations whose payment Coco has already seen. Coco publishes
  * nothing for a paid quote it sees paid again, so a claim that failed before it
@@ -269,7 +263,7 @@ type PaidMintOwner = Pick<Manager, 'ops' | 'quotes' | 'mint'>;
  * payment at a trusted mint is refreshed, which asks the mint and then claims.
  */
 async function claimKnownPaidMints(
-  manager: PaidMintOwner,
+  manager: Pick<Manager, 'ops' | 'quotes' | 'mint'>,
   isStopped: () => boolean
 ): Promise<void> {
   for (const { id, mintUrl, quoteId, amount } of await manager.ops.mint.listPending()) {
@@ -291,7 +285,7 @@ async function claimKnownPaidMints(
  */
 export function createWalletForegroundGate(options: {
   appState: ForegroundSignal;
-  manager: Pick<Manager, 'ensureSubscriptions'> & PaidMintOwner;
+  manager: Pick<Manager, 'ensureSubscriptions' | 'ops' | 'quotes' | 'mint'>;
   npcAccount: () => NPCAccountApi | null;
   socketCloses: ReturnType<typeof trackSocketCloses> | null;
   pauseAfterMs?: number;
@@ -1013,7 +1007,7 @@ export class CocoManager {
           webSocketFactory: this.socketCloses?.factory,
           plugins,
           processors: {
-            mintOperationProcessor: MINT_OPERATION_PROCESSOR_OPTIONS,
+            mintOperationProcessor: { processIntervalMs: 5000 },
           },
           outputDataCreator,
         })
