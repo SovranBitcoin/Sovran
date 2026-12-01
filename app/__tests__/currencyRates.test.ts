@@ -42,4 +42,14 @@ describe('formatAmount rates', () => {
       hasPricelist: true,
     });
   });
+
+  it('builds no rate table per amount drawn', () => {
+    const fromEntries = jest.spyOn(Object, 'fromEntries');
+    try {
+      for (let i = 0; i < 50; i += 1) formatAmount({ amount: 12_345, unit: 'usd' });
+      expect(fromEntries).not.toHaveBeenCalled();
+    } finally {
+      fromEntries.mockRestore();
+    }
+  });
 });
