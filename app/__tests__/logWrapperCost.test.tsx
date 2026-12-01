@@ -44,10 +44,10 @@ describe('defineVariants', () => {
     });
     const names = renderer.root
       .findAll((node) => typeof node.type === 'function')
-      .map(
-        (node) =>
-          (node.type as { displayName?: string; name: string }).displayName ?? node.type.name
-      );
+      .map((node) => {
+        const type = node.type as { displayName?: string; name: string };
+        return type.displayName ?? type.name;
+      });
     expect(names).toEqual(['CapabilityProvider', 'Variants(Probe)', 'Flat']);
   });
 });
