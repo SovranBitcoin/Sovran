@@ -35,4 +35,18 @@ describe('date formatters', () => {
     expect(formatRelative(when, 'compact', nowMs)).toBe(monthDay);
     expect(formatRelative(when, 'terse', nowMs)).toBe(monthDay);
   });
+
+  it('keys no formatter by serialising its options on each call', () => {
+    mockLanguage = 'en-US';
+    const stringify = jest.spyOn(JSON, 'stringify');
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        formatDate(when, 'short-date');
+        formatRelative(when, 'terse', nowMs);
+      }
+      expect(stringify).not.toHaveBeenCalled();
+    } finally {
+      stringify.mockRestore();
+    }
+  });
 });

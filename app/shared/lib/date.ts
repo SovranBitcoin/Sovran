@@ -91,19 +91,20 @@ function resolveLocale(): string {
   return deviceTag || userPref || 'en';
 }
 
-const dtCache = new Map<string, Intl.DateTimeFormat>();
+// Formatters by options object, then locale. Every caller passes a module
+// constant, so identity is the key and no options are serialised per call.
+const dtCache = new WeakMap<Intl.DateTimeFormatOptions, Map<string, Intl.DateTimeFormat>>();
 const rtfCache = new Map<string, Intl.RelativeTimeFormat | null>();
+const MONTH_DAY: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
 
 function getDateTimeFormat(
   locale: string,
   options: Intl.DateTimeFormatOptions
 ): Intl.DateTimeFormat {
-  const key = locale + '|' + JSON.stringify(options);
-  let f = dtCache.get(key);
-  if (!f) {
-    f = new Intl.DateTimeFormat(locale, options);
-    dtCache.set(key, f);
-  }
+  let byLocale = dtCache.get(options);
+  if (!byLocale) dtCache.set(options, (byLocale = new Map()));
+  let f = byLocale.get(locale);
+  if (!f) byLocale.set(locale, (f = new Intl.DateTimeFormat(locale, options)));
   return f;
 }
 
@@ -189,9 +190,7 @@ function formatCompactRelative(timestampMs: number, locale: string, nowMs: numbe
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
   if (diff < 2592000) return `${Math.floor(diff / 604800)}w ago`;
-  return getDateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(
-    new Date(timestampMs)
-  );
+  return getDateTimeFormat(locale, MONTH_DAY).format(new Date(timestampMs));
 }
 
 function formatTerseRelative(timestampMs: number, locale: string, nowMs: number): string {
@@ -201,9 +200,7 @@ function formatTerseRelative(timestampMs: number, locale: string, nowMs: number)
   if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
   if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
   if (diff < 2592000) return `${Math.floor(diff / 604800)}w`;
-  return getDateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(
-    new Date(timestampMs)
-  );
+  return getDateTimeFormat(locale, MONTH_DAY).format(new Date(timestampMs));
 }
 
 const sameCalendarDay = (a: Date, b: Date) =>
