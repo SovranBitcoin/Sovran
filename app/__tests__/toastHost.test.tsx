@@ -206,11 +206,11 @@ describe('ToastHost', () => {
     );
   });
 
-  it('keeps an in-progress drag independent of the entrance and exit transforms', () => {
+  it('keeps an in-progress drag independent of the entrance and exit transforms', async () => {
     const r = mountHost();
     showNamed('drag', { durationMs: 'persistent' });
     const detector = r.root.find((node) => (node.type as unknown) === 'GestureDetector');
-    act(() => detector.props.gesture.handlers.onUpdate({ translationY: -24 }));
+    await act(() => detector.props.gesture.handlers.onUpdate({ translationY: -24 }));
     const layout = r.root.find((node) => Boolean(node.props.entering && node.props.exiting));
     expect(StyleSheet.flatten(layout.props.style)?.transform).toBeUndefined();
     expect(
@@ -220,7 +220,7 @@ describe('ToastHost', () => {
         )
       ).length
     ).toBeGreaterThan(0);
-    act(() => detector.props.gesture.handlers.onEnd({ translationY: -24, velocityY: 0 }));
+    await act(() => detector.props.gesture.handlers.onEnd({ translationY: -24, velocityY: 0 }));
     expect(drawn(r, 'drag')).toBe(1);
   });
 
