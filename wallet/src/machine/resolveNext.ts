@@ -25,7 +25,6 @@ import {
   buildChooseAmountFallback,
   buildChooseProofsData,
   buildProofSuggestions,
-  findFullAmountCandidates,
 } from "./amountFallback";
 import { heldNotes } from "../heldNotes";
 import { startSendEcashFlow } from "./flows/send";
@@ -591,19 +590,14 @@ export function resolveNext(
     const fullAmountCandidates = requirement
       ? (availableMethodCandidates ?? [])
       : needsSpendableBalance(destination)
-        ? ctx.preferredMintUrls?.length
-          ? getValidMintCandidates(walletCtx, {
-              preferredMints: ctx.preferredMintUrls,
-              minAmount: amount,
-            })
-          : findFullAmountCandidates(walletCtx, amount, supportedMintUrls)
+        ? getValidMintCandidates(walletCtx, {
+            allowedMints: supportedMintUrls,
+            preferredMints: ctx.preferredMintUrls,
+            minAmount: amount,
+          })
         : [];
-    // When a mint hasn't been chosen yet, auto-pick rather than forcing the
-    // selector. For Lightning melts, honor the preferred mint (else highest
-    // balance) across ALL eligible mints — the user can still change it via
-    // the mint pill on the confirm screen. Ecash sends keep the stricter
-    // single-candidate shortcut, since the chosen mint determines which mint's
-    // tokens are handed out.
+    // With no chosen mint, Lightning can default to an eligible candidate.
+    // Ecash skips the picker only when a single mint can send that amount.
     let autoPick: MintCandidate | undefined;
     if (
       needsSpendableBalance(destination) &&

@@ -36,6 +36,7 @@ export interface SeedKeyset {
   unit: string;
   /** NUT-02 `input_fee_ppk`. */
   feePpk?: number;
+  versionByte?: 0 | 1 | 2;
   denominations?: readonly number[];
   /** NUT-02 `final_expiry`, in unix seconds. */
   finalExpiry?: number;
@@ -61,6 +62,8 @@ export async function seedCoco(input: {
   mintUpdatedAtSec: number;
   keysets: Record<string, SeedKeyset>;
   proofs: readonly SeedProof[];
+  nut11?: boolean;
+  meltBolt11?: boolean;
   /** Coco's watchers and processors, as the app runs them. Off unless asked for. */
   watchers?: "running";
 }): Promise<SeededCoco> {
@@ -71,8 +74,14 @@ export async function seedCoco(input: {
     version: "test",
     contact: [],
     nuts: {
+      ...(input.nut11 && { "11": { supported: true } }),
       "4": { methods: [], disabled: false },
-      "5": { methods: [], disabled: false },
+      "5": {
+        methods: input.meltBolt11
+          ? [{ method: "bolt11", unit: "sat", method_name: null, min_amount: null, max_amount: null }]
+          : [],
+        disabled: false,
+      },
     },
   };
   await repos.mintRepository.addNewMint({
@@ -93,12 +102,15 @@ export async function seedCoco(input: {
       (keyset.denominations ?? BINARY_DENOMINATIONS).map((amount, i) => [
         String(amount),
         // Offset per keyset so two keysets of one unit and fee still differ.
-        PUBKEYS[(i + index) % PUBKEYS.length]!,
+        keyset.versionByte === 2
+          ? "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb"
+          : PUBKEYS[(i + index) % PUBKEYS.length]!,
       ]),
     );
     const id = deriveKeysetId(keypairs, {
       unit: keyset.unit,
       input_fee_ppk: feePpk,
+      versionByte: keyset.versionByte,
     });
     keysetIds[name] = id;
     if (keyset.stored === false) continue;

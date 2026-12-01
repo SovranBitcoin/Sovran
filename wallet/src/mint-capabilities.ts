@@ -262,16 +262,14 @@ export function deriveMintMethodSupportFromInfo(
 }
 
 /**
- * Display order for mint pickers: available mints first, then below-minimum
- * mints (lowest minimum first), then other disabled mints. Remaining ties use
- * descending balance, then incoming (trusted) order. This is THE sort
- * for every "Select Mint" list — the machine's synchronous fallback rows
- * and the async enriched rows both use it, so unchanged capabilities keep
- * the same order when enrichment finishes.
+ * Available mints first, optionally ranked by recent picks. Below-minimum
+ * mints follow by ascending minimum, then the other disabled mints.
+ * Both initial and enriched rows use balance to break remaining ties.
  */
 export function compareMintDisplayOrder(
-  a: Pick<MintCandidate, "status" | "balance" | "reason">,
-  b: Pick<MintCandidate, "status" | "balance" | "reason">,
+  a: Pick<MintCandidate, "mintUrl" | "status" | "balance" | "reason">,
+  b: Pick<MintCandidate, "mintUrl" | "status" | "balance" | "reason">,
+  recentMintUrls?: readonly string[],
 ): number {
   const aDisabled = a.status === "disabled";
   const bDisabled = b.status === "disabled";
@@ -280,6 +278,15 @@ export function compareMintDisplayOrder(
     const aNotPreferred = a.reason?.code === "MINT_NOT_PREFERRED";
     const bNotPreferred = b.reason?.code === "MINT_NOT_PREFERRED";
     if (aNotPreferred !== bNotPreferred) return aNotPreferred ? 1 : -1;
+    if (recentMintUrls?.length) {
+      const aRank = recentMintUrls.indexOf(a.mintUrl);
+      const bRank = recentMintUrls.indexOf(b.mintUrl);
+      if (aRank !== bRank) {
+        if (aRank === -1) return 1;
+        if (bRank === -1) return -1;
+        return aRank - bRank;
+      }
+    }
   }
   if (aDisabled && bDisabled) {
     const aBelowMin = a.reason?.code === "AMOUNT_BELOW_MINT_MIN";
@@ -372,10 +379,13 @@ export function pickMintForUnit(
   recent: readonly string[] = [],
 ): string | null {
   const normalized = normalizeUnit(unit);
-  const candidates = mints.filter((mint) =>
-    deriveSupportedUnitsFromInfo(mint.mintInfo, mint.keysetUnits).includes(
-      normalized,
-    ),
+  const candidates = mints.filter(
+    (mint) =>
+      (mint.keysetUnits == null ||
+        mint.keysetUnits.some((unit) => normalizeUnit(unit) === normalized)) &&
+      deriveSupportedUnitsFromInfo(mint.mintInfo, mint.keysetUnits).includes(
+        normalized,
+      ),
   );
   if (candidates.length === 0) {
     return null;

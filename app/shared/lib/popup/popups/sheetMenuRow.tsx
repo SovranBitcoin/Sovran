@@ -13,7 +13,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { withAlpha } from '@/shared/lib/color';
 import { cn } from '@/shared/lib/classNames';
-import { injectParts } from '@/shared/lib/injectParts';
+import { createPartInjector } from '@/shared/lib/injectParts';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { SELECTION_HAPTICS } from '@/shared/ui/primitives/Haptics';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
@@ -67,7 +67,7 @@ export function MenuItem({
       )}
       style={[{ borderCurve: 'continuous' }, feedback]}
       {...rest}>
-      {injectParts(children, [SheetMenuRowContent], { variant })}
+      {injectMenuContent(children, { variant })}
     </AnimatedPressable>
   );
 }
@@ -164,3 +164,5 @@ export function MenuRowTint({
     </View>
   );
 }
+
+const injectMenuContent = createPartInjector(SheetMenuRowContent);

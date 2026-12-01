@@ -122,6 +122,18 @@ it('keeps the mint an older install had selected', () => {
   expect(selected()).toBe(MINIBITS);
 });
 
+it('uses the highest balance when switching units and no explicit pick fits', () => {
+  useMintStore.setState({
+    selectedMint: COINOS,
+    recentMints: [DOLLARS],
+    activeUnit: 'usd',
+  });
+  mockBalances[MINIBITS] = { sat: { total: 1000 } };
+  const unit = open();
+  unit('sat');
+  expect(selected()).toBe(MINIBITS);
+});
+
 it('keeps each mint once, newest first, and a bounded number', () => {
   pick(MINIBITS);
   pick(COINOS);

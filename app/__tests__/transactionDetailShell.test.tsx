@@ -39,7 +39,7 @@ jest.mock('@/shared/ui/composed/ContactRow', () => ({
   },
 }));
 // The QR placeholder cycles pre-encoded junk frames from a Reanimated frame
-// callback; this node probe only needs the hooks to exist.
+// callback; this test only needs the hooks to exist.
 jest.mock('react-native-reanimated', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -78,12 +78,12 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('wallet', () => ({
   parseNip05Identifier: jest.requireActual('wallet').parseNip05Identifier,
   getCounterparty: () => mockCounterparty,
-  // The title resolver is covered by wallet's own unit tests; this probe only
-  // needs the shell to get A title so the header renders.
+  // The title resolver is covered by wallet's own unit tests; this test only
+  // needs the shell to get a title so the header renders.
   transactionHeaderTitle: (...args: unknown[]) => mockHeaderTitle(...args),
 }));
-// The shared identity resolver reaches the whole nostr data layer; this probe
-// only cares about the scroll/timeline spine, so it stands in for the answer.
+// The shared identity resolver reaches the whole nostr data layer; the test
+// only exercises the scroll and timeline, so it stands in for the answer.
 jest.mock('@/features/transactions/lib/transactionIdentity', () => ({
   transactionIdentitySnapshot: () => mockCounterparty ?? undefined,
   useTransactionIdentity: () => undefined,
@@ -188,21 +188,7 @@ jest.mock('@/features/transactions/components/detail/timeline', () => ({
 jest.mock('@/features/transactions/components/CounterpartyTransactions', () => ({
   CounterpartyTransactions: () => <view data-testid="related-transactions" />,
 }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => {
-  const ReactActual = jest.requireActual<typeof import('react')>('react');
-  return {
-    E2EToastProbe: () => ReactActual.createElement('div', { testID: 'e2e-toast-probe-host' }),
-  };
-});
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => {
-  const ReactActual = jest.requireActual<typeof import('react')>('react');
-  return {
-    E2EActionMenuProbe: () =>
-      ReactActual.createElement('div', { testID: 'e2e-action-menu-probe-host' }),
-  };
-});
-
-describe('TransactionDetailShell device probe', () => {
+describe('TransactionDetailShell', () => {
   // The blank-QR placeholder reshuffles on an interval; keep it off the real
   // clock so no state update lands after the test has finished.
   beforeAll(() => jest.useFakeTimers());
@@ -229,10 +215,7 @@ describe('TransactionDetailShell device probe', () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(
-        <TransactionDetailShell
-          screenName="SendTokenScreen"
-          testID="identity-handoff"
-          footer={null}>
+        <TransactionDetailShell screenName="SendTokenScreen" footer={null}>
           <view />
         </TransactionDetailShell>
       );
@@ -260,7 +243,6 @@ describe('TransactionDetailShell device probe', () => {
       const detail = (key?: string, cancelling = false) => (
         <TransactionDetailShell
           screenName="SendTokenScreen"
-          testID="scroll-fixture"
           entry={pendingSend as never}
           footer={null}
           timelineFocusKey={key}
@@ -329,7 +311,6 @@ describe('TransactionDetailShell device probe', () => {
       renderer = TestRenderer.create(
         <TransactionDetailShell
           screenName="LightningSendScreen"
-          testID="title-follows-timeline"
           entry={entry as never}
           footer={null}>
           <view />
@@ -357,7 +338,6 @@ describe('TransactionDetailShell device probe', () => {
     const detail = (data: string) => (
       <TransactionDetailShell
         screenName="SendTokenScreen"
-        testID="known-detail"
         entry={entry as never}
         footer={<view data-testid="detail-footer" />}
         beforeStatus={<PaymentInfo unit="sat" data={data} copyTarget="token" />}>
@@ -368,9 +348,6 @@ describe('TransactionDetailShell device probe', () => {
     act(() => {
       renderer = TestRenderer.create(detail(''));
     });
-    expect(
-      renderer.root.find((node) => node.type === 'view' && node.props.testID === 'known-detail')
-    ).toBeTruthy();
     expect(renderer.root.findByProps({ 'data-testid': 'known-details' })).toBeTruthy();
     act(() => {
       renderer.root.findByProps({ testID: 'transaction-counterparty-profile' }).props.onPress();
@@ -393,58 +370,5 @@ describe('TransactionDetailShell device probe', () => {
     expect(renderer.root.findByProps({ 'data-testid': 'encoded-qr' })).toBeTruthy();
     expect(renderer.root.findAllByProps({ testID: 'payment-info-qr-placeholder' })).toHaveLength(0);
     act(() => renderer.unmount());
-  });
-
-  it('binds the safe JSON value to transaction-probe-${txRef}', async () => {
-    const entry = {
-      id: 'receive-1',
-      type: 'receive' as const,
-      amount: 50,
-      unit: 'sat',
-      mintUrl: 'https://mint.sovran.money',
-      state: 'finalized',
-      token: 'cashuB-never-expose-me',
-    };
-    let renderer: TestRenderer.ReactTestRenderer;
-
-    await act(async () => {
-      renderer = TestRenderer.create(
-        <TransactionDetailShell
-          screenName="ReceiveTokenScreen"
-          testID="receive-token-id-receive-1"
-          entry={entry as never}
-          source="Paste"
-          footer={null}>
-          <></>
-        </TransactionDetailShell>
-      );
-    });
-
-    const probe = renderer!.root.find(
-      (node) => node.type === 'view' && node.props.testID === 'transaction-probe-receive-1'
-    );
-    const routeReady = renderer!.root.find(
-      (node) => node.type === 'view' && node.props.testID === 'receive-token-id-receive-1'
-    );
-    expect(renderer!.root.findByProps({ testID: 'e2e-toast-probe-host' })).toBeDefined();
-    expect(renderer!.root.findByProps({ testID: 'e2e-action-menu-probe-host' })).toBeDefined();
-    expect(routeReady.props.accessible).toBe(true);
-    expect(routeReady.props.accessibilityRole).toBe('text');
-    expect(routeReady.props.accessibilityLabel).toBe('Transaction detail ready');
-    expect(routeReady.props.importantForAccessibility).toBe('yes');
-    expect(routeReady.props.collapsable).toBe(false);
-    expect(routeReady.props.pointerEvents).toBe('none');
-    expect(routeReady.children).toEqual([]);
-    expect(JSON.parse(probe.props.accessibilityValue.text)).toEqual({
-      direction: 'in',
-      amount: 50,
-      unit: 'sat',
-      mintHost: 'mint.sovran.money',
-      status: 'finalized',
-      source: 'paste',
-      lock: 'none',
-      reclaim: 'none',
-    });
-    expect(probe.props.accessibilityValue.text).not.toContain('cashuB');
   });
 });

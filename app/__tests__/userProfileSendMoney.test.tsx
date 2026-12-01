@@ -54,7 +54,6 @@ jest.mock('@/shared/ui/composed/CircleActionButton', () => ({}));
 jest.mock('@/shared/ui/composed/CapsuleButton', () => ({}));
 jest.mock('@/shared/ui/composed/SkeletonExitShimmer', () => ({}));
 jest.mock('@/shared/stores/global/mintMetadataStore', () => ({}));
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({}));
 jest.mock('@/runtime/WalletProjection', () => ({}));
 jest.mock('@/shared/hooks/useModerationActions', () => ({}));
 jest.mock('@/shared/ui/composed/ScreenHeaderAction', () => ({}));

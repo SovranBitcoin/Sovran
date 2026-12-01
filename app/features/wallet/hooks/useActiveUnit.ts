@@ -28,11 +28,9 @@ interface ActiveUnitState {
   /** Raw unit write — no mint coordination. For sync effects, not user picks. */
   setUnit: (unit: ActiveUnit) => void;
   /**
-   * User-initiated unit pick: sets the unit AND, when the preferred mint
-   * doesn't support it, follows with the highest-balance (in that unit)
-   * trusted mint that does — so the wallet never assumes the current mint
-   * can serve the chosen unit. Only mints on the unit's side of the testnut
-   * split are candidates: picking `usd` never lands on a testnut mint.
+   * Sets the unit and selects the most recently picked trusted mint that
+   * supports it, falling back to balance in that unit. Only mints on the
+   * chosen side of the testnut split are candidates.
    */
   selectUnit: (unit: ActiveUnit) => void;
 }
@@ -141,8 +139,8 @@ export function useActiveUnit(): ActiveUnitState {
         (mint) => isTestnutMint(mint.mintUrl) === isTestnutUnit(next)
       );
       const { selectedMint: preferredUrl, recentMints } = useMintStore.getState();
-      // The mint picked last that fits; then the one already showing (unless it
-      // was only chosen for a unit since left); then the highest balance.
+      // The latest pick that fits, or the highest balance. Older installs
+      // without pick history use their saved selection as their first pick.
       const balanceByMint = Object.fromEntries(
         Object.entries(balances.byMintAndUnit ?? {}).map(([url, byUnit]) => [
           url,
@@ -157,7 +155,7 @@ export function useActiveUnit(): ActiveUnitState {
         })),
         nextReal,
         balanceByMint,
-        preferredUrl ? [...recentMints, preferredUrl] : recentMints
+        recentMints.length === 0 && preferredUrl ? [preferredUrl] : recentMints
       );
       if (!target || target === preferredUrl) return;
       walletLog.info('wallet.unit.mint_followed_unit', {

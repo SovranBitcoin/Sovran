@@ -13,7 +13,9 @@ import { generateWebsiteAssets, websiteAssetStatus } from './website-assets.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sharp = createRequire(import.meta.url)('sharp');
-const config = JSON.parse(await readFile(join(root, 'press/website.json'), 'utf8'));
+const publicConfig = JSON.parse(await readFile(join(root, 'press/website.json'), 'utf8'));
+const config = structuredClone(publicConfig);
+config.recipes[0].scene = 'hero';
 
 test('website selection is only OG, and named scene edits feed both consumers', () => {
   assert.deepEqual(websiteRecipes(config).map(entry => entry.output), ['social/og.png']);
@@ -79,6 +81,19 @@ test('current sources produce one raster, matching provenance and hashes; check 
   await generateWebsiteAssets({ repoRoot });
   assert.notDeepEqual(await readFile(join(repoRoot, 'site/public/social/manifest.json')), before);
   assert.equal((await websiteAssetStatus(repoRoot)).outputs[0].current, true);
+});
+
+test('the public brand card remains current when app source changes and records no native captures', async t => {
+  const { repoRoot, put } = await fixture(t);
+  await put('press/website.json', publicConfig);
+  await generateWebsiteAssets({ repoRoot });
+  await put('app/source.ts', 'export const fixture = 2;');
+  const { manifest, outputs } = await websiteAssetStatus(repoRoot);
+  assert.equal(outputs[0].current, true);
+  assert.deepEqual(manifest.outputs['social/og.png'].provenance.captures, []);
+  const wordmark = 'app/assets/brand/generated/wordmark-lockup/white-on-transparent/artwork.svg';
+  await put(wordmark, '<svg viewBox="0 0 1 1"></svg>');
+  assert.equal((await websiteAssetStatus(repoRoot)).outputs[0].current, false);
 });
 
 test('unrelated capture updates do not invalidate or rewrite the selected output', async t => {

@@ -33,6 +33,7 @@ import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { MintIcon } from '@/shared/ui/composed/MintIcon';
 import {
   RowStatsAccent,
+  PersonSearchStats,
   RowStatsAccentSkeleton,
   RowStatsAccentSpacer,
   STAT_ICONS,
@@ -40,6 +41,8 @@ import {
   STAT_COLOR_ERROR,
   type RowStat,
 } from '@/shared/ui/composed/RowStatsAccent';
+import { useNip05Verification, type Nip05State } from '@/shared/hooks/useNip05Verification';
+import { nip05Presentation } from '@/shared/ui/composed/Nip05Identity';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { formatCompact, formatRate } from '@/shared/lib/number';
 import { resolveIdentityName } from '@/shared/lib/identity';
@@ -281,7 +284,7 @@ interface ContactRowProps {
   subtitle?: string | ReactNode | null;
   hideMetadata?: boolean;
   /**
-   * For a list of people whose rows show the NIP-05 / stats line. Every Nostr
+   * For search results whose rows show a NIP-05 or stats line. Each
    * row then keeps that line's height from its first frame: a fixed-size
    * skeleton while the profile is still loading, the pills when they exist,
    * an empty line of the same height when the person has neither. Without it
@@ -289,6 +292,8 @@ interface ContactRowProps {
    * down. Default `false`: rows elsewhere are unchanged.
    */
   reserveAccentLine?: boolean;
+  /** When the parent knows the verdict, the whole row can announce it on focus. */
+  nip05State?: Nip05State;
 
   /** Declarative stat picker. Omit to use the kind's default. Order preserved,
    *  stats with no data drop out silently. */
@@ -479,21 +484,8 @@ function resolveSubtitle(ids: Identity[]): string | undefined {
  *  "nobody followed them" and "nobody looked" are different facts. */
 const UNMEASURED = '—';
 
-/**
- * The operator's two stats, as one thing.
- *
- * Reputation and reach describe the SAME person and are read in the same pass,
- * so they have to appear and disappear together — a row showing the shield and
- * no follower count made the reader decide whether the missing pill meant zero
- * or meant nobody had looked, and they cannot tell. Both were gated on a
- * truthy value, which dropped a measured zero exactly as if it were unknown.
- *
- * So: the pair is present whenever EITHER half has been measured, a measured
- * zero prints as `0`, and a half nobody resolved prints `—` beside its own
- * icon. nagg distinguishes `null` (it could not resolve the operator's reach)
- * from `0` (it counted, and the answer was none), and this is where that
- * distinction earns its keep.
- */
+/** Detailed mint and contact rows pair these figures. Progressive search results
+ * render each measured value as it arrives in its own column. */
 function operatorStats(
   nostr: NostrIdentity | undefined,
   mintStats: MintStatFields | undefined,
@@ -524,7 +516,8 @@ function buildStats(
   ids: Identity[],
   keys: readonly StatKey[],
   tints: { warning: string; success: string },
-  cachedOperator: CachedOperatorStats | undefined
+  cachedOperator: CachedOperatorStats | undefined,
+  measuredOnly: boolean
 ): RowStat[] {
   const mintStats = find(ids, 'mint')?.stats;
   const nostr = find(ids, 'nostr');
@@ -585,8 +578,8 @@ function buildStats(
         }
         break;
       case 'reputation': {
-        if (!operator.known) break;
         const r = operator.reputation;
+        if (!operator.known || (measuredOnly && r === undefined)) break;
         out.push(
           r === undefined
             ? {
@@ -605,8 +598,8 @@ function buildStats(
         break;
       }
       case 'followers': {
-        if (!operator.known) break;
         const f = operator.followers;
+        if (!operator.known || (measuredOnly && f === undefined)) break;
         out.push(
           f === undefined
             ? {
@@ -637,12 +630,21 @@ function buildStats(
 
 // ---------------------------------------------------------------------------
 
+/** A search hit keeps its measured facts visible while the rest of its identity arrives. */
+export function PersonSearchResultRow(
+  props: Pick<ContactRowProps, 'onPress' | 'testID' | 'titleTrailing'> & { identity: NostrIdentity }
+) {
+  const { state } = useNip05Verification(props.identity.profile?.nip05, props.identity.pubkey);
+  return <ContactRow {...props} reserveAccentLine nip05State={state} />;
+}
+
 export function ContactRow({
   identity,
   titleTrailing,
   subtitle: subtitleOverride,
   hideMetadata = false,
   reserveAccentLine = false,
+  nip05State,
   stats: statsOverride,
   selectable = false,
   selected = false,
@@ -677,6 +679,16 @@ export function ContactRow({
   const geohash = find(identities, 'geohash');
 
   const resolvedLoading = loading ?? nostr?.isLoadingProfile ?? false;
+  const holdsAccentLine = reserveAccentLine && !hideMetadata;
+  const peopleSearch = holdsAccentLine && primary.kind === 'nostr' && !mint;
+  const loadingTitle =
+    resolvedLoading &&
+    !(
+      peopleSearch &&
+      (nostr?.profile?.displayName?.trim() ||
+        nostr?.profile?.display_name?.trim() ||
+        nostr?.profile?.name?.trim())
+    );
   const cachedOperator = useCachedProfileStats(nostr?.pubkey);
 
   // ---- Leading ----------------------------------------------------------
@@ -727,14 +739,14 @@ export function ContactRow({
   // *skeleton* (a node title bypasses the placeholder, which would otherwise
   // leak the deterministic word-pair name as a fake "loaded" name).
   let titleNode: string | ReactNode | undefined = name;
-  if (!resolvedLoading && !name && titleFallback) {
+  if (!loadingTitle && !name && titleFallback) {
     // A nameless row shows its full identifier, shortened only on screen.
     titleNode = (
       <Text size={16} bold numberOfLines={1} ellipsizeMode="middle" color={foreground}>
         {titleFallback}
       </Text>
     );
-  } else if (!resolvedLoading && titleTrailing != null && name) {
+  } else if (!loadingTitle && titleTrailing != null && name) {
     // Name on the left (ellipsizes), titleTrailing pinned to the right edge of
     // the title column.
     titleNode = (
@@ -789,47 +801,41 @@ export function ContactRow({
   // ---- Accent (stats + NIP-05) -----------------------------------------
 
   const statKeys = statsOverride ?? DEFAULT_STATS_BY_KIND[primary.kind];
-  const statList: RowStat[] =
-    hideMetadata || resolvedLoading
-      ? []
-      : buildStats(identities, statKeys, { warning, success }, cachedOperator);
-
-  // While loading, a row that will show an inline stats accent once loaded must
-  // reserve that line's height or the row grows when the pills arrive. Gate to
-  // mint rows (which reliably show a score/audit pill) and callers that asked
-  // for explicit stats — nostr rows often have no accent, so reserving theirs
-  // would over-shoot and shift the other way. Plain contact/ble/geohash
-  // skeletons are unaffected.
-  // A people list that opted in (`reserveAccentLine`) holds the line for its
-  // Nostr rows in every state, so there is no over-shoot to fear: the row is
-  // the same height loading, with pills, and with nothing to show.
-  const holdsAccentLine = reserveAccentLine && !!nostr && !mint && !hideMetadata;
-  const reserveAccent =
-    resolvedLoading &&
-    !hideMetadata &&
-    (!!mint || (statsOverride != null && statsOverride.length > 0) || holdsAccentLine);
-
+  const showMetadata = !hideMetadata && (peopleSearch || !resolvedLoading);
+  const statList = showMetadata
+    ? buildStats(identities, statKeys, { warning, success }, cachedOperator, peopleSearch)
+    : [];
   const nip05 =
-    !hideMetadata && !resolvedLoading && nostr?.profile?.nip05
-      ? { handle: nostr.profile.nip05, pubkey: nostr.pubkey }
+    showMetadata && nostr?.profile?.nip05
+      ? { handle: nostr.profile.nip05, pubkey: nostr.pubkey, state: nip05State }
       : undefined;
   const accentIsEmpty = statList.length === 0 && !nip05 && !disabledReason;
-  const accentNode = reserveAccent ? (
-    <RowStatsAccentSkeleton seed={seed} />
-  ) : holdsAccentLine && accentIsEmpty ? (
-    <RowStatsAccentSpacer />
-  ) : (
-    // Key by mintUrl so a FlashList cell recycled from mint A→B remounts the
-    // stat pills (fresh first-render → no spurious roll); a same-mint
-    // cached→live value change keeps the key stable and animates.
-    <RowStatsAccent
-      key={mint?.mintUrl ?? seed}
-      stats={statList}
-      note={disabledReason}
-      nip05={nip05}
-      animate={animate && !!mint}
-    />
-  );
+  const reserveAccent =
+    resolvedLoading && !hideMetadata && (!!mint || !!statsOverride?.length || holdsAccentLine);
+  const accentNode =
+    peopleSearch && !disabledReason ? (
+      <PersonSearchStats
+        stats={statList}
+        nip05={nip05}
+        loading={loadingTitle && accentIsEmpty}
+        seed={seed}
+      />
+    ) : reserveAccent ? (
+      <RowStatsAccentSkeleton seed={seed} />
+    ) : holdsAccentLine && accentIsEmpty ? (
+      <RowStatsAccentSpacer />
+    ) : (
+      // Key by mintUrl so a FlashList cell recycled from mint A→B remounts the
+      // stat pills (fresh first-render → no spurious roll); a same-mint
+      // cached→live value change keeps the key stable and animates.
+      <RowStatsAccent
+        key={mint?.mintUrl ?? seed}
+        stats={statList}
+        note={disabledReason}
+        nip05={nip05}
+        animate={animate && !!mint}
+      />
+    );
 
   // ---- Trailing ---------------------------------------------------------
 
@@ -892,7 +898,7 @@ export function ContactRow({
       iconCircle={leadingNode ? undefined : iconCircleProp}
       title={titleNode}
       titlePlaceholder={titlePlaceholder}
-      subtitle={subtitleNode}
+      subtitle={peopleSearch && subtitleNode == null ? null : subtitleNode}
       subtitlePlaceholder={subtitlePlaceholder}
       accent={accentNode}
       accentPosition={accentPosition}
@@ -900,10 +906,23 @@ export function ContactRow({
       trailingInteractive={trailingInteractive && trailingNode != null}
       onPress={effectivePress}
       haptics={onPress || !selectable ? undefined : TOGGLE_ROW_HAPTICS}
-      loading={resolvedLoading}
+      loading={loadingTitle}
       disabled={disabled}
       selected={selectable ? Boolean(selected) : undefined}
-      accessibilityLabel={name}
+      accessibilityLabel={
+        holdsAccentLine
+          ? [
+              loadingTitle ? 'Loading result' : name,
+              typeof subtitleNode === 'string' && subtitleNode !== name ? subtitleNode : undefined,
+              nip05 && nip05State
+                ? `${nip05.handle}. ${nip05Presentation(nip05State.status, foreground).label}`
+                : undefined,
+              ...statList.map((stat) => stat.accessibilityLabel),
+            ]
+              .filter(Boolean)
+              .join('. ')
+          : name
+      }
       testID={testID}
     />
   );

@@ -64,7 +64,6 @@ jest.mock('@/shared/ui/composed/Section', () => ({
 }));
 jest.mock('@/shared/ui/composed/UnderlineTabs', () => ({ UnderlineTabs: () => null }));
 jest.mock('@/shared/blocks/status', () => ({ LoadingIndicator: () => null }));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: () => null }));
 jest.mock('assets/icons', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {

@@ -3,7 +3,7 @@ import { Platform, Text as RNText, TextInput, View as RNView } from 'react-nativ
 
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { cn } from '@/shared/lib/classNames';
-import { injectParts } from '@/shared/lib/injectParts';
+import { createPartInjector } from '@/shared/lib/injectParts';
 import { Pressable } from './Pressable';
 import { Switch } from './Switch';
 import { SELECTION_HAPTICS } from './Haptics';
@@ -28,7 +28,7 @@ export function TextField({
 }: ViewProps & { isDisabled?: boolean }) {
   return (
     <RNView className={cn('gap-1.5', className)} {...rest}>
-      {injectParts(children, [LabelRoot, Input, Description], {
+      {injectField(children, {
         inField: true,
         fieldDisabled: isDisabled,
       })}
@@ -167,7 +167,7 @@ function ControlFieldRoot({
       haptics={SELECTION_HAPTICS}
       onPress={() => onSelectedChange?.(!isSelected)}
       {...rest}>
-      {injectParts(children, [ControlFieldIndicator], { isSelected, onSelectedChange })}
+      {injectIndicator(children, { isSelected, onSelectedChange })}
     </Pressable>
   );
 }
@@ -198,7 +198,7 @@ function RadioGroupRoot({
 }: ViewProps & { value?: string; onValueChange?: (value: string) => void }) {
   return (
     <RNView accessibilityRole="radiogroup" className={cn('gap-3', className)} {...rest}>
-      {injectParts(children, [RadioGroupItem], { groupValue: value, onValueChange })}
+      {injectRadioItem(children, { groupValue: value, onValueChange })}
     </RNView>
   );
 }
@@ -244,3 +244,9 @@ function RadioGroupItem({
 }
 
 export const RadioGroup = Object.assign(RadioGroupRoot, { Item: RadioGroupItem });
+
+const injectField = createPartInjector(LabelRoot, Input, Description);
+
+const injectIndicator = createPartInjector(ControlFieldIndicator);
+
+const injectRadioItem = createPartInjector(RadioGroupItem);

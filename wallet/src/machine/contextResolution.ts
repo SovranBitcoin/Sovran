@@ -1,6 +1,7 @@
 import {
   accountMintCandidates,
   buildMethodAwareMintCandidates,
+  compareMintDisplayOrder,
   createAmountEntryMethodContext,
 } from "../mint-capabilities";
 import { localizeReason } from "../formatting/locales";
@@ -18,7 +19,6 @@ import {
   buildChooseAmountFallback,
   buildChooseProofsData,
   buildProofSuggestions,
-  findFullAmountCandidates,
 } from "./amountFallback";
 import {
   buildMethodCandidates,
@@ -52,6 +52,7 @@ function buildSelectMintRedirect(
   destination: Destination,
   candidates: MintCandidate[],
   amount: number | undefined,
+  recentMintUrls?: readonly string[],
 ): FlowTransitionResult<"selectMint"> {
   const requirement = methodRequirementForDestination(
     destination,
@@ -66,12 +67,16 @@ function buildSelectMintRedirect(
       ? hideMethodUnsupportedCandidates(candidates)
       : candidates,
   );
+  if (recentMintUrls?.length) {
+    finalCandidates.sort((a, b) => compareMintDisplayOrder(a, b, recentMintUrls));
+  }
 
   const result: FlowTransitionResult<"selectMint"> = {
     step: "selectMint",
     context: { ...ctx, destination },
     data: {
       candidates: finalCandidates,
+      ...(recentMintUrls?.length ? { recentMintUrls } : {}),
       supportedMintUrls: ctx.supportedMintUrls,
       amount,
       unit: ctx.unit,
@@ -99,6 +104,7 @@ function revalidateMintForAmount(
   amount: number,
 ): RevalidateResult {
   const currentMint = ctx.mintUrl;
+  const recentAlternatives = currentMint ? walletCtx.recentMintUrls : undefined;
   const requirement = methodRequirementForDestination(
     destination,
     ctx,
@@ -151,17 +157,13 @@ function revalidateMintForAmount(
           destination,
           methodCandidates,
           amount,
+          recentAlternatives,
         ),
       };
     }
 
-    if (
-      requirement.method === "bolt11" &&
-      hasOnlyBalanceFailures(methodCandidates)
-    ) {
-      // If the method is supported but the amount is too high, offer nearby
-      // proof amounts instead of reporting method incompatibility.
-    } else {
+    // For Lightning, balance failures fall through to nearby amount suggestions.
+    if (requirement.method !== "bolt11" || !hasOnlyBalanceFailures(methodCandidates)) {
       const reason = methodCandidates.find(
         (candidate) => candidate.reason,
       )?.reason;
@@ -189,17 +191,12 @@ function revalidateMintForAmount(
     }
   }
 
-  const selection = selectMint(walletCtx, {
+  const selectionConfig = {
     allowedMints: ctx.supportedMintUrls,
     preferredMints: ctx.preferredMintUrls,
     minAmount: amount,
-  });
-  const fullAmountCandidates = ctx.preferredMintUrls?.length
-    ? getValidMintCandidates(walletCtx, {
-        preferredMints: ctx.preferredMintUrls,
-        minAmount: amount,
-      })
-    : findFullAmountCandidates(walletCtx, amount, ctx.supportedMintUrls);
+  };
+  const selection = selectMint(walletCtx, selectionConfig);
   switch (selection.type) {
     case "selected":
       if (currentMint && selection.mintUrl !== currentMint) {
@@ -209,10 +206,9 @@ function revalidateMintForAmount(
             ctx,
             walletCtx,
             destination,
-            fullAmountCandidates.length > 0
-              ? fullAmountCandidates
-              : [{ mintUrl: selection.mintUrl, balance: selection.balance }],
+            getValidMintCandidates(walletCtx, selectionConfig),
             amount,
+            recentAlternatives,
           ),
         };
       }
@@ -226,6 +222,7 @@ function revalidateMintForAmount(
           destination,
           selection.validMints,
           amount,
+          recentAlternatives,
         ),
       };
     case "noValidMint": {
@@ -373,12 +370,31 @@ export function requestMintSelector(
     event.scope === "selected"
       ? scopedCandidates
       : accountMintCandidates(walletCtx, scopedCandidates);
+  const recentAlternatives =
+    !skipBalanceFilter &&
+    ctx.destination &&
+    ctx.mintUrl &&
+    amount != null &&
+    !isMintValidForFlow(
+      ctx.mintUrl,
+      walletCtx,
+      amount,
+      ctx.supportedMintUrls,
+      ctx.destination,
+      ctx,
+    )
+      ? walletCtx.recentMintUrls
+      : undefined;
+  if (recentAlternatives?.length) {
+    finalCandidates.sort((a, b) => compareMintDisplayOrder(a, b, recentAlternatives));
+  }
 
   return {
     step: "selectMint",
     context: ctx,
     data: {
       candidates: finalCandidates,
+      ...(recentAlternatives?.length ? { recentMintUrls: recentAlternatives } : {}),
       supportedMintUrls: ctx.supportedMintUrls,
       amount,
       unit: ctx.unit,

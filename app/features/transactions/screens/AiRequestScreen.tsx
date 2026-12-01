@@ -149,10 +149,7 @@ export function AiRequestScreen({ groupId }: Props) {
   );
 
   return (
-    <TransactionDetailShell
-      screenName="AiRequestScreen"
-      testID={`ai-request-id-${group.groupId}`}
-      footer={null}>
+    <TransactionDetailShell screenName="AiRequestScreen" footer={null}>
       <VStack className="gap-3">
         <HStack className="items-center justify-between p-5 pb-0 pt-0">
           <VStack>

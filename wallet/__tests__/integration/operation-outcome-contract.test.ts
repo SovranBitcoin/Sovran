@@ -418,6 +418,54 @@ describe("send: executeSend against a real Coco Manager", () => {
   );
 });
 
+describe("HTTP payment request after reclaim", () => {
+  it.each([204, 422])("permits a fresh single-use payment after reclaim (HTTP %i)", async (status) => {
+    const { manager, mint, ops } = await harness([4, 4]);
+    const target = "https://receiver.test/pay";
+    const post = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+      input === target ? post() : mint.fetchMock(input, init),
+    );
+    const payment = {
+      mintUrl: MINT_URL,
+      unit: "sat",
+      amount: 4,
+      paymentRequest: new PaymentRequest(
+        [{ type: PaymentRequestTransportType.POST, target }],
+        "order-42",
+        4,
+        "sat",
+        [MINT_URL],
+        undefined,
+        true,
+      ).toEncodedRequest(),
+    };
+    if (status === 204) {
+      await ops.executePaymentRequest!(payment);
+    } else {
+      await expect(ops.executePaymentRequest!(payment)).rejects.toMatchObject({
+        name: "PaymentRequestUndeliveredError",
+      });
+    }
+    const operationId = await onlyOperationId(manager);
+    await expect(ops.executePaymentRequest!(payment)).rejects.toMatchObject({
+      name: "PaymentRequestRepeatError",
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(mint.calls).toEqual([]);
+    expect(await balance(manager)).toEqual({ spendable: 4, reserved: 0 });
+
+    await manager.ops.send.reclaim(operationId);
+    expect(await manager.ops.send.get(operationId)).toMatchObject({ state: "rolled_back" });
+    expect(await balance(manager)).toEqual({ spendable: 8, reserved: 0 });
+    await ops.executePaymentRequest!(payment);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(await balance(manager)).toEqual({ spendable: 4, reserved: 0 });
+  });
+});
+
 describe("payment request over Nostr: executePaymentRequest against a real Coco Manager", () => {
   function nostrRequest(): string {
     return new PaymentRequest(

@@ -77,8 +77,6 @@ export function HistoryEntryRefresh({
         <SkeletonContentCrossfade
           loading={loading}
           wave="none"
-          visualKey="history-refresh-name"
-          visualSurface="transactions"
           renderSkeleton={() => <Skeleton className="mt-1 h-4 w-28 rounded-md" />}
           renderContent={() => (
             <ListGroup.ItemDescription className="text-foreground text-base font-bold">

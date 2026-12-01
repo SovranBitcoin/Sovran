@@ -49,7 +49,7 @@ describe('mint distribution e2e selectors', () => {
     expect(source).toContain('testID={button.testID}');
   });
 
-  it('pins the swap-review navigation selectors (home row → detail → close)', () => {
+  it('pins the swap row and accessible flow navigation controls', () => {
     const flowHeader = read('config/flowLayoutOptions.tsx');
     // ScreenHeaderAction is AX-visible only WITH an accessibilityLabel — the
     // testID alone would leave the flow close/back button unselectable.
@@ -60,16 +60,8 @@ describe('mint distribution e2e selectors', () => {
       "accessibilityLabel={isFirstScreen || sheet ? 'Close screen' : 'Go back'}"
     );
 
-    // The row id's suffix is the swap group id; e2e captures it with
-    // idPrefix "swap-row-" and matches it against the detail's swap-id probe.
     expect(read('features/transactions/components/SwapTransactionRow.tsx')).toContain(
       'testID={`swap-row-${group.id}`}'
-    );
-    expect(read('features/transactions/components/detail/TransactionDetailShell.tsx')).toContain(
-      'testID={testID}'
-    );
-    expect(read('features/transactions/screens/SwapTransactionScreen.tsx')).toContain(
-      'testID={`swap-id-${group.id}`}'
     );
   });
 });

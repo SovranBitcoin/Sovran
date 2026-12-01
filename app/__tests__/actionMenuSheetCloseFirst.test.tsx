@@ -16,10 +16,6 @@ jest.mock('@/shared/lib/logger', () => {
   const logger = { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() };
   return { log: logger, storeLog: logger, redactError: (error: unknown) => error };
 });
-jest.mock('@/shared/lib/popup/E2EActionMenuProbe', () => ({
-  E2EActionMenuRenderMarker: () => null,
-  E2EActionMenuTargetMarker: () => null,
-}));
 jest.mock('@/shared/lib/popup/popups/sheetMenuRow', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   const passthrough = ({ children }: { children?: React.ReactNode }) =>

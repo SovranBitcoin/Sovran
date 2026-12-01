@@ -25,6 +25,7 @@ import { useWalletContext } from '@/runtime/WalletProjection';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
 import {
   ContactRow,
+  PersonSearchResultRow,
   geohashIdentity,
   mintIdentity,
   nostrIdentity,
@@ -102,7 +103,7 @@ function PeopleSearchFailedRow({ onRetry }: { onRetry?: () => void }) {
 const keyExtractor = (item: SearchListItem) => item.id;
 
 function searchResultItemType(item: SearchListItem): string {
-  return item.type === 'person' && item.isLoadingProfile ? 'person-loading' : item.type;
+  return item.type;
 }
 
 function SectionHeader({ title, section }: { title: string; section: string }) {
@@ -178,6 +179,7 @@ function MintRow({ mint }: { mint: Extract<SearchListItem, { type: 'mint' }> }) 
         stats: { kymScore: mint.kymScore, reviewCount: mint.reviewCount },
       })}
       subtitle={mint.owned ? 'In your wallet' : extractDomain(mint.mintUrl)}
+      reserveAccentLine={!mint.owned}
       stats={mint.owned ? [] : ['score']}
       trailingVariant="chevron"
       onPress={() => {
@@ -205,16 +207,20 @@ function MintRow({ mint }: { mint: Extract<SearchListItem, { type: 'mint' }> }) 
 }
 
 // Tapping a person opens their profile, where Send Money lives.
-function PersonRow({ person }: { person: Extract<SearchListItem, { type: 'person' }> }) {
+function PersonRow({
+  person,
+  placeholder,
+}: {
+  person: Extract<SearchListItem, { type: 'person' }>;
+  placeholder: boolean;
+}) {
   return (
-    <ContactRow
+    <PersonSearchResultRow
       identity={nostrIdentity(person.pubkey, person.profile, {
         isLoadingProfile: person.isLoadingProfile,
       })}
       titleTrailing={<FollowBadge pubkey={person.pubkey} />}
-      // Same height while the profile loads, with a NIP-05, and without one.
-      reserveAccentLine
-      onPress={() => navigateToProfile(person.pubkey)}
+      onPress={placeholder ? undefined : () => navigateToProfile(person.pubkey)}
       testID={`contact-row:nostr:${person.pubkey}`}
     />
   );
@@ -292,7 +298,7 @@ export function SearchResultRows({
       case 'mint':
         return <MintRow mint={item} />;
       case 'person':
-        return <PersonRow person={item} />;
+        return <PersonRow person={item} placeholder={state === 'placeholders'} />;
       case 'people-error':
         return <PeopleSearchFailedRow onRetry={onRetry} />;
     }

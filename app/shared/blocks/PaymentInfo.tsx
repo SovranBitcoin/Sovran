@@ -149,8 +149,7 @@ export function PaymentInfo({
       <View>
         {/* Explicit 1×1 accessibility probe carrying the payment value.
             A hidden Text child keeps its label on iOS but can lose its
-            accessibilityIdentifier, making exact simulator capture unsafe.
-            This mirrors TransactionProbe's proven stable View contract. */}
+            accessibilityIdentifier, making exact simulator capture unsafe. */}
         <View
           testID={`payment-info-${kebabCase(copyTarget)}-data`}
           accessible

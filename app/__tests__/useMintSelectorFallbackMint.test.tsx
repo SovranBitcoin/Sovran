@@ -74,3 +74,9 @@ it('keeps a stored trusted selection and a pinned mint', () => {
     renderHook(() => useMintSelector({ unit: 'sat', selectedMintUrl: C })).result.current.mintUrl
   ).toBe(C);
 });
+
+it('respects an explicitly empty selection while the wallet resolves its default', () => {
+  mockSelected = 'https://removed.example';
+  const { result } = renderHook(() => useMintSelector({ unit: 'usd', selectedMintUrl: null }));
+  expect(result.current.mintUrl).toBeUndefined();
+});

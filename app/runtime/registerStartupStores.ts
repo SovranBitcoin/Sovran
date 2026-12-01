@@ -1,12 +1,4 @@
-/**
- * Loads every store the app declares with the first module graph, so each one
- * registers and reads its saved data at start rather than when its first screen
- * opens. Some (AI providers, notification policy, last messages) have no other
- * importer and must keep registering for installs that saved them.
- *
- * Renders nothing. The native-test state mirror that used to live here is gone
- * (FOLLOWUP(F308): drop the mount from AppRoot and rename this module).
- */
+// Register and hydrate these stores during startup, including stores with no screen importer.
 import '@/shared/stores/global/btcMapStore';
 import '@/shared/stores/global/mempoolAddressCache';
 import '@/shared/stores/global/mintMetadataStore';
@@ -60,7 +52,3 @@ import '@/shared/stores/runtime/swapStatusStore';
 import '@/features/bitchat/stores/bitchatDmMessages';
 import '@/shared/stores/profile/ignoreStore';
 import '@/shared/stores/profile/notificationPolicyStore';
-
-export function E2EStateMirror(): null {
-  return null;
-}

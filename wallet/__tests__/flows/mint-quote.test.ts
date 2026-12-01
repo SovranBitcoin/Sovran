@@ -32,7 +32,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { createTestMachine, runScenario } from '../_harness';
-import { WALLETS, MINT1, MINT2 } from '../_harness/fixtures';
+import { WALLETS, MINT1, MINT2, MINT3 } from '../_harness/fixtures';
 import type { FlowScenario, HandlerCall } from '../_harness/types';
 import { createDefaultScreenActionHandlers } from '../../src/screen-actions/defaultHandlers';
 import { createScreenActionManager } from '../../src/screen-actions/createManager';
@@ -41,6 +41,7 @@ import type {
   ScreenActionManager,
 } from '../../src/screen-actions/types';
 import type { PaymentMachine } from '../../src/machine/types';
+import { deriveMintMethodCapabilityMapFromTrustedMints } from '../../src/mint-capabilities';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -85,9 +86,7 @@ describe('mint quote — startReceiveLightning', () => {
     tm.assertContext({ destination: 'mintQuote', mintUrl: MINT1 });
   });
 
-  it('falls back to first trusted mint when no preferred', async () => {
-    // If the user has no preferred mint, the machine picks the first
-    // trusted mint that's available for quotes.
+  it('falls back to a trusted mint when no preference applies', async () => {
     const tm = createTestMachine({
       wallet: { ...WALLETS.default, preferredMintUrl: undefined },
     });
@@ -96,6 +95,26 @@ describe('mint quote — startReceiveLightning', () => {
     // Should use some trusted mint (not undefined)
     const ctx = tm.machine.getContext();
     expect(ctx.mintUrl).toBeTruthy();
+  });
+
+  it('defaults to the latest trusted pick supporting Lightning receive in the active unit', async () => {
+    const bolt11 = (unit: string) => ({ nuts: { '4': { methods: [{ method: 'bolt11', unit }] } } });
+    const tm = createTestMachine({
+      wallet: {
+        trustedMintUrls: [MINT1, MINT2, MINT3],
+        mintBalances: { [MINT1]: 5000, [MINT2]: 0 },
+        preferredMintUrl: 'https://removed.example',
+        recentMintUrls: ['https://removed.example', MINT3, MINT2, MINT1],
+        mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints([
+          { mintUrl: MINT1, mintInfo: bolt11('sat') },
+          { mintUrl: MINT2, mintInfo: bolt11('sat') },
+          { mintUrl: MINT3, mintInfo: bolt11('usd') },
+        ]),
+      },
+    });
+    await tm.machine.startReceiveLightning();
+    tm.assertStep('enterAmount');
+    tm.assertContext({ mintUrl: MINT2 });
   });
 });
 

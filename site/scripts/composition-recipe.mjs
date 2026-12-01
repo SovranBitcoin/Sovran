@@ -31,9 +31,9 @@ export function validateRecipe(value) {
   if (typeof value.background !== 'string' || !Object.hasOwn(BACKGROUNDS, value.background)) throw new Error('Choose an approved background.');
   if (![value.width, value.height].every(number => Number.isInteger(number) && number >= 320 && number <= 2560) || value.width * value.height > 5_000_000 || value.width / value.height < 0.4 || value.width / value.height > 2.2)
     throw new Error('Canvas must be 320-2560 pixels, at most 5 megapixels, with an aspect ratio from 0.4 to 2.2.');
-  if (typeof value.preset !== 'string' || !Object.hasOwn(SCENE_PRESETS, value.preset)) throw new Error('Choose an approved phone preset.');
-  if (!Array.isArray(value.phones) || value.phones.length < 1 || value.phones.length > 4 || value.phones.length !== SCENE_PRESETS[value.preset].poses.length)
-    throw new Error('The preset must have exactly one to four matching phone slots.');
+  if (typeof value.preset !== 'string' || (value.preset !== 'brand' && !Object.hasOwn(SCENE_PRESETS, value.preset))) throw new Error('Choose an approved phone preset.');
+  if (!Array.isArray(value.phones) || value.phones.length !== (value.preset === 'brand' ? 0 : SCENE_PRESETS[value.preset].poses.length))
+    throw new Error('Use exactly the phone slots specified by the preset.');
   if (value.draft !== undefined && typeof value.draft !== 'boolean') throw new Error('Draft must be a boolean.');
   let brand;
   if (value.brand !== undefined) {

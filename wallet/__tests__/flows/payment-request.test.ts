@@ -32,7 +32,7 @@ import { describe, it, expect } from 'vitest';
 import { createTestMachine, runScenario } from '../_harness';
 import { WALLETS, MINT1, INPUTS } from '../_harness/fixtures';
 import type { FlowScenario } from '../_harness/types';
-import { PaymentRequestUndeliveredError } from '../../src/errors';
+import { PaymentRequestRepeatError, PaymentRequestUndeliveredError } from '../../src/errors';
 
 // ---------------------------------------------------------------------------
 // Payment request — happy path (matching mint + sufficient balance)
@@ -357,6 +357,28 @@ describe('payment request — confirm after delivery', () => {
     // The recipient may still claim it, so it is not reported as a plain failure.
     expect(tm.notificationCalls.find((c) => c.key === 'onPaymentFailed')?.data).toMatchObject({
       outcomeUnknown: true,
+    });
+  });
+
+  it('keeps the preview instead of falling back when an earlier POST may have paid the request', async () => {
+    const message = 'An earlier payment for this request is still unconfirmed.';
+    const tm = createTestMachine({
+      operations: {
+        executePaymentRequest: async () => {
+          throw new PaymentRequestRepeatError(message);
+        },
+      },
+    });
+    await tm.machine.execute(`bitcoin:?lightning=${INPUTS.bolt11WithAmount}&creq=${INPUTS.paymentRequestBasic}`, { reset: true });
+    tm.assertStep('chooseOption');
+    const request = tm.machine.getContext().parsed!.options.find((o) => o.kind === 'paymentRequest')!;
+    await tm.machine.chooseOption(request);
+
+    expect(await tm.machine.confirmPaymentRequest()).toEqual({ kind: 'failed' });
+    tm.assertStep('navigateToPaymentRequest');
+    expect(tm.notificationCalls.find((c) => c.key === 'onPaymentFailed')?.data).toMatchObject({
+      authored: true,
+      message,
     });
   });
 

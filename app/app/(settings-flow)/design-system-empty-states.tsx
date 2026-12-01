@@ -1,5 +1,3 @@
-import { SettingsDesignSystemEmptyStatesScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default function DesignSystemEmptyStatesRoute() {
-  return <SettingsDesignSystemEmptyStatesScreen />;
-}
+export default previewRoute('SettingsDesignSystemEmptyStatesScreen');

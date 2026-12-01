@@ -1,0 +1,365 @@
+From 9852519efb2c225152a003531338a26a24a3f3d2 Mon Sep 17 00:00:00 2001
+From: Kevin Kelbie <kevin@kelbie.me>
+Date: Mon, 30 Nov 2026 17:47:23 +0000
+Subject: [PATCH] fix(core): confirm HTTP payment request delivery
+
+---
+ .changeset/http-payment-request-delivery.md   |   5 +
+ packages/core/api/PaymentRequestsApi.ts       |   4 +-
+ packages/core/models/Error.ts                 |  20 ++++
+ .../core/services/PaymentRequestService.ts    | 100 +++++++++++++-----
+ .../test/unit/PaymentRequestService.test.ts   |  79 +++++++++-----
+ 5 files changed, 156 insertions(+), 52 deletions(-)
+ create mode 100644 .changeset/http-payment-request-delivery.md
+
+diff --git a/.changeset/http-payment-request-delivery.md b/.changeset/http-payment-request-delivery.md
+new file mode 100644
+index 00000000..e22fe89c
+--- /dev/null
++++ b/.changeset/http-payment-request-delivery.md
+@@ -0,0 +1,5 @@
++---
++"@cashu/coco-core": patch
++---
++
++Send NUT-18 payloads for HTTP payment requests and require a 2xx response from the specified endpoint. If delivery cannot be confirmed, keep the send pending and expose its ID through HttpPaymentRequestDeliveryError for reconciliation.
+diff --git a/packages/core/api/PaymentRequestsApi.ts b/packages/core/api/PaymentRequestsApi.ts
+index ff2a6219..1c1dcc6a 100644
+--- a/packages/core/api/PaymentRequestsApi.ts
++++ b/packages/core/api/PaymentRequestsApi.ts
+@@ -124,7 +124,9 @@ export class PaymentRequestsApi {
+   }
+ 
+   /**
+-   * Execute a prepared payment request.
++   * Execute a prepared payment request. HTTP delivery succeeds when the requested endpoint
++   * returns 2xx. When acceptance cannot be confirmed, HttpPaymentRequestDeliveryError carries
++   * the pending send ID. Callers should reconcile that send before offering a new payment.
+    */
+   async execute(transaction: PreparedPaymentRequest): Promise<PaymentRequestExecutionResult> {
+     return this.paymentRequestService.execute(transaction);
+diff --git a/packages/core/models/Error.ts b/packages/core/models/Error.ts
+index 6d98c59c..833e5b32 100644
+--- a/packages/core/models/Error.ts
++++ b/packages/core/models/Error.ts
+@@ -139,6 +139,26 @@ export class PaymentRequestError extends Error {
+   }
+ }
+ 
++/**
++ * A prepared send produced ecash, but the HTTP receiver did not confirm delivery.
++ * The send remains available for normal proof-state reconciliation.
++ */
++export class HttpPaymentRequestDeliveryError extends PaymentRequestError {
++  constructor(
++    readonly operationId: string,
++    readonly status?: number,
++    cause?: unknown,
++  ) {
++    super(
++      status === undefined
++        ? 'HTTP payment request delivery could not be confirmed'
++        : `HTTP payment request delivery could not be confirmed (HTTP ${status})`,
++      cause,
++    );
++    this.name = 'HttpPaymentRequestDeliveryError';
++  }
++}
++
+ /**
+  * This error is thrown when attempting to modify an operation that is already in progress.
+  */
+diff --git a/packages/core/services/PaymentRequestService.ts b/packages/core/services/PaymentRequestService.ts
+index 8f404132..7ba73e5f 100644
+--- a/packages/core/services/PaymentRequestService.ts
++++ b/packages/core/services/PaymentRequestService.ts
+@@ -6,9 +6,11 @@ import {
+   PaymentRequestTransportType,
+   type NUT10Option,
+   type P2PKOptions,
++  type PaymentRequestPayload,
+   type Token,
+ } from '@cashu/cashu-ts';
+-import { PaymentRequestError } from '../models/Error';
++import { HttpPaymentRequestDeliveryError, PaymentRequestError } from '../models/Error';
++import { normalizeMintUrl } from '../utils.ts';
+ import type { BalanceQueries } from '../proofs/BalanceQueries.ts';
+ import type { MintService } from '../services/MintService.ts';
+ import type {
+@@ -26,6 +28,8 @@ import {
+   type UnitAmountLike,
+ } from '../amounts.ts';
+ 
++const HTTP_DELIVERY_TIMEOUT_MS = 15_000;
++
+ type InbandPaymentRequestTransport = { type: 'inband' };
+ type HttpPaymentRequestTransport = { type: 'http'; url: string };
+ type NostrPaymentRequestTransport = {
+@@ -247,31 +251,36 @@ export class PaymentRequestService {
+         };
+       }
+       case 'http': {
+-        this.logger?.debug('Handling HTTP payment request', {
+-          mintUrl: transaction.sendOperation.mintUrl,
+-          amount: transaction.request.amount,
+-          url: transaction.request.transport.url,
+-        });
++        const { request } = transaction;
++        const url = transaction.request.transport.url;
++        const mint =
++          this.findRequestedMint(transaction.sendOperation.mintUrl, request.allowedMints) ??
++          transaction.sendOperation.mintUrl;
+         const { operation, token } = await this.sendOperationService.execute(
+           transaction.sendOperation,
+         );
+-        const response = await fetch(transaction.request.transport.url, {
+-          method: 'POST',
+-          headers: { 'Content-Type': 'application/json' },
+-          body: JSONInt.stringify(token),
+-        });
+-        this.logger?.debug('HTTP payment request completed', {
+-          mintUrl: transaction.sendOperation.mintUrl,
+-          amount: transaction.request.amount,
+-          url: transaction.request.transport.url,
++        const payload: PaymentRequestPayload = {
++          id: request.paymentRequest.id,
++          mint,
++          unit: operation.unit,
++          memo: token.memo,
++          // Exact sends can carry repository fields on their proofs.
++          proofs: token.proofs.map(({ id, amount, secret, C, dleq, p2pk_e, witness }) => ({
++            id,
++            amount,
++            secret,
++            C,
++            dleq,
++            p2pk_e,
++            witness,
++          })),
++        };
++        const response = await this.postPaymentRequest(url, payload, operation.id);
++        this.logger?.debug('HTTP payment request delivered', {
++          operationId: operation.id,
+           status: response.status,
+         });
+-        return {
+-          type: 'http',
+-          response,
+-          operation,
+-          request: transaction.request,
+-        };
++        return { type: 'http', response, operation, request };
+       }
+       case 'nostr': {
+         const error = new PaymentRequestError(
+@@ -297,6 +306,47 @@ export class PaymentRequestService {
+     }
+   }
+ 
++  private async postPaymentRequest(
++    url: string,
++    payload: PaymentRequestPayload,
++    operationId: string,
++  ): Promise<Response> {
++    const controller = new AbortController();
++    const timeout = setTimeout(() => controller.abort(), HTTP_DELIVERY_TIMEOUT_MS);
++    let response: Response;
++    try {
++      response = await fetch(url, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        credentials: 'omit',
++        redirect: 'error',
++        signal: controller.signal,
++        body: JSONInt.stringify(payload),
++      });
++    } catch (cause) {
++      // The receiver may have received and spent the proofs before the error.
++      throw new HttpPaymentRequestDeliveryError(operationId, undefined, cause);
++    } finally {
++      clearTimeout(timeout);
++    }
++    if (!response.ok || response.redirected) {
++      throw new HttpPaymentRequestDeliveryError(operationId, response.status);
++    }
++    return response;
++  }
++
++  private findRequestedMint(mintUrl: string, mints: string[]): string | undefined {
++    if (mints.length === 0) return undefined;
++    const normalized = normalizeMintUrl(mintUrl);
++    return mints.find((requested) => {
++      try {
++        return normalizeMintUrl(requested) === normalized;
++      } catch {
++        return false;
++      }
++    });
++  }
++
+   private async readPaymentRequest(paymentRequest: string): Promise<PaymentRequest> {
+     this.logger?.debug('Reading payment request', { paymentRequest });
+     const decodedPaymentRequest = PaymentRequest.fromEncodedRequest(paymentRequest);
+@@ -306,8 +356,8 @@ export class PaymentRequestService {
+     return decodedPaymentRequest;
+   }
+ 
+-  private validateMint(mintUrl: string, mints?: string[]): void {
+-    if (mints && mints.length > 0 && !mints.includes(mintUrl)) {
++  private validateMint(mintUrl: string, mints: string[]): void {
++    if (mints.length > 0 && !this.findRequestedMint(mintUrl, mints)) {
+       throw new PaymentRequestError(
+         `Mint ${mintUrl} is not in the allowed mints list: ${mints.join(', ')}`,
+       );
+@@ -358,12 +408,12 @@ export class PaymentRequestService {
+       trustedOnly: true,
+       units: [normalizedUnit],
+     });
+-    const mintRequirement = paymentRequest.mints;
++    const allowedMints = paymentRequest.mints ?? [];
+     const matchingMints: string[] = [];
+     for (const [mintUrl, balance] of Object.entries(balances)) {
+       if (
+         balance.spendable.greaterThanOrEqual(amount) &&
+-        (!mintRequirement || mintRequirement.includes(mintUrl))
++        (allowedMints.length === 0 || this.findRequestedMint(mintUrl, allowedMints))
+       ) {
+         if (spendingCondition?.kind === 'P2PK') {
+           try {
+diff --git a/packages/core/test/unit/PaymentRequestService.test.ts b/packages/core/test/unit/PaymentRequestService.test.ts
+index 2ac7e14b..f2ff9137 100644
+--- a/packages/core/test/unit/PaymentRequestService.test.ts
++++ b/packages/core/test/unit/PaymentRequestService.test.ts
+@@ -1055,20 +1055,24 @@ describe('PaymentRequestService', () => {
+       }
+     });
+ 
+-    it('should execute an HTTP payment request and POST the token', async () => {
++    it('should POST a NUT-18 payload using the requested mint spelling', async () => {
+       const fetchCalls: Array<{ input: string; init?: RequestInit }> = [];
+       // @ts-ignore
+       globalThis.fetch = async (input: string, init?: RequestInit) => {
+         fetchCalls.push({ input, init });
+-        return new Response(JSON.stringify({ success: true }), { status: 200 });
++        return new Response(null, { status: 204 });
+       };
+ 
+-      const prepared = createPreparedRequest(
++      const requestedMint = `${testMintUrl}/`;
++      const request = await service.parse(
+         createResolvedRequest({
++          allowedMints: [requestedMint],
+           amount: Amount.from(100),
+           transport: { type: 'http', url: testHttpTarget },
+-        }),
++        }).paymentRequest.toEncodedRequest(),
+       );
++      expect(request.payableMints).toEqual([testMintUrl]);
++      const prepared = await service.prepare(request, { mintUrl: testMintUrl });
+ 
+       const result = await service.execute(prepared);
+ 
+@@ -1078,15 +1082,20 @@ describe('PaymentRequestService', () => {
+       expect(fetchCalls[0]?.input).toBe(testHttpTarget);
+       expect(fetchCalls[0]?.init?.method).toBe('POST');
+       expect(fetchCalls[0]?.init?.headers).toEqual({ 'Content-Type': 'application/json' });
+-      expect(fetchCalls[0]?.init?.body).toBe(JSONInt.stringify(mockToken));
+-      expect(fetchCalls[0]?.init?.body).not.toContain('"amount":"100"');
++      expect(fetchCalls[0]?.init?.redirect).toBe('error');
++      expect(JSON.parse(String(fetchCalls[0]?.init?.body))).toEqual({
++        id: 'test-id',
++        mint: requestedMint,
++        unit: 'sat',
++        proofs: [{ id: 'keyset-1', amount: 100, secret: 'secret-1', C: 'C-1' }],
++      });
+       if (result.type === 'http') {
+-        expect(result.response.status).toBe(200);
++        expect(result.response.status).toBe(204);
+         expect(result.operation).toBe(mockPendingOperation);
+       }
+     });
+ 
+-    it('should execute an HTTP P2PK payment request without changing POST payload format', async () => {
++    it('should execute an HTTP P2PK payment request with proof extensions intact', async () => {
+       const fetchCalls: Array<{ input: string; init?: RequestInit }> = [];
+       // @ts-ignore
+       globalThis.fetch = async (input: string, init?: RequestInit) => {
+@@ -1094,6 +1103,16 @@ describe('PaymentRequestService', () => {
+         return new Response(JSON.stringify({ success: true }), { status: 200 });
+       };
+ 
++      const proof = {
++        ...mockToken.proofs[0]!,
++        dleq: { e: 'e', s: 's', r: 'r' },
++        p2pk_e: testPubkey,
++        witness: '{"signatures":["signature"]}',
++      };
++      mockSendOperationService.execute = mock(async () => ({
++        operation: mockPendingOperation,
++        token: { ...mockToken, proofs: [{ ...proof, localState: 'ready' }] },
++      }));
+       const request = createP2pkResolvedRequest({
+         amount: Amount.from(100),
+         transport: { type: 'http', url: testHttpTarget },
+@@ -1117,7 +1136,9 @@ describe('PaymentRequestService', () => {
+       expect(fetchCalls[0]?.input).toBe(testHttpTarget);
+       expect(fetchCalls[0]?.init?.method).toBe('POST');
+       expect(fetchCalls[0]?.init?.headers).toEqual({ 'Content-Type': 'application/json' });
+-      expect(fetchCalls[0]?.init?.body).toBe(JSONInt.stringify(mockToken));
++      expect(fetchCalls[0]?.init?.body).toBe(
++        JSONInt.stringify({ id: 'test-id', mint: testMintUrl, unit: 'sat', proofs: [proof] }),
++      );
+       if (result.type === 'http') {
+         expect(result.response.status).toBe(200);
+         expect(result.operation).toBe(mockPendingOperation);
+@@ -1158,24 +1179,30 @@ describe('PaymentRequestService', () => {
+       expect(mockSendOperationService.execute).not.toHaveBeenCalled();
+     });
+ 
+-    it('should return fetch error responses without throwing', async () => {
+-      // @ts-ignore
+-      globalThis.fetch = async () =>
+-        new Response(JSON.stringify({ error: 'Server error' }), { status: 500 });
++    it.each([422, 500, null])(
++      'should preserve the pending send when delivery fails (%s)',
++      async (status) => {
++        const fetch = mock(async (..._args: Parameters<typeof globalThis.fetch>) => {
++          if (status === null) throw new TypeError('Response lost');
++          return new Response('Receiver error', { status });
++        });
++        globalThis.fetch = Object.assign(fetch, { preconnect: originalFetch.preconnect });
+ 
+-      const prepared = createPreparedRequest(
+-        createResolvedRequest({
+-          amount: Amount.from(100),
+-          transport: { type: 'http', url: testHttpTarget },
+-        }),
+-      );
++        const prepared = createPreparedRequest(
++          createResolvedRequest({
++            amount: Amount.from(100),
++            transport: { type: 'http', url: testHttpTarget },
++          }),
++        );
+ 
+-      const result = await service.execute(prepared);
+-
+-      expect(result.type).toBe('http');
+-      if (result.type === 'http') {
+-        expect(result.response.status).toBe(500);
+-      }
+-    });
++        await expect(service.execute(prepared)).rejects.toMatchObject({
++          name: 'HttpPaymentRequestDeliveryError',
++          operationId: prepared.sendOperation.id,
++          status: status ?? undefined,
++        });
++        expect(fetch).toHaveBeenCalledTimes(1);
++        expect(mockSendOperationService.rollback).not.toHaveBeenCalled();
++      },
++    );
+   });
+ });
+-- 
+2.56.0
+

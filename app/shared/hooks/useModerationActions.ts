@@ -40,7 +40,7 @@ export function useModerationActions() {
                 : 'Could not unblock this person',
           text:
             error instanceof BlockSyncError
-              ? 'Could not sync this change to your other apps. You can retry in Settings → Moderation.'
+              ? 'Could not sync this change to your other apps.'
               : 'Try again once your account has finished loading.',
           type: 'error',
           variant: error instanceof BlockSyncError ? 'toast' : undefined,

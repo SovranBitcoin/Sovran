@@ -197,6 +197,25 @@ it('keeps Swap routing, under Developer only', () => {
   expect(routingSection()).toBe('Developer');
 });
 
+it.each([false, true])('shows preview rows only in a development bundle (dev: %s)', (dev) => {
+  const runtime = globalThis as typeof globalThis & { __DEV__: boolean };
+  const original = runtime.__DEV__;
+  runtime.__DEV__ = dev;
+  try {
+    mockDevMode = true;
+    render();
+    expect(control('settings-routing-row')).toBeTruthy();
+    for (const testID of ['settings-design-system-row', 'settings-dev-cta']) {
+      expect(
+        tree.root.findAll((node) => typeof node.type === 'string' && node.props.testID === testID)
+          .length > 0
+      ).toBe(dev);
+    }
+  } finally {
+    runtime.__DEV__ = original;
+  }
+});
+
 it('exposes the Verbose logging switch under Developer and toggles it', () => {
   mockDevMode = true;
   render();

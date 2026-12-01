@@ -1,3 +1,3 @@
-import { SettingsDesignSystemVariationsScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default SettingsDesignSystemVariationsScreen;
+export default previewRoute('SettingsDesignSystemVariationsScreen');

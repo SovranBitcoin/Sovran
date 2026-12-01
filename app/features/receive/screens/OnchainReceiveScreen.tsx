@@ -228,9 +228,7 @@ export function OnchainReceiveScreen({
   return (
     <TransactionDetailShell
       screenName="OnchainReceiveScreen"
-      testID={`mint-quote-id-${entry.id}`}
       entry={historyEntry}
-      source={source}
       footer={bottomButtons}
       beforeStatus={
         <>

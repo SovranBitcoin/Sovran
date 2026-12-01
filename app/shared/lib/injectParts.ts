@@ -1,23 +1,41 @@
-import { cloneElement, isValidElement, type ElementType, type ReactNode } from 'react';
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  type ElementType,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 
-/**
- * Hands `props` to every element of one of `types` inside `children`,
- * searching nested children too, so a compound component's parts read their
- * parent's state without a context. Elements with nothing to inject are
- * returned as they are.
- */
-export function injectParts(children: ReactNode, types: ElementType[], props: object): ReactNode {
-  const visit = (node: ReactNode): ReactNode => {
-    if (Array.isArray(node)) {
-      const next = node.map(visit);
-      return next.some((item, index) => item !== node[index]) ? next : node;
+/** Bind the parts of one compound component. Only branches containing a part need fresh props. */
+export function createPartInjector(...types: ElementType[]) {
+  const unchanged = new WeakMap<ReactElement, ReactElement>();
+
+  return function injectParts(children: ReactNode, props: object): ReactNode {
+    let injections = 0;
+
+    function visit(node: ReactNode): ReactNode {
+      if (!isValidElement<{ children?: ReactNode }>(node)) return node;
+      if (types.includes(node.type as ElementType)) {
+        injections++;
+        return cloneElement(node, props);
+      }
+      const nested = node.props.children;
+      if (!Array.isArray(nested) && !isValidElement(nested)) return node;
+      const cached = unchanged.get(node);
+      if (cached) return cached;
+      const before = injections;
+      const result = cloneElement(node, undefined, mapSiblings(nested));
+      if (before === injections) unchanged.set(node, result);
+      return result;
     }
-    if (!isValidElement(node)) return node;
-    if (types.includes(node.type as ElementType)) return cloneElement(node, props);
-    const nested = (node.props as { children?: ReactNode }).children;
-    if (nested == null || typeof nested === 'function') return node;
-    const next = visit(nested);
-    return next === nested ? node : cloneElement(node, undefined, next);
+
+    // Keep React's sibling keys consistent when a child gains or loses a sibling.
+    function mapSiblings(group: ReactNode): ReactNode {
+      if (Array.isArray(group)) return Children.map(group, visit);
+      return isValidElement(group) ? Children.map(group, visit)?.[0] : group;
+    }
+
+    return mapSiblings(children);
   };
-  return visit(children);
 }

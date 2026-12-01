@@ -1,7 +1,7 @@
 import { composeSatoshis } from '../offline';
 import { heldNotes } from '../heldNotes';
 import { accountMintUrls } from '../mint-capabilities';
-import type { MintCandidate, WalletContext } from '../types';
+import type { WalletContext } from '../types';
 import type { Destination, FlowContext, StepDataMap } from './types';
 
 type Suggestions = NonNullable<StepDataMap['chooseProofs']['suggestions']>;
@@ -78,25 +78,6 @@ export function buildChooseProofsData(args: {
     displayMetadata: args.ctx.amountEntryDisplay,
     suggestions: args.suggestions,
   };
-}
-
-export function findFullAmountCandidates(
-  walletCtx: WalletContext,
-  amount: number,
-  allowedMints?: string[],
-): MintCandidate[] {
-  const allowed = allowedMints?.length ? new Set(allowedMints) : null;
-  // The active account's mints only, as every mint choice in a flow.
-  return accountMintUrls(walletCtx)
-    .map((mintUrl) => ({
-      mintUrl,
-      balance: walletCtx.mintBalances[mintUrl] ?? 0,
-    }))
-    .filter((candidate) => {
-      if (allowed && !allowed.has(candidate.mintUrl)) return false;
-      return candidate.balance >= amount;
-    })
-    .sort((a, b) => b.balance - a.balance);
 }
 
 export function buildChooseAmountFallback(args: {

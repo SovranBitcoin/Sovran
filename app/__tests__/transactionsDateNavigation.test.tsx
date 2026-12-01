@@ -273,7 +273,6 @@ jest.mock('@/shared/ui/primitives/View/HStack', () => ({ HStack: mockHost('HStac
 jest.mock('@/shared/ui/primitives/View/VStack', () => ({ VStack: mockHost('VStack') }));
 jest.mock('@/shared/ui/primitives/View/View', () => ({ View: mockHost('View') }));
 jest.mock('assets/icons', () => mockHost('Icon'));
-jest.mock('@/shared/lib/e2e/E2EAccessibilityProbe', () => ({ E2EAccessibilityProbe: () => null }));
 jest.mock('@/shared/ui/composed/Screen', () => ({
   Screen: (props: {
     stickyContent: React.ReactNode;

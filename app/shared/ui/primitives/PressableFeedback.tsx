@@ -17,7 +17,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useColorScheme } from '@/shared/hooks/useColorScheme';
-import { injectParts } from '@/shared/lib/injectParts';
+import { createPartInjector } from '@/shared/lib/injectParts';
 import { duration } from '@/shared/styles/tokens';
 import { Pressable } from './Pressable';
 
@@ -107,11 +107,7 @@ const PressableFeedbackRoot = forwardRef<RNView, PressableFeedbackProps>(functio
         onPressOut?.(event);
       }}
       {...rest}>
-      {injectParts(
-        children,
-        [PressableFeedbackScale, PressableFeedbackHighlight, PressableFeedbackRipple],
-        { press: state }
-      )}
+      {injectFeedback(children, { press: state })}
     </AnimatedPressable>
   );
 });
@@ -191,3 +187,9 @@ export const PressableFeedback = Object.assign(PressableFeedbackRoot, {
   Highlight: PressableFeedbackHighlight,
   Ripple: PressableFeedbackRipple,
 });
+
+const injectFeedback = createPartInjector(
+  PressableFeedbackScale,
+  PressableFeedbackHighlight,
+  PressableFeedbackRipple
+);

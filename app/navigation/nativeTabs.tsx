@@ -14,8 +14,6 @@ import { withGlassHeaderItems } from '@/navigation/headerItems';
 
 type ExpoRouterHeaderOptionsInput = {
   options?: NativeStackNavigationOptions;
-  /** FOLLOWUP(F308): ignored; SearchLayout still passes it. */
-  iconColor?: string;
   headerLeft?: NonNullable<NativeStackNavigationOptions['headerLeft']>;
   headerRight?: NonNullable<NativeStackNavigationOptions['headerRight']>;
 };

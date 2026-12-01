@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { parseNip05Identifier, type Nip05Verification } from 'wallet';
 import {
@@ -21,8 +21,13 @@ export function useNip05Verification(address: string | undefined, pubkey: string
   const mockMode = useSettingsStore((state) => state.mockMode);
   const identifier = address ? (parseNip05Identifier(address)?.identifier ?? address.trim()) : '';
   const [generation, setGeneration] = useState(0);
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      identifier && pubkey ? subscribeNip05Check(identifier, pubkey, listener) : () => {},
+    [identifier, pubkey]
+  );
   const cached = useSyncExternalStore(
-    (listener) => subscribeNip05Check(identifier, pubkey ?? '', listener),
+    subscribe,
     () => (identifier && pubkey ? cachedNip05Check(identifier, pubkey) : undefined),
     () => undefined
   );

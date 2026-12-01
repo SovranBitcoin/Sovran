@@ -15,6 +15,11 @@ import { createSharedReadStore, type SharedReadStore } from "./sharedReadStore";
 // (matches how the app previously filtered usePaginatedHistory()).
 const PENDING_PAGE_SIZE = 100;
 
+type BalanceRead = WalletBalanceBreakdown & (
+  | { status: "loading" | "ready" }
+  | { status: "error"; retry: () => void }
+);
+
 /** Same figures and per-mint amounts: consumers may keep the old object. */
 function sameBreakdown(
   a: WalletBalanceBreakdown,
@@ -30,23 +35,58 @@ function sameBreakdown(
   });
 }
 
-/**
- * One coco read of every figure the breakdown shows, or `null` when the read
- * failed. Module scope on purpose: the React Compiler cannot lower a `try`
- * whose body contains `??`/ternaries, so leaving this inline is what made the
- * hook uncompilable. Nothing here touches React.
+function readBalanceInputs(manager: Manager, unit: string) {
+  return Promise.all([
+    manager.wallet.balances.byMint({ units: [unit] }),
+    manager.history.getPaginatedHistory(0, PENDING_PAGE_SIZE).catch(() => []),
+    manager.ops.receive.listInFlight().catch(() => []),
+  ]);
+}
+
+type ReadInputs = () => ReturnType<typeof readBalanceInputs>;
+
+/** A reader shares only overlapping requests. Each Coco event and subscription
+ * lifetime gets a new reader so late subscribers cannot join an invalidated read.
  */
+function balanceInputSource(manager: Manager, unit: string) {
+  const newReader = (): ReadInputs => {
+    let pending: ReturnType<ReadInputs> | undefined;
+    return () => {
+      if (!pending) {
+        pending = readBalanceInputs(manager, unit).finally(() => {
+          pending = undefined;
+        });
+      }
+      return pending;
+    };
+  };
+  return createSharedReadStore(newReader, (publish) => {
+    const invalidate = () => publish(newReader());
+    const events = [
+      "proofs:saved",
+      "proofs:state-changed",
+      "proofs:reserved",
+      "proofs:released",
+      "mint:updated",
+      "history:updated",
+      "receive-op:prepared",
+      "receive-op:finalized",
+      "receive-op:rolled-back",
+    ] as const;
+    for (const event of events) manager.on(event, invalidate);
+    return () => {
+      for (const event of events) manager.off(event, invalidate);
+    };
+  });
+}
+
 async function readBreakdown(
-  mgr: Manager,
+  readInputs: ReadInputs,
   unit: string,
   includeMint: ((mintUrl: string) => boolean) | undefined,
 ): Promise<WalletBalanceBreakdown | null> {
   try {
-    const [perMint, historyPage, inFlight] = await Promise.all([
-      mgr.wallet.balances.byMint({ units: [unit] }),
-      mgr.history.getPaginatedHistory(0, PENDING_PAGE_SIZE).catch(() => []),
-      mgr.ops.receive.listInFlight().catch(() => []),
-    ]);
+    const [perMint, historyPage, inFlight] = await readInputs();
     // Coco's total() reads byMint() again. Aggregate this one snapshot with
     // Amount arithmetic, matching Coco without a second scan of ready proofs.
     let spendable = Amount.zero();
@@ -106,7 +146,7 @@ async function readBreakdown(
 export function useColadaBalance(
   unit = "sat",
   includeMint?: (mintUrl: string) => boolean,
-): WalletBalanceBreakdown {
+): BalanceRead {
   const manager = useColadaManager();
 
   const store = balanceStore(manager, unit, includeMint);
@@ -116,15 +156,16 @@ export function useColadaBalance(
 // Predicate keys are weak too: a retired caller's predicate must not stay
 // alive for the manager's lifetime. Inactive stores retain only an empty value.
 const balances = new WeakMap<Manager, Map<string, {
-  all: SharedReadStore<WalletBalanceBreakdown>;
-  filtered: WeakMap<(mintUrl: string) => boolean, SharedReadStore<WalletBalanceBreakdown>>;
+  inputs: SharedReadStore<ReadInputs>;
+  all: SharedReadStore<BalanceRead>;
+  filtered: WeakMap<(mintUrl: string) => boolean, SharedReadStore<BalanceRead>>;
 }>>();
 
 function balanceStore(
   manager: Manager,
   unit: string,
   includeMint?: (mintUrl: string) => boolean,
-): SharedReadStore<WalletBalanceBreakdown> {
+): SharedReadStore<BalanceRead> {
   let units = balances.get(manager);
   if (!units) {
     units = new Map();
@@ -132,24 +173,26 @@ function balanceStore(
   }
   let scope = units.get(unit);
   if (!scope) {
-    scope = { all: createBalanceStore(manager, unit), filtered: new WeakMap() };
+    const inputs = balanceInputSource(manager, unit);
+    scope = { inputs, all: createBalanceStore(inputs, unit), filtered: new WeakMap() };
     units.set(unit, scope);
   }
   if (!includeMint) return scope.all;
   let store = scope.filtered.get(includeMint);
   if (!store) {
-    store = createBalanceStore(manager, unit, includeMint);
+    store = createBalanceStore(scope.inputs, unit, includeMint);
     scope.filtered.set(includeMint, store);
   }
   return store;
 }
 
 function createBalanceStore(
-  manager: Manager,
+  inputs: SharedReadStore<ReadInputs>,
   unit: string,
   includeMint?: (mintUrl: string) => boolean,
-): SharedReadStore<WalletBalanceBreakdown> {
-  return createSharedReadStore(emptyBalanceBreakdown, (publish) => {
+): SharedReadStore<BalanceRead> {
+  const initial = (): BalanceRead => ({ ...emptyBalanceBreakdown(), status: "loading" });
+  return createSharedReadStore(initial, (publish) => {
     // A subscription lifetime owns both the read and its trailing refresh.
     let cancelled = false;
     let running = false;
@@ -163,34 +206,26 @@ function createBalanceStore(
       if (event) await Promise.resolve();
       while (requested && !cancelled) {
         requested = false;
-        const next = await readBreakdown(manager, unit, includeMint);
+        const next = await readBreakdown(inputs.getSnapshot(), unit, includeMint);
         // Events received during a read invalidate it. Collapse their work
         // into one trailing read, and never paint the outdated snapshot.
-        if (next && !requested && !cancelled) {
+        if (requested || cancelled) continue;
+        if (next) {
           if (published && sameBreakdown(published, next)) continue;
           published = next;
-          publish(next);
+          publish({ ...next, status: "ready" });
+        } else if (!published) {
+          publish({ ...emptyBalanceBreakdown(), status: "error", retry: onChange });
         }
       }
       running = false;
     };
     const onChange = () => void reload(true);
-    const events = [
-      "proofs:saved",
-      "proofs:state-changed",
-      "proofs:reserved",
-      "proofs:released",
-      "mint:updated",
-      "history:updated",
-      "receive-op:prepared",
-      "receive-op:finalized",
-      "receive-op:rolled-back",
-    ] as const;
-    for (const event of events) manager.on(event, onChange);
+    const unsubscribe = inputs.subscribe(onChange);
     void reload(false);
     return () => {
       cancelled = true;
-      for (const event of events) manager.off(event, onChange);
+      unsubscribe();
     };
   });
 }

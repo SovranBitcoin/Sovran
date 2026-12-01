@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { Amount, PaymentRequest, PaymentRequestTransportType } from '@cashu/cashu-ts';
 import type { Manager } from '@cashu/coco-core';
+import { encode } from 'cborg';
 import { nprofileEncode } from 'nostr-tools/nip19';
 import {
   captureNearbyDelivery,
@@ -114,7 +115,7 @@ const token = {
     },
   ],
 };
-function manager() {
+function manager(sendToken = token) {
   return {
     mint: { isTrustedMint: jest.fn(async () => true) },
     recoverPendingPaymentRequestReceiveAttempts: jest.fn(async () => undefined),
@@ -131,7 +132,9 @@ function manager() {
         })),
       },
     },
-    ops: { send: { get: jest.fn(async () => ({ id: 'send-a', state: 'pending', token })) } },
+    ops: {
+      send: { get: jest.fn(async () => ({ id: 'send-a', state: 'pending', token: sendToken })) },
+    },
   } as unknown as Manager;
 }
 beforeEach(() => {
@@ -195,6 +198,85 @@ it('recovers an operation-bound intent and sends identical NUT-18 bytes over bot
   });
   expect(mockBle.mock.calls[0][0].peerID).toBe('peer-a');
   expect(mockComplete).not.toHaveBeenCalled();
+});
+
+const dualReceiver = 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9';
+const dualTarget = nprofileEncode({ pubkey: dualReceiver });
+const requestedMint = mint + '/';
+const dualRequest =
+  'creqA' +
+  Buffer.from(
+    encode({
+      i: 'request-a',
+      u: 'sat',
+      m: [requestedMint],
+      t: [{ t: 'nostr', a: dualTarget }],
+      nut10: { k: 'P2PK', d: `02${dualReceiver}`, t: [] },
+      nutroot: { k: `02${dualReceiver}` },
+    })
+  ).toString('base64url');
+
+it('refuses to capture a new Nearby send for the same dual request', () => {
+  mockPeer.creq = dualRequest;
+  mockPeer.nostrPubkeyHex = dualReceiver;
+  expect(() =>
+    captureNearbyDelivery({
+      manager: mockManager,
+      mintUrl: mint,
+      lockPubkey: `02${dualReceiver}`,
+    })
+  ).toThrow(/nutroot/i);
+  expect(mockStorage.size).toBe(0);
+});
+
+it.each([false, true])('replays a journaled dual lock (existing payload: %s)', async (saved) => {
+  const lockedToken = {
+    ...token,
+    proofs: token.proofs.map((proof) => ({
+      ...proof,
+      secret: JSON.stringify(['P2PK', { nonce: '00'.repeat(32), data: `02${dualReceiver}` }]),
+    })),
+  };
+  mockManager = manager(lockedToken);
+  const wire = {
+    id: 'request-a',
+    mint: requestedMint,
+    unit: 'sat',
+    proofs: lockedToken.proofs.map((proof) => ({ ...proof, amount: 1 })),
+  };
+  const payload = JSON.stringify(wire, null, saved ? 2 : undefined);
+  const journalKey = 'profile-a:nearby-payment-journal';
+  mockStorage.set(
+    journalKey,
+    JSON.stringify({
+      version: 1,
+      outbound: {
+        'send-a': {
+          peerID: 'peer-a',
+          pubkey: dualReceiver,
+          creq: dualRequest,
+          sessionID: 'session-a',
+          ...(saved ? { payload } : {}),
+        },
+      },
+      inbound: {},
+    })
+  );
+
+  await nearbyPayments(mockManager).drain(new Uint8Array(32).fill(1), identity, 'Alice');
+
+  expect(mockPrepareNostr).toHaveBeenCalledWith(
+    expect.objectContaining({ nprofile: dualTarget, message: payload })
+  );
+  expect(mockNostr.mock.calls[0][0].event.content).toBe(payload);
+  expect(mockBle.mock.calls[0][0].content).toBe(NEARBY_PAYMENT_PREFIX + payload);
+  expect(mockManager.ops.send.get).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(mockStorage.get(journalKey)!).outbound['send-a']).toMatchObject({
+    creq: dualRequest,
+    payload,
+    bleAccepted: true,
+    nostrAccepted: true,
+  });
 });
 
 it('retains the same payload after transport failure and never creates a second send', async () => {

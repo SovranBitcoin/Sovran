@@ -1,5 +1,3 @@
-import { SettingsDesignSystemSkeletonCrossfadeScreen } from '@/features/settings';
+import { previewRoute } from '@/features/settings/design-system/previewRoute';
 
-export default function DesignSystemSkeletonCrossfadeRoute() {
-  return <SettingsDesignSystemSkeletonCrossfadeScreen />;
-}
+export default previewRoute('SettingsDesignSystemSkeletonCrossfadeScreen');

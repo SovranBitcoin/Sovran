@@ -62,6 +62,11 @@ site/public/social/**
 !app/assets/fonts/MonaSans/MonaSans-ExtraBold.ttf
 !app/assets/fonts/MonaSans/MonaSans-Medium.ttf
 !app/assets/brand/
+!app/assets/brand/generated/
+!app/assets/brand/generated/manifest.json
+!app/assets/brand/generated/wordmark-lockup/
+!app/assets/brand/generated/wordmark-lockup/white-on-transparent/
+!app/assets/brand/generated/wordmark-lockup/white-on-transparent/artwork.svg
 !app/assets/brand/source/
 !app/assets/brand/source/symbol.svg
 !scripts/

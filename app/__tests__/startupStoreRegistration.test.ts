@@ -1,6 +1,6 @@
 /**
  * Every store file under the store directories that creates a store at module
- * scope must be loaded by E2EStateMirror, so it registers and hydrates at
+ * scope must be loaded by registerStartupStores, so it registers and hydrates at
  * start, unless it is listed here as a reviewed exclusion.
  */
 import { readFileSync, readdirSync } from 'node:fs';
@@ -11,7 +11,7 @@ const APP_ROOT = join(__dirname, '..');
 // Source-parsed rather than imported: importing it would drag every store
 // module (and their native transitive deps) into jest.
 function manifestKeys(): Set<string> {
-  const source = readFileSync(join(APP_ROOT, 'shared/lib/e2e/E2EStateMirror.tsx'), 'utf8');
+  const source = readFileSync(join(APP_ROOT, 'runtime/registerStartupStores.ts'), 'utf8');
   const loaded = Array.from(source.matchAll(/^import '@\/(.+)';$/gm), (m) => m[1]);
   return new Set(
     loaded.map((file) => {
@@ -57,6 +57,11 @@ function storeFiles(): string[] {
 }
 
 describe('stores loaded at start', () => {
+  it('loads the registration module as a side-effect import of AppRoot', () => {
+    const source = readFileSync(join(APP_ROOT, 'runtime/AppRoot.tsx'), 'utf8');
+    expect(source).toMatch(/^import '\.\/registerStartupStores';$/m);
+  });
+
   it('registers every zustand store file (or lists it as an explicit exclusion)', () => {
     const keys = manifestKeys();
     expect(keys.size).toBeGreaterThan(30); // parse sanity: the regex found the literal

@@ -319,7 +319,7 @@ export function WalletCore({ children }: { children: ReactNode }) {
       runCocoPhase2({ bgStage, chainManager, isLive, signal: controller.signal });
 
     // The splash signals completion for both a morph and its fallback fade
-    // (capped at OVERLAY_LIFETIME_CAP_MS = 10s). Wait for that signal before
+    // after the wallet opens. Wait for that signal before
     // starting work that competes for the JS thread, with a 12s safety net in
     // case the splash gate is not mounted.
     let started = false;

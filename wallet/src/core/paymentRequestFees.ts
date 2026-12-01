@@ -1,4 +1,5 @@
-import type { Manager } from "@cashu/coco-core";
+import { Keyset } from "@cashu/cashu-ts";
+import type { Keyset as StoredKeyset, Manager } from "@cashu/coco-core";
 import { AuthoredError } from "../errors";
 import { getMintKeysets } from "./cocoInternals";
 
@@ -36,21 +37,25 @@ export class PaymentRequestFeesUnsupportedError extends AuthoredError {
   }
 }
 
-/**
- * NUT-18 requires the amount the receiver gets after redemption fees. The
- * NFC, Nostr and HTTP request sends prepare a gross amount, so a mint whose
- * keysets charge input fees is refused before any proofs are reserved.
- * Coco 58abfae does offer the net contract: `ops.send.prepare({ …,
- * coverReceiverFees: true })` (coco api/SendOpsApi.ts:25,84,
- * SendOperationService.ts:283), which its own HTTP request path uses
- * (PaymentRequestService.ts:223). Switching to it makes fee-charging mints
- * payable, so it is the owner's decision, not a refactor. Ordinary token
- * sends are separate.
- */
+function hasVerifiedPreV3Keys(keyset: StoredKeyset, unit: string): boolean {
+  if (!keyset.active || keyset.unit !== unit || !keyset.keypairs) return false;
+  if (!/^(00[0-9a-f]{14}|01[0-9a-f]{64})$/.test(keyset.id)) return false;
+  return Keyset.verifyKeysetId({
+    id: keyset.id,
+    unit,
+    keys: keyset.keypairs,
+    input_fee_ppk: keyset.feePpk,
+    final_expiry: keyset.finalExpiry,
+  });
+}
+
+/** NUT-18 requires the net amount. Sovran requires zero fees across transports
+ * until each send path supports Coco's coverReceiverFees option. */
 export async function assertPaymentRequestFeesSupported(
   manager: Manager,
   mintUrl: string,
   unit: string,
+  requiresPreV3Keyset = false,
 ): Promise<void> {
   const knownKeysets = await getMintKeysets(manager, mintUrl).catch(
     (cause: unknown) => {
@@ -61,10 +66,15 @@ export async function assertPaymentRequestFeesSupported(
       );
     },
   );
+  const requestUnit = unit.trim().toLowerCase();
   const keysets = knownKeysets.filter(
-    (keyset) =>
-      (keyset.unit || "sat").toLowerCase() === unit.trim().toLowerCase(),
+    (keyset) => (keyset.unit || "sat").toLowerCase() === requestUnit,
   );
+  // Coco 58abfae excludes BLS keysets from stored and refreshed Send metadata,
+  // then chooses the cheapest active, verified hex keyset for this exact unit.
+  if (requiresPreV3Keyset && !keysets.some((k) => hasVerifiedPreV3Keys(k, requestUnit))) {
+    throw new AuthoredError("This locked request needs an active pre-v3 keyset for its unit.");
+  }
   // Include inactive keysets: an exact-match send may use their existing proofs.
   if (keysets.length === 0 || keysets.some((keyset) => keyset.feePpk !== 0)) {
     throw new PaymentRequestFeesUnsupportedError("redemption-fees", {

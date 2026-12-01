@@ -26,15 +26,21 @@ let mockInitialized = true;
 let mockAccount: string | undefined = 'account-a';
 /** Runs while history is being read: a profile switch in the middle of a tap. */
 let mockDuringHistoryRead: () => void = () => undefined;
+const mockReadPage = jest.fn(async (offset: number, limit: number) => {
+  mockDuringHistoryRead();
+  return mockHistory.slice(offset, offset + limit);
+});
+const mockReadById = jest.fn(async (id: string) => {
+  mockDuringHistoryRead();
+  return mockHistory.find((entry) => entry.id === id) ?? null;
+});
 jest.mock('@/shared/lib/cashu/manager', () => ({
   CocoManager: {
     isInitialized: () => mockInitialized,
     getInstance: () => ({
       history: {
-        getPaginatedHistory: jest.fn(async () => {
-          mockDuringHistoryRead();
-          return mockHistory;
-        }),
+        getPaginatedHistory: mockReadPage,
+        getHistoryEntryById: mockReadById,
       },
       quotes: { melt: { get: mockMeltQuoteGet } },
     }),
@@ -163,6 +169,43 @@ describe('openToastTransaction', () => {
     mockHistory.push({ ...ENTRIES.onchainMint, id: 'mint:op-1', operationId: 'op-1' });
     const { opened } = await open({ type: 'mint', quoteId: 'q-chain', operationId: 'op-2' });
     expect(opened).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens a settled quote behind two full pages of newer payments', async () => {
+    mockHistory.unshift(
+      ...Array.from({ length: 200 }, (_, i) => ({ ...ENTRIES.send, id: String(i) }))
+    );
+    const { opened, call } = await open({ type: 'melt', quoteId: 'mq-ln' });
+    expect(opened).toBe(true);
+    expect(JSON.parse(call!.params.meltHistoryEntry!)).toEqual(ENTRIES.lightningMelt);
+    expect(mockReadPage.mock.calls.map(([offset]) => offset)).toEqual([0, 100, 200]);
+  });
+
+  it('opens a receive by its saved history ID without reading unrelated transactions', async () => {
+    const { opened, call } = await open({ type: 'receive', entryId: ENTRIES.receive.id });
+    expect(opened).toBe(true);
+    expect(JSON.parse(call!.params.receiveHistoryEntry!)).toEqual(ENTRIES.receive);
+    expect(mockReadById).toHaveBeenCalledWith(ENTRIES.receive.id);
+    expect(mockReadPage).not.toHaveBeenCalled();
+  });
+
+  it('finds a saved receive even if the adapter cannot resolve its legacy ID directly', async () => {
+    mockReadById.mockResolvedValueOnce(null);
+    const { call } = await open({ type: 'receive', entryId: ENTRIES.receive.id });
+    expect(JSON.parse(call!.params.receiveHistoryEntry!)).toEqual(ENTRIES.receive);
+  });
+
+  it('stops before opening an old payment when the account changes on the second page', async () => {
+    mockHistory.unshift(
+      ...Array.from({ length: 100 }, (_, i) => ({ ...ENTRIES.send, id: String(i) }))
+    );
+    mockDuringHistoryRead = () => {
+      if (mockReadPage.mock.calls.length === 2) mockAccount = 'account-b';
+    };
+    const { opened } = await open({ type: 'melt', quoteId: 'mq-ln' });
+    expect(opened).toBe(false);
+    expect(mockReadPage).toHaveBeenCalledTimes(2);
     expect(navigate).not.toHaveBeenCalled();
   });
 

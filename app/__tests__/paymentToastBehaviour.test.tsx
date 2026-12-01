@@ -181,7 +181,14 @@ jest.mock('@/shared/lib/cashu/manager', () => ({
   CocoManager: {
     isInitialized: () => true,
     getInstance: () => ({
-      history: { getPaginatedHistory: jest.fn(async () => mockHistory) },
+      history: {
+        getPaginatedHistory: jest.fn(async (offset, limit) =>
+          mockHistory.slice(offset, offset + limit)
+        ),
+        getHistoryEntryById: jest.fn(
+          async (id) => mockHistory.find((entry) => entry.id === id) ?? null
+        ),
+      },
       quotes: { melt: { get: mockMeltQuoteGet } },
     }),
   },

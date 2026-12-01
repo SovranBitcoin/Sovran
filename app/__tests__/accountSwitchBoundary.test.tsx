@@ -105,7 +105,6 @@ jest.mock('@/features/backup/BackupFlowProvider', () => ({
 }));
 jest.mock('@/shared/blocks/popup/PopupHost', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/shared/blocks/popup/ActionMenuHost', () => ({ ActionMenuHost: () => null }));
-jest.mock('@/shared/lib/popup/E2EToastProbe', () => ({ E2EToastProbe: () => null }));
 jest.mock('@/shared/hooks/useRegisterKeyDerivation', () => ({
   useRegisterKeyDerivation: jest.fn(),
 }));

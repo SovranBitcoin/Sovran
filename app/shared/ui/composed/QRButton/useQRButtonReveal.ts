@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { initLog } from '@/shared/lib/logger';
 import { useBootMorphCompleted, useBootSplashHandoff } from '@/shared/lib/qrButtonAnchor';
@@ -46,6 +47,7 @@ const REVEALED_STYLE = {
  * morph flags, which hides the button again so the next reveal can fade in.
  */
 export function useQRButtonReveal() {
+  const reducedMotion = useReducedMotion();
   const handoff = useBootSplashHandoff();
   const morphCompleted = useBootMorphCompleted();
   const [failsafeRevealed, setFailsafeRevealed] = useState(false);
@@ -64,5 +66,6 @@ export function useQRButtonReveal() {
 
   const revealed = handoff || morphCompleted || failsafeRevealed;
 
-  return revealed ? REVEALED_STYLE : HIDDEN_STYLE;
+  const style = revealed ? REVEALED_STYLE : HIDDEN_STYLE;
+  return reducedMotion ? { ...style, transitionDuration: '0ms' } : style;
 }

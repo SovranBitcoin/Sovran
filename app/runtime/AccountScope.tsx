@@ -27,7 +27,6 @@ import { cashuLog, initLog, paymentLog, useInitMount } from '@/shared/lib/logger
 import AppGate from '@/shared/blocks/AppGate';
 import PopupHost from '@/shared/blocks/popup/PopupHost';
 import { ActionMenuHost } from '@/shared/blocks/popup/ActionMenuHost';
-import { E2EToastProbe } from '@/shared/lib/popup/E2EToastProbe';
 import { NostrKeysProvider } from '@/shared/providers/NostrKeysProvider';
 import { hasFeature } from '@/shared/config/features';
 import { BackupFlowProvider } from '@/features/backup/BackupFlowProvider';
@@ -68,7 +67,7 @@ function BitchatServices() {
  * (ADR 0003); the relay sub stays the write-authoritative live-delta listener,
  * merged via the same LWW gate.
  */
-function AccountListeners() {
+function AccountListeners({ accountIndex }: { accountIndex: number }) {
   useEffect(() => {
     paymentLog.info('app.payment_status_listener.mount');
     return () => {
@@ -81,18 +80,17 @@ function AccountListeners() {
   // Re-pops the unified Swap toast on running→terminal transitions when the
   // user dismissed it mid-flight.
   useSwapStatusListener();
-  useProfileBalanceSync();
+  useProfileBalanceSync(accountIndex);
   useOwnEventsSync();
   useOwnSocialGraphSeed();
   return null;
 }
 
-function Gate({ children }: { children: React.ReactNode }) {
+function Gate({ children, accountIndex }: { children: React.ReactNode; accountIndex: number }) {
   return (
     <AppGate>
-      <AccountListeners />
+      <AccountListeners accountIndex={accountIndex} />
       {children}
-      <E2EToastProbe />
       {/* Same-window host for the Android feed media lightbox; must sit
           BEFORE PopupHost so popups triggered from inside the lightbox stack
           above it. No-op on iOS / when empty. */}
@@ -125,7 +123,7 @@ export function AccountScope({
   // The backup session sits above the route stack, so one session lasts from
   // the intro to done; it resets when the journey closes and per account.
   const gated = (
-    <Gate>
+    <Gate accountIndex={accountIndex}>
       <BackupFlowProvider>{children}</BackupFlowProvider>
     </Gate>
   );

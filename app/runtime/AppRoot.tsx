@@ -15,8 +15,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { useFonts } from '@/shared/hooks/useFonts';
-import { IS_E2E_LOG_BUILD, initLog } from '@/shared/lib/logger';
-import { E2EStateMirror } from '@/shared/lib/e2e/E2EStateMirror';
+import { initLog } from '@/shared/lib/logger';
+import './registerStartupStores';
 import GlobalMigrationGate from '@/shared/blocks/GlobalMigrationGate';
 import { NativeSplashLayoutGate } from '@/shared/blocks/NativeSplashLayoutGate';
 import { CapabilityProvider } from '@/shared/ui/capability';
@@ -28,14 +28,12 @@ import { useThemeApplier } from './theme';
 
 /**
  * Process-level state that renders: the theme (the app waits for it), the
- * layout guides and the touch indicators. The end-to-end test build always
- * draws touches: its recordings should show where each tap landed, and its
- * runner waits on the entry a drawn touch logs.
+ * layout guides and the touch indicators.
  */
 function ProcessChrome({ children }: { children: React.ReactNode }) {
   const themeReady = useThemeApplier();
   const guides = useSettingsStore((s) => s.layoutGuides);
-  const showTouches = useSettingsStore((s) => s.showTouches) || IS_E2E_LOG_BUILD;
+  const showTouches = useSettingsStore((s) => s.showTouches);
   // The process services start with the first themed render, where the
   // providers that used to own them mounted.
   useEffect(() => (themeReady ? appRuntime.startProcess() : undefined), [themeReady]);
@@ -81,10 +79,6 @@ export function AppRoot({ children }: { children: React.ReactNode }) {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      {/* Above every gate: e2e store snapshots must cover onboarding frames,
-          which render before the account scope mounts. Stores are module
-          singletons, so nothing here depends on providers. */}
-      <E2EStateMirror />
       <KeyboardProvider>
         <ProcessChrome>
           <NativeSplashLayoutGate>

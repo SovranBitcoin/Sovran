@@ -66,7 +66,7 @@ import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { paymentLog } from '@/shared/lib/logger';
 import { ListRow } from '@/shared/ui/composed/ListRow';
-import { ContactRow, nostrIdentity } from '@/shared/ui/composed/ContactRow';
+import { ContactRow, PersonSearchResultRow, nostrIdentity } from '@/shared/ui/composed/ContactRow';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { DetectedActionRow } from '@/features/send/components/DetectedActionRow';
 import { CircleActionButton } from '@/shared/ui/composed/CircleActionButton';
@@ -555,9 +555,11 @@ export function SendScreen({ unit }: { unit: string }) {
               <SectionLabel text="People" color={withAlpha(foreground, 0.5)} />
             ) : null}
             {renderedPeople.map((row) => (
-              <ContactRow
+              <PersonSearchResultRow
                 key={row.pubkey}
-                identity={nostrIdentity(row.pubkey, row.profile)}
+                identity={nostrIdentity(row.pubkey, row.profile, {
+                  isLoadingProfile: row.isLoadingProfile,
+                })}
                 onPress={() => handleSelectContact(row.pubkey, row.profile)}
                 testID={`send-contact:${row.pubkey}`}
               />

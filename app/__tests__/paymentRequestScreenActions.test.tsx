@@ -30,11 +30,6 @@ jest.mock('@/shared/ui/composed/Screen', () => ({
     </>
   ),
 }));
-jest.mock('@/shared/ui/primitives/View/View', () => ({
-  View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => (
-    <view {...props}>{children}</view>
-  ),
-}));
 jest.mock('@/shared/ui/primitives/View/VStack', () => ({
   VStack: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));
@@ -94,16 +89,12 @@ jest.mock('@/features/transactions', () => ({
     title: 'Amount',
     value: `${String(amount)} ${unit}`,
   }),
-  stateDetailItem: (state: string) => ({ title: 'State', value: state }),
-  quoteIdDetailItem: (quoteId?: string) => (quoteId ? { title: 'Quote ID', value: quoteId } : null),
   mintDetailItem: (mintUrl?: string | null) => (mintUrl ? { title: 'Mint', value: mintUrl } : null),
 }));
 jest.mock('@/shared/lib/logger', () => ({
   log: { debug: jest.fn(), warn: jest.fn() },
   useLifecycleLogger: jest.fn(),
 }));
-jest.mock('@/shared/lib/currency', () => ({ formatAmount: jest.fn(() => '30 sats') }));
-jest.mock('@/shared/lib/strings', () => ({ truncateMiddle: (value: string) => value }));
 jest.mock('@/shared/ui/composed/DetailsSection', () => ({ DetailsSection: () => null }));
 jest.mock('@/shared/ui/composed/ScreenStates', () => ({
   ScreenErrorState: () => null,
@@ -124,30 +115,12 @@ function screenActions(entry: Record<string, unknown>) {
   };
 }
 
-function assertFixedReadyProbe(renderer: TestRenderer.ReactTestRenderer) {
-  const ready = renderer.root.find(
-    (node) => node.type === 'view' && node.props.testID === 'payment-request-ready'
-  );
-  expect(ready.props.accessible).toBe(true);
-  expect(ready.props.accessibilityRole).toBe('text');
-  expect(ready.props.accessibilityLabel).toBe('Payment request ready');
-  expect(ready.props.importantForAccessibility).toBe('yes');
-  expect(ready.props.collapsable).toBe(false);
-  expect(ready.props.pointerEvents).toBe('none');
-  expect(ready.props.accessibilityValue).toBeUndefined();
-  expect(ready.children).toEqual([]);
-}
-
-function findNativeProbe(renderer: TestRenderer.ReactTestRenderer, testID: string) {
-  return renderer.root.find((node) => node.type === 'view' && node.props.testID === testID);
-}
-
-describe('PaymentRequestScreen QA probes', () => {
+describe('PaymentRequestScreen actions', () => {
   beforeEach(() => {
     mockUseScreenActions.mockReset();
   });
 
-  it('marks a resolved preview and exposes only the safe transaction projection', async () => {
+  it('offers confirmation before the request has been sent', async () => {
     mockUseScreenActions.mockReturnValue(
       screenActions({
         id: 'pr-preview-1',
@@ -155,9 +128,9 @@ describe('PaymentRequestScreen QA probes', () => {
         state: 'prepared',
         amount: 30,
         unit: 'sat',
-        mintUrl: 'https://mint.sovran.money/private/path',
+        mintUrl: 'https://mint.sovran.money',
         createdAt: { datetime: '13 July 2026' },
-        metadata: { phase: 'preview', paymentRequest: 'creqA-never-expose-me' },
+        metadata: { phase: 'preview' },
       })
     );
     let renderer: TestRenderer.ReactTestRenderer;
@@ -167,23 +140,13 @@ describe('PaymentRequestScreen QA probes', () => {
       );
     });
 
-    assertFixedReadyProbe(renderer!);
-    const probe = findNativeProbe(renderer!, 'transaction-probe-pr-preview-1');
-    expect(JSON.parse(probe.props.accessibilityValue.text)).toEqual({
-      direction: 'out',
-      amount: 30,
-      unit: 'sat',
-      mintHost: 'mint.sovran.money',
-      status: 'prepared',
-      source: 'paste',
-      lock: 'none',
-      reclaim: 'none',
-    });
-    expect(probe.props.accessibilityValue.text).not.toContain('creqA');
-    expect(probe.props.accessibilityValue.text).not.toContain('/private/path');
+    const root = renderer!.root;
+    expect(root.findByProps({ testID: 'payment-request-confirm' }).children).toEqual(['Confirm']);
+    expect(root.findAllByProps({ testID: 'payment-request-close' })).toHaveLength(0);
+    act(() => renderer!.unmount());
   });
 
-  it('replaces the preview probe with the rolled-back result without leaking payload fields', async () => {
+  it('offers a close action after rollback', async () => {
     mockUseScreenActions.mockReturnValue(
       screenActions({
         id: 'send-operation-1',
@@ -194,11 +157,7 @@ describe('PaymentRequestScreen QA probes', () => {
         unit: 'sat',
         mintUrl: 'https://mint.sovran.money',
         createdAt: { datetime: '13 July 2026' },
-        metadata: {
-          phase: 'rolledBack',
-          paymentRequest: 'creqA-never-expose-me',
-          token: 'cashuA-never-expose-me',
-        },
+        metadata: { phase: 'rolledBack' },
       })
     );
     let renderer: TestRenderer.ReactTestRenderer;
@@ -208,20 +167,9 @@ describe('PaymentRequestScreen QA probes', () => {
       );
     });
 
-    assertFixedReadyProbe(renderer!);
-    const probe = findNativeProbe(renderer!, 'transaction-probe-send-operation-1');
-    expect(JSON.parse(probe.props.accessibilityValue.text)).toEqual({
-      direction: 'out',
-      amount: 30,
-      unit: 'sat',
-      mintHost: 'mint.sovran.money',
-      status: 'rolledBack',
-      source: 'paste',
-      lock: 'none',
-      reclaim: 'none',
-    });
-    expect(probe.props.accessibilityValue.text).not.toContain('creqA');
-    expect(probe.props.accessibilityValue.text).not.toContain('cashuA');
-    expect(renderer!.root.findByProps({ testID: 'payment-request-close' })).toBeDefined();
+    expect(renderer!.root.findByProps({ testID: 'payment-request-close' }).children).toEqual([
+      'Close',
+    ]);
+    act(() => renderer!.unmount());
   });
 });

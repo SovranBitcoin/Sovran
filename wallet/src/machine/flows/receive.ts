@@ -2,6 +2,7 @@ import {
   buildMethodAwareMintCandidates,
   createAmountEntryMethodContext,
 } from '../../mint-capabilities';
+import { pickPreferredCandidate } from '../../mint-selection';
 import type { MintMethodRequirement, WalletContext } from '../../types';
 import type { FlowContext, FlowTransitionResult } from '../types';
 
@@ -14,16 +15,13 @@ function selectLightningMint(
     method: 'bolt11',
     unit,
   };
-  const candidates = buildMethodAwareMintCandidates(walletCtx, requirement);
-  const preferred = walletCtx.preferredMintUrl;
-  return (
-    (preferred &&
-    candidates.find((candidate) => candidate.mintUrl === preferred)?.status !==
-      'disabled'
-      ? preferred
-      : candidates.find((candidate) => candidate.status !== 'disabled')
-          ?.mintUrl) ?? null
-  );
+  const eligible = buildMethodAwareMintCandidates(walletCtx, requirement)
+    .filter((candidate) => candidate.status !== 'disabled');
+  return pickPreferredCandidate(
+    eligible,
+    walletCtx.preferredMintUrl,
+    walletCtx.recentMintUrls,
+  )?.mintUrl ?? null;
 }
 
 export function startReceiveLightningFlow(

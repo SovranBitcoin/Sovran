@@ -12,12 +12,15 @@ import { WalletProjection, useWalletContext } from '@/runtime/WalletProjection';
 
 const MINT = 'https://mint.example';
 const SECOND_MINT = 'https://second.example';
+const TEST_MINT = 'https://testnut.example';
+const REMOVED = 'https://removed.example';
 let mockMints: { mintUrl: string; mintInfo?: { name: string } }[] = [];
 let mockSupported: string[] = ['sat'];
 const mockSetUnit = jest.fn();
 const mockSetSelectedMint = jest.fn();
 let mockActiveUnit = 'usd';
 let mockSelectedMint: string | undefined = MINT;
+let mockRecentMints: string[] = [];
 let mockHydrated = true;
 const mockHydrationListeners = new Set<() => void>();
 let mockBalances: { byMintAndUnit: Record<string, Record<string, { total: number }>> } = {
@@ -26,6 +29,10 @@ let mockBalances: { byMintAndUnit: Record<string, Record<string, { total: number
 // A key present means that mint's keyset read has settled (`undefined` when
 // it failed); an absent key means the read has not finished.
 let mockKeysetUnits: Record<string, string[] | undefined> = {};
+const usdMint = (mintUrl: string) => ({
+  mintUrl,
+  mintInfo: { name: 'Mint', nuts: { '4': { methods: [{ unit: 'usd' }] } } },
+});
 
 jest.mock('@cashu/coco-react', () => ({
   useManager: () => ({ on: jest.fn(), off: jest.fn() }),
@@ -41,20 +48,21 @@ jest.mock('wallet', () => ({
         : mockSupported
       : ['sat'],
   pickHighestBalanceUnit: (units: string[]) => units[0],
-  pickPreferredCandidate: jest.requireActual('../../wallet/src/mint-selection')
-    .pickPreferredCandidate,
+  pickMintForUnit: jest.requireActual('../../wallet/src/mint-capabilities').pickMintForUnit,
   toAccountUnit: (unit: string) => unit,
   readNotesByUnit: () => Promise.resolve({}),
 }));
 jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
-  useIsTestnutMint: () => () => false,
+  useIsTestnutMint: () => (url: string) => url === TEST_MINT,
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => {
-  const useMintStore = (selector: (state: { selectedMint?: string }) => unknown) =>
-    selector({ selectedMint: mockSelectedMint });
+  const useMintStore = (
+    selector: (state: { selectedMint?: string; recentMints: string[] }) => unknown
+  ) => selector({ selectedMint: mockSelectedMint, recentMints: mockRecentMints });
   useMintStore.getState = () => ({
     activeUnit: mockActiveUnit,
     selectedMint: mockSelectedMint,
+    recentMints: mockRecentMints,
     setSelectedMint: mockSetSelectedMint,
   });
   useMintStore.persist = {
@@ -89,6 +97,7 @@ beforeEach(() => {
   mockSetSelectedMint.mockClear();
   mockActiveUnit = 'usd';
   mockSelectedMint = MINT;
+  mockRecentMints = [];
   mockHydrated = true;
   mockHydrationListeners.clear();
   mockBalances = { byMintAndUnit: {} };
@@ -160,7 +169,8 @@ it('syncs on the advertised units when the keyset read fails', () => {
 it('auto-selects the highest-balance trusted mint once mint-store hydrates', () => {
   mockHydrated = false;
   mockSelectedMint = undefined;
-  mockMints = [{ mintUrl: MINT }, { mintUrl: SECOND_MINT }];
+  mockMints = [MINT, SECOND_MINT].map(usdMint);
+  mockKeysetUnits = { [MINT]: ['usd'], [SECOND_MINT]: ['usd'] };
   mockBalances = {
     byMintAndUnit: {
       [MINT]: { usd: { total: 5 } },
@@ -180,7 +190,8 @@ it('auto-selects the highest-balance trusted mint once mint-store hydrates', () 
 
 it('replaces a removed stored selectedMint with an active trusted mint', () => {
   mockSelectedMint = 'https://removed.example';
-  mockMints = [{ mintUrl: MINT }];
+  mockMints = [usdMint(MINT)];
+  mockKeysetUnits = { [MINT]: ['usd'] };
   renderHook(useWalletContext, { wrapper });
   expect(mockSetSelectedMint).toHaveBeenCalledTimes(1);
   expect(mockSetSelectedMint).toHaveBeenCalledWith(MINT);
@@ -188,7 +199,8 @@ it('replaces a removed stored selectedMint with an active trusted mint', () => {
 
 it('auto-selects the first trusted mint when balances tie', () => {
   mockSelectedMint = undefined;
-  mockMints = [{ mintUrl: MINT }, { mintUrl: SECOND_MINT }];
+  mockMints = [MINT, SECOND_MINT].map(usdMint);
+  mockKeysetUnits = { [MINT]: ['usd'], [SECOND_MINT]: ['usd'] };
   mockBalances = {
     byMintAndUnit: {
       [MINT]: { usd: { total: 9 } },
@@ -197,4 +209,30 @@ it('auto-selects the first trusted mint when balances tie', () => {
   };
   renderHook(useWalletContext, { wrapper });
   expect(mockSetSelectedMint).toHaveBeenCalledWith(MINT);
+});
+
+it('waits for keysets before replacing a removed mint and skips incompatible recent picks', () => {
+  mockSelectedMint = REMOVED;
+  mockRecentMints = [REMOVED, TEST_MINT, MINT, SECOND_MINT];
+  mockSupported = ['sat', 'usd'];
+  mockMints = [TEST_MINT, MINT, SECOND_MINT].map(usdMint);
+  mockKeysetUnits = {};
+  const { rerender, result } = renderHook(useWalletContext, { wrapper });
+  expect(result.current.preferredMintUrl).toBeUndefined();
+  expect(mockSetSelectedMint).not.toHaveBeenCalled();
+
+  // A completed read may be empty before Coco has populated its keysets.
+  mockKeysetUnits = { [TEST_MINT]: ['usd'], [MINT]: ['sat'], [SECOND_MINT]: [] };
+  rerender({});
+  expect(mockSetSelectedMint).not.toHaveBeenCalled();
+
+  mockKeysetUnits = { [TEST_MINT]: ['usd'], [MINT]: ['sat'], [SECOND_MINT]: ['usd'] };
+  rerender({});
+  expect(mockSetSelectedMint).toHaveBeenCalledTimes(1);
+  expect(mockSetSelectedMint).toHaveBeenCalledWith(SECOND_MINT);
+
+  mockSelectedMint = SECOND_MINT;
+  rerender({});
+  expect(result.current.preferredMintUrl).toBe(SECOND_MINT);
+  expect(mockSetUnit).not.toHaveBeenCalled();
 });

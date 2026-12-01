@@ -2,7 +2,7 @@ import { type ComponentProps, type ReactNode } from 'react';
 import { Text as RNText } from 'react-native';
 
 import { cn } from '@/shared/lib/classNames';
-import { injectParts } from '@/shared/lib/injectParts';
+import { createPartInjector } from '@/shared/lib/injectParts';
 import { PressableFeedback } from './PressableFeedback';
 
 type PillVariant = 'primary' | 'secondary' | 'tertiary' | 'ghost';
@@ -62,7 +62,7 @@ function PillButtonRoot({
       )}
       {...rest}>
       <PressableFeedback.Highlight />
-      {injectParts(children, [PillButtonLabel], { variant, size })}
+      {injectLabel(children, { variant, size })}
     </PressableFeedback>
   );
 }
@@ -79,3 +79,5 @@ function PillButtonLabel({
 }
 
 export const PillButton = Object.assign(PillButtonRoot, { Label: PillButtonLabel });
+
+const injectLabel = createPartInjector(PillButtonLabel);

@@ -158,15 +158,13 @@ function ToastItem({ entry }: { entry: Entry }) {
     });
   const style = useAnimatedStyle(() => ({ transform: [{ translateY: offset.get() }] }));
   return (
-    <GestureDetector gesture={swipe}>
-      <Animated.View
-        entering={ENTERING}
-        exiting={EXITING}
-        // The toasts below one that leaves move up into its place.
-        layout={LinearTransition.duration(EXIT_MS)}
-        style={style}>
-        {entry.component({ id: entry.id, hide })}
-      </Animated.View>
-    </GestureDetector>
+    <Animated.View
+      entering={ENTERING}
+      exiting={EXITING}
+      layout={LinearTransition.duration(EXIT_MS)}>
+      <GestureDetector gesture={swipe}>
+        <Animated.View style={style}>{entry.component({ id: entry.id, hide })}</Animated.View>
+      </GestureDetector>
+    </Animated.View>
   );
 }

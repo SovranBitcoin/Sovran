@@ -129,6 +129,7 @@ export function createWalletContextTracker(
         trustedMints.map((mint) => ({
           mintUrl: mint.mintUrl,
           mintInfo: mint.mintInfo,
+          keysetUnits: mint.keysetUnits,
           outsideAccount: outsideAccount(mint.mintUrl),
         })),
         unit,

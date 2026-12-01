@@ -1,20 +1,22 @@
 diff --git a/lib/cashu-ts.es.js b/lib/cashu-ts.es.js
-index 4951a27b2d41959d433a8ae41740d83a579cf8b0..7237b25a86c2d59ec5658dce81f8cbeded672246 100644
+index 4951a27b2d41959d433a8ae41740d83a579cf8b0..6c8ddb94723d913d6e7801e95269a3575eb195ec 100644
 --- a/lib/cashu-ts.es.js
 +++ b/lib/cashu-ts.es.js
-@@ -2020,6 +2020,11 @@ function Hr(e) {
+@@ -2020,6 +2020,13 @@ function Hr(e) {
  		case Or:
  			n.mints || (n.mints = []), n.mints.push(B(e.value));
  			break;
 +		case 0x09:
 +			n.mintsPreferred = Kr(e.value) === 1;
 +			break;
++		case 0x0b:
++			throw new y("unsupported pr: nutroot lock");
 +		case 0x0a:
 +			throw new y("unsupported pr: payment method constraints");
  		case kr:
  			n.description = B(e.value);
  			break;
-@@ -2143,6 +2148,7 @@ function Qr(e) {
+@@ -2143,6 +2150,7 @@ function Qr(e) {
  	if (e.id && t.push(V(wr, $r(e.id))), e.amount !== void 0 && t.push(V(Tr, ei(e.amount))), e.unit && (e.unit === "sat" ? t.push(V(Er, new Uint8Array([0]))) : t.push(V(Er, $r(e.unit)))), e.singleUse !== void 0 && t.push(V(Dr, ti(+!!e.singleUse))), e.mints && e.mints.length > 0) for (let n of e.mints) t.push(V(Or, $r(n)));
  	if (e.description && t.push(V(kr, $r(e.description))), e.transports && e.transports.length > 0) for (let n of e.transports) t.push(V(Ar, ii(n)));
  	e.nut10 && t.push(V(jr, ai(e.nut10)));
@@ -22,7 +24,7 @@ index 4951a27b2d41959d433a8ae41740d83a579cf8b0..7237b25a86c2d59ec5658dce81f8cbed
  	let n = t.reduce((e, t) => e + t.length, 0), r = new Uint8Array(n), i = 0;
  	for (let e of t) r.set(e, i), i += e.length;
  	return r;
-@@ -2247,8 +2253,8 @@ function li(e, t) {
+@@ -2247,8 +2255,8 @@ function li(e, t) {
  //#endregion
  //#region src/model/PaymentRequest.ts
  var ui = class e {
@@ -33,7 +35,7 @@ index 4951a27b2d41959d433a8ae41740d83a579cf8b0..7237b25a86c2d59ec5658dce81f8cbed
  	}
  	toRawRequest() {
  		let e = {};
-@@ -2256,7 +2262,7 @@ var ui = class e {
+@@ -2256,7 +2264,7 @@ var ui = class e {
  			t: e.type,
  			a: e.target,
  			g: e.tags
@@ -42,7 +44,7 @@ index 4951a27b2d41959d433a8ae41740d83a579cf8b0..7237b25a86c2d59ec5658dce81f8cbed
  			k: this.nut10.kind,
  			d: this.nut10.data,
  			t: this.nut10.tags
-@@ -2276,6 +2282,7 @@ var ui = class e {
+@@ -2276,6 +2284,7 @@ var ui = class e {
  			unit: this.unit,
  			singleUse: this.singleUse,
  			mints: this.mints,
@@ -50,15 +52,16 @@ index 4951a27b2d41959d433a8ae41740d83a579cf8b0..7237b25a86c2d59ec5658dce81f8cbed
  			description: this.description,
  			transports: this.transport,
  			nut10: this.nut10 ? {
-@@ -2306,6 +2313,7 @@ var ui = class e {
+@@ -2306,6 +2315,8 @@ var ui = class e {
  		return a.length > 0 && (i.additionalTags = a), i;
  	}
  	static fromRawRequest(t) {
++		if (t.nutroot != null) throw new y("unsupported pr: nutroot lock");
 +		if (t.sm !== void 0) throw new y("unsupported pr: payment method constraints");
  		let n = t.t ? t.t.map((e) => ({
  			type: e.t,
  			target: e.a,
-@@ -2315,7 +2323,7 @@ var ui = class e {
+@@ -2315,7 +2326,7 @@ var ui = class e {
  			data: t.nut10.d,
  			tags: t.nut10.t
  		} : void 0;
@@ -67,7 +70,7 @@ index 4951a27b2d41959d433a8ae41740d83a579cf8b0..7237b25a86c2d59ec5658dce81f8cbed
  	}
  	static fromEncodedRequest(t) {
  		let n = t.toLowerCase();
-@@ -2325,7 +2333,7 @@ var ui = class e {
+@@ -2325,7 +2336,7 @@ var ui = class e {
  				data: t.nut10.data,
  				tags: t.nut10.tags ?? []
  			} : void 0;
