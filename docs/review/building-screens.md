@@ -41,6 +41,9 @@ means it is assembled from the parts they use, not designed fresh.
 
 3. **Style with Tailwind classes** (Uniwind) and theme colours. `bun run check:styling` counts
    inline styles and `StyleSheet.create` per file and fails when a count rises.
+4. **Reach React Native and Expo through Sovran's own modules**: `@/shared/ui` for anything
+   drawn, `@/shared/platform` for device services, `@/navigation` for routing.
+   `bun run check:host-imports` fails when a file outside those gains a host import.
 
 ## While building
 
