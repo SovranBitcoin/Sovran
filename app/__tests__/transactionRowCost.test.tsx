@@ -134,4 +134,13 @@ describe('Transaction row binding', () => {
     expect(mockSharedValue).toHaveBeenCalledTimes(2);
     expect(mockAnimatedStyle).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['receive', 'mint', 'melt'])(
+    'gives a %s row no shared values or animated style',
+    (type) => {
+      renderRow(entry({ type }));
+      expect(mockSharedValue).not.toHaveBeenCalled();
+      expect(mockAnimatedStyle).not.toHaveBeenCalled();
+    }
+  );
 });
