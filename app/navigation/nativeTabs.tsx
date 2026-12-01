@@ -4,7 +4,6 @@ import { GRADIENT_HEADER_OPTIONS } from './headerOptions';
  * Uses expo-router/unstable-native-tabs and liquid glass on supported iOS devices.
  */
 
-import React from 'react';
 import { Platform } from 'react-native';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 import type { NativeStackNavigationOptions } from 'expo-router';
@@ -66,15 +65,5 @@ export function buildExpoRouterHeaderOptions({
  */
 export const isExpo55NativeTabsSupported = () => Platform.OS === 'ios' && supportsLiquidGlass();
 
-type Expo55NativeTabsProps = React.ComponentProps<typeof NativeTabs>;
-
-/**
- * Wrapper around expo-router/unstable-native-tabs for centralized usage.
- */
-function Expo55NativeTabsRoot(props: Expo55NativeTabsProps) {
-  return <NativeTabs {...props} />;
-}
-
-export const Expo55NativeTabs = Object.assign(Expo55NativeTabsRoot, {
-  Trigger: NativeTabs.Trigger,
-});
+/** The native tab navigator, named once so a future SDK change is one edit here. */
+export const Expo55NativeTabs = NativeTabs;
