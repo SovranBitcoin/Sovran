@@ -14,6 +14,7 @@ import {
 } from "../p2pk";
 import {
   decodeAnnotation,
+  decodeAnnotationGroup,
   type AnnotationRecord,
   type TransactionAnnotation,
 } from "./model";
@@ -32,37 +33,37 @@ export function getAnnotation(entry: EntryWithMetadata): TransactionAnnotation {
 export function getCounterparty(
   entry: EntryWithMetadata,
 ): TransactionAnnotation["counterparty"] | null {
-  return getAnnotation(entry).counterparty ?? null;
+  return decodeAnnotationGroup("counterparty", entryRecord(entry)) ?? null;
 }
 
 export function getScanSource(
   entry: EntryWithMetadata,
 ): TransactionAnnotation["scan"] | null {
-  return getAnnotation(entry).scan ?? null;
+  return decodeAnnotationGroup("scan", entryRecord(entry)) ?? null;
 }
 
 export function getSwap(
   entry: EntryWithMetadata,
 ): TransactionAnnotation["swap"] | null {
-  return getAnnotation(entry).swap ?? null;
+  return decodeAnnotationGroup("swap", entryRecord(entry)) ?? null;
 }
 
 export function getPaymentRequest(
   entry: EntryWithMetadata,
 ): TransactionAnnotation["paymentRequest"] | null {
-  return getAnnotation(entry).paymentRequest ?? null;
+  return decodeAnnotationGroup("paymentRequest", entryRecord(entry)) ?? null;
 }
 
 export function getOnchainMelt(
   entry: EntryWithMetadata,
 ): TransactionAnnotation["onchainMelt"] | null {
-  return getAnnotation(entry).onchainMelt ?? null;
+  return decodeAnnotationGroup("onchainMelt", entryRecord(entry)) ?? null;
 }
 
 export function getZap(
   entry: EntryWithMetadata,
 ): TransactionAnnotation["zap"] | null {
-  return getAnnotation(entry).zap ?? null;
+  return decodeAnnotationGroup("zap", entryRecord(entry)) ?? null;
 }
 
 type EntryWithToken = EntryWithMetadata & { token?: unknown };
@@ -99,7 +100,8 @@ function entryProofs(entry: EntryWithToken): Array<{ secret: string }> {
  * entry's token proof secrets for un-annotated rows (e.g. historical sends).
  */
 export function isP2PKLocked(entry: EntryWithToken): boolean {
-  if (getAnnotation(entry).lock?.type === "p2pk") return true;
+  if (decodeAnnotationGroup("lock", entryRecord(entry))?.type === "p2pk")
+    return true;
   return proofsHaveP2PK(entryProofs(entry));
 }
 
@@ -125,7 +127,7 @@ export function describeSendLock(
     const fromProofs = describeSpendingConditions({ proofs, ...opts });
     if (fromProofs.kind !== "unlocked") return fromProofs;
   }
-  const lock = getAnnotation(entry).lock;
+  const lock = decodeAnnotationGroup("lock", entryRecord(entry));
   if (!lock || lock.type !== "p2pk") {
     return proofs.length > 0
       ? describeSpendingConditions({ proofs, ...opts })
