@@ -1,0 +1,110 @@
+/** @jest-environment node */
+import TestRenderer, { act } from 'react-test-renderer';
+
+import { HStack } from '@/shared/ui/primitives/View/HStack';
+import { View } from '@/shared/ui/primitives/View/View';
+import { VStack } from '@/shared/ui/primitives/View/VStack';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mockUseThemeColor = jest.fn((_token: string) => '#000000');
+jest.mock('@/shared/hooks/useThemeColor', () => ({
+  useThemeColor: (token: string) => mockUseThemeColor(token),
+}));
+jest.mock('expo-blur', () => ({ BlurView: 'BlurView' }));
+// The Jest preset compiles `react-native` to react-native-web, whose View rewrites
+// `className` and `style`. A string host shows the props the primitive passes down.
+jest.mock('react-native-web/dist/exports/View', () => ({ __esModule: true, default: 'RNView' }));
+let mockSupportsBlur = true;
+jest.mock('@/shared/lib/version', () => ({
+  ...jest.requireActual('@/shared/lib/version'),
+  supportsBlur: () => mockSupportsBlur,
+}));
+
+type Json = TestRenderer.ReactTestRendererJSON;
+
+function render(element: React.ReactElement): Json {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    renderer = TestRenderer.create(element);
+  });
+  return renderer.toJSON() as Json;
+}
+
+const children = (node: Json) => (node.children ?? []) as Json[];
+
+beforeEach(() => {
+  mockUseThemeColor.mockClear();
+  mockSupportsBlur = true;
+});
+
+describe('a view that draws no blur', () => {
+  it('renders one host view carrying the caller’s props', () => {
+    const tree = render(
+      <View className="bg-surface p-4" style={{ opacity: 0.5 }} testID="plain">
+        <View testID="child" />
+      </View>
+    );
+    expect(tree.props).toMatchObject({
+      className: 'bg-surface p-4',
+      style: { opacity: 0.5 },
+      testID: 'plain',
+    });
+    expect(children(tree).map((child) => child.props.testID)).toEqual(['child']);
+  });
+});
+
+describe('a stack', () => {
+  it('writes only the flex properties the caller set', () => {
+    expect(render(<VStack className="items-center" />).props.style).toEqual({
+      flexDirection: 'column',
+    });
+    expect(
+      render(<VStack gap={8} align="flex-end" justify="center" flex={1} wrap="wrap" />).props.style
+    ).toEqual({
+      flexDirection: 'column',
+      alignItems: 'flex-end',
+      justifyContent: 'center',
+      flex: 1,
+      flexWrap: 'wrap',
+      gap: 8,
+    });
+  });
+
+  it('centres a row unless told otherwise, and lets the caller’s style win', () => {
+    expect(render(<HStack />).props.style).toEqual({ flexDirection: 'row', alignItems: 'center' });
+    expect(
+      render(<HStack align="flex-start" style={{ flexDirection: 'column' }} />).props.style
+    ).toEqual({ flexDirection: 'column', alignItems: 'flex-start' });
+  });
+});
+
+describe('a view that draws blur', () => {
+  it('clips, drops its own background and puts the blur under its children', () => {
+    const tree = render(
+      <View blur className="bg-surface rounded-xl" style={{ backgroundColor: 'red', padding: 4 }}>
+        <View testID="child" />
+      </View>
+    );
+    expect(tree.props.className).toBe('rounded-xl');
+    expect(tree.props.style).toEqual([{ padding: 4 }, { overflow: 'hidden' }]);
+    const [blur, child] = children(tree);
+    expect(blur.type).toBe('BlurView');
+    expect(blur.props).toMatchObject({ intensity: 70, tint: 'dark' });
+    expect(child.props.testID).toBe('child');
+  });
+
+  it('tints for a light theme and paints the colour overlay first', () => {
+    mockUseThemeColor.mockReturnValue('#ffffff');
+    const tree = render(<View blur colorBlur="rgba(0,0,0,0.2)" blurIntensity={40} />);
+    const [overlay, blur] = children(tree);
+    expect(overlay.props.style).toMatchObject({ backgroundColor: 'rgba(0,0,0,0.2)' });
+    expect(blur.props).toMatchObject({ intensity: 40, tint: 'systemThickMaterialLight' });
+  });
+
+  it('keeps a caller’s tint, and a stack strips its background too', () => {
+    const tree = render(<VStack blur blurTint="prominent" className="bg-surface gap-2" />);
+    expect(tree.props.className).toBe('gap-2');
+    expect(children(tree)[0].props.tint).toBe('prominent');
+  });
+});
