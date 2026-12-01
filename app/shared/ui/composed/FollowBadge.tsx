@@ -1,11 +1,7 @@
 /**
- * Polished follow-relationship pill for people rows (search results, profile
- * headers). Shows "Following" / "Follows you" / "Mutual", and "Following ·
- * syncing" for a follow no published list holds yet.
- *
- * "Following" (viewer→them) is known locally and instant. "Follows you" and
- * "Mutual" require the server (nagg `followStatus`) — pass `relationship` when
- * available; otherwise the badge falls back to local following knowledge.
+ * Follow pill for people rows (search results, profile headers): "Following",
+ * or "Following · syncing" for a follow no published list holds yet. Known
+ * locally, so it is instant.
  */
 import { StyleSheet } from 'react-native';
 import { withAlpha } from '@/shared/lib/color';
@@ -19,44 +15,38 @@ import {
   useNostrSocialStore,
 } from '@/shared/stores/profile/nostrSocialStore';
 
-type FollowRelationship = 'following' | 'follows_you' | 'mutual' | 'none';
-
 interface FollowBadgeProps {
   pubkey: string;
 }
 
 export function FollowBadge({ pubkey }: FollowBadgeProps) {
-  const isFollowingLocal = useNostrSocialStore(selectIsFollowingPubkey(pubkey));
-  // A follow no published list holds yet says it is waiting to sync.
-  const syncing = useNostrSocialStore(
-    (state) => !!state.optimisticFollowsByPubkey[pubkey]?.pending
+  // One subscription, and a primitive result: a row that follows nobody (nearly
+  // all of them) reads no theme colour. A follow no published list holds yet
+  // says it is waiting to sync.
+  const status = useNostrSocialStore((state) =>
+    !selectIsFollowingPubkey(pubkey)(state)
+      ? 'none'
+      : state.optimisticFollowsByPubkey[pubkey]?.pending
+        ? 'syncing'
+        : 'following'
   );
-  const [success, accent, muted] = useThemeColor(['success', 'accent', 'muted'] as const);
+  if (status === 'none') return null;
+  return <FollowPill syncing={status === 'syncing'} />;
+}
 
-  const resolved: FollowRelationship = isFollowingLocal ? 'following' : 'none';
-
-  if (resolved === 'none') return null;
-
-  const config: Record<
-    Exclude<FollowRelationship, 'none'>,
-    { label: string; color: string; icon: string | null }
-  > = {
-    mutual: { label: 'Mutual', color: success, icon: 'fluent:checkmark-16-filled' },
-    following: syncing
-      ? { label: 'Following · syncing', color: muted, icon: 'mdi:clock-outline' }
-      : { label: 'Following', color: success, icon: 'fluent:checkmark-16-filled' },
-    follows_you: { label: 'Follows you', color: accent, icon: null },
-  };
-  const { label, color, icon } = config[resolved];
+function FollowPill({ syncing }: { syncing: boolean }) {
+  const [success, muted] = useThemeColor(['success', 'muted'] as const);
+  const color = syncing ? muted : success;
+  const icon = syncing ? 'mdi:clock-outline' : 'fluent:checkmark-16-filled';
 
   return (
     <HStack
       align="center"
       gap={spacing.xs}
       style={[styles.pill, { backgroundColor: withAlpha(color, alpha.faint) }]}>
-      {icon ? <Icon name={icon} size={12} color={color} /> : null}
+      <Icon name={icon} size={12} color={color} />
       <Text size={11} bold style={{ color }}>
-        {label}
+        {syncing ? 'Following · syncing' : 'Following'}
       </Text>
     </HStack>
   );

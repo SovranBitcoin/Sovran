@@ -92,6 +92,24 @@ interface SkeletonContentCrossfadeProps {
   testID?: string;
 }
 
+/**
+ * The wave is painted in the color of the surface the skeleton sits on, so the
+ * band "erases" the skeleton as it sweeps (disappear/reappear) rather than
+ * reading as a brighter stripe on top. Defaults to the resolved screen
+ * background; callers on a card/surface pass that surface's color. A region
+ * that is not loading draws no wave and never reads the theme.
+ */
+function RegionWave({ surfaceColor }: { surfaceColor?: string }) {
+  const screenBackground = useThemeColor('surface');
+  const pageBackground = useScreenBackground();
+  return (
+    <SkeletonLoadingShimmer
+      active
+      highlightColor={surfaceColor ?? pageBackground ?? screenBackground}
+    />
+  );
+}
+
 export function SkeletonContentCrossfade({
   loading,
   renderSkeleton,
@@ -106,13 +124,6 @@ export function SkeletonContentCrossfade({
   testID,
 }: SkeletonContentCrossfadeProps) {
   const reducedMotion = useReducedMotion();
-  // The wave is painted in the color of the surface the skeleton sits on, so the
-  // band "erases" the skeleton as it sweeps (disappear/reappear) rather than
-  // reading as a brighter stripe on top. Defaults to the resolved screen background;
-  // callers on a card/surface pass that surface's color.
-  const screenBackground = useThemeColor('surface');
-  const pageBackground = useScreenBackground();
-  const waveColor = surfaceColor ?? pageBackground ?? screenBackground;
   const animatedExit = exit === 'fade' && !reducedMotion;
   const showWave = wave === 'region' && !reducedMotion;
 
@@ -201,7 +212,7 @@ export function SkeletonContentCrossfade({
     return (
       <View style={style} testID={testID}>
         {renderSkeleton()}
-        {showWave ? <SkeletonLoadingShimmer active highlightColor={waveColor} /> : null}
+        {showWave ? <RegionWave surfaceColor={surfaceColor} /> : null}
       </View>
     );
   }
