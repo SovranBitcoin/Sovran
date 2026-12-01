@@ -39,7 +39,7 @@
   },
   "peerDependencies": {
     "react": ">=18.0.0",
-    "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae"
+    "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -50,7 +50,7 @@
     }
   },
   "devDependencies": {
-    "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
+    "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f",
     "@types/react": "~19.2.2",
     "fast-check": "^4.0.0",
     "react": "19.2.3",
