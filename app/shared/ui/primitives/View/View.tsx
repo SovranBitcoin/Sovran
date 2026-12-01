@@ -20,39 +20,23 @@ export interface ViewProps extends RNViewProps {
 }
 
 /** Drops `bg-*` classes, which would paint over the blur. */
-const stripBackgroundClasses = (className?: string): string => {
-  if (!className) return '';
+const stripBackgroundClasses = (className?: string): string =>
+  className
+    ? className
+        .split(' ')
+        .filter((cls) => !cls.startsWith('bg-'))
+        .join(' ')
+    : '';
 
-  // Split classes and filter out background-related ones
-  const classes = className.split(' ').filter((cls) => {
-    // Remove background color classes
-    if (cls.startsWith('bg-')) return false;
-    // Remove background image classes
-    if (cls.startsWith('bg-[') || cls.startsWith('bg-gradient-')) return false;
-    return true;
-  });
+const BLEED = { position: 'absolute', top: -1, left: -1, right: -1, bottom: -1 } as const;
 
-  return classes.join(' ');
-};
+type BackdropProps = Pick<ViewProps, 'colorBlur' | 'blurIntensity' | 'blurTint'>;
 
-/** A `View` that can draw a blur (and a colour) behind its children. */
-const View = React.forwardRef<RNView, ViewProps>((props, ref) => {
-  const {
-    blur = false,
-    blurIntensity = 70,
-    blurTint: blurTintProp,
-    colorBlur,
-    style,
-    children,
-    className,
-    ...rest
-  } = props;
-
-  const flattenedStyle = StyleSheet.flatten(style);
-  const { backgroundColor: _backgroundColor, ...cleanStyle } = flattenedStyle || {};
-
-  // Only enable blur if the device supports it
-  const effectiveBlur = blur && supportsBlur();
+/**
+ * The colour overlay and blur behind a blurred view's children. The theme lookup
+ * lives here so that only views that draw blur subscribe to the theme.
+ */
+function BlurBackdrop({ colorBlur, blurIntensity = 70, blurTint }: BackdropProps) {
   // Default the tint to the current theme's scheme so frosted surfaces stay
   // legible on light themes. The app pins `userInterfaceStyle: 'dark'` at
   // the window level, so a vanilla `tint: 'light'` UIBlurView still captures
@@ -61,57 +45,36 @@ const View = React.forwardRef<RNView, ViewProps>((props, ref) => {
   // chrome) and looks near-white in this context. Callers can still pin a
   // specific tint via prop.
   const themeScheme = useColorScheme();
-  const blurTint: BlurTint =
-    blurTintProp ?? (themeScheme === 'light' ? 'systemThickMaterialLight' : 'dark');
+  const tint: BlurTint =
+    blurTint ?? (themeScheme === 'light' ? 'systemThickMaterialLight' : 'dark');
+  return (
+    <>
+      {colorBlur && <RNView style={{ ...BLEED, backgroundColor: colorBlur }} />}
+      <BlurView intensity={blurIntensity} tint={tint} style={BLEED} />
+    </>
+  );
+}
 
-  if (!effectiveBlur) {
-    // 🔁 Normal unwrapped View – no blur requested or not supported
-    return (
-      <RNView ref={ref} style={style} className={className} {...rest}>
-        {children}
-      </RNView>
-    );
-  }
+/**
+ * A `View` that can draw a blur (and a colour) behind its children. Without
+ * `blur` it is the host view and nothing else.
+ */
+const View = React.forwardRef<RNView, ViewProps>((props, ref) => {
+  const { blur = false, blurIntensity, blurTint, colorBlur, ...host } = props;
 
-  // 🧊 Blur-enhanced View - works with or without background image
-  // Strip background classes when blur is enabled
-  const cleanClassName = stripBackgroundClasses(className);
+  // Only enable blur if the device supports it
+  if (!blur || !supportsBlur()) return <RNView ref={ref} {...host} />;
+
+  const { style, className, children, ...rest } = host;
+  const { backgroundColor: _backgroundColor, ...cleanStyle } = StyleSheet.flatten(style) || {};
 
   return (
     <RNView
       ref={ref}
-      style={[
-        cleanStyle,
-        {
-          overflow: 'hidden',
-        },
-      ]}
-      className={cleanClassName}
+      style={[cleanStyle, { overflow: 'hidden' }]}
+      className={stripBackgroundClasses(className)}
       {...rest}>
-      {colorBlur && (
-        <View
-          style={{
-            position: 'absolute',
-            top: -1,
-            left: -1,
-            right: -1,
-            bottom: -1,
-            backgroundColor: colorBlur,
-          }}
-        />
-      )}
-      <BlurView
-        intensity={blurIntensity}
-        tint={blurTint}
-        style={{
-          position: 'absolute',
-          top: -1,
-          left: -1,
-          right: -1,
-          bottom: -1,
-        }}
-      />
-
+      <BlurBackdrop colorBlur={colorBlur} blurIntensity={blurIntensity} blurTint={blurTint} />
       {children}
     </RNView>
   );

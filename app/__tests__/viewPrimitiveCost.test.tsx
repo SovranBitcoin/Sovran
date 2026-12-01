@@ -52,6 +52,17 @@ describe('a view that draws no blur', () => {
     });
     expect(children(tree).map((child) => child.props.testID)).toEqual(['child']);
   });
+
+  it.each([
+    ['View', <View key="v" />],
+    ['VStack', <VStack key="v" gap={8} />],
+    ['HStack', <HStack key="h" gap={8} />],
+    ['View asked to blur where blur is unsupported', <View key="b" blur />],
+  ])('%s reads no theme colour', (name, element) => {
+    mockSupportsBlur = !name.includes('unsupported');
+    render(element);
+    expect(mockUseThemeColor).not.toHaveBeenCalled();
+  });
 });
 
 describe('a stack', () => {
