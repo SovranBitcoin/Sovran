@@ -134,12 +134,7 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
     });
   }, []);
 
-  // Reset the machine on a profile switch. Only honored on an actual
-  // `false → true` transition of `isInitializing` after we've unmounted from
-  // a prior cycle — never when `phase` reaches `'unmounted'` via the fallback
-  // timeout while `isInitializing` is STILL `true` (which would otherwise
-  // loop the splash screen every 8 seconds whenever startup takes longer than
-  // `MORPH_FALLBACK_TIMEOUT_MS`).
+  // Replay once when a new initialization starts. A slow ongoing boot must not restart it.
   const wasInitializingRef = useRef(isInitializing);
   useEffect(() => {
     const wasInitializing = wasInitializingRef.current;
@@ -161,13 +156,6 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
     setPhase('await_anchor');
   }, [phase, hasRootLaidOut]);
 
-  // Phase 2 — await_anchor: wait for the QR button to publish a stable
-  // anchor. We poll `measureInWindow` until it has been still for
-  // `LAYOUT_STILL_MS` because ancestor layout (safe-area, wallpaper image load)
-  // can shift the button's window position without firing a fresh `onLayout` on
-  // the button itself.
-  // A blocking migration or wallet open renders no destination yet. After it
-  // releases, allow the QR button to lay out, then fade if it never measures.
   useEffect(() => {
     if (phase !== 'await_anchor' || profileSwitchHeld) return;
     // Terms, recovery and a failed startup have a visible destination immediately.
@@ -250,18 +238,8 @@ export function NativeSplashLayoutGate({ children }: { children: React.ReactNode
     reducedMotion,
   ]);
 
-  // Phase 3 — morphing: signal the handoff (so destination screens can start
-  // their own entrance animation), then advance to `done` after the CSS
-  // transition's own duration. Reanimated 4 CSS Transitions don't fire a
-  // completion callback, so we mirror the duration with a setTimeout.
-  //
-  // Deps include `anchor`/`parentOffset` ON PURPOSE: `overlayStyle` depends on
-  // them, so a mid-morph anchor republish (wallpaper decode or safe-area
-  // settle shifting the QR button) RESTARTS the CSS tween from scratch — the
-  // completion timer must restart with it. With phase-only deps the original
-  // timer yanked the overlay to done/unmounted while the restarted tween was
-  // mid-flight, which is why the splash sometimes just vanished instead of
-  // docking into the button.
+  // Reanimated CSS transitions have no completion callback. Moving the target
+  // restarts the tween, so changes to anchor or parentOffset must restart its timer.
   useEffect(() => {
     if (phase !== 'morphing') return;
     leavingBy.current = 'morph';

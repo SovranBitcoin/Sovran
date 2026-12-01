@@ -7,7 +7,7 @@ import { transactionsRouteParams } from '@/features/transactions/components/Tran
 import { approximateFiatText } from '@/shared/lib/currency';
 import { UnitSwitcherPill } from '@/features/wallet/components/UnitSwitcherPill';
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
-import { useSettingsStore, DisplayCurrency } from '@/shared/stores/global/settingsStore';
+import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import { SELECTION_HAPTICS } from '@/shared/ui/primitives/Haptics';
 import { Text } from '@/shared/ui/primitives/Text';
 import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
@@ -22,6 +22,7 @@ import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 import { actionMenuPopup, staticPopup } from '@/shared/lib/popup';
 import { accountUnitLabel, isAccountUnit, isTestnutUnit, toRealUnit } from 'wallet';
+import { unitSymbol } from 'wallet/units';
 import { useColadaBalance } from 'wallet/react';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { walletLog, Log } from '@/shared/lib/logger';
@@ -50,26 +51,7 @@ interface PrimaryBalanceProps {
   onPillVisibilityChange?: (unit: string, visibility: PillVisibility) => void;
 }
 
-// Currency display configuration
-const CURRENCY_CONFIG: Record<DisplayCurrency, { symbol: string; label: string }> = {
-  usd: { symbol: '$', label: 'USD' },
-  eur: { symbol: '€', label: 'EUR' },
-  gbp: { symbol: '£', label: 'GBP' },
-};
-
-// Liquid-glass balance rendering: flip to `'clear'` for the fully transparent
-// variant (edge highlight only, refraction through the background). The
-// `'regular'` frosted material is what ships by default — matches the glass
-// config used by our Split Bill / Receive buttons
-// (`variant: 'regular', interactive`).
 const LIQUID_GLASS_BALANCE_VARIANT: GlassVariant = 'clear';
-
-// Alpha applied to the theme foreground to produce the glass tint. Using the
-// foreground (same colour as the Send/Receive/Pending pill labels) keeps the
-// balance visually part of the same text layer across themes; the 0.5 alpha
-// lets the frosted refraction/specular come through. `withAlpha()` emits
-// `#RRGGBBAA` and the native module parses the alpha channel
-// (see LiquidGlassTextView.color(hex:)).
 const LIQUID_GLASS_BALANCE_TINT_ALPHA = 0.75;
 
 // Tap target for the balance. Explicit dimensions are necessary because:
@@ -264,9 +246,6 @@ export function PrimaryBalance({
   const reservedTotal = mockMode ? 0 : breakdown.reserved;
   const pendingTotal = mockMode ? (isSatUnit ? mockPendingAmount : 0) : breakdown.pending;
   const lockedTotal = mockMode ? 0 : breakdown.redeeming;
-  // Pills sum amounts in the active unit (matches the balance above).
-  const pendingUnit = realUnit;
-  const lockedUnit = realUnit;
 
   useEffect(() => {
     onPillVisibilityChange?.(account.unit, {
@@ -276,7 +255,6 @@ export function PrimaryBalance({
     });
   }, [onPillVisibilityChange, account.unit, pendingTotal, reservedTotal, lockedTotal]);
 
-  const currencyConfig = CURRENCY_CONFIG[displayCurrency];
   const foreground = useThemeColor('foreground');
   const balanceTint = withAlpha(foreground, LIQUID_GLASS_BALANCE_TINT_ALPHA);
 
@@ -291,11 +269,11 @@ export function PrimaryBalance({
   }, [account.unit, mockMode, pendingTotal, reservedTotal, lockedTotal]);
 
   const displayText =
-    balance === null ? '—' : approximateFiatText(balance, btcPrice, currencyConfig.symbol);
+    balance === null ? '—' : approximateFiatText(balance, btcPrice, unitSymbol(displayCurrency));
   const handlePendingPress = () => {
     walletLog.info('wallet.pending.press', {
       pendingTotal,
-      unit: pendingUnit,
+      unit: realUnit,
     });
     router.navigate({
       pathname: '/transactions',
@@ -427,7 +405,7 @@ export function PrimaryBalance({
           label="PENDING"
           testID={`wallet-pending-pill-${account.unit}`}
           totalAmount={pendingTotal}
-          unit={pendingUnit}
+          unit={realUnit}
           onPress={handlePendingPress}
           reserveSlot={reservePillSlots?.pending}
         />
@@ -443,7 +421,7 @@ export function PrimaryBalance({
           label="REDEEMING"
           testID={`wallet-redeeming-pill-${account.unit}`}
           totalAmount={lockedTotal}
-          unit={lockedUnit}
+          unit={realUnit}
           onPress={handleRedeemingPress}
           reserveSlot={reservePillSlots?.redeeming}
         />
