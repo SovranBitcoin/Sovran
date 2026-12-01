@@ -25,8 +25,9 @@ jest.mock('@/shared/hooks/useThemeColor', () => ({
       : (colors[names] ?? mockColors[3]);
   },
 }));
+// The same host view the stacks render, so one finder sees both.
 jest.mock('@/shared/ui/primitives/View/View', () => ({
-  View: jest.requireActual<typeof import('react-native')>('react-native-web').View,
+  View: jest.requireActual('react-native-web/dist/exports/View').default,
 }));
 jest.mock('@/shared/ui/primitives/Text', () => ({
   Text: jest.requireActual<typeof import('react-native')>('react-native-web').Text,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack, StackProps } from './Stack';
+import { renderStack, StackProps } from './Stack';
 
 type VStackProps = StackProps;
 
@@ -15,9 +15,9 @@ type VStackProps = StackProps;
  * `justify-*` or `flex-wrap` class a caller passed. Leaving them undefined lets
  * Yoga apply the same defaults *and* lets a className take effect.
  */
-const VStack = React.forwardRef<any, VStackProps>((props, ref) => (
-  <Stack ref={ref} direction="column" {...props} />
-));
+const VStack = React.forwardRef<any, VStackProps>((props, ref) =>
+  renderStack('column', props, ref)
+);
 
 VStack.displayName = 'VStack';
 

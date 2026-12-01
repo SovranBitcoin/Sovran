@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack, StackProps } from './Stack';
+import { renderStack, StackProps } from './Stack';
 
 type HStackProps = StackProps;
 
@@ -17,9 +17,9 @@ type HStackProps = StackProps;
  * An `items-*` class is still overridden by the `align` default. Pass the
  * `align` prop for that one.
  */
-const HStack = React.forwardRef<any, HStackProps>((props, ref) => (
-  <Stack ref={ref} direction="row" {...props} align={props.align ?? 'center'} />
-));
+const HStack = React.forwardRef<any, HStackProps>((props, ref) =>
+  renderStack('row', props, ref, 'center')
+);
 
 HStack.displayName = 'HStack';
 

@@ -66,6 +66,17 @@ describe('a view that draws no blur', () => {
 });
 
 describe('a stack', () => {
+  it.each([
+    ['VStack', <VStack key="v" />],
+    ['HStack', <HStack key="h" />],
+  ])('%s is one component over the host view', (_name, element) => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(element);
+    });
+    expect(renderer.root.findAll(() => true)).toHaveLength(2);
+  });
+
   it('writes only the flex properties the caller set', () => {
     expect(render(<VStack className="items-center" />).props.style).toEqual({
       flexDirection: 'column',
