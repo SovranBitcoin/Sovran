@@ -108,6 +108,7 @@ export function PaymentIdentity({
 }) {
   if (!pubkey || !/^[a-f0-9]{64}$/.test(pubkey)) return null;
   if (!showKey && !address) return null;
+  const npub = showKey ? nip19.npubEncode(pubkey) : null;
   return (
     <View className="items-center gap-1 px-4 py-2">
       {address ? (
@@ -121,8 +122,8 @@ export function PaymentIdentity({
           numberOfLines={1}
           ellipsizeMode="middle"
           selectable
-          accessibilityLabel={`Public key ${nip19.npubEncode(pubkey)}`}>
-          {nip19.npubEncode(pubkey)}
+          accessibilityLabel={`Public key ${npub}`}>
+          {npub}
         </Text>
       ) : null}
     </View>
