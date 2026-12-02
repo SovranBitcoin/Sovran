@@ -596,40 +596,27 @@ async function reclaimSend(
   mgr: Manager,
   operation: NonNullable<Awaited<ReturnType<Manager["ops"]["send"]["get"]>>>,
 ): Promise<boolean> {
-  let spentSendProofs = false;
+  const spentAtMint = new Set<string>();
   let savedReclaimedProofs = false;
   const canObserveProofState = typeof mgr.on === "function";
   const expectedMintUrl =
     typeof operation.mintUrl === "string" && operation.mintUrl.length > 0
       ? normalizeMintUrl(operation.mintUrl)
       : null;
-  const expectedSecrets =
-    "needsSwap" in operation &&
-    !operation.needsSwap &&
-    "inputProofSecrets" in operation &&
-    Array.isArray(operation.inputProofSecrets) &&
-    operation.inputProofSecrets.length > 0
-      ? new Set(operation.inputProofSecrets)
-      : null;
+  const sendSwapped = "needsSwap" in operation && operation.needsSwap === true;
   const onProofStateChanged = (event: {
     mintUrl: string;
     secrets: string[];
     state: string;
   }) => {
-    if (event.state !== "spent" || event.secrets.length === 0) return;
+    if (event.state !== "spent") return;
     if (
       expectedMintUrl &&
       normalizeMintUrl(event.mintUrl) !== expectedMintUrl
     ) {
       return;
     }
-    if (
-      expectedSecrets &&
-      !event.secrets.some((secret) => expectedSecrets.has(secret))
-    ) {
-      return;
-    }
-    spentSendProofs = true;
+    for (const secret of event.secrets) spentAtMint.add(secret);
   };
   const onProofsSaved = (event: {
     mintUrl: string;
@@ -664,6 +651,24 @@ async function reclaimSend(
       mgr.off("proofs:saved", onProofsSaved);
     }
   }
+  // The proofs this send's reclaim spends: its inputs when it did not swap.
+  // One that swapped handed over new proofs, which Coco names on the reclaim
+  // it stores with the send, and it stores none when it skipped the swap. A
+  // spend of anything else at this mint is another payment's and says nothing
+  // about this send.
+  const reclaimInputs: readonly string[] | null = !canObserveProofState
+    ? null
+    : sendSwapped
+      ? ((await mgr.ops.send.get(operation.id).catch(() => null))?.reclaimData
+          ?.inputProofSecrets ?? [])
+      : "inputProofSecrets" in operation &&
+          Array.isArray(operation.inputProofSecrets) &&
+          operation.inputProofSecrets.length > 0
+        ? operation.inputProofSecrets
+        : null;
+  const spentSendProofs = reclaimInputs
+    ? reclaimInputs.some((secret) => spentAtMint.has(secret))
+    : spentAtMint.size > 0;
   if (canObserveProofState && !(spentSendProofs && savedReclaimedProofs)) {
     logger.warn("operations.reclaimSend.notInvalidated", {
       operationId: operation.id,
@@ -1552,6 +1557,13 @@ export function createDefaultOperations(
           return { kind: "reclaimed" };
         }
         case "rolled_back":
+          // Coco also ends a reclaim it skipped for fees as rolled back. Its
+          // token left (`token`) and no reclaim swap was stored for it, so
+          // whoever holds the token can still spend it.
+          if (operation.token && !operation.reclaimData) {
+            logger.warn("operations.rollbackSend.rolledBackWithoutSwap", { operationId });
+            return { kind: "unknown", reason: "notInvalidated" };
+          }
           logger.info("operations.rollbackSend.alreadyRolledBack", { operationId });
           return { kind: "reclaimed" };
         case "finalized":

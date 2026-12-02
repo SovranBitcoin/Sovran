@@ -112,6 +112,89 @@ function seedOnchainSend(
   };
 }
 
+type PaymentRequestIntent = Extract<
+  ReturnType<typeof resolveIntent>,
+  { type: "sendPaymentRequest" }
+>;
+
+/**
+ * The Nostr inbox a request's ecash is sent to: the payee the amount screen
+ * names ("Pay <name>", resolved from this key). Only when it is sent there: a
+ * request delivered to an HTTP endpoint, or to nobody, names no Nostr payee,
+ * whatever other transports it lists.
+ */
+function requestPayee(info: PaymentRequestIntent["info"]): string | undefined {
+  const delivery = paymentRequestDelivery(info);
+  return delivery.via === "nostr"
+    ? parseNostrRecipient(delivery.transport.target)?.pubkey
+    : undefined;
+}
+
+/**
+ * What a payment request puts on the flow, the same whether it was scanned on
+ * its own or chosen from a BIP-321 list: the request, its mints and amount,
+ * the key it locks the payment to and the payee it names.
+ */
+function seedPaymentRequest(
+  ctx: FlowContext,
+  intent: PaymentRequestIntent,
+  source: "execute" | "optionChosen",
+): TransitionResult | null {
+  // The request's unit must equal the flow unit (the wallet's active
+  // unit): the WalletContext (balances, proof amounts, capabilities) is
+  // always the active-unit view, and execution selects proofs in that
+  // unit while the NUT-18 payload stamps it. Flipping ctx.unit to the
+  // request's unit would cross the two contexts — gates compare
+  // cross-unit and the paid proofs mislabel their unit (BTC-04). A
+  // cross-unit request can't be paid from this view at all, so stop
+  // with an actionable error instead of mixing units silently.
+  const requestUnit = (intent.info.unit ?? "sat").trim().toLowerCase();
+  const activeUnit = ctx.unit.trim().toLowerCase();
+  if (requestUnit !== activeUnit) {
+    logger.warn(`transitions.${source}.paymentRequestUnitMismatch`, {
+      requestUnit,
+      activeUnit,
+    });
+    return {
+      step: "error",
+      context: ctx,
+      data: {
+        code: "UNSUPPORTED_PAYMENT_METHOD" as const,
+        message: `This payment request is denominated in ${requestUnit}, but your wallet is using ${activeUnit}. Switch your wallet unit to ${requestUnit} to pay it.`,
+      },
+    };
+  }
+  ctx.paymentRequest = intent.option.value;
+  // A NUT-10 P2PK condition makes this a LOCKED payment; the amount
+  // screen must not offer it as a plain bearer-token send.
+  if (intent.info.lockP2pkPubkey) {
+    ctx.paymentRequestLockPubkey = intent.info.lockP2pkPubkey;
+  }
+  ctx.supportedMintUrls =
+    !intent.info.mintsPreferred && intent.info.mints.length > 0
+      ? intent.info.mints
+      : undefined;
+  ctx.preferredMintUrls =
+    intent.info.mintsPreferred && intent.info.mints.length > 0
+      ? intent.info.mints
+      : undefined;
+  if (isValidSatAmount(intent.info.amount)) {
+    ctx.amount = intent.info.amount;
+  } else if (intent.info.amount != null) {
+    logger.warn(`transitions.${source}.invalidAmount`, {
+      source: "sendPaymentRequest",
+      amount: intent.info.amount,
+    });
+  }
+  const payee = requestPayee(intent.info);
+  if (payee && payee !== ctx.recipientPubkey) {
+    ctx.recipientPubkey = payee;
+    // The profile on the flow is the earlier payee's.
+    ctx.recipientProfile = undefined;
+  }
+  return null;
+}
+
 function handleExecute(
   input: string,
   detectors: Detectors,
@@ -134,60 +217,8 @@ function handleExecute(
   // Extract known data from the intent into context
   switch (intent.type) {
     case "sendPaymentRequest": {
-      // The request's unit must equal the flow unit (the wallet's active
-      // unit): the WalletContext (balances, proof amounts, capabilities) is
-      // always the active-unit view, and execution selects proofs in that
-      // unit while the NUT-18 payload stamps it. Flipping ctx.unit to the
-      // request's unit would cross the two contexts — gates compare
-      // cross-unit and the paid proofs mislabel their unit (BTC-04). A
-      // cross-unit request can't be paid from this view at all, so stop
-      // with an actionable error instead of mixing units silently.
-      const requestUnit = (intent.info.unit ?? "sat").trim().toLowerCase();
-      const activeUnit = unit.trim().toLowerCase();
-      if (requestUnit !== activeUnit) {
-        logger.warn("transitions.execute.paymentRequestUnitMismatch", {
-          requestUnit,
-          activeUnit,
-        });
-        return {
-          step: "error",
-          context: ctx,
-          data: {
-            code: "UNSUPPORTED_PAYMENT_METHOD" as const,
-            message: `This payment request is denominated in ${requestUnit}, but your wallet is using ${activeUnit}. Switch your wallet unit to ${requestUnit} to pay it.`,
-          },
-        };
-      }
-      ctx.paymentRequest = intent.option.value;
-      // A NUT-10 P2PK condition makes this a LOCKED payment; the amount
-      // screen must not offer it as a plain bearer-token send.
-      if (intent.info.lockP2pkPubkey) {
-        ctx.paymentRequestLockPubkey = intent.info.lockP2pkPubkey;
-      }
-      ctx.supportedMintUrls =
-        !intent.info.mintsPreferred && intent.info.mints.length > 0
-          ? intent.info.mints
-          : undefined;
-      ctx.preferredMintUrls =
-        intent.info.mintsPreferred && intent.info.mints.length > 0
-          ? intent.info.mints
-          : undefined;
-      if (isValidSatAmount(intent.info.amount)) {
-        ctx.amount = intent.info.amount;
-      } else if (intent.info.amount != null) {
-        logger.warn("transitions.execute.invalidAmount", {
-          source: "sendPaymentRequest",
-          amount: intent.info.amount,
-        });
-      }
-      // The Nostr inbox the ecash is sent to is the payee the amount screen
-      // names ("Pay <name>", resolved from this key). Only when it is sent
-      // there: a request delivered to an HTTP endpoint, or to nobody, names
-      // no Nostr payee, whatever other transports it lists.
-      const delivery = paymentRequestDelivery(intent.info);
-      if (delivery.via === "nostr") {
-        ctx.recipientPubkey = parseNostrRecipient(delivery.transport.target)?.pubkey;
-      }
+      const refused = seedPaymentRequest(ctx, intent, "execute");
+      if (refused) return refused;
       break;
     }
     case "meltLightningInvoice":
@@ -263,6 +294,10 @@ function handleOptionChosen(
   // Clear stale intent-specific fields so each option choice starts clean.
   // Without this, switching from payment request → lightning keeps stale
   // supportedMintUrls/paymentRequest that taint mint selection.
+  const priorPayee =
+    currentCtx.intent?.type === "sendPaymentRequest"
+      ? requestPayee(currentCtx.intent.info)
+      : undefined;
   const ctx: FlowContext = {
     ...currentCtx,
     parsed: singleParsed,
@@ -273,47 +308,20 @@ function handleOptionChosen(
     supportedMintUrls: undefined,
     preferredMintUrls: undefined,
     paymentRequest: undefined,
+    paymentRequestLockPubkey: undefined,
     meltTarget: undefined,
+    // A payee the request chosen before named is that option's alone; one
+    // the flow started with (a chat's) stays.
+    ...(priorPayee && priorPayee === currentCtx.recipientPubkey
+      ? { recipientPubkey: undefined, recipientProfile: undefined }
+      : {}),
   };
 
   // Extract data from the newly resolved intent
   switch (intent.type) {
     case "sendPaymentRequest": {
-      // Same cross-unit hard-stop as the EXECUTE arm (BTC-04) — a BIP-321
-      // creq option carries its unit just like a standalone scan.
-      const requestUnit = (intent.info.unit ?? "sat").trim().toLowerCase();
-      const activeUnit = currentCtx.unit.trim().toLowerCase();
-      if (requestUnit !== activeUnit) {
-        logger.warn("transitions.optionChosen.paymentRequestUnitMismatch", {
-          requestUnit,
-          activeUnit,
-        });
-        return {
-          step: "error",
-          context: ctx,
-          data: {
-            code: "UNSUPPORTED_PAYMENT_METHOD" as const,
-            message: `This payment request is denominated in ${requestUnit}, but your wallet is using ${activeUnit}. Switch your wallet unit to ${requestUnit} to pay it.`,
-          },
-        };
-      }
-      ctx.paymentRequest = intent.option.value;
-      ctx.supportedMintUrls =
-        !intent.info.mintsPreferred && intent.info.mints.length > 0
-          ? intent.info.mints
-          : undefined;
-      ctx.preferredMintUrls =
-        intent.info.mintsPreferred && intent.info.mints.length > 0
-          ? intent.info.mints
-          : undefined;
-      if (isValidSatAmount(intent.info.amount)) {
-        ctx.amount = intent.info.amount;
-      } else if (intent.info.amount != null) {
-        logger.warn("transitions.optionChosen.invalidAmount", {
-          source: "sendPaymentRequest",
-          amount: intent.info.amount,
-        });
-      }
+      const refused = seedPaymentRequest(ctx, intent, "optionChosen");
+      if (refused) return refused;
       break;
     }
     case "meltLightningInvoice":

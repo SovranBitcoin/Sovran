@@ -1,5 +1,6 @@
 import { type Manager } from '@cashu/coco-core';
 import { decodeEcashTokenMetadata } from 'wallet';
+import { createDefaultOperations } from 'wallet/operations';
 import { withRollbackIntent } from 'wallet/rollbackIntent';
 import type { SyntheticReceiveHistoryEntry } from './syntheticHistory';
 
@@ -61,32 +62,22 @@ export function buildReceiveHistoryEntry(
 // ============================================================================
 
 /**
- * State-aware rollback. Mirrors `attemptRollback` from
- * `colada/src/operations/defaultOperations.ts` so the in-app sweep
- * surface (Transactions) and the offline-payment-rollback path agree on
- * which RPC to call: `cancel` for `prepared`, `reclaim` for `pending`/
- * `executing`. Returns `true` on success, `false` otherwise (errors logged).
+ * Takes a pending send back for Transactions (a row's swipe and "cancel
+ * all") with the wallet's own `rollbackSend`, so the list and the send's
+ * screen agree on what was taken back: a reclaim Coco resolved without
+ * swapping at the mint is not. False when it was not or that could not be
+ * told (logged); true also for a send already back.
  */
 export async function attemptRollback(mgr: Manager, operationId: string): Promise<boolean> {
   try {
-    const operation = await mgr.ops.send.get(operationId);
-    const rollback =
-      operation?.state === 'prepared'
-        ? () => mgr.ops.send.cancel(operationId)
-        : operation?.state === 'pending' || operation?.state === 'executing'
-          ? () => mgr.ops.send.reclaim(operationId)
-          : null;
-    if (!rollback) {
-      log.warn('cashu.utils.rollback.unexpected_state', {
-        operationId,
-        state: operation?.state ?? null,
-      });
-      return false;
-    }
-    // Its one caller is the person cancelling a pending send from
-    // Transactions: Coco's rollback event for it is not a failure to tell.
-    await withRollbackIntent(operationId, 'user', rollback);
-    return true;
+    const { rollbackSend } = createDefaultOperations({ getManager: () => mgr });
+    if (!rollbackSend) throw new Error('colada rollbackSend operation missing');
+    // The person asked for this: Coco's rollback event for it is not a
+    // failure to tell.
+    const result = await withRollbackIntent(operationId, 'user', () => rollbackSend(operationId));
+    if (result.kind !== 'unknown') return true;
+    log.warn('cashu.utils.rollback.not_taken_back', { operationId, reason: result.reason });
+    return false;
   } catch (error) {
     log.error('cashu.utils.rollback.failed', { operationId, error });
     return false;

@@ -60,7 +60,10 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
     return mockRouter;
   },
 }));
-jest.mock('expo-linking', () => ({ useURL: () => mockUrl }));
+jest.mock('@/navigation/useLinkToScan', () => ({
+  useLinkToScan: () => mockUrl,
+  linkScanned: jest.fn(),
+}));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => undefined) }));
 jest.mock('@/shared/providers/NostrKeysProvider', () => ({
   useNostrKeysContext: () => ({ keys: mockKeys }),
@@ -113,6 +116,7 @@ import { createSovranScreenActionsBridge } from '@/features/send/lib/createSovra
 import { prepareMintQuote } from '@/shared/lib/cashu/cocoOperations';
 import { runDataMigrations } from '@/shared/lib/migrations/dataMigrations';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { linkScanned } from '@/navigation/useLinkToScan';
 import { staticPopup } from '@/shared/lib/popup';
 import { buildDetectors } from '@/shared/config/featureDetectors';
 import { transactionAnnotationAdapter } from '@/shared/stores/profile/transactionAnnotationStore';
@@ -372,6 +376,8 @@ describe('deep links', () => {
 
     links.onBeforeScan!();
     expect(clearPaymentContext).toHaveBeenCalledWith('send.deeplink');
+    // So a wallet mounted later is not handed the launch link again.
+    expect(linkScanned).toHaveBeenCalledWith('sovran://cashuBtoken');
     links.onError!(new Error('bad link'));
     expect(staticPopup).toHaveBeenCalledWith('deeplink-failed');
   });

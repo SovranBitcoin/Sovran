@@ -138,8 +138,10 @@ export function entryStateRank(
 /**
  * Reconcile two observations of the same flow's state: the MOST-ADVANCED
  * state wins, and a terminal failure on EITHER side wins outright (a stale
- * row must never hide that the operation was reversed). Ties (and two
- * unknowns) prefer `a`. Direct generalization of the onchain-melt resolver:
+ * row must never hide that the operation was reversed). A reversal still in
+ * flight (`rolling_back`) is not an ending, so the failure it ended in beats
+ * it from either side. Ties (and two unknowns) prefer `a`. Direct
+ * generalization of the onchain-melt resolver:
  * call as `resolveEntryState(flow, quoteState, entryState)` /
  * `resolveEntryState(flow, updatedState, currentState)`.
  */
@@ -148,6 +150,10 @@ export function resolveEntryState(
   a: string | null | undefined,
   b: string | null | undefined,
 ): string | null {
+  const ended = (state: string | null | undefined) =>
+    isTerminalFailureState(state) && state !== "rolling_back";
+  if (ended(b)) return b ?? null;
+  if (ended(a)) return a ?? null;
   if (isTerminalFailureState(b)) return b ?? null;
   if (isTerminalFailureState(a)) return a ?? null;
 

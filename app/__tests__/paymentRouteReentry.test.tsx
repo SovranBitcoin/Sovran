@@ -60,7 +60,10 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
     return mockRouter;
   },
 }));
-jest.mock('expo-linking', () => ({ useURL: () => null }));
+jest.mock('@/navigation/useLinkToScan', () => ({
+  useLinkToScan: () => null,
+  linkScanned: () => undefined,
+}));
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => undefined),
   getStringAsync: jest.fn(async () => ''),

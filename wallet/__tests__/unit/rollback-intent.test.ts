@@ -45,4 +45,40 @@ describe("rollback intent", () => {
     ).rejects.toThrow("Cannot cancel");
     expect(takeRollbackIntent("op-refused")).toBeUndefined();
   });
+
+  it("keeps the record of a rollback still running when a second call for that operation is refused", async () => {
+    // The app is taking a send back when the person presses Cancel on it.
+    // Coco refuses the second call at once (its operation lock is held), and
+    // the first call's event, published later, must still find its record.
+    let finishFirst!: () => void;
+    const first = withRollbackIntent(
+      "op-overlap",
+      "internal",
+      () => new Promise<void>((resolve) => (finishFirst = resolve)),
+    );
+    await expect(
+      withRollbackIntent("op-overlap", "user", async () => {
+        throw new Error("Operation op-overlap is already in progress");
+      }),
+    ).rejects.toThrow("already in progress");
+
+    expect(takeRollbackIntent("op-overlap")).toBe("internal");
+    finishFirst();
+    await first;
+    expect(takeRollbackIntent("op-overlap")).toBeUndefined();
+  });
+
+  it("answers with the call still running when the earlier one has ended", async () => {
+    let finishSecond!: () => void;
+    const first = withRollbackIntent("op-handover", "internal", async () => undefined);
+    const second = withRollbackIntent(
+      "op-handover",
+      "user",
+      () => new Promise<void>((resolve) => (finishSecond = resolve)),
+    );
+    await first;
+    expect(takeRollbackIntent("op-handover")).toBe("user");
+    finishSecond();
+    await second;
+  });
 });

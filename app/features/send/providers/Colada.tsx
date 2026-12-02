@@ -13,7 +13,6 @@ import { npcAddressForPubkey } from '@/shared/lib/cashu/npc';
 import { Share } from 'react-native';
 
 import * as Clipboard from 'expo-clipboard';
-import * as Linking from 'expo-linking';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 
 import { URDecoder } from '@gandlaf21/bc-ur';
@@ -49,6 +48,7 @@ import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
 import { sendDirectMessageToRelays } from '@/shared/lib/nostr/sendDirectMessage';
 import { publishGiftWrappedDM } from '@/shared/lib/nostr/publishGiftWrappedDM';
+import { linkScanned, useLinkToScan } from '@/navigation/useLinkToScan';
 import { resolveRecipientProfileFromRelays } from '@/features/send/lib/resolveRecipientProfile';
 import {
   createSovranHandlers,
@@ -481,13 +481,16 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
     []
   );
 
-  const deepLinkUrl = Linking.useURL();
+  const deepLinkUrl = useLinkToScan();
   const deepLinks = useMemo<DeepLinkConfig>(
     () => ({
       url: keys?.pubkey ? deepLinkUrl : null,
       customSchemes: ['sovran'],
       ignoredHosts: ['camera', 'expo-development-client'],
-      onBeforeScan: () => clearPaymentContext('send.deeplink'),
+      onBeforeScan: () => {
+        if (deepLinkUrl) linkScanned(deepLinkUrl);
+        clearPaymentContext('send.deeplink');
+      },
       // ColadaProvider logs the failure; the popup keeps to its catalog copy.
       onError: () => staticPopup('deeplink-failed'),
     }),

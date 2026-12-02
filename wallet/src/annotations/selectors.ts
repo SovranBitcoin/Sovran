@@ -9,6 +9,7 @@
 import {
   describeRecordedLock,
   describeSpendingConditions,
+  LOCK_CLOCK_SKEW_MS,
   proofsHaveP2PK,
   type SpendingConditions,
 } from "../p2pk";
@@ -134,4 +135,29 @@ export function describeSendLock(
       : null;
   }
   return describeRecordedLock({ lock, ...opts });
+}
+
+/**
+ * What a send's lock says about taking it back at `now`, once it has left:
+ * `open` (nothing in the way), `never` (only the recipient can ever spend it)
+ * or when the lock opens. The one answer for the send's own screen and for
+ * the history list's swipe and "cancel all".
+ */
+export function sendLockTakeBack(
+  entry: EntryWithToken,
+  now: number,
+): "open" | "never" | { opensAt: number } {
+  const lock = describeSendLock(entry, { now });
+  if (!lock || lock.kind === "unlocked") return "open";
+  // No refund tag and no locktime: only the recipient can ever spend it.
+  if (
+    lock.reclaim.kind === "never" ||
+    (lock.refund === null && lock.unlockAt === null)
+  ) {
+    return "never";
+  }
+  if (lock.unlockAt !== null && now < lock.unlockAt + LOCK_CLOCK_SKEW_MS) {
+    return { opensAt: lock.unlockAt };
+  }
+  return "open";
 }

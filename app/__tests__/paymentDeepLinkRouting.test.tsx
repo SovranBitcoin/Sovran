@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * Characterization of a payment link opening the app: the URL Expo hands the
- * app (`Linking.useURL`) through the real SovranColadaProvider, the real wallet
+ * app (`useLinkToScan`) through the real SovranColadaProvider, the real wallet
  * ColadaProvider and payment machine, and the real Sovran step handlers, to the
  * navigation they issue. Also what the native-intent rewrite does to the same
  * links before Expo Router sees them. The router, the manager and the keys are
@@ -51,7 +51,10 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
     return mockRouter;
   },
 }));
-jest.mock('expo-linking', () => ({ useURL: () => mockUrl }));
+jest.mock('@/navigation/useLinkToScan', () => ({
+  useLinkToScan: () => mockUrl,
+  linkScanned: () => undefined,
+}));
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => undefined),
   getStringAsync: jest.fn(async () => ''),

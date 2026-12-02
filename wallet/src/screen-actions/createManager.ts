@@ -646,6 +646,14 @@ export function shouldApplyEntryUpdate(
     // creq-based correlation (like the melt preview's meltQuoteId) is NOT
     // possible here: coco's send rows don't carry the request string, so
     // strict matching would drop the preview's own post-confirm updates.
+    // What can be told apart is a send made before this preview opened: that
+    // is another payment of the same size (an earlier token redeemed just
+    // now), since the preview's own Pay can only come after it.
+    const openedAt = getNumberField(currentEntry, "createdAt");
+    const madeAt = getNumberField(updatedEntry, "createdAt");
+    if (openedAt !== undefined && madeAt !== undefined && madeAt < openedAt) {
+      return false;
+    }
     const cm = getStringField(currentEntry, "mintUrl");
     const um = getStringField(updatedEntry, "mintUrl");
     const ca = getNumberField(currentEntry, "amount");

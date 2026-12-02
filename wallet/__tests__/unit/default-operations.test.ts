@@ -2187,6 +2187,27 @@ describe("rollbackSend", () => {
     expect(manager.ops.send.reclaim).not.toHaveBeenCalled();
   });
 
+  // Coco also ends a reclaim it skipped (fees would consume the send) as
+  // rolled back, storing no reclaim: asked again, that is still not taken back.
+  it("cannot tell for a rolled-back send whose token left and whose reclaim swapped nothing", async () => {
+    const { result } = rollback(async () => ({
+      id: "op-1",
+      state: "rolled_back",
+      token: { mint: MINT1, proofs: [] },
+    }));
+    await expect(result).resolves.toEqual({ kind: "unknown", reason: "notInvalidated" });
+  });
+
+  it("reports a rolled-back send whose reclaim Coco stored as reclaimed", async () => {
+    const { result } = rollback(async () => ({
+      id: "op-1",
+      state: "rolled_back",
+      token: { mint: MINT1, proofs: [] },
+      reclaimData: { inputProofSecrets: ["token-1"], outputData: {} },
+    }));
+    await expect(result).resolves.toEqual({ kind: "reclaimed" });
+  });
+
   it.each(["prepared", "init"])("reports a %s send as never executed", async (state) => {
     const { result } = rollback(async () => ({ id: "op-1", state }));
     await expect(result).resolves.toEqual({ kind: "neverExecuted" });
@@ -2313,6 +2334,62 @@ describe("rollbackSend", () => {
       reason: "notInvalidated",
     });
     expect(stateListeners.size).toBe(0);
+  });
+
+  // A send that swapped first: its token's proofs are not its inputs, so what
+  // its reclaim spent is read from the reclaim Coco stored on the operation.
+  function swapSendReclaim(args: {
+    /** The operation as Coco stores it once `reclaim` has returned. */
+    after: Record<string, unknown>;
+    spent: string[];
+  }) {
+    type Listener = (event: never) => void;
+    const listeners = new Map<string, Set<Listener>>();
+    const emit = (event: string, payload: unknown) =>
+      listeners.get(event)?.forEach((cb) => cb(payload as never));
+    const manager = createMockManager() as ReturnType<typeof createMockManager> & {
+      on: (event: string, cb: Listener) => () => void;
+    };
+    manager.on = (event, cb) => {
+      const set = listeners.get(event) ?? new Set<Listener>();
+      listeners.set(event, set.add(cb));
+      return () => set.delete(cb);
+    };
+    const pending = {
+      id: "op-1",
+      state: "pending",
+      mintUrl: MINT1,
+      needsSwap: true,
+      inputProofSecrets: ["input-1"],
+    };
+    let reclaimed = false;
+    manager.ops.send.get = vi.fn(async () =>
+      reclaimed ? { ...pending, state: "rolled_back", ...args.after } : pending,
+    );
+    manager.ops.send.reclaim = vi.fn(async () => {
+      emit("proofs:saved", { mintUrl: MINT1, proofs: [{ secret: "saved-1", amount: 99 }] });
+      emit("proofs:state-changed", { mintUrl: MINT1, secrets: args.spent, state: "spent" });
+      reclaimed = true;
+    });
+    return createDefaultOperations({ getManager: () => manager as unknown as Manager });
+  }
+
+  it("does not count another payment's proofs at the same mint as a swap send's reclaim", async () => {
+    // Coco skipped the swap (fees consume the amount) and stored no reclaim,
+    // while a receive and a spend of something else landed at the same mint.
+    const ops = swapSendReclaim({ after: {}, spent: ["someone-elses"] });
+    await expect(ops.rollbackSend!("op-1")).resolves.toEqual({
+      kind: "unknown",
+      reason: "notInvalidated",
+    });
+  });
+
+  it("reports a swap send reclaimed when the proofs its own reclaim swapped were spent", async () => {
+    const ops = swapSendReclaim({
+      after: { reclaimData: { inputProofSecrets: ["token-1"], outputData: {} } },
+      spent: ["token-1"],
+    });
+    await expect(ops.rollbackSend!("op-1")).resolves.toEqual({ kind: "reclaimed" });
   });
 });
 

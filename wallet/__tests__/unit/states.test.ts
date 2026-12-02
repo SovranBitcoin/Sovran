@@ -123,6 +123,15 @@ describe('resolveEntryState', () => {
     expect(resolveEntryState('melt', 'UNPAID', 'rolling_back')).toBe('rolling_back');
   });
 
+  it('lets the result of a reversal beat the reversal still in flight', () => {
+    // `rolling_back` is not an ending: the update that says how it ended must
+    // land, whichever side it arrives on.
+    expect(resolveEntryState('melt', 'rolled_back', 'rolling_back')).toBe('rolled_back');
+    expect(resolveEntryState('melt', 'rolling_back', 'rolled_back')).toBe('rolled_back');
+    expect(resolveEntryState('send', 'rolledBack', 'rolling_back')).toBe('rolledBack');
+    expect(resolveEntryState('melt', 'failed', 'rolling_back')).toBe('failed');
+  });
+
   it('ties and unknowns prefer the first argument', () => {
     expect(resolveEntryState('melt', 'UNPAID', 'prepared')).toBe('UNPAID');
     expect(resolveEntryState('melt', 'weird', undefined)).toBe('weird');
