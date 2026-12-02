@@ -36,6 +36,7 @@ import { log, Log } from '@/shared/lib/logger';
 import { useColadaTransactionAnnotation } from 'wallet/react';
 import type { DistributionSource, ScanMethod } from 'wallet';
 import { getTransactionRowLabel } from '../lib/transactionPresentation';
+import { Bip321MethodIcons, useBip321Info } from './detail/TransactionSourceSection';
 
 /**
  * Unified source for the row badge. Combines inbound (scan source) and
@@ -91,14 +92,6 @@ const useTransactionSource = (historyEntry: HistoryEntry): TransactionSource | n
   // (quote:) annotations across the entry's candidate keys.
   const annotation = useColadaTransactionAnnotation(historyEntry);
   return annotation.scan?.method ?? annotation.distribution?.source ?? null;
-};
-
-/** Returns BIP321 option kinds for a transaction, or null if not BIP321. */
-const useBip321Options = (transactionId: string): string[] | null => {
-  const annotation = useColadaTransactionAnnotation({ id: transactionId });
-  const scan = annotation.scan;
-  if (scan?.container !== 'bip321' || !scan.optionKinds?.length) return null;
-  return scan.optionKinds;
 };
 
 /**
@@ -235,7 +228,7 @@ export const Transaction = React.memo((props: TransactionProps) => {
   // Get the source badge (inbound scan or outbound distribution) and BIP321
   // options — subscribes to both stores for reactivity.
   const transactionSource = useTransactionSource(historyEntry);
-  const bip321Options = useBip321Options(historyEntry.id);
+  const { optionKinds: bip321Options } = useBip321Info(historyEntry.id);
   const onchainAddress = getOnchainMintAddress(historyEntry);
 
   // testID encodes both type and unique id so log-doctor `phone test`
@@ -323,34 +316,20 @@ export const Transaction = React.memo((props: TransactionProps) => {
                   <Icon name="solar:key-bold" size={10} color={withAlpha(foreground, 0.8)} />
                 </HStack>
               )}
-              {bip321Options &&
-                (() => {
-                  const hasLightning = bip321Options.some(
-                    (k) => k === 'lightningInvoice' || k === 'lightningAddress' || k === 'lnurlp'
-                  );
-                  const hasEcash = bip321Options.some(
-                    (k) => k === 'paymentRequest' || k === 'ecashToken'
-                  );
-                  const hasOnchain = bip321Options.some((k) => k === 'onchainAddress');
-                  const usedOnchain = !!onchainAddress;
-                  const usedLightning = historyEntry.type === 'melt';
-                  const usedEcash = !usedLightning && !usedOnchain;
-                  // Sort: used method first
-                  const items = [
-                    hasLightning && { name: 'mdi:lightning-bolt', used: usedLightning },
-                    hasEcash && { name: 'majesticons:coins', used: usedEcash },
-                    hasOnchain && { name: 'hugeicons:blockchain-01', used: usedOnchain },
-                  ].filter(Boolean) as { name: string; used: boolean }[];
-                  items.sort((a, b) => (a.used === b.used ? 0 : a.used ? -1 : 1));
-                  return items.map((item) => (
-                    <Icon
-                      key={item.name}
-                      name={item.name}
-                      size={10}
-                      color={withAlpha(foreground, item.used ? 0.8 : 0.4)}
-                    />
-                  ));
-                })()}
+              {bip321Options && (
+                <Bip321MethodIcons
+                  optionKinds={bip321Options}
+                  // Only a mint can carry an onchain address, and only a melt pays Lightning.
+                  usedKind={
+                    onchainAddress
+                      ? 'onchain'
+                      : historyEntry.type === 'melt'
+                        ? 'lightning'
+                        : 'ecash'
+                  }
+                  size={10}
+                />
+              )}
             </HStack>
             <UntranslatedText
               overpass

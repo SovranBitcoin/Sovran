@@ -4,18 +4,11 @@ import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log } from '@/shared/lib/logger';
 import { useColadaTransactionAnnotation } from 'wallet/react';
-
-function isLightningKind(k: string) {
-  return k === 'lightningInvoice' || k === 'lightningAddress' || k === 'lnurlp';
-}
-
-function isEcashKind(k: string) {
-  return k === 'paymentRequest' || k === 'ecashToken';
-}
-
-function isOnchainKind(k: string) {
-  return k === 'onchainAddress';
-}
+import {
+  bip321Rails,
+  bip321RailsCopyText,
+  type UsedRail,
+} from '@/features/transactions/lib/bip321Methods';
 
 /**
  * Returns BIP321 metadata for a transaction's DetailsSection.
@@ -32,39 +25,29 @@ export function useBip321Info(transactionId: string | undefined): {
 }
 
 /**
- * Renders BIP321 payment method icons with labels for use in DetailsSection.
- * The method matching `usedKind` renders at full opacity; others at 0.5.
+ * Renders BIP321 payment method icons, one per rail offered.
+ * The rail matching `usedKind` comes first at full opacity; others at 0.5.
  */
-function Bip321MethodIcons({
+export function Bip321MethodIcons({
   optionKinds,
   usedKind,
+  size = 16,
 }: {
   optionKinds: string[];
   /** Which payment category was actually used. */
-  usedKind?: 'lightning' | 'ecash' | 'onchain';
+  usedKind?: UsedRail;
+  size?: number;
 }) {
   const foreground = useThemeColor('foreground');
-  const hasLightning = optionKinds.some(isLightningKind);
-  const hasEcash = optionKinds.some(isEcashKind);
-  const hasOnchain = optionKinds.some(isOnchainKind);
-
-  // Sort: used method first
-  const items = [
-    hasLightning && { name: 'mdi:lightning-bolt', used: usedKind === 'lightning' },
-    hasEcash && { name: 'majesticons:coins', used: usedKind === 'ecash' },
-    hasOnchain && { name: 'hugeicons:blockchain-01', used: usedKind === 'onchain' },
-  ].filter(Boolean) as { name: string; used: boolean }[];
-  items.sort((a, b) => (a.used === b.used ? 0 : a.used ? -1 : 1));
-
   return (
     <Log name="Bip321MethodIcons">
-      <HStack align="center" gap={6}>
-        {items.map((item) => (
+      <HStack align="center" gap={size < 16 ? 4 : 6}>
+        {bip321Rails(optionKinds, usedKind).map((rail) => (
           <Icon
-            key={item.name}
-            name={item.name}
-            size={16}
-            color={withAlpha(foreground, item.used ? 0.8 : 0.4)}
+            key={rail.label}
+            name={rail.icon}
+            size={size}
+            color={withAlpha(foreground, rail.used ? 0.8 : 0.4)}
           />
         ))}
       </HStack>
@@ -91,19 +74,20 @@ export function transactionLeadDetailItems({
   source: string | null | undefined;
   bip321: { isBip321: boolean; optionKinds: string[] | null };
   /** Which payment category this screen actually used. */
-  usedKind: 'lightning' | 'ecash' | 'onchain';
+  usedKind: UsedRail;
   /** Already-formatted datetime (`entry.createdAt.datetime`). */
   createdAt: string;
 }) {
   return [
     source ? { title: 'Source', value: source } : null,
     bip321.isBip321 ? { title: 'Format', value: 'BIP 321' } : null,
-    bip321.optionKinds
+    // Saved kinds from a newer build are skipped; with none known there is nothing to show.
+    bip321.optionKinds && bip321Rails(bip321.optionKinds).length > 0
       ? {
           title: 'Payment Methods',
           value: <Bip321MethodIcons optionKinds={bip321.optionKinds} usedKind={usedKind} />,
-          // Icons on screen; the names on the clipboard.
-          copyText: `${bip321.optionKinds.join(', ')}${usedKind ? ` (used: ${usedKind})` : ''}`,
+          // Icons on screen; the rail names on the clipboard.
+          copyText: bip321RailsCopyText(bip321.optionKinds, usedKind),
         }
       : null,
     { title: 'Date', value: createdAt },
