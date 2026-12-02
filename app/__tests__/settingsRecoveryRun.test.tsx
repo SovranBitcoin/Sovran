@@ -383,6 +383,37 @@ describe('a search across discovered mints', () => {
   });
 });
 
+describe('the retry swipe while the mint list reloads', () => {
+  it('waits on "Loading mint list…" instead of taking a swipe it would drop', async () => {
+    mockMints = [{ mintUrl: MINT_A, mintInfo: { name: 'Mint A' } }];
+    jest.mocked(discoverMints).mockResolvedValue(ok({ mints: [] }) as never);
+    mockAddMint.mockRejectedValue(new Error('unreachable'));
+    const renderer = await mount();
+    await act(async () => {
+      byTestId(renderer, 'recovery-search-all-toggle')[0]!.props.onSelectedChange(true);
+    });
+    await swipe(renderer);
+    expect(texts(renderer)).toContain('Recovery Failed');
+
+    // The wallet reloads its mint list after the run, which restarts the search.
+    let finishSearch!: () => void;
+    jest.mocked(discoverMints).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSearch = () => resolve(ok({ mints: [] }) as never);
+        })
+    );
+    mockMints = [...mockMints];
+    await act(async () => renderer.update(<SettingsRecoveryScreen />));
+
+    expect(byTestId(renderer, 'recovery-swipe')).toHaveLength(0);
+    expect(texts(renderer)).toContain('Loading mint list…');
+
+    await act(async () => finishSearch());
+    expect(byTestId(renderer, 'recovery-swipe')).toHaveLength(1);
+  });
+});
+
 describe('stopping a run', () => {
   /** Holds the next keyset restore open until the returned release is called. */
   function holdNextKeyset() {

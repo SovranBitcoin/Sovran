@@ -160,11 +160,17 @@ export function reconcileMemoMentionEntities(
   const delta = nextValue.length - previousValue.length;
   return entities
     .flatMap((entity) => {
-      if (previousEnd <= entity.start) {
-        return [{ ...entity, start: entity.start + delta, end: entity.end + delta }];
-      }
       if (start >= entity.end) {
         return [entity];
+      }
+      // The diff above is greedy from the front, so an "@" typed (or deleted)
+      // right before "@Alice" looks like an edit inside it. Shift the mention
+      // whenever everything from it onward is unchanged.
+      if (
+        previousEnd <= entity.start ||
+        previousValue.slice(entity.start) === nextValue.slice(entity.start + delta)
+      ) {
+        return [{ ...entity, start: entity.start + delta, end: entity.end + delta }];
       }
       return [];
     })

@@ -160,10 +160,13 @@ export function ChatScreen({
     const text = draft.trim();
     if (!text) return;
     setDraft('');
-    void dispatchSend(text).catch(() => {
-      // Errors already logged by dispatchSend; consumer's onSend is
-      // expected to surface user-visible feedback (popups/banners).
-    });
+    // A send dropped (another is still in flight) or rejected gives the text
+    // back, unless the person has already started typing something new.
+    // Errors are already logged by dispatchSend.
+    const restore = () => setDraft((current) => current || draft);
+    void dispatchSend(text).then((sent) => {
+      if (!sent) restore();
+    }, restore);
   }, [draft, dispatchSend]);
 
   const renderItem = useCallback(

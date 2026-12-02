@@ -6,9 +6,10 @@
  * - poweredOff   → Android: [Turn On Bluetooth] (system ACTION_REQUEST_ENABLE
  *                  dialog); iOS: instruction + [Open Settings] (no public
  *                  enable API).
- * - unauthorized → [Allow Bluetooth] (runtime permission dialog); falls back
- *                  to [Open Settings] when the dialog can't be shown again
- *                  ("don't ask again").
+ * - unauthorized → Android: [Allow Bluetooth] (runtime permission dialog);
+ *                  falls back to [Open Settings] when the dialog can't be shown
+ *                  again ("don't ask again"). iOS: [Open Settings] (iOS reports
+ *                  unauthorized only after a denial and never asks again).
  * - unsupported  → text only (emulators / BLE-less hardware).
  * - startFailed  → text only: the discovery owner keeps trying by itself.
  */
@@ -24,6 +25,14 @@ interface BluetoothNoticeProps {
   bluetooth: UseBluetoothStateResult;
 }
 
+function openSettingsAction(bluetooth: UseBluetoothStateResult) {
+  return {
+    label: 'Open Settings',
+    testID: 'bluetooth-notice-open-settings',
+    onPress: () => void bluetooth.openSettings(),
+  };
+}
+
 function noticeAction(
   bluetooth: UseBluetoothStateResult
 ): { label: string; testID: string; onPress: () => void } | null {
@@ -35,12 +44,9 @@ function noticeAction(
             testID: 'bluetooth-notice-enable',
             onPress: () => void bluetooth.enableBluetooth(),
           }
-        : {
-            label: 'Open Settings',
-            testID: 'bluetooth-notice-open-settings',
-            onPress: () => void bluetooth.openSettings(),
-          };
+        : openSettingsAction(bluetooth);
     case 'unauthorized':
+      if (Platform.OS !== 'android') return openSettingsAction(bluetooth);
       return {
         label: 'Allow Bluetooth',
         testID: 'bluetooth-notice-allow',

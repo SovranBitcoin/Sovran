@@ -162,18 +162,34 @@ describe('keyring import', () => {
     );
   });
 
-  it('writes nothing for an invalid key, sets an error, and closes the sheet anyway', async () => {
+  it('writes nothing for an invalid key and keeps the sheet open on the error', async () => {
     await mount();
 
     const helpers = await openImportAndSubmit('not a key');
 
     expect(mockKeyring.addKeyPair).not.toHaveBeenCalled();
     expect(helpers.setError).toHaveBeenCalledWith('Enter nsec or 64-character hex key.');
-    // QUIRK: the `finally` closes the sheet right after the error is set, so the person never
-    // sees why nothing was imported (settings-onboarding-routes D4). A fix that keeps the sheet
-    // open on invalid input should change this assertion on purpose.
-    expect(helpers.close).toHaveBeenCalledTimes(1);
+    expect(helpers.close).not.toHaveBeenCalled();
     expect(mockedStaticPopup).not.toHaveBeenCalled();
+
+    // The person can correct the key in the same sheet.
+    const retry = { setError: jest.fn(), close: jest.fn() };
+    await act(async () => lastMenu().primaryAction.onPress({ key: SECRET_HEX }, retry));
+    expect(mockKeyring.addKeyPair).toHaveBeenCalledTimes(1);
+    expect(retry.close).toHaveBeenCalledTimes(1);
+    expect(mockedMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a new import sheet after an invalid key is dismissed', async () => {
+    await mount();
+    await openImportAndSubmit('not a key');
+
+    await act(async () => press('keyring-import-trigger'));
+    expect(mockedMenu).toHaveBeenCalledTimes(1);
+
+    await act(async () => lastMenu().onDismiss());
+    await act(async () => press('keyring-import-trigger'));
+    expect(mockedMenu).toHaveBeenCalledTimes(2);
   });
 
   it('shows the failure popup and closes the sheet when the keyring refuses the key', async () => {

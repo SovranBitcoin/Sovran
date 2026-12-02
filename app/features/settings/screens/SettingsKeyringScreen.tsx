@@ -322,6 +322,7 @@ async function importNsecSubmitImpl(
   try {
     const success = await tryImportKeyImpl(manager, trimmedValue);
     if (!success) {
+      // The sheet stays open on its error; dismissing it releases the guard.
       io.setError('Enter nsec or 64-character hex key.');
       return;
     }
@@ -330,12 +331,11 @@ async function importNsecSubmitImpl(
   } catch (error) {
     log.error('settings.keyring.import_failed', { error });
     staticPopup('key-import-failed');
-  } finally {
-    // Host suppresses `onDismiss` once an action commits, so
-    // release the single-flight guard explicitly here.
-    io.finalize();
-    io.close();
   }
+  // Host suppresses `onDismiss` once an action commits, so
+  // release the single-flight guard explicitly here.
+  io.finalize();
+  io.close();
 }
 
 /**

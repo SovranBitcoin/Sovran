@@ -276,6 +276,26 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
 
   // ─── Idle state ─────────────────────────────────────────────────────────
 
+  // handleStartRecovery ignores a swipe while the mint search runs, so the
+  // slider waits behind its loading line rather than taking a dropped swipe.
+  const renderSwipe = (label: string) =>
+    isDiscovering ? (
+      <Text size={14} className="text-muted" accessibilityLiveRegion="polite">
+        Loading mint list…
+      </Text>
+    ) : (
+      <SlideToConfirm
+        testID="recovery-swipe"
+        onConfirm={handleStartRecovery}
+        iconName="mdi:shield-refresh"
+        label={label}
+        trackColor={surfaceSecondary}
+        thumbColor={foreground}
+        textColor={foreground}
+        iconColor={surfaceSecondary}
+      />
+    );
+
   const renderIdleState = () => (
     <VStack gap={24} className="flex-1 px-6 pt-12">
       <VStack gap={24} className="flex-1 items-center justify-center">
@@ -315,22 +335,7 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
           />
         </HStack>
 
-        {isDiscovering ? (
-          <Text size={14} className="text-muted" accessibilityLiveRegion="polite">
-            Loading mint list…
-          </Text>
-        ) : (
-          <SlideToConfirm
-            testID="recovery-swipe"
-            onConfirm={handleStartRecovery}
-            iconName="mdi:shield-refresh"
-            label="Swipe to recover"
-            trackColor={surfaceSecondary}
-            thumbColor={foreground}
-            textColor={foreground}
-            iconColor={surfaceSecondary}
-          />
-        )}
+        {renderSwipe('Swipe to recover')}
         {aiCard.kind === 'settled' && (
           <Text testID="recovery-reclaim-ai-done" size={12} className="text-muted w-full px-4">
             {aiCard.message}
@@ -608,16 +613,7 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
         </VStack>
 
         <VStack gap={12} className="w-full items-center pb-6">
-          <SlideToConfirm
-            testID="recovery-swipe"
-            onConfirm={handleStartRecovery}
-            iconName="mdi:shield-refresh"
-            label="Reswipe to try again"
-            trackColor={surfaceSecondary}
-            thumbColor={foreground}
-            textColor={foreground}
-            iconColor={surfaceSecondary}
-          />
+          {renderSwipe('Reswipe to try again')}
           {!gateMode && (
             <View className="w-full">
               <Button
