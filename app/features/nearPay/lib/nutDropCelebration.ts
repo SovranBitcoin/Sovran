@@ -12,8 +12,8 @@
  * with a quiet return flight.
  *
  * Restraint rules live here (unit-tested), not in the animation code:
- * - one ceremony at a time; same-sender redemptions fold into the displayed
- *   amount; other senders queue (cap 2 — overflow drops silently, the
+ * - one ceremony at a time; same-sender redemptions in the same unit fold
+ *   into the displayed amount; other senders and other units queue (cap 2 — overflow drops silently, the
  *   payment toast already carried the money truth);
  * - repeats inside the cooldown and anything played from the queue use the
  *   abbreviated hold (repeat-exposure fatigue);
@@ -125,15 +125,32 @@ function startNext(state: CelebrationState, now: number): CelebrationState {
   return startCeremony({ ...state, queue: rest }, next, now, true);
 }
 
+/**
+ * One sender's amount after `next` lands on `into`, or null when both carry
+ * amounts in different units: those are never added together. A request with
+ * no amount yet carries no unit of its own (arrival always says 'sat').
+ */
+function foldAmount(
+  into: Pick<CelebrationRequest, 'amount' | 'unit'>,
+  next: Pick<CelebrationRequest, 'amount' | 'unit'>
+): Pick<CelebrationRequest, 'amount' | 'unit'> | null {
+  if (next.amount === null) return { amount: into.amount, unit: into.unit };
+  if (into.amount === null) return { amount: next.amount, unit: next.unit };
+  if (into.unit !== next.unit) return null;
+  return { amount: into.amount + next.amount, unit: into.unit };
+}
+
 function enqueue(state: CelebrationState, request: CelebrationRequest): CelebrationState {
   // Stale deferrals must not hold cap slots against fresh ceremonies.
   const queue = pruneFresh(state.queue, request.firedAt);
-  const existingIndex = queue.findIndex((queued) => queued.peerID === request.peerID);
+  const existingIndex = queue.findIndex(
+    (queued) => queued.peerID === request.peerID && foldAmount(queued, request) !== null
+  );
   if (existingIndex >= 0) {
     const existing = queue[existingIndex];
     queue[existingIndex] = {
       ...existing,
-      amount: request.amount === null ? existing.amount : (existing.amount ?? 0) + request.amount,
+      ...foldAmount(existing, request),
       waiting: existing.waiting || request.waiting,
       // A fresh drop refreshes the freshness anchor.
       firedAt: request.firedAt,
@@ -176,19 +193,19 @@ export function celebrationReducer(
       // Same sender mid-ceremony: confirm/extend the displayed amount. From
       // 'awaiting' the impact fires immediately; from 'centering' it fires
       // on arrival (the beat clock sees the amount and goes to 'held').
-      if (state.current?.peerID === event.peerID && isPlaying(state)) {
+      const folded =
+        state.current?.peerID === event.peerID && isPlaying(state)
+          ? foldAmount(state.current, event)
+          : null;
+      if (state.current && folded) {
         return {
           ...state,
           phase: state.phase === 'awaiting' ? 'held' : state.phase,
-          current: {
-            ...state.current,
-            waiting: false,
-            amount: (state.current.amount ?? 0) + event.amount,
-            unit: event.unit,
-          },
+          current: { ...state.current, waiting: false, ...folded },
         };
       }
-      // A late success during return queues a fresh abbreviated ceremony.
+      // A late success during return, or one in another unit, queues a
+      // fresh abbreviated ceremony.
 
       return admit(state, event.now, {
         peerID: event.peerID,

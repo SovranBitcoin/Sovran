@@ -135,8 +135,28 @@ describe('deriveStrikeMap', () => {
     });
     expect(map.get(PEER)).toMatchObject({
       status: 'success',
-      redeemedAmount: 55,
-      unit: 'sat',
+      redeemed: [{ amount: 55, unit: 'sat' }],
+    });
+  });
+
+  it('keeps one amount per unit instead of adding different units together', () => {
+    const prev = new Map([[PEER, strikeState()]]);
+    const { map } = derive({
+      entries: {
+        h1: entry('redeemed', PEER, 100),
+        h2: entry('redeemed', PEER, 5, { unit: 'usd' }),
+        h3: entry('redeemed', PEER, 20),
+      },
+      prev,
+      now: T0 + STRIKE_MIN_VISIBLE_MS,
+    });
+    expect(map.get(PEER)).toMatchObject({
+      status: 'success',
+      redeemed: [
+        { amount: 120, unit: 'sat' },
+        { amount: 5, unit: 'usd' },
+      ],
+      redeemedHashes: ['h1', 'h2', 'h3'],
     });
   });
 
@@ -151,7 +171,10 @@ describe('deriveStrikeMap', () => {
       baselineTerminalHashes: new Set(['stale']),
       now: T0 + STRIKE_MIN_VISIBLE_MS,
     });
-    expect(map.get(PEER)).toMatchObject({ status: 'success', redeemedAmount: 21 });
+    expect(map.get(PEER)).toMatchObject({
+      status: 'success',
+      redeemed: [{ amount: 21, unit: 'sat' }],
+    });
   });
 
   it('reports per-cycle deltas across two drops from the same sender', () => {
@@ -169,7 +192,10 @@ describe('deriveStrikeMap', () => {
       now: T0 + STRIKE_MIN_VISIBLE_MS,
     });
     const firstSuccess = first.map.get(PEER);
-    expect(firstSuccess).toMatchObject({ status: 'success', redeemedAmount: 100 });
+    expect(firstSuccess).toMatchObject({
+      status: 'success',
+      redeemed: [{ amount: 100, unit: 'sat' }],
+    });
     for (const hash of firstSuccess?.redeemedHashes ?? []) baseline.add(hash);
 
     // Cycle 2 (after the linger): a fresh 50-sat drop from the same sender.
@@ -185,14 +211,14 @@ describe('deriveStrikeMap', () => {
     });
     expect(second.map.get(PEER)).toMatchObject({
       status: 'success',
-      redeemedAmount: 50,
+      redeemed: [{ amount: 50, unit: 'sat' }],
       redeemedHashes: ['h2'],
     });
   });
 
-  it('leaves redeemedAmount off non-success states', () => {
+  it('leaves redeemed amounts off non-success states', () => {
     const { map } = derive({ entries: { h1: entry('pending') } });
-    expect(map.get(PEER)?.redeemedAmount).toBeUndefined();
+    expect(map.get(PEER)?.redeemed).toBeUndefined();
   });
 
   it('does not animate a retry-waiting entry that was never active', () => {

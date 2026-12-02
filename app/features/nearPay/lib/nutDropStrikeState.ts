@@ -28,21 +28,38 @@ export interface StrikeState {
   /** When the current status was entered (UNIX ms) — drives removal. */
   statusChangedAt: number;
   /**
-   * Sum of this sender's redeemed (non-baseline) amounts — present on
-   * 'success' states only. Feeds the receive celebration's amount reveal.
+   * This sender's redeemed (non-baseline) amounts, one sum per unit in the
+   * order first seen — present on 'success' states only. Feeds the receive
+   * celebration's amount reveal; a sender's token carries any unit its mint
+   * has, and amounts in different units are never added together.
    * Per-cycle delta, NOT a session total: the hook retires the contributing
    * hashes (below) into its terminal baseline as soon as a success state is
    * observed, so redeemed entries lingering in the queue store (24h TTL)
    * never recount into a later drop from the same sender.
    */
-  redeemedAmount?: number;
-  /** Unit of `redeemedAmount` (first seen; mesh drops are sat-only today). */
-  unit?: string;
-  /** Token hashes whose amounts are included in `redeemedAmount`. */
+  redeemed?: readonly RedeemedAmount[];
+  /** Token hashes whose amounts are included in `redeemed`. */
   redeemedHashes?: readonly string[];
   /** Every tracked (non-baseline) token hash behind this strike: the payments
    *  whose outcome haptic the ceremony announces. */
   tokenHashes?: readonly string[];
+}
+
+export interface RedeemedAmount {
+  amount: number;
+  unit: string;
+}
+
+/** True when two strikes report the same redeemed amounts. */
+export function sameRedeemed(
+  a: readonly RedeemedAmount[] | undefined,
+  b: readonly RedeemedAmount[] | undefined
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.length === b.length &&
+    a.every((part, index) => part.amount === b[index].amount && part.unit === b[index].unit)
+  );
 }
 
 export type StrikeQueueEntry = Pick<
@@ -123,8 +140,7 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
       redeemed: number;
       failed: number;
       ambient: boolean;
-      redeemedAmount: number;
-      unit: string | null;
+      redeemedAmounts: RedeemedAmount[];
       redeemedHashes: string[];
       hashes: string[];
     }
@@ -138,8 +154,7 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
       redeemed: 0,
       failed: 0,
       ambient: false,
-      redeemedAmount: 0,
-      unit: null,
+      redeemedAmounts: [],
       redeemedHashes: [],
       hashes: [],
     };
@@ -152,12 +167,14 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
         bucket.live += 1;
         if (baselineLiveHashes.has(hash)) bucket.ambient = true;
         break;
-      case 'redeemed':
+      case 'redeemed': {
         bucket.redeemed += 1;
-        bucket.redeemedAmount += entry.amount;
         bucket.redeemedHashes.push(hash);
-        if (bucket.unit === null) bucket.unit = entry.unit;
+        const sameUnit = bucket.redeemedAmounts.find((part) => part.unit === entry.unit);
+        if (sameUnit) sameUnit.amount += entry.amount;
+        else bucket.redeemedAmounts.push({ amount: entry.amount, unit: entry.unit });
         break;
+      }
       case 'failed':
         bucket.failed += 1;
         break;
@@ -230,10 +247,9 @@ export function deriveStrikeMap(input: DeriveStrikeMapInput): DeriveStrikeMapRes
           activatedAt,
           entrance,
           statusChangedAt: now,
-          redeemedAmount: bucket.redeemedAmount,
+          redeemed: bucket.redeemedAmounts,
           redeemedHashes: bucket.redeemedHashes,
           tokenHashes,
-          ...(bucket.unit !== null ? { unit: bucket.unit } : {}),
         });
         propose(now + STRIKE_SUCCESS_LINGER_MS);
       } else {

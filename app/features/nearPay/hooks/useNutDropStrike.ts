@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { isMeshRedeemInPlay, meshRedeemPhase } from 'wallet/redeemEntry';
 
-import { deriveStrikeMap, type StrikeState } from '@/features/nearPay/lib/nutDropStrikeState';
+import {
+  deriveStrikeMap,
+  sameRedeemed,
+  type StrikeState,
+} from '@/features/nearPay/lib/nutDropStrikeState';
 import { useNutDropRedeemQueueStore } from '@/shared/stores/profile/nutDropRedeemQueueStore';
 import { paymentLog } from '@/shared/lib/logger';
 
@@ -51,7 +55,7 @@ export function useNutDropStrike(): ReadonlyMap<string, StrikeState> {
       if (
         previous?.status === state.status &&
         previous.entrance === state.entrance &&
-        previous.redeemedAmount === state.redeemedAmount
+        sameRedeemed(previous.redeemed, state.redeemed)
       ) {
         continue;
       }
@@ -60,8 +64,7 @@ export function useNutDropStrike(): ReadonlyMap<string, StrikeState> {
         from: previous?.status ?? null,
         to: state.status,
         entrance: state.entrance,
-        redeemedAmount: state.redeemedAmount ?? null,
-        unit: state.unit ?? null,
+        redeemed: state.redeemed ?? null,
       });
     }
     for (const [peerID, previous] of previousMap) {
@@ -113,7 +116,7 @@ function strikeMapsEqual(
       other.entrance !== state.entrance ||
       // A coalesced second redemption must propagate to the celebration's
       // amount reveal even though the status stays 'success'.
-      other.redeemedAmount !== state.redeemedAmount
+      !sameRedeemed(other.redeemed, state.redeemed)
     ) {
       return false;
     }

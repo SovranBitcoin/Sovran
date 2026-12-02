@@ -18,8 +18,8 @@ function active(peerID: string, now = T0): CelebrationEvent {
   return { type: 'strike-active', peerID, unit: 'sat', now };
 }
 
-function success(peerID: string, amount = 21, now = T0): CelebrationEvent {
-  return { type: 'strike-success', peerID, amount, unit: 'sat', now };
+function success(peerID: string, amount = 21, now = T0, unit = 'sat'): CelebrationEvent {
+  return { type: 'strike-success', peerID, amount, unit, now };
 }
 
 function waiting(peerID: string, now = T0): CelebrationEvent {
@@ -152,6 +152,30 @@ describe('celebrationReducer', () => {
     expect(state.phase).toBe('held');
     expect(state.current).toMatchObject({ amount: 55 });
     expect(state.queue).toHaveLength(0);
+  });
+
+  it('never adds one sender’s amounts in different units together', () => {
+    let state = run([active(ALICE), success(ALICE, 21, T0 + 100), complete('centering', T0 + 300)]);
+    state = celebrationReducer(state, success(ALICE, 500, T0 + 500, 'usd'));
+    expect(state.current).toMatchObject({ amount: 21, unit: 'sat' });
+    // The other unit plays as its own ceremony afterwards.
+    expect(state.queue).toMatchObject([{ peerID: ALICE, amount: 500, unit: 'usd' }]);
+  });
+
+  it('labels a queued drop with the unit its confirmation reports', () => {
+    let state = run([active(ALICE), active(BOB, T0 + 200)]);
+    state = celebrationReducer(state, success(BOB, 500, T0 + 400, 'usd'));
+    expect(state.queue).toMatchObject([{ peerID: BOB, amount: 500, unit: 'usd' }]);
+  });
+
+  it('keeps queued amounts from one sender in different units apart', () => {
+    let state = run([active(ALICE), success(BOB, 8, T0 + 200)]);
+    state = celebrationReducer(state, success(BOB, 500, T0 + 400, 'usd'));
+    state = celebrationReducer(state, success(BOB, 2, T0 + 450));
+    expect(state.queue).toMatchObject([
+      { peerID: BOB, amount: 10, unit: 'sat' },
+      { peerID: BOB, amount: 500, unit: 'usd' },
+    ]);
   });
 
   it('queues a different sender and plays them abbreviated afterwards', () => {

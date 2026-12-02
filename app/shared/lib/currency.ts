@@ -59,8 +59,11 @@ function getFormatter(unit: string): Intl.NumberFormat {
   return fiatFormatter;
 }
 
-/** Exchange rate relative to BTC. Falls back to hardcoded estimates if pricelist is empty. */
-function getRate(unit: string): number {
+/**
+ * Exchange rate relative to BTC, or undefined for a unit with no price. Falls
+ * back to hardcoded estimates if pricelist is empty.
+ */
+function getRate(unit: string): number | undefined {
   if (unit === 'btc') return 1;
   if (unit === 'sats') return 100_000_000;
   const pricelist = usePricelistStore.getState().pricelist;
@@ -71,7 +74,7 @@ function getRate(unit: string): number {
   if (fiat) return pricelist?.[fiat]?.btc ?? FALLBACK_BTC_PRICE[fiat];
   // Log only the anomalous case.
   cashuLog.warn('currency.rate.unknown_unit', { unit, hasPricelist: !!pricelist });
-  return 1;
+  return undefined;
 }
 
 export function formatAmount(input: AmountWithUnit, options: FormatAmountOptions = {}): string {
@@ -87,9 +90,14 @@ export function formatAmount(input: AmountWithUnit, options: FormatAmountOptions
     return displayBtc === 2 ? `${formatted} sats` : formatted;
   }
 
+  const inputRate = getRate(inputUnit);
+  // A token's unit is the sender's string: one with no price converts to
+  // nothing, never to a value read as if it were bitcoin.
+  if (inputRate === undefined && outputUnit !== inputUnit) return '';
   const adjustedInput = amount / 10 ** unitMinorDecimals(inputUnit);
-  const inBtc = adjustedInput / getRate(inputUnit);
-  const outputValue = inBtc * getRate(outputUnit);
+  const inBtc = adjustedInput / (inputRate ?? 1);
+  // An unknown output unit fails soft to a near-zero figure, as before.
+  const outputValue = inBtc * (getRate(outputUnit) ?? 1);
 
   const formatted = getFormatter(outputUnit).format(outputValue);
 
