@@ -336,6 +336,12 @@ const EMBEDDED_SECRET_PATTERNS: { replacement: string; pattern: RegExp }[] = [
   },
 ];
 
+// A 64-hex run: a private key or a proof secret (Coco's proof-state errors
+// quote the secret). Public keys and ids of that length go too, as in `hex32`
+// above; 66-hex compressed keys and keyset ids stay readable. Logs only: the
+// storage dump keeps stored pubkeys and event ids readable.
+const EMBEDDED_HEX32 = { replacement: '<REDACTED:hex32>', pattern: /\b(0x)?[0-9a-fA-F]{64}\b/g };
+
 // `noPreview` marks opaque encodings whose first 32 chars could themselves be
 // key material — emit `{ _kind, len }` only, never the bytes (even when short
 // enough to otherwise print in full).
@@ -383,13 +389,19 @@ function classifyString(s: string): StringClass {
 
 type Compact = string | { _kind: string; len: number; preview?: string };
 
-/** Replace every secret embedded in a larger string with its `<REDACTED:kind>` marker. */
-export function redactKnownSecretSubstrings(s: string): string {
+/**
+ * Replace every secret embedded in a larger string with its `<REDACTED:kind>`
+ * marker. `keepHex32` leaves 64-hex runs alone, for the storage dump.
+ */
+export function redactKnownSecretSubstrings(
+  s: string,
+  { keepHex32 = false }: { keepHex32?: boolean } = {}
+): string {
   let out = s;
   for (const { pattern, replacement } of EMBEDDED_SECRET_PATTERNS) {
     out = out.replace(pattern, replacement);
   }
-  return out;
+  return keepHex32 ? out : out.replace(EMBEDDED_HEX32.pattern, EMBEDDED_HEX32.replacement);
 }
 
 function summarizeString(s: string, maxLen: number): Compact {
@@ -487,7 +499,7 @@ function compactValue(
       message: redactKnownSecretSubstrings(value.message),
       stack: (value.stack ?? '')
         .split('\n')
-        .map(redactKnownSecretSubstrings)
+        .map((line) => redactKnownSecretSubstrings(line))
         .map((l) => l.trim())
         .filter(Boolean)
         .slice(0, 10),
@@ -772,13 +784,13 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
         ? (lazyParams as () => Record<string, unknown>)()
         : lazyParams;
 
-    if (
+    const dedupable =
       core.dedupWindowMs > 0 &&
       !MEASUREMENT_EVENTS.has(event) &&
       logLevel !== 'warn' &&
       logLevel !== 'error' &&
-      logLevel !== 'fatal'
-    ) {
+      logLevel !== 'fatal';
+    if (dedupable) {
       const t = now();
       if (
         event === core.lastEvent &&
@@ -814,7 +826,7 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
             message: redactKnownSecretSubstrings(val.message),
             stack: (val.stack ?? '')
               .split('\n')
-              .map(redactKnownSecretSubstrings)
+              .map((line) => redactKnownSecretSubstrings(line))
               .map((l) => l.trim())
               .filter(Boolean)
               .slice(0, 10),
@@ -839,7 +851,9 @@ function makeLogger(core: LoggerCore, context: Record<string, unknown>): Logger 
     };
 
     core.buffer.push(entry);
-    core.lastEntry = entry;
+    // Only the entry that opened the dedup window names its repeat summary; a
+    // warn or error in between must not lend it their level, src or ctx.
+    if (dedupable) core.lastEntry = entry;
 
     const write = () => {
       for (const transport of core.transports) {

@@ -227,7 +227,8 @@ const REDACTED_GEOLOCATION_KEY_PATTERN = /^transaction-location-store(:|$)/;
  * are recursively replaced inside any string value, since they leak
  * spendable funds or in-flight payment metadata if shared verbatim. The
  * embedded-secret patterns are the logger's (`redactKnownSecretSubstrings`),
- * so a log line and a support dump redact the same set.
+ * so a log line and a support dump redact the same set, except that the dump
+ * keeps 64-hex runs: stored pubkeys and event ids are public.
  *
  * Wallet secrets: legacy stores or future debugging mistakes may include
  * `nsec`, mnemonic, seed, or private-key fields. Those are redacted by key
@@ -250,7 +251,7 @@ export function redactStorageDump(dump: Record<string, unknown>): Record<string,
 }
 
 function redactValue(value: unknown): unknown {
-  if (typeof value === 'string') return redactKnownSecretSubstrings(value);
+  if (typeof value === 'string') return redactKnownSecretSubstrings(value, { keepHex32: true });
   if (Array.isArray(value)) return value.map(redactValue);
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -269,7 +270,7 @@ function isSensitiveStorageField(fieldName: string): boolean {
 function redactSensitiveStorageValue(value: unknown, fieldName: string): string {
   const kind = sensitiveFieldKind(fieldName) ?? 'secret';
   if (typeof value === 'string') {
-    const redacted = redactKnownSecretSubstrings(value);
+    const redacted = redactKnownSecretSubstrings(value, { keepHex32: true });
     if (redacted !== value && redacted.startsWith('<REDACTED:')) {
       return redacted;
     }

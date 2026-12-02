@@ -28,6 +28,8 @@ interface Logger {
 /** Extract the first plain object from variadic meta args. */
 function flattenMeta(meta: unknown[]): SanitizedRecord | undefined {
   if (meta.length === 0) return undefined;
+  // An Error has no enumerable fields, so as a record it would log nothing.
+  if (meta.length === 1 && meta[0] instanceof Error) return { error: meta[0] };
   if (
     meta.length === 1 &&
     typeof meta[0] === 'object' &&

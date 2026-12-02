@@ -1,4 +1,4 @@
-import { createLogger } from '@/shared/lib/logger';
+import { createLogger, redactError } from '@/shared/lib/logger';
 
 // Exercise the real compaction/redaction pipeline end to end: log a value under
 // a NEUTRAL field name (so field-name rules don't fire) and inspect what landed
@@ -88,6 +88,30 @@ describe('logger redaction — private key material is never shown', () => {
     const { brand } = logValue(`restore failed for seed: ${mnemonic} (aborting)`);
     expect(String(brand)).toContain('<REDACTED:mnemonic>');
     expect(String(brand)).not.toContain('sausage');
+  });
+
+  // Coco's proof-state errors quote the proof secret, usually 64 hex chars:
+  // `Proof with secret not found: <secret>`.
+  it('redacts a 64-hex run inside an Error message and stack', () => {
+    const secret = 'ab'.repeat(32);
+    const log = createLogger({ level: 'debug', async: false, transports: [], pretty: false });
+    log.error('redaction.error-test', {
+      error: new Error(`Proof with secret not found: ${secret}`),
+    });
+    const entry = log.getRecentLogs().find((e) => e.event === 'redaction.error-test');
+    expect(entry?.error?.message).toBe('Proof with secret not found: <REDACTED:hex32>');
+    expect(JSON.stringify(entry)).not.toContain(secret);
+    expect(redactError(new Error(`invalid key ${secret}`)).message).toBe(
+      'invalid key <REDACTED:hex32>'
+    );
+  });
+
+  it('leaves a 66-hex public key and a 16-hex keyset id inside a message readable', () => {
+    const pubkey = '02' + 'cd'.repeat(32);
+    const keysetId = '00' + 'ef'.repeat(7);
+    expect(redactError(new Error(`lock ${pubkey} keyset ${keysetId}`)).message).toBe(
+      `lock ${pubkey} keyset ${keysetId}`
+    );
   });
 
   it.each(['privateKeyHex', 'signerKey', 'nsec'])(
