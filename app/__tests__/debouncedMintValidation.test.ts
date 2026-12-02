@@ -43,7 +43,8 @@ function info(name: string): GetInfoResponse {
 }
 const infoA = info('Mint A');
 const infoB = info('Mint B');
-const IDLE = { isValid: null, isLoading: false, error: null };
+const IDLE = { status: 'idle' };
+const CHECKING = { status: 'checking' };
 
 async function settle(index: number, answer: Answer) {
   await act(async () => {
@@ -68,12 +69,12 @@ afterEach(() => {
 describe('one typed value', () => {
   it('starts idle and asks nothing for an empty or blank value', () => {
     const { result } = renderHook(() => useDebouncedMintValidation());
-    expect(result.current).toMatchObject({ url: '', validationState: IDLE, mintInfo: null });
+    expect(result.current).toMatchObject({ url: '', validation: IDLE });
 
     act(() => result.current.setUrl('   '));
     advance(1_000);
 
-    expect(result.current.validationState).toEqual(IDLE);
+    expect(result.current.validation).toEqual(IDLE);
     expect(mockCalls).toHaveLength(0);
   });
 
@@ -82,24 +83,20 @@ describe('one typed value', () => {
 
     act(() => result.current.setUrl('Mint.A.com'));
     expect(result.current.url).toBe('Mint.A.com');
-    expect(result.current.validationState).toEqual({
-      isValid: null,
-      isLoading: true,
-      error: null,
-    });
+    expect(result.current.validation).toEqual(CHECKING);
     advance(799);
     expect(mockCalls).toHaveLength(0);
     advance(1);
     expect(mockCalls.map((c) => c.url)).toEqual(['https://mint.a.com']);
+    expect(result.current.validation).toEqual(CHECKING);
 
     await settle(0, ok(infoA));
 
-    expect(result.current.validationState).toEqual({
-      isValid: true,
-      isLoading: false,
-      error: null,
+    expect(result.current.validation).toEqual({
+      status: 'valid',
+      url: 'https://mint.a.com',
+      mintInfo: infoA,
     });
-    expect(result.current.mintInfo).toBe(infoA);
   });
 
   it('restarts the wait on every keystroke and asks once, for the last value', () => {
@@ -127,19 +124,18 @@ describe('one typed value', () => {
   it.each([
     ['unreachable', err(new Error('timeout'))],
     ['answering with no info', ok(null as unknown as GetInfoResponse)],
-  ])('a mint %s is invalid: not accessible or invalid', async (_, answer) => {
+  ])('a mint %s is invalid: unreachable', async (_, answer) => {
     const { result } = renderHook(() => useDebouncedMintValidation());
     act(() => result.current.setUrl('mint.a.com'));
     advance(800);
 
     await settle(0, answer);
 
-    expect(result.current.validationState).toEqual({
-      isValid: false,
-      isLoading: false,
-      error: 'Mint not accessible or invalid',
+    expect(result.current.validation).toEqual({
+      status: 'invalid',
+      url: 'https://mint.a.com',
+      reason: 'unreachable',
     });
-    expect(result.current.mintInfo).toBeNull();
   });
 
   it('a value that is not a URL is invalid without asking anything', () => {
@@ -149,10 +145,10 @@ describe('one typed value', () => {
     advance(800);
 
     expect(mockCalls).toHaveLength(0);
-    expect(result.current.validationState).toEqual({
-      isValid: false,
-      isLoading: false,
-      error: 'Invalid URL format',
+    expect(result.current.validation).toEqual({
+      status: 'invalid',
+      url: 'https://not a mint',
+      reason: 'not-a-url',
     });
   });
 });
@@ -171,49 +167,55 @@ describe('a newer value while an older one is being checked', () => {
     await settle(1, ok(infoB));
     await settle(0, ok(infoA));
 
-    expect(result.current.mintInfo).toBe(infoB);
-    expect(result.current.validationState).toEqual({
-      isValid: true,
-      isLoading: false,
-      error: null,
+    expect(result.current.validation).toEqual({
+      status: 'valid',
+      url: 'https://mint.b.com',
+      mintInfo: infoB,
     });
   });
 
-  it('keeps the previous valid result and info while the next value waits and is checked', async () => {
+  it('aborts the older request on the keystroke, before the wait is over', async () => {
+    const { result } = renderHook(() => useDebouncedMintValidation());
+    act(() => result.current.setUrl('mint.a.com'));
+    advance(800);
+
+    act(() => result.current.setUrl('mint.a.comx'));
+
+    expect(mockCalls[0]!.signal.aborted).toBe(true);
+    await settle(0, ok(infoA));
+    expect(result.current.validation).toEqual(CHECKING);
+  });
+
+  it('drops the previous result at once: the next value is only being checked', async () => {
     const { result } = renderHook(() => useDebouncedMintValidation());
     act(() => result.current.setUrl('mint.a.com'));
     advance(800);
     await settle(0, ok(infoA));
 
     act(() => result.current.setUrl('mint.a.comx'));
-    advance(800);
 
-    // QUIRK (D4): for the wait and the whole request, a different URL reads as
-    // valid and carries mint A's info; the screen offers it as a valid mint.
     expect(result.current.url).toBe('mint.a.comx');
-    expect(result.current.validationState).toEqual({ isValid: true, isLoading: true, error: null });
-    expect(result.current.mintInfo).toBe(infoA);
+    expect(result.current.validation).toEqual(CHECKING);
+    advance(800);
+    expect(result.current.validation).toEqual(CHECKING);
   });
 
-  it('a value that is not a URL does not abort the request in flight, whose late answer then wins', async () => {
+  it('a value that is not a URL aborts the request in flight, whose late answer changes nothing', async () => {
     const { result } = renderHook(() => useDebouncedMintValidation());
     act(() => result.current.setUrl('mint.a.com'));
     advance(800);
     act(() => result.current.setUrl('not a mint'));
     advance(800);
-    expect(result.current.validationState.error).toBe('Invalid URL format');
 
     await settle(0, ok(infoA));
 
-    // QUIRK (D4): the field holds invalid text but now reads as mint A, valid.
-    expect(mockCalls[0]!.signal.aborted).toBe(false);
+    expect(mockCalls[0]!.signal.aborted).toBe(true);
     expect(result.current.url).toBe('not a mint');
-    expect(result.current.validationState).toEqual({
-      isValid: true,
-      isLoading: false,
-      error: null,
+    expect(result.current.validation).toEqual({
+      status: 'invalid',
+      url: 'https://not a mint',
+      reason: 'not-a-url',
     });
-    expect(result.current.mintInfo).toBe(infoA);
   });
 });
 
@@ -227,7 +229,7 @@ describe('cancelling', () => {
     await settle(0, ok(infoA));
 
     expect(mockCalls[0]!.signal.aborted).toBe(true);
-    expect(result.current).toMatchObject({ url: '', validationState: IDLE, mintInfo: null });
+    expect(result.current).toMatchObject({ url: '', validation: IDLE });
   });
 
   it('clearing the field during the wait asks nothing', () => {
@@ -252,7 +254,7 @@ describe('cancelling', () => {
     await settle(1, ok(infoB));
 
     expect(mockCalls[1]!.signal.aborted).toBe(true);
-    expect(result.current).toMatchObject({ url: '', validationState: IDLE, mintInfo: null });
+    expect(result.current).toMatchObject({ url: '', validation: IDLE });
   });
 
   it('unmount cancels the wait and aborts a request in flight', () => {

@@ -13,7 +13,10 @@ import { ScreenHeaderAction } from '@/shared/ui/composed/ScreenHeaderAction';
 import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useHeaderSearch } from '@/shared/hooks/useHeaderSearch';
-import { useDebouncedMintValidation } from '@/features/mint/hooks/useDebouncedMintValidation';
+import {
+  useDebouncedMintValidation,
+  type MintValidation,
+} from '@/features/mint/hooks/useDebouncedMintValidation';
 import { useMintSearch } from '@/features/mint/hooks/useMintSearch';
 import { selectMintAudit, type MintAuditSummary } from '@/features/mint/lib/auditInfo';
 import { extractAvailableCurrencies } from '@/features/mint/lib/availableCurrencies';
@@ -47,7 +50,6 @@ import { useMintManagement } from '@/features/mint/hooks/useMintManagement';
 import { withAlpha } from '@/shared/lib/color';
 import { cashuLog, useLifecycleLogger, mintUrlLogFields } from '@/shared/lib/logger';
 import { getHeaderTitleWidthFromWidth } from '@/features/wallet/lib/walletHeader';
-import type { GetInfoResponse } from '@cashu/cashu-ts';
 
 // Height constant for currency tabs (same as MintListScreen)
 const CURRENCY_TABS_HEIGHT = MINT_CURRENCY_TABS_HEIGHT;
@@ -55,9 +57,15 @@ const CURRENCY_TABS_HEIGHT = MINT_CURRENCY_TABS_HEIGHT;
 interface PseudoMint {
   url: string;
   isPseudoMint: true;
-  mintInfo?: GetInfoResponse | null;
-  name?: string;
+  mintInfo: Extract<MintValidation, { status: 'valid' }>['mintInfo'];
+  name: string;
 }
+
+/** What the empty list says about a typed address whose check found no mint. */
+const INVALID_ADDRESS_TITLE = {
+  'not-a-url': 'This is not a mint address',
+  unreachable: 'No mint answered at this address',
+} as const;
 
 /**
  * Placeholder fed to the result `List` while the first search is in flight. It
@@ -188,17 +196,13 @@ function useRowProfiles(results: readonly MintSearchRow[]): Record<string, MintM
 function FallbackSearchHeader({
   searchQuery,
   onSearchChange,
-  validationState,
+  validation,
   onFocus,
   onBlur,
 }: {
   searchQuery: string;
   onSearchChange: (text: string) => void;
-  validationState: {
-    isValid: boolean | null;
-    isLoading: boolean;
-    error: string | null;
-  };
+  validation: MintValidation;
   onFocus?: () => void;
   onBlur?: () => void;
 }) {
@@ -210,9 +214,9 @@ function FallbackSearchHeader({
   const [green400, danger] = useThemeColor(['green-400', 'danger'] as const);
 
   const getStatusColor = () => {
-    if (validationState.isLoading) return withAlpha(foreground, 0.4);
-    if (validationState.isValid === true) return green400;
-    if (validationState.isValid === false) return danger;
+    if (validation.status === 'checking') return withAlpha(foreground, 0.4);
+    if (validation.status === 'valid') return green400;
+    if (validation.status === 'invalid') return danger;
     return defaultColor;
   };
 
@@ -252,11 +256,11 @@ function FallbackSearchHeader({
         autoCorrect={false}
         autoCapitalize="none"
       />
-      {(validationState.isLoading || validationState.isValid != null) && (
+      {validation.status !== 'idle' && (
         <LoadingIndicator
           size={20}
-          phase={validationState.isLoading ? 'loading' : 'done'}
-          result={validationState.isValid === false ? 'error' : 'success'}
+          phase={validation.status === 'checking' ? 'loading' : 'done'}
+          result={validation.status === 'invalid' ? 'error' : 'success'}
           color={withAlpha(foreground, 0.4)}
           successColor={green400}
           errorColor={danger}
@@ -369,12 +373,15 @@ export function MintAddScreen() {
     useHeaderSearch();
 
   // URL validation fallback — only triggers when input looks like a URL
-  const {
-    url: validatedUrl,
-    setUrl: setValidationUrl,
-    validationState,
-    mintInfo: customMintInfo,
-  } = useDebouncedMintValidation(800);
+  const { setUrl: setValidationUrl, validation } = useDebouncedMintValidation(800);
+  // A result counts only for the address it is about: for one render after a
+  // keystroke the hook still holds the answer for the address typed before.
+  const typedMint =
+    validation.status !== 'idle' &&
+    validation.status !== 'checking' &&
+    validation.url === normalizeUrlForApi(searchQuery)
+      ? validation
+      : null;
 
   // Feed search query into URL validation when it looks like a URL
   useEffect(() => {
@@ -389,18 +396,18 @@ export function MintAddScreen() {
 
   // Log validation state changes
   useEffect(() => {
-    if (validationState.isLoading) {
+    if (validation.status === 'checking') {
       cashuLog.debug('mint.add.url_validation.loading');
-    } else if (validationState.isValid === true) {
+    } else if (validation.status === 'valid') {
       cashuLog.info('mint.add.url_validation.valid', {
-        ...mintUrlLogFields(validatedUrl),
-        hasIcon: !!customMintInfo?.icon_url,
-        name: customMintInfo?.name,
+        ...mintUrlLogFields(validation.url),
+        hasIcon: !!validation.mintInfo.icon_url,
+        name: validation.mintInfo.name,
       });
-    } else if (validationState.isValid === false) {
-      cashuLog.debug('mint.add.url_validation.invalid', { ...mintUrlLogFields(validatedUrl) });
+    } else if (validation.status === 'invalid') {
+      cashuLog.debug('mint.add.url_validation.invalid', { ...mintUrlLogFields(validation.url) });
     }
-  }, [validationState, validatedUrl, customMintInfo]);
+  }, [validation]);
 
   // Mint discovery: one cached list, filtered here by query and currency
   const {
@@ -430,16 +437,15 @@ export function MintAddScreen() {
 
     // If searching with a URL-like query that validated as a mint, prepend it
     let pseudoMint: PseudoMint | null = null;
-    if (searchQuery.trim() && validationState.isValid === true && customMintInfo !== null) {
-      const apiUrl = normalizeUrlForApi(searchQuery);
-      const normalizedInput = normalizeMintUrlKey(apiUrl);
+    if (typedMint?.status === 'valid') {
+      const normalizedInput = normalizeMintUrlKey(typedMint.url);
       const alreadyInResults = adapted.some((m) => normalizeMintUrlKey(m.url) === normalizedInput);
       if (!alreadyInResults && !knownMintUrls.has(normalizedInput)) {
         pseudoMint = {
-          url: apiUrl,
+          url: typedMint.url,
           isPseudoMint: true,
-          mintInfo: customMintInfo,
-          name: extractDomain(apiUrl),
+          mintInfo: typedMint.mintInfo,
+          name: extractDomain(typedMint.url),
         };
       }
     }
@@ -454,7 +460,7 @@ export function MintAddScreen() {
       duration_ms: Math.round((performance.now() - t0) * 100) / 100,
     });
     return result;
-  }, [searchResults, knownMints, searchQuery, validationState, customMintInfo, metadataByUrl]);
+  }, [searchResults, knownMints, typedMint, metadataByUrl]);
 
   // Kick off Nostr profile fetches for any search result that has an operator
   // pubkey in NUT-06 contact info. Results land in `mintMetadataStore`
@@ -505,7 +511,12 @@ export function MintAddScreen() {
   // path as real rows — identical chrome, no content shift on the swap, and no
   // second list mounted to crossfade. Only a first paint with nothing cached
   // shows them: a stale-cache revalidate keeps the rows it has (hunch rule ui/read-states).
-  const isInitialLoading = searchLoading && displayMints.length === 0;
+  // A typed address being checked or refused has its own empty state to show.
+  const isInitialLoading =
+    searchLoading &&
+    displayMints.length === 0 &&
+    validation.status !== 'checking' &&
+    typedMint?.status !== 'invalid';
 
   // Probe only the rows on screen: the discovery list can hold two hundred
   // mints and a sweep of all of them is radio time nobody asked for. Visible
@@ -582,7 +593,7 @@ export function MintAddScreen() {
         <FallbackSearchHeader
           searchQuery={searchQuery}
           onSearchChange={onSearchChange}
-          validationState={validationState}
+          validation={validation}
         />
       )
     ) : (
@@ -672,35 +683,53 @@ export function MintAddScreen() {
       : selectedCurrency === 'ALL'
         ? 'No mints available'
         : `No mints available for ${accountUnitLabel(selectedCurrency)}`;
-  const emptyComponent = discoveryFailed ? (
-    <EmptyState
-      icon="mdi:cloud-off-outline"
-      title="Couldn't load mints right now"
-      action={
-        <Button
-          testID="mint-add-retry"
-          text="Try again"
-          variant="secondary"
-          onPress={retrySearch}
-        />
-      }
-    />
-  ) : (
-    <EmptyState
-      icon={searchQuery.trim() ? 'mdi:magnify' : 'mingcute:bank-fill'}
-      title={emptyTitle}
-      action={
-        showBtcMints ? (
+  const emptyComponent =
+    validation.status === 'checking' ? (
+      <EmptyState icon="mdi:magnify" title="Checking this address" />
+    ) : typedMint?.status === 'invalid' ? (
+      <EmptyState
+        icon="mdi:magnify"
+        title={INVALID_ADDRESS_TITLE[typedMint.reason]}
+        action={
+          typedMint.reason === 'unreachable' ? (
+            <Button
+              testID="mint-add-retry-address"
+              text="Try again"
+              variant="secondary"
+              onPress={() => setValidationUrl(searchQuery.trim())}
+            />
+          ) : undefined
+        }
+      />
+    ) : discoveryFailed ? (
+      <EmptyState
+        icon="mdi:cloud-off-outline"
+        title="Couldn't load mints right now"
+        action={
           <Button
-            testID="mint-add-empty-switch-unit"
-            text={`Show BTC ${methodLabel} mints (${matchCountByUnit.SAT})`}
+            testID="mint-add-retry"
+            text="Try again"
             variant="secondary"
-            onPress={() => setSelectedCurrency('SAT')}
+            onPress={retrySearch}
           />
-        ) : undefined
-      }
-    />
-  );
+        }
+      />
+    ) : (
+      <EmptyState
+        icon={searchQuery.trim() ? 'mdi:magnify' : 'mingcute:bank-fill'}
+        title={emptyTitle}
+        action={
+          showBtcMints ? (
+            <Button
+              testID="mint-add-empty-switch-unit"
+              text={`Show BTC ${methodLabel} mints (${matchCountByUnit.SAT})`}
+              variant="secondary"
+              onPress={() => setSelectedCurrency('SAT')}
+            />
+          ) : undefined
+        }
+      />
+    );
 
   const renderResultList = (data: SearchableMint[]) => (
     <List
