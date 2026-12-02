@@ -156,5 +156,17 @@
     "database": "cashu-coco-expo-sqlite@0.0.0-nightly-20261120132306-58abfae.db",
     "written": "cashu-coco-expo-sqlite@0.0.0-nightly-20261120132306-58abfae.json",
     "sha256": "efbf62988ff28dad3bdd74490e6bdc7b1ee7c53afd1f84e7a855151b96e3b8d8"
+  },
+  {
+    "package": "@cashu/coco-expo-sqlite",
+    "version": "0.0.0-nightly-20261201121507-540cb2f",
+    "corePackage": "@cashu/coco-core",
+    "coreVersion": "0.0.0-nightly-20261201121507-540cb2f",
+    "releases": [
+      "0.1.4 (unreleased)"
+    ],
+    "database": "cashu-coco-expo-sqlite@0.0.0-nightly-20261201121507-540cb2f.db",
+    "written": "cashu-coco-expo-sqlite@0.0.0-nightly-20261201121507-540cb2f.json",
+    "sha256": "6395672221abc05b54a99d81f8371d82b211f755c1b07206c2ad633bbedd4d88"
   }
 ]

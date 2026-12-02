@@ -27,7 +27,7 @@ includes two fixtures generated with rc.14. A nutroot-only request is unpayable.
 rc.14's semantic lock builder normally writes both nutroot and NUT-10.
 Its payer selects the encoding by the bound output keyset. rc.4 understands
 keyset versions `00`, `01` and `02` but lacks nutroot outputs. Sovran can
-use the P2PK alternative because pinned Coco 58abfae filters `02` from both
+use the P2PK alternative because pinned Coco 540cb2f filters `02` from both
 cached and refreshed Send metadata before selecting active keys. Its P2PK
 handler forces a swap to locked outputs before reserving inputs. Sovran
 checks for active, verified pre-v3 keys in the request unit. Recheck these
@@ -56,7 +56,7 @@ Nostr paths. Its shared payability check currently requires known, zero-fee
 keysets for the request unit across all three transports, including inactive
 keysets whose proofs can still be spent. To enable fee-bearing requests,
 verify the net amount and payer cost for each path before relaxing that check.
-[Coco preparation at the pin](https://github.com/cashubtc/coco/blob/58abfae8/packages/core/services/PaymentRequestService.ts#L219-L226)
+[Coco preparation at the pin](https://github.com/cashubtc/coco/blob/540cb2f35d841890ae087d3d6463139b7b007c7c/packages/core/services/PaymentRequestService.ts#L219-L226)
 
 ## Installation and verification
 

@@ -101,13 +101,6 @@ const COCO_TIMED_NAMESPACES = [
   'ext',
 ] as const satisfies readonly (keyof Manager)[];
 
-const MINT_OPERATION_PROCESSOR_OPTIONS = {
-  processIntervalMs: 5000,
-  maxRetries: 3,
-  baseRetryDelayMs: 1000,
-  initialEnqueueDelayMs: 2000,
-};
-
 const FOREGROUND_GATE_ATTEMPTS = 3;
 const FOREGROUND_GATE_RETRY_MS = 2_000;
 /**
@@ -264,19 +257,44 @@ export function trackSocketCloses(create: WebSocketFactory): {
 }
 
 /**
+ * Claim the mint operations whose payment Coco has already seen: it publishes
+ * nothing for a paid quote it sees paid again, so a claim that failed early
+ * would wait for the next launch. `finalize` is what Coco's removed requeue
+ * queue called: it issues from stored facts without asking about the quote.
+ */
+async function claimKnownPaidMints(
+  manager: Pick<Manager, 'ops' | 'quotes' | 'mint'>,
+  isStopped: () => boolean
+): Promise<void> {
+  for (const { id, mintUrl, quoteId, amount } of await manager.ops.mint.listPending()) {
+    if (isStopped()) return;
+    try {
+      const quote = await manager.quotes.mint.get({ mintUrl, quoteId });
+      if (!quote?.amountPaid.greaterThanOrEqual(amount)) continue;
+      if (!(await manager.mint.isTrustedMint(mintUrl)) || isStopped()) continue;
+      await manager.ops.mint.finalize(id);
+    } catch (error) {
+      cashuLog.warn('cashu.manager.paid_mint_claim_failed', { error });
+    }
+  }
+}
+
+/**
  * Pause NPC sync in the background. On foreground return, repair transport
- * for Coco's live owners, requeue cached paid quotes and resume NPC sync.
+ * for Coco's live owners, claim known payments and resume NPC sync.
  */
 export function createWalletForegroundGate(options: {
   appState: ForegroundSignal;
-  manager: Pick<Manager, 'ensureSubscriptions' | 'requeuePaidMintQuotes'>;
+  manager: Pick<Manager, 'ensureSubscriptions' | 'ops' | 'quotes' | 'mint'>;
   npcAccount: () => NPCAccountApi | null;
   socketCloses: ReturnType<typeof trackSocketCloses> | null;
   pauseAfterMs?: number;
 }): { dispose: () => Promise<void> } {
   const { manager } = options;
+  let disposed = false;
+  let claims: Promise<void> | null = null;
 
-  return createForegroundGate({
+  const gate = createForegroundGate({
     appState: options.appState,
     pauseAfterMs: options.pauseAfterMs,
     async pause() {
@@ -294,16 +312,22 @@ export function createWalletForegroundGate(options: {
           cashuLog.warn('cashu.manager.npc_sync_failed', { error })
         );
       }
-      try {
-        await manager.requeuePaidMintQuotes();
-      } catch (error) {
-        cashuLog.warn('cashu.manager.paid_mint_quote_requeue_failed', { error });
-      }
+      // Not awaited: a mint that does not answer must not hold the next pause.
+      claims ??= claimKnownPaidMints(manager, () => disposed)
+        .catch((error) => cashuLog.warn('cashu.manager.paid_mint_claims_failed', { error }))
+        .finally(() => (claims = null));
       cashuLog.info('cashu.manager.foreground_resume.done', {
         duration_ms: Math.round((performance.now() - t0) * 100) / 100,
       });
     },
   });
+  return {
+    async dispose() {
+      disposed = true;
+      await gate.dispose();
+      await claims; // Unbounded: the database closes next, under a claim being saved.
+    },
+  };
 }
 
 interface Signer {
@@ -983,7 +1007,7 @@ export class CocoManager {
           webSocketFactory: this.socketCloses?.factory,
           plugins,
           processors: {
-            mintOperationProcessor: MINT_OPERATION_PROCESSOR_OPTIONS,
+            mintOperationProcessor: { processIntervalMs: 5000 },
           },
           outputDataCreator,
         })
@@ -1468,11 +1492,11 @@ export class CocoManager {
     try {
       // Bounded. `catch` handles rejection, not latency, and this is the only
       // network call between plugin init and every funds-recovery step that
-      // follows (reconcileLegacyMintQuotes, the mint-operation watcher,
-      // requeuePaidMintQuotes, the send/melt/receive recovery runs). The SDK
-      // uses a bare fetch with no AbortSignal, and React Native sets OkHttp to
-      // no timeout at all on Android, so a blackholed npub.cash host would
-      // otherwise never settle — leaving background work counted as running, which
+      // follows (reconcileLegacyMintQuotes, the mint-operation watcher, the
+      // send/melt/receive recovery runs). The SDK uses a bare fetch with no
+      // AbortSignal, and React Native sets OkHttp to no timeout at all on
+      // Android, so a blackholed npub.cash host would otherwise never settle —
+      // leaving background work counted as running, which
       // getCleanupReadiness() uses to refuse profile switches.
       const info = await withTimeout(account.getInfo(), NPC_UNLOCK_CHECK_TIMEOUT_MS, 'npc.getInfo');
       if (!info.lockQuote) {

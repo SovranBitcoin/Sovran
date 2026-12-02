@@ -55,7 +55,7 @@ describe('receiveRailItems classification', () => {
   describe('isExpiryElapsed (same rule as the wallet keeps a standing quote by)', () => {
     const nowSeconds = 1_783_520_800;
 
-    // Coco 58abfae watches and claims a pending mint quote whatever its expiry
+    // Coco 540cb2f watches and claims a pending mint quote whatever its expiry
     // (coco models/MintQuoteClaimability.ts:85, MintOperationWatcherService
     // has no expiry gate), and mints send bolt12 offers with `expiry: 0`
     // meaning "no expiry" (NUT-25 allows null). The wallet keeps such an offer

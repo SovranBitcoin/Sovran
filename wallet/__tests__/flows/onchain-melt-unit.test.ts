@@ -2,7 +2,7 @@
  * An on-chain send names its amount in the unit it was entered in.
  *
  * NUT-30 reads a melt quote's `amount` in the request's `unit`, and Coco
- * 58abfae sends the `amountSats` of its on-chain method data as that `amount`
+ * 540cb2f sends the `amountSats` of its on-chain method data as that `amount`
  * under the wallet's unit (`MeltOnchainHandler`). The wallet used to convert
  * a non-sat amount to sats first, so 4 cents at 20 sats a cent asked the mint
  * for 80 cents. This runs the real machine and the real operations over a

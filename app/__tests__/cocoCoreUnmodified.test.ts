@@ -31,7 +31,7 @@ const CANDIDATES = [
 const bundlePath = CANDIDATES.find((candidate) => existsSync(candidate));
 const bundle = bundlePath ? readFileSync(bundlePath, 'utf8') : '';
 
-const COCO_VERSION = '0.0.0-nightly-20261120132306-58abfae';
+const COCO_VERSION = '0.0.0-nightly-20261201121507-540cb2f';
 const COCO_CORE_PATCH = `@cashu+coco-core+${COCO_VERSION}.patch`;
 const PATCHES_DIR = resolve(__dirname, '..', 'patches');
 
@@ -41,18 +41,18 @@ const PATCHES_DIR = resolve(__dirname, '..', 'patches');
  * these can. They change only when the patch is rebuilt from its source
  * commits: step 4 of "Rebuild" in app/patches/README.coco-offline-send.md.
  */
-const PATCH_SHA256 = '262215633766bb352892d3bd79694b25ff0dca0443ff59dbe5fc9a6c2f2f49d0';
+const PATCH_SHA256 = '3ddc2e818941754c01661ea98d6c1c60b15432ad54aae546c0ee981eaca0bd6f';
 const PATCHED_FILE_SHA256: Record<string, string> = {
   'dist/MeltMethodHandler-7IvqU9hi.js':
     '6da58af3b317a9acce3e5fd8d30935297063eb5131c0c7039df05605807bffca',
-  'dist/MintSwapErrors-BWp0d7b2.d.ts':
-    '2a97545d7ee96a4c00c1778a95e10d55aa31d12408c526050abb2d007aec049e',
-  'dist/adapter.d.ts': '23e92f3c9ce1abb75fd17cb28a60901f18be370eef4983288648186438d8f719',
+  'dist/MintSwapErrors-Dnz-ViCz.d.ts':
+    'a789c38701428a10437a24e4bbf7d91416d84bab92e210625095ce156f352532',
+  'dist/adapter.d.ts': '8124c93c23cb9831936e1e3109799b9bbf3681dd107bb8817f73b45cd0fb248e',
   'dist/adapter.js': '47e9d91a5faf4153e669df8596a27db60924b7467a42e43a61de7eb3ae59e499',
-  'dist/index-40_H-rgL.d.ts': 'd74ae7288209535c104cf03cfe1009595e8154d11e9c5bec11abd082e81f2d3a',
-  'dist/index.d.ts': '2c8dc96f726e8b1b7640dde128b57790262fdfc723bf3dc035d8fd5e476023f1',
-  'dist/index.js': '79766c8a24f07af2d2f9f30b9c37e73e9678e60311f3f10cf6ae9e61070d2a5d',
-  'dist/plugin-DCD3Ju3j.d.ts': 'd1ddedb437d6b2ad4a40ac1e4b9f45f09c7ee511fe60f1daceba5282ffc6d7b4',
+  'dist/index-DL94ebwI.d.ts': '89df914d944e17a8bbcee7c091df9ccb88b7fa10c716d13832895c0e263955ee',
+  'dist/index.d.ts': '056f1787fd62e896b423a0c76c4b7e838c3a9a567c159bb8678bc738d6925406',
+  'dist/index.js': '956ca3e728fb595ca9ce4135aa8928c3ba7d1222a3aa2b6bdffdfe0cf4034852',
+  'dist/plugin-DdwhweMM.d.ts': '09f299d48b076c719672a84eb2adf0987c8b4aaeef2af518a04c92692d55854f',
 };
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');

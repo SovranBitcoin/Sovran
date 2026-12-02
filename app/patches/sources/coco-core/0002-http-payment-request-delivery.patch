@@ -1,7 +1,7 @@
-From 9852519efb2c225152a003531338a26a24a3f3d2 Mon Sep 17 00:00:00 2001
+From 34269db8c48f0c6037c19328b37d4c368b5656fa Mon Sep 17 00:00:00 2001
 From: Kevin Kelbie <kevin@kelbie.me>
 Date: Mon, 30 Nov 2026 17:47:23 +0000
-Subject: [PATCH] fix(core): confirm HTTP payment request delivery
+Subject: [PATCH 2/2] fix(core): confirm HTTP payment request delivery
 
 ---
  .changeset/http-payment-request-delivery.md   |   5 +

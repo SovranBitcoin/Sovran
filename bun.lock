@@ -18,9 +18,9 @@
       "dependencies": {
         "@bacons/apple-targets": "^4.0.6",
         "@cashu/cashu-ts": "5.0.0-rc.4",
-        "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
-        "@cashu/coco-expo-sqlite": "0.0.0-nightly-20261120132306-58abfae",
-        "@cashu/coco-react": "0.0.0-nightly-20261120132306-58abfae",
+        "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f",
+        "@cashu/coco-expo-sqlite": "0.0.0-nightly-20261201121507-540cb2f",
+        "@cashu/coco-react": "0.0.0-nightly-20261201121507-540cb2f",
         "@expo/ui": "~56.0.26",
         "@gandlaf21/bc-ur": "^1.1.12",
         "@noble/curves": "2.3.0",
@@ -165,7 +165,7 @@
         "zod": "^4.3.6",
       },
       "devDependencies": {
-        "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
+        "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f",
         "@types/react": "~19.2.2",
         "fast-check": "^4.0.0",
         "react": "19.2.3",
@@ -173,7 +173,7 @@
         "vitest": "^3.0.0",
       },
       "peerDependencies": {
-        "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
+        "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f",
         "react": ">=18.0.0",
       },
       "optionalPeers": [
@@ -188,11 +188,11 @@
   "patchedDependencies": {
     "expo-modules-jsi@56.0.12": "app/patches/expo-modules-jsi+56.0.12.patch",
     "@cashu/cashu-ts@5.0.0-rc.4": "app/patches/@cashu+cashu-ts+5.0.0-rc.4.patch",
-    "@cashu/coco-core@0.0.0-nightly-20261120132306-58abfae": "app/patches/@cashu+coco-core+0.0.0-nightly-20261120132306-58abfae.patch",
+    "@cashu/coco-core@0.0.0-nightly-20261201121507-540cb2f": "app/patches/@cashu+coco-core+0.0.0-nightly-20261201121507-540cb2f.patch",
   },
   "overrides": {
     "@cashu/cashu-ts": "5.0.0-rc.4",
-    "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
+    "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f",
     "neverthrow": "8.2.0",
     "nostr-tools": "2.24.2",
     "zod": "4.4.3",
@@ -416,11 +416,11 @@
 
     "@cashu/cashu-ts": ["@cashu/cashu-ts@5.0.0-rc.4", "", { "dependencies": { "@noble/curves": "^2.2.0", "@noble/hashes": "^2.2.0", "@scure/base": "^2.2.0", "@scure/bip32": "^2.2.0" } }, "sha512-6ck7cHdGnvg+ZNGQduaJ5YyNMrLh9Qf1534GR6IxEXX1OuF0SS7I2qXo8p6zD3kRaemynnjJPqjaHgs1EJhAWg=="],
 
-    "@cashu/coco-core": ["@cashu/coco-core@0.0.0-nightly-20261120132306-58abfae", "", { "dependencies": { "@cashu/cashu-ts": "5.0.0-rc.4", "@noble/curves": "^2.0.1", "@noble/hashes": "^2.0.1", "@scure/bip32": "^2.0.1" }, "peerDependencies": { "typescript": "^5" } }, "sha512-n1LbP2kvswsly/D8GP/ZIv3CGJ15BOHE+VWTlT57HeSepM39gQmp7a2zlipZJ0v9kcLETEE7j4KiWCC1Q2VwOg=="],
+    "@cashu/coco-core": ["@cashu/coco-core@0.0.0-nightly-20261201121507-540cb2f", "", { "dependencies": { "@cashu/cashu-ts": "5.0.0-rc.4", "@noble/curves": "^2.0.1", "@noble/hashes": "^2.0.1", "@scure/bip32": "^2.0.1" }, "peerDependencies": { "typescript": "^5" } }, "sha512-F6KV6XsH/e67Mxxd+Ey1Bk3iNLAFYfA1gXRqjgyjClya4602gtTzKwxktElOabJSpUzSYsRmVCZC+4BWL68UDw=="],
 
-    "@cashu/coco-expo-sqlite": ["@cashu/coco-expo-sqlite@0.0.0-nightly-20261120132306-58abfae", "", { "peerDependencies": { "@cashu/cashu-ts": "5.0.0-rc.4", "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae", "expo-sqlite": "*", "typescript": "^5" } }, "sha512-EsFm+/OASgx98fHqcpuVbYVCax7FxX85nmVKE15SkENhXjaX0nv+shBMpPgOXqYCrPVHc3HGrkXSX+luyaSqiQ=="],
+    "@cashu/coco-expo-sqlite": ["@cashu/coco-expo-sqlite@0.0.0-nightly-20261201121507-540cb2f", "", { "peerDependencies": { "@cashu/cashu-ts": "5.0.0-rc.4", "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f", "expo-sqlite": "*", "typescript": "^5" } }, "sha512-WBo704umCGKes01iSHW522ofiPR7koT9szXiFMjU9gWF7/VM7FirxpMStscqXeY7+iycHA6JBWp1+u/jbF6sUQ=="],
 
-    "@cashu/coco-react": ["@cashu/coco-react@0.0.0-nightly-20261120132306-58abfae", "", { "peerDependencies": { "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae", "react": "^19" } }, "sha512-nfOT49ZEwI3oP9LHDMloGjpD8M6y7bg9zv8S/TtXZu31pLyAD/2mL+bPOZ3Szybcjg2S7Nq/jjyFROKk5LVRLA=="],
+    "@cashu/coco-react": ["@cashu/coco-react@0.0.0-nightly-20261201121507-540cb2f", "", { "peerDependencies": { "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f", "react": "^19" } }, "sha512-IKdrsIspXBbC+BmjmzLqZyCQRIhlbeW0U4h/OLvruG5JJpy2GSoikgiJ5qyWtHQX/AI0ppFhautDevulU1GtKA=="],
 
     "@docsearch/css": ["@docsearch/css@3.8.2", "", {}, "sha512-y05ayQFyUmCXze79+56v/4HpycYF3uFqB78pLPrSV5ZKAlDuIAAJNhaRi8tTdRNXh05yxX/TyNnzD6LwSM89vQ=="],
 

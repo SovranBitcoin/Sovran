@@ -1,5 +1,13 @@
 # Evidence ledger
 
+**Coco nightly bump, 2026-12-01, candidate `chore/coco-latest-nightly`: INCONCLUSIVE (PASS on automated persistence surface; device in-place upgrades NOT RUN).**
+
+`@cashu/coco-core`, `@cashu/coco-expo-sqlite` and `@cashu/coco-react` move from `0.0.0-nightly-20261120132306-58abfae`
+to `0.0.0-nightly-20261201121507-540cb2f`. `git diff 58abfae..540cb2f` in Coco touches no migration, schema or SQLite
+package; the published `coco-expo-sqlite` and `coco-react` tarballs differ only in version strings. The wallet databases
+written by the two adapters have identical schemas (49 migrations, last `046_keyset_final_expiry`). No Sovran store,
+key, database name or saved field changed.
+
 **Simplification-stack verdict, 2026-11-23, candidate `track5/state-machines` (stacked on `track2/slim-down`, `track4/replace-e2e-harness-slop`, `track1/ci-docs-skills-cleanup`): INCONCLUSIVE (PASS on automated persistence surface; device in-place upgrades NOT RUN on headless Linux).**
 
 The slim-down and zero-backend tracks removed Feed, Composer, Stories, Notifications, Routstr/AI UI, old Nostr DM UI, White Noise UI, `nagg`, and the old E2E/task harness while preserving every persisted store name, storage key, SecureStore key, SQLite database filename, and key/seed derivation path. One additive field was added (`settingsStore.disabledMintAuditors`, default `[]`, no version bump). White Noise's active AsyncStorage files were removed while retaining all 8 legacy wipe prefixes in `profileRemovalStorage.ts`; Routstr persisted stores remain hydrated and recoverable via Settings → Recovery ("Collect AI leftovers").

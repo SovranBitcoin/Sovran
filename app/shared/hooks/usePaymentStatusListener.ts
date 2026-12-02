@@ -274,7 +274,7 @@ function activateReceiveProcessing({
 type CocoManager = NonNullable<ReturnType<typeof useManagerContext>['manager']>;
 
 /**
- * Every event in Coco's event map (coco packages/core/events/types.ts:26-124,
+ * Every event in Coco's event map (coco packages/core/events/types.ts:26-123,
  * at the pinned version), and what it means for a payment's toast:
  *
  * - `terminal`: an operation is over. `by` names who tells the person.
@@ -318,7 +318,6 @@ export const WALLET_EVENTS = {
   'melt-op:prepared': { kind: 'ignore', why: 'the paying flow tells its own start' },
   'melt-op:pending': { kind: 'ignore', why: 'still being paid: the toast is already spinning' },
   'melt-quote:updated': { kind: 'ignore', why: 'a quote row, not an operation: melt-op:* decide' },
-  'mint-op:requeue': { kind: 'ignore', why: 'Coco retries the same operation: nothing ended' },
   'mint-op:executing': { kind: 'ignore', why: 'still minting: mint-op:finalized/failed decide' },
   'batch-mint-op:executing': { kind: 'ignore', why: 'still minting: batch-mint-op:* decide' },
   'mint:added': { kind: 'ignore', why: 'mint list, not a payment' },
@@ -746,7 +745,7 @@ export function usePaymentStatusListener(): void {
 
     // Several paid quotes of one mint can be minted in one request. A batch
     // emits no `mint-op:*` event for its members (coco
-    // packages/core/events/types.ts:102-105), so each member is told here:
+    // packages/core/events/types.ts:101-104), so each member is told here:
     // packages/core/operations/batchMint/BatchMintOperationService.ts:402
     // (finalized) and :425 (failed).
     const offBatchMinted = manager.on(
