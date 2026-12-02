@@ -115,31 +115,36 @@ export const ReceivePaymentRequestTab = memo(function ReceivePaymentRequestTab({
     </View>
   );
 
+  const cta = (text: string, testID: string, onPress: () => void) => (
+    <Button
+      text={text}
+      variant="primary"
+      size="compact"
+      onPress={onPress}
+      style={{ marginTop: 16 }}
+      testID={testID}
+    />
+  );
+
   if (!active) return null;
 
   if (mints.length === 0) {
     return renderEmptyState(
       'Add a mint to receive Cashu payment requests.',
-      <Button
-        text="Find mints"
-        variant="primary"
-        size="compact"
-        onPress={() => {
-          paymentLog.info('receive.creq.discovery_opened', { unit });
-          router.navigate('/(mint-flow)/add');
-        }}
-        style={{ marginTop: 16 }}
-        testID="receive-creq-find-mints"
-      />
+      cta('Find mints', 'receive-creq-find-mints', () => {
+        paymentLog.info('receive.creq.discovery_opened', { unit });
+        router.navigate('/(mint-flow)/add');
+      })
     );
   }
 
-  // Hold the previous request while re-resolving (P2PK toggle / mint-list
-  // drift only re-encodes the same operation) — blanking everything to a
-  // skeleton on toggle was jarring. The placeholder only shows before the
-  // FIRST request resolves.
+  // A request already shown stays up while it re-resolves (a P2PK or mint
+  // toggle re-encodes the same operation); a failure shows only without one.
   if (!request && error) {
-    return renderEmptyState(`Could not load the payment request. ${describeWalletFailure(error)}`);
+    return renderEmptyState(
+      `Could not load the payment request. ${describeWalletFailure(error)}`,
+      cta('Try again', 'receive-creq-retry', () => void handleNewRequest())
+    );
   }
 
   if (!request) {

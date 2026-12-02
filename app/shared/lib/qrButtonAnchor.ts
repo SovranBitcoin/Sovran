@@ -58,13 +58,50 @@ const handoffListeners = new Set<() => void>();
 const ANCHOR_EPSILON = 0.5;
 
 export function setQRButtonAnchor(anchor: QRButtonAnchor | null): void {
-  // Dedupe identical publishes — QRButton publishes from both the worklet
-  // (UI thread) and measureInWindow (JS thread) for reliability, so the
-  // same rect can arrive twice. No-op when nothing changed to avoid
-  // notifying subscribers and forcing re-renders.
+  // The button is measured every 50 ms while the splash waits: an unchanged rect is no news.
   if (anchorsEqual(currentAnchor, anchor)) return;
   currentAnchor = anchor;
   anchorListeners.forEach((cb) => cb(anchor));
+}
+
+type Measured = (x: number, y: number, width: number, height: number) => void;
+type Measurable = {
+  measureInWindow(cb: Measured): void;
+  measureLayout(to: never, cb: Measured): void;
+};
+
+/** A view at the top of the QR button's scroll content, and the header inset iOS rests it under. */
+let frame: { node: Pick<Measurable, 'measureInWindow'>; insetTop: number | null } | null = null;
+let frameOrigin: { x: number; y: number } | null = null;
+
+export function setQRButtonFrame(next: typeof frame): void {
+  if (next?.node !== frame?.node) frameOrigin = null;
+  frame = next;
+}
+
+/** The scroll content's top at rest. Until React's layout hears of the header inset iOS applies
+ *  natively, a window measurement reads a header too high; within 8 pt it is the system's own. */
+export function restingTop(measured: number, insetTop: number | null): number {
+  return insetTop === null || measured > insetTop - 8 ? measured : insetTop;
+}
+
+/** Publish where the QR button rests: its place in the scroll content (layout alone: no scroll
+ *  state, no entrance scale) below the content's top, held from the handoff on while that scale applies. */
+export function publishQRButtonAnchor(button: Measurable, borderRadius: number): void {
+  const publish: Measured = (x, y, width, height) => {
+    if (width && height) setQRButtonAnchor({ x, y, width, height, borderRadius });
+  };
+  const within = frame;
+  if (!within) return button.measureInWindow(publish);
+  const place = () =>
+    button.measureLayout(within.node as never, (x, y, width, height) => {
+      if (frameOrigin) publish(frameOrigin.x + x, frameOrigin.y + y, width, height);
+    });
+  if (bootSplashHandoff && frameOrigin) return place();
+  within.node.measureInWindow((x, y) => {
+    frameOrigin = { x, y: restingTop(y, within.insetTop) };
+    place();
+  });
 }
 
 function anchorsEqual(a: QRButtonAnchor | null, b: QRButtonAnchor | null): boolean {
