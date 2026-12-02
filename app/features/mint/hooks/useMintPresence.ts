@@ -20,7 +20,9 @@ export function useMintPresence(
 ): Record<string, MintLiveness> {
   // Only real mint URLs; skeleton rows carry synthetic keys.
   const probeUrls = mintUrls.filter((url) => url.startsWith('https://'));
-  const probeKey = probeUrls.map(normalizeMintUrlKey).sort().join('\u0000');
+  // The rows' own addresses, as one stable value for the effect. Not their
+  // normalized keys: a key drops `www.`, and `www.host` is not always `host`.
+  const probeList = [...probeUrls].sort().join('\u0000');
 
   const presence = useMintMetadataStore(
     useShallow((state) => {
@@ -34,19 +36,17 @@ export function useMintPresence(
   );
 
   useEffect(() => {
-    if (!enabled || probeKey.length === 0) return;
+    if (!enabled || probeList.length === 0) return;
     const controller = new AbortController();
     // `probeMints` reports fresh verdicts from the store and only dials the
-    // rest; every answer lands in the store, which the selector above reads.
-    void probeMints(
-      probeKey.split('\u0000').map((key) => `https://${key}`),
-      {
-        signal: controller.signal,
-        onResult: () => {},
-      }
-    );
+    // rest, once per mint; every answer lands in the store, which the selector
+    // above reads.
+    void probeMints(probeList.split('\u0000'), {
+      signal: controller.signal,
+      onResult: () => {},
+    });
     return () => controller.abort();
-  }, [probeKey, enabled]);
+  }, [probeList, enabled]);
 
   return presence;
 }
