@@ -257,10 +257,10 @@ export function trackSocketCloses(create: WebSocketFactory): {
 }
 
 /**
- * Claim the mint operations whose payment Coco has already seen. Coco publishes
- * nothing for a paid quote it sees paid again, so a claim that failed before it
- * started would otherwise wait for the next launch. Reads locally; only a known
- * payment at a trusted mint is refreshed, which asks the mint and then claims.
+ * Claim the mint operations whose payment Coco has already seen: it publishes
+ * nothing for a paid quote it sees paid again, so a claim that failed early
+ * would wait for the next launch. `finalize` is what Coco's removed requeue
+ * queue called: it issues from stored facts without asking about the quote.
  */
 async function claimKnownPaidMints(
   manager: Pick<Manager, 'ops' | 'quotes' | 'mint'>,
@@ -272,7 +272,7 @@ async function claimKnownPaidMints(
       const quote = await manager.quotes.mint.get({ mintUrl, quoteId });
       if (!quote?.amountPaid.greaterThanOrEqual(amount)) continue;
       if (!(await manager.mint.isTrustedMint(mintUrl)) || isStopped()) continue;
-      await manager.ops.mint.refresh(id);
+      await manager.ops.mint.finalize(id);
     } catch (error) {
       cashuLog.warn('cashu.manager.paid_mint_claim_failed', { error });
     }
@@ -325,7 +325,7 @@ export function createWalletForegroundGate(options: {
     async dispose() {
       disposed = true;
       await gate.dispose();
-      if (claims) await settleWithin(claims, BACKGROUND_DRAIN_MS);
+      await claims; // Unbounded: the database closes next, under a claim being saved.
     },
   };
 }

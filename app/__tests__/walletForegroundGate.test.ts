@@ -479,8 +479,8 @@ describe('createWalletForegroundGate', () => {
         mint: {
           listPending: async () =>
             Object.keys(paid).map((id) => ({ id, mintUrl: id, quoteId: id, amount: amount(10) })),
-          refresh: jest.fn(
-            async (id: string): Promise<void> => void calls.push(`coco.refresh ${id}`)
+          finalize: jest.fn(
+            async (id: string): Promise<void> => void calls.push(`coco.finalize ${id}`)
           ),
         },
       },
@@ -529,56 +529,45 @@ describe('createWalletForegroundGate', () => {
     calls.length = 0;
     app.set('active');
     await settle();
-    expect(calls).toEqual(['coco.ensure', 'npc.start', 'npc.sync', 'coco.refresh paid']);
+    expect(calls).toEqual(['coco.ensure', 'npc.start', 'npc.sync', 'coco.finalize paid']);
   });
 
   it('asks only trusted mints, and only about payments already seen', async () => {
     const calls: string[] = [];
     const t = open(wallet({ unpaid: 0, short: 9, untrusted: 10, paid: 10 }, calls));
     await t.leaveAndReturn();
-    expect(calls).toEqual(['coco.ensure', 'coco.refresh paid']);
+    expect(calls).toEqual(['coco.ensure', 'coco.finalize paid']);
   });
 
   it('claims the next payment when one cannot be claimed', async () => {
     const calls: string[] = [];
     const manager = wallet({ first: 10, second: 10 }, calls);
-    manager.ops.mint.refresh.mockRejectedValueOnce(new Error('Network request failed'));
+    manager.ops.mint.finalize.mockRejectedValueOnce(new Error('Network request failed'));
     await open(manager).leaveAndReturn();
-    expect(calls).toEqual(['coco.ensure', 'coco.refresh second']);
+    expect(calls).toEqual(['coco.ensure', 'coco.finalize second']);
   });
 
   it('is not held by a mint that does not answer', async () => {
     const calls: string[] = [];
     const manager = wallet({ first: 10, second: 10 }, calls);
     const answer = deferred();
-    manager.ops.mint.refresh.mockImplementationOnce(async () => void (await answer.promise));
+    manager.ops.mint.finalize.mockImplementationOnce(async () => void (await answer.promise));
     const t = open(manager);
     await t.leaveAndReturn();
     await t.leaveAndReturn();
     // Repaired on both returns, with the one claim still waiting.
     expect(calls).toEqual(['coco.ensure', 'coco.ensure']);
-    expect(manager.ops.mint.refresh).toHaveBeenCalledTimes(1);
+    expect(manager.ops.mint.finalize).toHaveBeenCalledTimes(1);
 
     let closed = false;
     void t.gate.dispose().then(() => (closed = true));
-    await settle();
+    // However long: the database must not close under a claim being saved.
+    await advance(60_000);
     expect(closed).toBe(false);
     answer.resolve();
     await settle();
     expect(closed).toBe(true);
     // Nothing more is claimed for a wallet that is closing.
-    expect(manager.ops.mint.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it('closes after a bounded wait when a mint never answers', async () => {
-    const manager = wallet({ first: 10 }, []);
-    manager.ops.mint.refresh.mockImplementation(() => new Promise(() => undefined));
-    const t = open(manager);
-    await t.leaveAndReturn();
-    let closed = false;
-    void t.gate.dispose().then(() => (closed = true));
-    await settle();
-    await advance(3_000);
-    expect(closed).toBe(true);
+    expect(manager.ops.mint.finalize).toHaveBeenCalledTimes(1);
   });
 });

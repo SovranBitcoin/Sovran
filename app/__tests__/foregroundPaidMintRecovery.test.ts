@@ -45,6 +45,8 @@ function fakeMint() {
     issued: false,
     issueRequests: 0,
     quoteRequests: 0,
+    /** False: a question about the quote is never answered. */
+    answersQuote: true,
     sockets: 0,
     quote: () => ({
       quote: 'q1',
@@ -89,7 +91,7 @@ function fakeMint() {
       if (path === '/v1/mint/quote/bolt11') return json(mint.quote());
       if (path.startsWith('/v1/mint/quote/bolt11/')) {
         mint.quoteRequests += 1;
-        return json(mint.quote());
+        return mint.answersQuote ? json(mint.quote()) : new Promise<Response>(() => undefined);
       }
       if (path === '/v1/mint/bolt11') {
         mint.issueRequests += 1;
@@ -254,6 +256,22 @@ describe('a Lightning payment after the app returns to the foreground', () => {
     await until(async () => (await wallet.state()) === 'finalized');
     expect(await wallet.ready()).toBe(AMOUNT);
     expect(wallet.mint.issueRequests).toBe(1);
+  });
+
+  // The claim Coco's own queue made before it was removed: straight to issuing,
+  // from what the wallet already holds. A mint that issues but no longer
+  // answers about the quote must not keep the money waiting.
+  it('is claimed from what the wallet already knows, without asking again', async () => {
+    await wallet.seePaidUnclaimed();
+    await wallet.manager.mint.trustMint(MINT);
+    await pause(200);
+    wallet.mint.answersQuote = false;
+    const asked = wallet.mint.quoteRequests;
+
+    await wallet.leaveAndReturn();
+    await until(async () => (await wallet.state()) === 'finalized');
+    expect(await wallet.ready()).toBe(AMOUNT);
+    expect(wallet.mint.quoteRequests).toBe(asked);
   });
 
   it('is left alone while its mint is not trusted', async () => {
