@@ -53,7 +53,7 @@ jest.mock('@/shared/lib/cashu/managerInternals', () => ({
   ...jest.requireActual<typeof import('@/shared/lib/cashu/managerInternals')>(
     '@/shared/lib/cashu/managerInternals'
   ),
-  deleteMintOperation: jest.fn(async () => undefined),
+  deleteMintOperation: jest.fn(async () => true),
   restoreKeysetForMint: (...args: unknown[]) => mockRestoreKeyset(...args),
   probeMintForHistory: jest.fn(async () => false),
 }));
@@ -591,6 +591,28 @@ describe('the end of a run', () => {
     expect(jest.mocked(deleteMintOperation).mock.calls.map((call) => call[1])).toEqual([
       'op-before',
     ]);
+  });
+
+  it('reports as dropped only the operations that were, not one kept or one that failed', async () => {
+    mockListPending.mockResolvedValue([
+      { id: 'op-dropped', mintUrl: MINT_A },
+      { id: 'op-moved-on', mintUrl: MINT_A },
+      { id: 'op-failed', mintUrl: MINT_A },
+    ]);
+    jest
+      .mocked(deleteMintOperation)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('busy'));
+    const renderer = await mount();
+
+    await swipe(renderer);
+
+    expect(texts(renderer)).toContain('Recovery Complete');
+    expect(cashuLog.info).toHaveBeenCalledWith('recovery.cleanup.dropped_stuck_pending_ops', {
+      count: 1,
+      operationIds: ['op-dropped'],
+    });
   });
 
   it('carries on when the pending operations cannot be listed, or one cannot be deleted', async () => {

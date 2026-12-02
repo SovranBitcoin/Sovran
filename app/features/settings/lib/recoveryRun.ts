@@ -679,19 +679,26 @@ async function recover(
       dispatch({ type: 'labelled', label: `Clearing ${stale.length} stale operations` });
       // Coco doesn't expose a public abandon API for pending operations,
       // so go through the typed seam in shared/lib/cashu/managerInternals.
+      // The seam drops only an operation that is still pending when it gets
+      // there; one Coco has started issuing since the list is kept.
+      const dropped: string[] = [];
       for (const op of stale) {
         if (!isCurrentAccount()) return { kind: 'stopped' };
-        await trackRecoveryMutation(deleteMintOperation(manager, op.id)).catch((e) =>
-          cashuLog.warn('recovery.cleanup.delete_failed', {
-            operationId: op.id,
-            ...mintUrlLogFields(op.mintUrl),
-            error: redactError(e),
-          })
+        const wasDropped = await trackRecoveryMutation(deleteMintOperation(manager, op.id)).catch(
+          (e) => {
+            cashuLog.warn('recovery.cleanup.delete_failed', {
+              operationId: op.id,
+              ...mintUrlLogFields(op.mintUrl),
+              error: redactError(e),
+            });
+            return false;
+          }
         );
+        if (wasDropped) dropped.push(op.id);
       }
       cashuLog.info('recovery.cleanup.dropped_stuck_pending_ops', {
-        count: stale.length,
-        operationIds: stale.map((o) => o.id),
+        count: dropped.length,
+        operationIds: dropped,
       });
     }
     if (stale.length < pendingOps.length) {

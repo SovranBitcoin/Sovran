@@ -5,7 +5,7 @@
 // coco-core's `Manager` exposes a curated public API (`mint`, `wallet`,
 // `history`, `ops`, …) but several wallet flows still need access to fields
 // that the public surface marks `private`: `proofRepository`, `walletService`,
-// `meltOperationRepository`, and `mintOperationRepository`. Without a seam,
+// `meltOperationRepository`, and `transactionRunner`. Without a seam,
 // each caller writes its own `(manager as unknown as { … })` cast, and a
 // future coco rename silently breaks all of them.
 //
@@ -60,8 +60,16 @@ interface ManagerInternals {
   walletRestoreService: {
     restoreKeyset(mintUrl: string, wallet: Wallet, keysetId: string, unit?: string): Promise<void>;
   };
-  mintOperationRepository: {
-    delete(id: string): Promise<void>;
+  /** Coco makes every change to an operation in one of these, one at a time. */
+  transactionRunner: {
+    run<T>(
+      work: (tx: {
+        mintOperations: {
+          getById(id: string): Promise<{ state: string } | null>;
+          delete(id: string): Promise<void>;
+        };
+      }) => Promise<T>
+    ): Promise<T>;
   };
 }
 
@@ -199,17 +207,34 @@ export async function getWallet(manager: Manager, mintUrl: string, unit: string)
 }
 
 /**
- * Drop one mint operation, via the private MintOperationRepository.
+ * Drop one pending mint operation, in one of Coco's own transactions.
  *
  * Used by recovery flows to abandon mint ops whose deterministic outputs were
  * generated against a stale counter (NPC-sync race) and would loop forever.
  * Coco does not yet expose a public abandon API; revisit when it does.
+ *
+ * The caller picked the operation from a list read earlier, and Coco's
+ * processor may have started issuing it since. It is dropped only while still
+ * pending: deleting one that is executing would lose the record of outputs
+ * the mint is signing. The look and the delete share one transaction of the
+ * runner Coco moves an operation to executing through, and those run one at a
+ * time, so Coco cannot start issuing in between. Returns whether it was
+ * dropped.
  */
-export async function deleteMintOperation(manager: Manager, id: string): Promise<void> {
+export async function deleteMintOperation(manager: Manager, id: string): Promise<boolean> {
   cashuLog.info('cashu.manager_internals.mint_operation_delete.start', { id });
   try {
-    await internals(manager).mintOperationRepository.delete(id);
+    const state = await internals(manager).transactionRunner.run(async (tx) => {
+      const operation = await tx.mintOperations.getById(id);
+      if (operation?.state === 'pending') await tx.mintOperations.delete(id);
+      return operation?.state ?? 'missing';
+    });
+    if (state !== 'pending') {
+      cashuLog.info('cashu.manager_internals.mint_operation_delete.kept', { id, state });
+      return false;
+    }
     cashuLog.info('cashu.manager_internals.mint_operation_delete.done', { id });
+    return true;
   } catch (error) {
     cashuLog.warn('cashu.manager_internals.mint_operation_delete.failed', {
       id,
