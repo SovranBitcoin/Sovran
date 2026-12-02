@@ -149,29 +149,43 @@ type LimitFact = Extract<MintChangeFact, { kind: 'limit' }>;
  * four method entries says it once), then phrase per bucket.
  */
 function phraseLimits(limits: LimitFact[]): MintChangePhrase[] {
-  const byValues = new Map<string, { fact: LimitFact; directions: Set<Direction> }>();
-  for (const limit of limits) {
+  type Bucket = { fact: LimitFact; directions: Set<Direction>; methods: Set<string> };
+  const byValues = new Map<string, Bucket>();
+  for (const [i, limit] of limits.entries()) {
     const key = `${limit.bound}|${limit.from ?? ''}|${limit.to ?? ''}|${limit.unit ?? ''}`;
+    // Which method it is; one whose place is unknown never pairs into a range.
+    const method =
+      limit.methodIndex !== undefined ? `${limit.direction}|${limit.methodIndex}` : `?${i}`;
     const bucket = byValues.get(key);
-    if (bucket) bucket.directions.add(limit.direction);
-    else byValues.set(key, { fact: limit, directions: new Set([limit.direction]) });
+    if (bucket) {
+      bucket.directions.add(limit.direction);
+      bucket.methods.add(method);
+    } else {
+      byValues.set(key, {
+        fact: limit,
+        directions: new Set([limit.direction]),
+        methods: new Set([method]),
+      });
+    }
   }
 
-  // Then pair a min and a max that moved for the same directions — mints almost
-  // always set both at once, and "0–2,100 sats" is one fact, not two.
-  const byDirections = new Map<string, { fact: LimitFact; directions: Set<Direction> }[]>();
+  // Then pair a min and a max that moved for exactly the same methods — mints
+  // almost always set both at once, and "0–2,100 sats" is one fact, not two.
+  // Only a lone min with a lone max: with more of either, nothing says which
+  // belong together, so each is said on its own.
+  const byMethods = new Map<string, Bucket[]>();
   for (const bucket of byValues.values()) {
-    push(byDirections, [...bucket.directions].sort().join('+'), bucket);
+    push(byMethods, `${[...bucket.methods].sort().join('+')}|${bucket.fact.unit ?? ''}`, bucket);
   }
 
   const limitPhrase = { rank: RANK.limit, icon: ICON.limit, tone: 'accent' } as const;
   const phrases: MintChangePhrase[] = [];
-  for (const buckets of byDirections.values()) {
+  for (const buckets of byMethods.values()) {
     const directions = buckets[0]!.directions;
     const min = buckets.find((b) => b.fact.bound === 'min')?.fact;
     const max = buckets.find((b) => b.fact.bound === 'max')?.fact;
 
-    if (min && max && min.to !== undefined && max.to !== undefined) {
+    if (buckets.length === 2 && min && max && min.to !== undefined && max.to !== undefined) {
       phrases.push({
         ...limitPhrase,
         text: `set ${limitSubject(directions, true)} to ${formatMintAmount(min.to, min.unit)}–${formatMintAmount(max.to, max.unit)}`,

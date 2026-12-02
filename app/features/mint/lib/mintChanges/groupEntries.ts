@@ -8,6 +8,7 @@
  */
 import type { Entry } from './decode';
 import { interpretPatch, type NutsMap } from './interpret';
+import { applyMintInfoPatch, invertPatch, type CanonicalMintInfo } from './localDiff';
 import { phraseFacts, type MintChangePhrase } from './phrase';
 
 export type MintChangeRevision = {
@@ -25,9 +26,37 @@ type MintChangeListItem = {
   revisions: MintChangeRevision[];
 };
 
+const underNuts = (path: string) => path === '/nuts' || path.startsWith('/nuts/');
+
 /**
- * `nutsFor` supplies a mint's CURRENT capability map so a unit-less limit op can
- * still name its unit. Omit it and limits simply go unqualified.
+ * The capability map as each revision left it, for revisions in the order they
+ * were recorded, newest first (not by `at`: the phone's clock can go back):
+ * the current one, then each older one by undoing the patch of the revision
+ * after it. From the first revision that cannot be undone (too large to keep,
+ * or a patch that does not fit) the map is unknown for everything older.
+ */
+function nutsAfterEach(revisions: readonly Entry[], current: NutsMap): NutsMap[] {
+  let doc: CanonicalMintInfo | undefined = current ? { nuts: current as CanonicalMintInfo } : {};
+  return revisions.map((entry) => {
+    const nuts = doc?.nuts as NutsMap;
+    if (doc && !entry.oversized) {
+      try {
+        doc = applyMintInfoPatch(doc, invertPatch(entry.patch.filter((op) => underNuts(op.path))));
+      } catch {
+        doc = undefined;
+      }
+    } else {
+      doc = undefined;
+    }
+    return nuts;
+  });
+}
+
+/**
+ * `entries` come in the order they were recorded, newest first. `nutsFor`
+ * supplies a mint's CURRENT capability map so a unit-less limit op can still
+ * name its unit: each revision reads the map as that revision left it. Omit it
+ * and limits simply go unqualified.
  */
 export function buildMintChangeListItems(
   entries: readonly Entry[],
@@ -42,9 +71,14 @@ export function buildMintChangeListItems(
 
   const items: MintChangeListItem[] = [];
   for (const [mintUrl, mintEntries] of byMint) {
-    const sorted = [...mintEntries].sort((a, b) => b.at - a.at);
-    const newest = sorted[0]!;
-    const nuts = nutsFor?.(mintUrl);
+    const nutsAfter = nutsFor ? nutsAfterEach(mintEntries, nutsFor(mintUrl)) : [];
+    const revisions = mintEntries
+      .map((entry, i) => ({
+        entry,
+        phrases: phraseFacts(interpretPatch(entry.patch, nutsAfter[i])),
+      }))
+      .sort((a, b) => b.entry.at - a.entry.at);
+    const newest = revisions[0]!.entry;
 
     items.push({
       id: `mint-change:${mintUrl}:${newest.hash}`,
@@ -52,10 +86,7 @@ export function buildMintChangeListItems(
       name: newest.name,
       host: newest.host,
       latestAt: newest.at,
-      revisions: sorted.map((entry) => ({
-        entry,
-        phrases: phraseFacts(interpretPatch(entry.patch, nuts)),
-      })),
+      revisions,
     });
   }
 
