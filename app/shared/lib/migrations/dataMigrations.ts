@@ -18,7 +18,10 @@
 
 import { useDataMigrationStore } from '@/shared/stores/profile/dataMigrationStore';
 import { type AnnotationRecord, encodeAnnotation } from 'wallet';
-import { useTransactionAnnotationStore } from '@/shared/stores/profile/transactionAnnotationStore';
+import {
+  keepableAnnotationFields,
+  useTransactionAnnotationStore,
+} from '@/shared/stores/profile/transactionAnnotationStore';
 import { useScanHistoryStore } from '@/shared/stores/profile/scanHistoryStore';
 import { useTransactionDistributionStore } from '@/shared/stores/profile/transactionDistributionStore';
 import { useTransactionLocationStore } from '@/shared/stores/profile/transactionLocationStore';
@@ -94,8 +97,10 @@ async function importLegacyTransactionSideData(assertActiveProfile: () => void):
     ...useTransactionAnnotationStore.getState().annotations,
   };
   const mergeInto = (key: string, record: AnnotationRecord) => {
-    if (Object.keys(record).length === 0) return;
-    next[key] = { ...record, ...next[key] };
+    // An old scan may be longer than the annotation store reads back.
+    const fields = keepableAnnotationFields(record);
+    if (Object.keys(fields).length === 0) return;
+    next[key] = { ...fields, ...next[key] };
   };
 
   let scans = 0;

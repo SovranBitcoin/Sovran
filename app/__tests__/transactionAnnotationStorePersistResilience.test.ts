@@ -9,7 +9,11 @@
  */
 
 import { persistRegistry } from '@/shared/lib/persist/persistConfig';
-import '@/shared/stores/profile/transactionAnnotationStore';
+import {
+  linkTransactionAnnotation,
+  setTransactionAnnotation,
+  useTransactionAnnotationStore,
+} from '@/shared/stores/profile/transactionAnnotationStore';
 
 jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
   createProfileScopedStorage: () => ({
@@ -64,6 +68,69 @@ describe('transactionAnnotationStore persistence', () => {
 
     expect(parsed.annotations).toEqual({
       'id:good': { 'scan.method': 'paste' },
+    });
+  });
+
+  // The read schema refuses a value over 16,384 characters, and a refused value
+  // costs its whole record. What is written must be what the next launch keeps.
+  it('keeps a transaction record whose scan was 20,000 characters across a relaunch', () => {
+    const key = 'id:receive:oversized-scan';
+    setTransactionAnnotation(key, {
+      scan: { method: 'paste', raw: `creqA${'x'.repeat(20_000)}`, inputType: 'paymentRequest' },
+    });
+    setTransactionAnnotation(key, { location: { lat: 51.5, lng: -0.12 } });
+
+    const saved = JSON.parse(
+      JSON.stringify({ annotations: useTransactionAnnotationStore.getState().annotations })
+    ) as unknown;
+    const reread = annotationSchema().parse(saved) as {
+      annotations: Record<string, Record<string, string>>;
+    };
+
+    expect(reread.annotations[key]).toEqual({
+      scanMethod: 'paste',
+      scanInputType: 'paymentRequest',
+      geoLat: '51.5',
+      geoLng: '-0.12',
+    });
+  });
+
+  // Releases up to 0.1.3 saved a scanned token's text under its raw key. A
+  // rescan after upgrading adds no text, but the old field is still there.
+  it("does not copy a token's text saved by an older build onto the new transaction", () => {
+    const token = 'cashuBo2FteBtodHRwczovL21pbnQuZXhhbXBsZS5jb20';
+    const rawKey = 'raw:legacy-token-scan';
+    useTransactionAnnotationStore.setState({
+      annotations: {
+        [rawKey]: { scanMethod: 'qr', scanRaw: token, scanOptionKinds: '["ecashToken"]' },
+      },
+    });
+    setTransactionAnnotation(rawKey, {
+      scan: { method: 'paste', optionKinds: ['ecashToken'], inputType: 'cashu' },
+    });
+
+    linkTransactionAnnotation(rawKey, 'id:claimed');
+
+    const { annotations } = useTransactionAnnotationStore.getState();
+    expect(annotations['id:claimed']).toEqual({
+      scanMethod: 'paste',
+      scanOptionKinds: '["ecashToken"]',
+      scanInputType: 'cashu',
+    });
+    // What is already saved is left as it is.
+    expect(annotations[rawKey]?.scanRaw).toBe(token);
+  });
+
+  it('still copies the text of a scan that holds no token', () => {
+    const rawKey = 'raw:invoice-scan';
+    setTransactionAnnotation(rawKey, {
+      scan: { method: 'qr', raw: 'lnbc1invoice', optionKinds: ['lightningInvoice'] },
+    });
+    linkTransactionAnnotation(rawKey, 'id:paid');
+    expect(useTransactionAnnotationStore.getState().annotations['id:paid']).toEqual({
+      scanMethod: 'qr',
+      scanRaw: 'lnbc1invoice',
+      scanOptionKinds: '["lightningInvoice"]',
     });
   });
 });

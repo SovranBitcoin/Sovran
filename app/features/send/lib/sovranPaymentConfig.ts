@@ -566,20 +566,27 @@ export function createSovranNotifications(
       // A token pasted into Search is money typed into a search box: it is
       // claimed, never kept in plaintext scan history or annotations.
       if (source === 'search' && scanType === 'ecash') return;
-      useScanHistoryStore.getState().addScan({
-        raw: rawInput,
-        type: scanType,
-        source: scanSource,
-        inputType: parsedType,
-        container,
-        optionKinds,
-      });
+      // A token is spendable by whoever reads it until it is claimed, and a
+      // scan backed out of is never claimed: only how it arrived is kept. A
+      // scan offering a token among other options holds it too.
+      const isToken = scanType === 'ecash' || !!optionKinds?.includes('ecashToken');
+      if (!isToken) {
+        useScanHistoryStore.getState().addScan({
+          raw: rawInput,
+          type: scanType,
+          source: scanSource,
+          inputType: parsedType,
+          container,
+          optionKinds,
+        });
+      }
       // Annotation: stash the scan under a raw key now; bridged onto the final
       // transaction id in onTransactionCreated (colada owns the read model).
+      // The key is a hash of the input, never the input itself.
       setTransactionAnnotation(rawAnnotationKey(rawInput), {
         scan: {
           method: scanSource,
-          raw: rawInput,
+          raw: isToken ? undefined : rawInput,
           container,
           optionKinds,
           inputType: parsedType,

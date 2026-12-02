@@ -1,4 +1,5 @@
 import { storeLog } from '@/shared/lib/logger';
+import { persistRegistry } from '@/shared/lib/persist/persistConfig';
 import { runDataMigrations } from '@/shared/lib/migrations/dataMigrations';
 import { useDataMigrationStore } from '@/shared/stores/profile/dataMigrationStore';
 import { useTransactionAnnotationStore } from '@/shared/stores/profile/transactionAnnotationStore';
@@ -102,6 +103,45 @@ describe('v0.1.0 transaction side-data migration', () => {
       'id:quote-1': { distributionSource: 'copy' },
     });
     expect(useDataMigrationStore.getState().level).toBe(1);
+  });
+
+  // Releases before 0.1.3 saved a scan of any length. The annotation read
+  // schema refuses a value over 16,384 characters, which costs the whole record.
+  it("keeps an imported transaction's scan and location when its old scan was 20,000 characters", async () => {
+    const raw = `creqA${'x'.repeat(20_000)}`;
+    useScanHistoryStore.setState({
+      entries: [
+        {
+          id: 'scan-1',
+          raw,
+          type: 'paymentRequest',
+          source: 'paste',
+          scannedAt: 1,
+          transactionId: 'tx-1',
+        },
+      ],
+    });
+    useTransactionLocationStore.setState({
+      locations: { 'tx-1': { latitude: 51.5, longitude: -0.12, createdAt: 1 } },
+    });
+
+    await runDataMigrations();
+
+    const schema = persistRegistry.find(
+      (entry) => entry.name === 'transaction-annotation-store'
+    )?.schema;
+    const reread = schema?.parse(
+      JSON.parse(
+        JSON.stringify({ annotations: useTransactionAnnotationStore.getState().annotations })
+      )
+    ) as { annotations: Record<string, Record<string, string>> };
+    expect(reread.annotations['id:tx-1']).toEqual({
+      scanMethod: 'paste',
+      geoLat: '51.5',
+      geoLng: '-0.12',
+    });
+    // The old scan history itself is left as it is.
+    expect(useScanHistoryStore.getState().entries[0]?.raw).toBe(raw);
   });
 
   it('fills missing fields without overwriting annotations already recorded by the current app', async () => {

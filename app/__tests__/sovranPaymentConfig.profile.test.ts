@@ -1087,13 +1087,62 @@ describe('createSovranNotifications scan history', () => {
     }
   );
 
-  it('still records a token scanned or pasted on the Send screen', () => {
+  // A token is spendable by whoever reads it until it is claimed, and a scan
+  // that is backed out of is never claimed here.
+  it.each([
+    ['clipboard', 'paste'],
+    ['qr', 'qr'],
+    ['nfc', 'nfc'],
+    ['deeplink', 'deeplink'],
+    ['gallery', 'qr'],
+  ])(
+    'keeps a token arriving by %s out of plaintext storage, but records how it came',
+    (source, method) => {
+      const notifications = createSovranNotifications();
+      void notifications.onScanResolved?.(resolved(source, 'receiveToken'));
+      expect(mockAddScan).not.toHaveBeenCalled();
+      expect(setTransactionAnnotation).toHaveBeenCalledTimes(1);
+      const [, annotation] = setTransactionAnnotation.mock.calls[0] as [
+        string,
+        { scan: Record<string, unknown> },
+      ];
+      expect(annotation.scan.method).toBe(method);
+      expect(annotation.scan.raw).toBeUndefined();
+      // The key is a hash of the input in the wallet package (mocked unhashed here).
+      expect(JSON.stringify(annotation)).not.toContain(TOKEN);
+    }
+  );
+
+  it('keeps a scan that offers a token among other options out of plaintext storage', () => {
     const notifications = createSovranNotifications();
-    void notifications.onScanResolved?.(resolved('clipboard', 'receiveToken'));
-    void notifications.onScanResolved?.(resolved('qr', 'receiveToken'));
-    expect(mockAddScan).toHaveBeenCalledTimes(2);
+    const raw = `bitcoin:?lightning=lnbc1invoice&cashu=${TOKEN}`;
+    void notifications.onScanResolved?.({
+      ...resolved('qr', 'chooseOption', raw),
+      parsedType: 'bip321',
+      container: 'bip321',
+      optionKinds: ['ecashToken', 'lightningInvoice'],
+    });
+    expect(mockAddScan).not.toHaveBeenCalled();
+    expect(setTransactionAnnotation).toHaveBeenCalledTimes(1);
+    const [, annotation] = setTransactionAnnotation.mock.calls[0] as [
+      string,
+      { scan: Record<string, unknown> },
+    ];
+    expect(annotation.scan).toEqual(
+      expect.objectContaining({ method: 'qr', optionKinds: ['ecashToken', 'lightningInvoice'] })
+    );
+    expect(annotation.scan.raw).toBeUndefined();
+  });
+
+  it('still records an invoice scanned on the Send screen', () => {
+    const notifications = createSovranNotifications();
+    void notifications.onScanResolved?.(resolved('qr', 'meltLightningInvoice', 'lnbc1invoice'));
     expect(mockAddScan).toHaveBeenCalledWith(
-      expect.objectContaining({ raw: TOKEN, type: 'ecash', source: 'paste' })
+      expect.objectContaining({ raw: 'lnbc1invoice', type: 'lightning', source: 'qr' })
+    );
+    expect(setTransactionAnnotation).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ scan: expect.objectContaining({ raw: 'lnbc1invoice' }) })
     );
   });
 });
