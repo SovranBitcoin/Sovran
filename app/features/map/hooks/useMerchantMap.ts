@@ -31,7 +31,10 @@ type UseMerchantMapOptions = {
   initial: MapCamera;
 };
 
-type UseMerchantMap = Pick<ReturnType<typeof useMapCamera>, 'mapRef' | 'handleCameraChange'> & {
+type UseMerchantMap = Pick<
+  ReturnType<typeof useMapCamera>,
+  'mapRef' | 'handleCameraChange' | 'hasLeftOpeningView'
+> & {
   markers: RenderedMarker[];
   visibleCount: number;
   totalCount: number;
@@ -177,7 +180,7 @@ export function useMerchantMap({
     (lat: number, lon: number, zoom: number) => latestUpdate.current(lat, lon, zoom),
     [latestUpdate]
   );
-  const { mapRef, getCamera, setCamera, handleCameraChange } = useMapCamera({
+  const { mapRef, getCamera, hasLeftOpeningView, setCamera, handleCameraChange } = useMapCamera({
     initial,
     aspectRatio,
     onCameraSettle,
@@ -307,6 +310,7 @@ export function useMerchantMap({
   return {
     mapRef,
     handleCameraChange,
+    hasLeftOpeningView,
     markers,
     visibleCount,
     totalCount: filteredPoints.length,

@@ -69,6 +69,7 @@ export function MapScreen() {
   const {
     mapRef,
     handleCameraChange,
+    hasLeftOpeningView,
     markers,
     visibleCount,
     totalCount,
@@ -100,12 +101,17 @@ export function MapScreen() {
   // camera back to the person's position.
   const latestMoveTo = useLatestRef(moveTo);
   useEffect(() => {
+    let cancelled = false;
     const task = InteractionManager.runAfterInteractions(async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') return;
 
         const loc = await Location.getCurrentPositionAsync({});
+        // The prompt and the fix can take a while: by then the screen may have
+        // gone, or the person moved the map where they want it.
+        if (cancelled) return;
+        if (hasLeftOpeningView()) return;
         // Privacy: offset camera so it doesn't centre on exact position
         const safe = applySafetyOffset(loc.coords);
         latestMoveTo.current({ lat: safe.latitude, lon: safe.longitude, zoom: 12 });
@@ -114,8 +120,11 @@ export function MapScreen() {
       }
     });
 
-    return () => task.cancel();
-  }, [latestMoveTo]);
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [latestMoveTo, hasLeftOpeningView]);
 
   const handleMyLocation = async () => {
     try {
