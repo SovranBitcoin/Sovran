@@ -3,6 +3,7 @@ import { actionMenuPopup, replaceActionMenuPopup, popup } from '@/shared/lib/pop
 import { getActionMenuSnapshot } from '@/shared/lib/popup/popups/actionMenu';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import {
+  BlockListFullError,
   BlockSyncError,
   publishReport,
   setPersonBlocked,
@@ -30,6 +31,14 @@ export function useModerationActions() {
         });
       },
       (error: unknown) => {
+        if (error instanceof BlockListFullError) {
+          popup({
+            message: 'Block list is full',
+            text: 'You can block up to 5,000 people. Unblock someone to block another.',
+            type: 'error',
+          });
+          return;
+        }
         popup({
           message:
             error instanceof BlockSyncError

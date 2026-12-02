@@ -1,5 +1,6 @@
 import type { RelaySubscriptionHandlers } from 'nostr/client';
 import {
+  BlockListFullError,
   decodeMuteList,
   publishReport,
   setPersonBlocked,
@@ -289,7 +290,7 @@ it('ignores reads after switching away and back, while allowing ordinary profile
   expect(useFeedIgnoreStore.getState().ignoredPubkeys).toEqual([target]);
 });
 
-it('does not overwrite a newer list learned while the signer was open', async () => {
+it('does not overwrite a newer list learned while the signer was open, and builds on it once', async () => {
   const { client, signer } = setup([event()]);
   signer.encrypt.mockImplementationOnce((_peer: string, content: string) => {
     useFeedIgnoreStore.getState().receiveMuteList({
@@ -300,9 +301,46 @@ it('does not overwrite a newer list learned while the signer was open', async ()
     });
     return content;
   });
+  await setPersonBlocked(client, own, target, true);
+  expect(mockPublish).toHaveBeenCalledTimes(1);
+  const [{ event: sent }] = mockPublish.mock.calls[0] as [{ event: { tags: string[][] } }];
+  expect(sent.tags).toContainEqual(['t', 'preserve']);
+  expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({});
+});
+
+it('keeps the block on this device when the list changes on the second try as well', async () => {
+  const { client, signer } = setup([event()]);
+  let createdAt = 20;
+  signer.encrypt.mockImplementation((_peer: string, content: string) => {
+    useFeedIgnoreStore.getState().receiveMuteList({
+      id: 'e'.repeat(64),
+      createdAt: createdAt++,
+      tags: [],
+      privateTags: [],
+    });
+    return content;
+  });
   await expect(setPersonBlocked(client, own, target, true)).rejects.toThrow('Mute list changed');
   expect(mockPublish).not.toHaveBeenCalled();
   expect(useFeedIgnoreStore.getState().blockOverrides[target]).toBe(true);
+});
+
+it('reports an unreadable private list with one fixed message, never the decrypted text', async () => {
+  const { client } = setup();
+  const read = decodeMuteList(client, event({ content: '{"secret": "do not show' }), own);
+  await expect(read).rejects.toThrow(/^Unreadable mute list$/);
+  const shapeWrong = decodeMuteList(client, event({ content: '[1, 2]' }), own);
+  await expect(shapeWrong).rejects.toThrow(/^Unreadable mute list$/);
+});
+
+it('rejects a block past the list limit with a full-list error', async () => {
+  const { client } = setup();
+  const full = Array.from({ length: 5_000 }, (_, i) => i.toString(16).padStart(64, '0'));
+  useFeedIgnoreStore.setState({ ignoredPubkeys: full });
+  await expect(setPersonBlocked(client, own, target, true)).rejects.toBeInstanceOf(
+    BlockListFullError
+  );
+  expect(mockPublish).not.toHaveBeenCalled();
 });
 
 it('dates a replacement mute list now, or one second past a base dated ahead of this clock', async () => {

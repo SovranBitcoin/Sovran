@@ -117,4 +117,10 @@ describe('optional DM word filter', () => {
     expect(shouldCensorDm('a bad message', false, ['bad'])).toBe(false);
     expect(shouldCensorDm('anything', true, [])).toBe(false);
   });
+
+  it('matches a saved word whatever its case or Unicode form', () => {
+    expect(shouldCensorDm('buy spam now', true, ['Spam'])).toBe(true);
+    expect(shouldCensorDm('ＳＰＡＭ here', true, ['spam'])).toBe(true);
+    expect(shouldCensorDm('spam here', true, ['ＳＰＡＭ'])).toBe(true);
+  });
 });

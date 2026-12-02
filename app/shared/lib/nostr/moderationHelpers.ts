@@ -74,8 +74,9 @@ export function shouldCensorDm(
   words: readonly string[]
 ): boolean {
   if (!enabled) return false;
-  const normalized = content.normalize('NFKC').toLowerCase();
-  return words.some((word) => word.length > 0 && normalized.includes(word));
+  const fold = (text: string) => text.normalize('NFKC').toLowerCase();
+  const normalized = fold(content);
+  return words.some((word) => word.length > 0 && normalized.includes(fold(word)));
 }
 
 /** Apply remote replacement without discarding older local blocks or pending local choices. */
