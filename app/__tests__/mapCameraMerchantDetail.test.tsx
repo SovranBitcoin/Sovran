@@ -426,6 +426,18 @@ describe('the merchant detail', () => {
     expect(texts()).toContain('Corner Cafe');
   });
 
+  // The request's own 15 s timeout is a failure, not the screen leaving.
+  it('a timed-out fetch offers the retry, not a dead end', async () => {
+    mockStore.fetchPlaceDetails.mockRejectedValueOnce(
+      Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    );
+    await renderDetail();
+    expect(renderer.root.findByType('EmptyState' as never).props.title).toBe(
+      "Couldn't load this merchant"
+    );
+    expect(texts()).not.toContain('No merchant data available');
+  });
+
   it('with no place id shows that there is no merchant data and fetches nothing', async () => {
     mockParams = null;
 

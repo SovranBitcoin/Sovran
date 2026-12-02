@@ -62,7 +62,9 @@ export type SearchListItem =
   | { type: 'geohash'; id: string; geohash: string }
   | { type: 'tier'; id: string; tier: TierEntry }
   /** The remote people search failed while other rows are on screen. */
-  | { type: 'people-error'; id: 'people-error' };
+  | { type: 'people-error'; id: 'people-error' }
+  /** Mint discovery failed: own mints stay, this says the rest are missing. */
+  | { type: 'mints-error'; id: 'mints-error' };
 
 /** A remote people-search row, after the kind-0 overlay. */
 export interface RemotePersonRow {
@@ -85,6 +87,8 @@ export interface SearchSectionsInput {
    * says so instead.
    */
   peopleSearchFailed?: boolean;
+  /** Mint discovery failed; Mints ends with an inline error and retry. */
+  mintsSearchFailed?: boolean;
 }
 
 interface SearchSections {
@@ -222,7 +226,10 @@ export function buildSearchSections(input: SearchSectionsInput): SearchSections 
       ? [{ type: 'action' as const, id: 'action' as const, descriptor: input.action }]
       : []),
     ...withHeader('people', peopleSection),
-    ...withHeader('mints', mints),
+    ...withHeader(
+      'mints',
+      input.mintsSearchFailed ? [...mints, { type: 'mints-error', id: 'mints-error' }] : mints
+    ),
     ...withHeader('nearby', nearby),
   ];
   return {

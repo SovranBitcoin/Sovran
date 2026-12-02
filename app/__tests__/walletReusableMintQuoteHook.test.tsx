@@ -381,3 +381,16 @@ test('unmounting stops listening for quote updates', async () => {
   unmount();
   expect(fake.listenerCount()).toBe(0);
 });
+
+test('retry after a failed load resolves the standing quote without rotating it', async () => {
+  fake.manager.quotes.mint.create.mockRejectedValueOnce(new Error('no route'));
+  const { result } = renderHook(() => useReusableMintQuote(INPUT, store));
+  await flush();
+  expect(result.current.quote).toBeNull();
+
+  await act(async () => result.current.retry());
+  await flush();
+  expect(result.current.error).toBeNull();
+  expect(result.current.quote?.quoteId).toBe('created-1');
+  expect(store.get(KEY)).toBe('created-1');
+});

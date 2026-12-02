@@ -30,6 +30,8 @@ interface UseReusableMintQuoteResult {
    * (the current quote stays and `error` says why).
    */
   rotate: (reason?: "manual" | "deposit_received") => Promise<boolean>;
+  /** Resolve the standing quote again after a failed load; never rotates it. */
+  retry: () => void;
 }
 
 /**
@@ -243,5 +245,7 @@ export function useReusableMintQuote(
     [manager, mintUrl, method, unit, identityStoreRef, inputEpochRef],
   );
 
-  return { quote, isLoading, error, rotate };
+  const retry = useCallback(() => setGeneration((g) => g + 1), []);
+
+  return { quote, isLoading, error, rotate, retry };
 }

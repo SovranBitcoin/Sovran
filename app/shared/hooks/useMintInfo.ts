@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo } from 'react';
 import type { GetInfoResponse } from '@cashu/cashu-ts';
 
 import { useMintManagement } from '@/features/mint/hooks/useMintManagement';
+import { useOfflineStatus } from '@/runtime/connectivity';
 import { cashuLog, mintUrlLogFields } from '@/shared/lib/logger';
 
 /**
@@ -10,10 +11,12 @@ import { cashuLog, mintUrlLogFields } from '@/shared/lib/logger';
  *
  * - Returns cached info instantly from the already-loaded trusted mints list.
  * - Falls back to an async fetch only if the mint isn't in the local list yet.
- * - Does NOT throw on network errors; silently falls back to null.
+ * - Does NOT throw on network errors; falls back to null (callers then show
+ *   the mint by its URL), and asks again when the network comes back.
  */
 export function useMintInfo(mintUrl: string | undefined | null): GetInfoResponse | null {
   const { mints, getMintInfo } = useMintManagement();
+  const { isOffline } = useOfflineStatus();
   // Coerce to primitive string — FormattedString (extends String) breaks === comparisons
   const normalizedUrl = mintUrl ? `${mintUrl}` : null;
 
@@ -54,7 +57,8 @@ export function useMintInfo(mintUrl: string | undefined | null): GetInfoResponse
     return () => {
       mounted = false;
     };
-  }, [normalizedUrl, cachedInfo, getMintInfo]);
+    // `isOffline`: a fetch that failed without a network runs again with one.
+  }, [normalizedUrl, cachedInfo, getMintInfo, isOffline]);
 
   return cachedInfo ?? (fetched?.url === normalizedUrl ? fetched.info : null);
 }

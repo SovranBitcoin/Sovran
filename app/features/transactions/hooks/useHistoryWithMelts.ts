@@ -23,6 +23,7 @@ export function useHistoryWithMelts(pageSize = 100) {
       history,
       hasMore: !mockMode && result.hasMore,
       isFetching: !mockMode && result.isFetching,
+      loadFailed: !mockMode && result.loadFailed,
     }),
     [result, history, mockMode]
   );

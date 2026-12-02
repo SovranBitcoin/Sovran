@@ -54,6 +54,7 @@ type SearchAggregates = {
   /** A settled query that found something and may go in recent searches. */
   recordable: boolean;
   retryPeople: () => void;
+  retryMints: () => void;
 };
 
 export function useSearchAggregates(query: string): SearchAggregates {
@@ -68,7 +69,12 @@ export function useSearchAggregates(query: string): SearchAggregates {
   const remoteText = remoteSearchText(kind);
   const remote = useOverlaidContactSearch(remoteText);
   const local = useLocalSearchCandidates();
-  const { results: discovered } = useMintSearch(text, 'ALL', { enabled: text.length > 0 });
+  const mintSearch = useMintSearch(text, 'ALL', { enabled: text.length > 0 });
+  const discovered = mintSearch.results;
+  // `status` stays ready while a saved list is shown, so a refresh of it that
+  // failed is only in `error`: the saved matches stay, and the row says so.
+  const mintsSearchFailed =
+    text.length > 0 && (mintSearch.status === 'error' || mintSearch.error !== null);
   const { tiers } = useLocationTiers({ ...LOCATION_TIER_OPTIONS, enabled: text.length > 0 });
 
   const sections = useMemo(() => {
@@ -86,8 +92,19 @@ export function useSearchAggregates(query: string): SearchAggregates {
       geohash: parseGeohashQuery(text),
       tiers: matchTiers(allTiers, lower),
       peopleSearchFailed: remote.status === 'error',
+      mintsSearchFailed,
     });
-  }, [kind, text, local.people, local.mints, remote.contactRows, remote.status, discovered, tiers]);
+  }, [
+    kind,
+    text,
+    local.people,
+    local.mints,
+    remote.contactRows,
+    remote.status,
+    discovered,
+    mintsSearchFailed,
+    tiers,
+  ]);
 
   const peopleStatus = remote.status;
   const settled = peopleStatus !== 'loading' && peopleStatus !== 'revalidating';
@@ -102,5 +119,6 @@ export function useSearchAggregates(query: string): SearchAggregates {
     remoteQueryLength: remoteText.length,
     recordable: isRecordableSearch(kind) && settled && found,
     retryPeople: remote.retry,
+    retryMints: mintSearch.refresh,
   };
 }

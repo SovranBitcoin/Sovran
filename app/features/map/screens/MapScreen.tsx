@@ -74,6 +74,7 @@ export function MapScreen() {
     totalCount,
     loading,
     error,
+    refreshFailed,
     retry,
     moveTo,
     zoomBy,
@@ -231,6 +232,18 @@ export function MapScreen() {
             testID="map-zoom-out"
           />
         </VStack>
+        {refreshFailed ? (
+          <Pressable
+            onPress={retry}
+            testID="map-refresh-failed"
+            accessibilityRole="button"
+            className="bg-background flex-row items-center gap-2 rounded-xl px-3 py-2">
+            <Icon name="mdi:cloud-off-outline" size={16} color={withAlpha(foreground, 0.6)} />
+            <Text size={13} className="text-foreground/80 shrink">
+              Showing saved places. Tap to refresh.
+            </Text>
+          </Pressable>
+        ) : null}
         <StatsCard
           visibleCount={visibleCount}
           totalCount={totalCount}

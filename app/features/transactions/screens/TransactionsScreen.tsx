@@ -105,7 +105,7 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
     }
   };
 
-  const { history, isFetching, loadMore, hasMore } = useCompleteHistory();
+  const { history, isFetching, loadFailed, loadMore, refresh, hasMore } = useCompleteHistory();
 
   // No month in the key: the active month changes as the user scrolls, and a
   // remount on every month change would reset the scroll position it tracks.
@@ -198,6 +198,8 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
         showMore={false}
         history={filteredByTypeHistory}
         isFetching={isFetching}
+        loadFailed={loadFailed}
+        onRetry={() => void refresh()}
         hasMore={hasMore}
         filter={direction}
         type={paymentType}

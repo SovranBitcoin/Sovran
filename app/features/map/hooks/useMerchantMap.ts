@@ -37,7 +37,10 @@ type UseMerchantMap = Pick<ReturnType<typeof useMapCamera>, 'mapRef' | 'handleCa
   totalCount: number;
   /** The places are loading, or the first index for them is being built. */
   loading: boolean;
+  /** Loading failed and no saved places are left to show. */
   error: string | null;
+  /** A refresh failed; the saved places stay on the map. */
+  refreshFailed: boolean;
   /** Clear the error and load the places again. */
   retry: () => void;
   /** Move the camera and show the pins for it at once. */
@@ -308,7 +311,8 @@ export function useMerchantMap({
     visibleCount,
     totalCount: filteredPoints.length,
     loading: storeLoading || !isClusteringReady,
-    error,
+    error: places.length > 0 ? null : error,
+    refreshFailed: places.length > 0 && !!error,
     retry,
     moveTo,
     zoomBy,

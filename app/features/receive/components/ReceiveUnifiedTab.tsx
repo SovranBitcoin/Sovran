@@ -24,6 +24,7 @@ import type { useBip321RailSelection } from '@/features/receive/hooks/useBip321R
 import type { Bip321RailId } from '@/shared/stores/profile/mintStore';
 import { PaymentQRCodePlaceholder } from '@/shared/ui/composed/QRCodeFrame';
 import type { OnReceiveQrPayload } from '@/features/receive/lib/qrPayload';
+import { Button } from '@/shared/ui/primitives/Button';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
 import { copyToClipboard, type CopyTarget } from '@/shared/lib/popup';
@@ -96,6 +97,13 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
     onchain: address?.trim() || null,
     bolt12: offer?.trim() || null,
     creq: (creqEnabled ? creq.request?.encodedRequest?.trim() : null) || null,
+  };
+
+  // An included rail that stopped loading without a value failed to load.
+  const failedRails = {
+    onchain: onchainEnabled && !onchain.isLoading && !railValues.onchain,
+    bolt12: bolt12Enabled && !bolt12.isLoading && !railValues.bolt12,
+    creq: creqEnabled && !creq.isLoading && !railValues.creq,
   };
 
   const anyLoading =
@@ -171,6 +179,19 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
     paymentLog.info('receive.unified.rail_copied', { rail: id, valueLength: value.length });
   }, []);
 
+  // A quote rail resolves its standing quote again; the creq rail has none to
+  // keep, so it asks for a fresh one, as the Cashu tab's own Try again does.
+  const handleRetryRail = (id: Bip321RailId) => {
+    paymentLog.info('receive.unified.rail_retry', { rail: id });
+    if (id === 'onchain') onchain.retry();
+    else if (id === 'bolt12') bolt12.retry();
+    else void creq.rotate();
+  };
+  const anyFailed = selection.rails.some((rail) => failedRails[rail.id]);
+  const handleRetryFailed = () => {
+    for (const rail of selection.rails) if (failedRails[rail.id]) handleRetryRail(rail.id);
+  };
+
   if (!active) return null;
 
   // The URI's onchain body takes any amount, so while the onchain rail is
@@ -180,8 +201,9 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
   ) : null;
 
   // Both branches keep the deposit limits second and the rails card third so
-  // React preserves their instances across the placeholder → QR swap.
-  if (!settled) {
+  // React preserves their instances across the placeholder → QR swap. With no
+  // link yet, a rail loading again (a retry) is still composing one.
+  if (!settled || (!uri && anyLoading)) {
     return (
       <>
         <PaymentQRCodePlaceholder
@@ -197,6 +219,8 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
           muted={muted}
           onCopyUri={handleCopyUri}
           onCopyRail={handleCopyRail}
+          failed={failedRails}
+          onRetryRail={handleRetryRail}
         />
       </>
     );
@@ -212,6 +236,24 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
           unit={unit}
           reveal={revealPending}
         />
+      ) : anyFailed ? (
+        <View className="mx-4 mt-8">
+          <View className="bg-surface-secondary items-center rounded-xl p-6">
+            <Icon name="mdi:cloud-off-outline" size={48} color={muted} />
+            <Text size={14} className="text-muted mt-3 text-center">
+              Couldn&apos;t load the Unified request. Check your connection and try again.
+            </Text>
+            <View className="mt-4">
+              <Button
+                text="Try again"
+                variant="primary"
+                size="compact"
+                onPress={handleRetryFailed}
+                testID="receive-unified-retry"
+              />
+            </View>
+          </View>
+        </View>
       ) : (
         <View className="mx-4 mt-8">
           <View className="bg-surface-secondary items-center rounded-xl p-6">
@@ -232,6 +274,8 @@ export const ReceiveUnifiedTab = memo(function ReceiveUnifiedTab({
         muted={muted}
         onCopyUri={handleCopyUri}
         onCopyRail={handleCopyRail}
+        failed={failedRails}
+        onRetryRail={handleRetryRail}
       />
     </>
   );

@@ -106,3 +106,26 @@ test('a failed first read offers retry and only a successful empty read shows ze
   await act(async () => fireEvent.press(view.getByLabelText('Balance unavailable')));
   expect(view.getByText('0')).toBeTruthy();
 });
+
+test('a failed pending read leaves the balance showing, with a pill that reads it again', async () => {
+  mockManager.wallet.balances.byMint.mockResolvedValue({
+    mint: {
+      total: Amount.from(21),
+      spendable: Amount.from(21),
+      reserved: Amount.zero(),
+      unit: 'sat',
+    },
+  });
+  mockManager.ops.send.listInFlight
+    .mockRejectedValueOnce(new Error('database busy'))
+    .mockResolvedValueOnce([
+      { state: 'pending', amount: Amount.from(5), unit: 'sat', mintUrl: 'mint' },
+    ]);
+  const view = render(<PrimaryBalance account={{ unit: 'sat' }} />);
+  await act(async () => {});
+  expect(view.getByText('21')).toBeTruthy();
+  const pill = () => view.getByTestId('wallet-pending-pill-sat');
+  expect(pill().props.label).toBe('PENDING UNAVAILABLE · RETRY');
+  await act(async () => pill().props.onPress());
+  expect(pill().props.label).toBe('PENDING: 5 SAT');
+});

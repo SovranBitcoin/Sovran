@@ -152,9 +152,12 @@ export function SendScreen({ unit }: { unit: string }) {
   // `useOverlaidContactSearch` wraps `useContactSearch` + the kind-0 overlay so
   // Send inherits identical results and per-result metrics, but WITHOUT
   // the Search tab's place matches, which read the location.
-  const { contactRows, loading: searchLoading } = useOverlaidContactSearch(
-    hasFeature('nostrSearch') ? query : ''
-  );
+  const {
+    contactRows,
+    loading: searchLoading,
+    status: searchStatus,
+    retry: retrySearch,
+  } = useOverlaidContactSearch(hasFeature('nostrSearch') ? query : '');
   const trimmed = query.trim();
   const isTyping = trimmed.length >= CONTACT_SEARCH_MIN_LENGTH;
 
@@ -566,7 +569,17 @@ export function SendScreen({ unit }: { unit: string }) {
                 testID={`send-contact:${row.pubkey}`}
               />
             ))}
-            {!searchLoading && renderedPeople.length === 0 && freshPeers.length === 0 ? (
+            {searchStatus === 'error' && renderedPeople.length === 0 ? (
+              <ListRow
+                leading={
+                  <Icon name="mdi:cloud-off-outline" size={24} color={withAlpha(foreground, 0.5)} />
+                }
+                title="Couldn't search for people"
+                subtitle="Tap to try again"
+                onPress={retrySearch}
+                testID="send-people-search-retry"
+              />
+            ) : !searchLoading && renderedPeople.length === 0 && freshPeers.length === 0 ? (
               <View style={styles.emptyWrap}>
                 <Text color={withAlpha(foreground, 0.5)}>No people found</Text>
               </View>

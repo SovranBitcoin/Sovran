@@ -4,7 +4,8 @@
  * Copy hands out, too composite to verify by eye, so it shows no code); then
  * one row per rail (Onchain address, BOLT 12 offer, Cashu payment request),
  * each copying just its own value — the same bare value its own tab copies. A rail no trusted
- * mint can serve stays listed with the reason, so the user sees why.
+ * mint can serve stays listed with the reason, so the user sees why. A rail that failed to
+ * load says so and loads again on tap.
  */
 
 import { Fragment } from 'react';
@@ -32,39 +33,63 @@ export function UnifiedRailsCard({
   muted,
   onCopyUri,
   onCopyRail,
+  failed,
+  onRetryRail,
 }: {
   selection: Bip321RailSelection;
   /** The composed bitcoin: link — the QR's payload. */
   uri: string | null;
-  /** Each included rail's value as it appears in the URI; null while loading. */
+  /** Each included rail's value as it appears in the URI; null while loading or failed. */
   values: Record<Bip321RailId, string | null>;
   /** The URI is still composing: included rails show skeleton lines. */
   loading: boolean;
   muted: string;
   onCopyUri: (uri: string) => Promise<void>;
   onCopyRail: (id: Bip321RailId, value: string) => Promise<void>;
+  /** Included rails that settled without a value. */
+  failed: Partial<Record<Bip321RailId, boolean>>;
+  /** Load a failed rail again. */
+  onRetryRail: (id: Bip321RailId) => void;
 }) {
   return (
     <View className="mx-4">
       <Section title="Receive via">
         <Surface>
           <ListGroup variant="transparent">
-            <CopyRequestRow
-              icon="stash:qr-code"
-              parts={[{ label: 'Unified link', description: "The payer's wallet picks a method" }]}
-              loading={loading || !uri}
-              muted={muted}
-              onPress={uri ? () => onCopyUri(uri) : undefined}
-              testID="receive-unified-copy"
-              accessibilityLabel="Copy unified link"
-            />
-            {selection.rails.map((rail) => {
+            {/* Only a link that exists or is being composed: settled without
+                one, a skeleton here would never resolve. */}
+            {loading || uri ? (
+              <CopyRequestRow
+                icon="stash:qr-code"
+                parts={[
+                  { label: 'Unified link', description: "The payer's wallet picks a method" },
+                ]}
+                loading={loading}
+                muted={muted}
+                onPress={uri ? () => onCopyUri(uri) : undefined}
+                testID="receive-unified-copy"
+                accessibilityLabel="Copy unified link"
+              />
+            ) : null}
+            {selection.rails.map((rail, index) => {
               const value = values[rail.id];
               const icon = RAIL_ICON[rail.id];
               return (
                 <Fragment key={rail.id}>
-                  <Separator className="mx-4" />
-                  {rail.state === 'included' ? (
+                  {loading || uri || index > 0 ? <Separator className="mx-4" /> : null}
+                  {rail.state === 'included' && !loading && failed[rail.id] ? (
+                    <CopyRequestRow
+                      icon={icon}
+                      parts={[
+                        { label: rail.label, description: "Couldn't load. Tap to try again." },
+                      ]}
+                      loading={false}
+                      muted={muted}
+                      onPress={() => onRetryRail(rail.id)}
+                      testID={`receive-unified-failed-${rail.id}`}
+                      accessibilityLabel={`Load ${rail.label} again`}
+                    />
+                  ) : rail.state === 'included' ? (
                     <CopyRequestRow
                       icon={icon}
                       parts={[{ label: rail.label, value: value ?? '' }]}

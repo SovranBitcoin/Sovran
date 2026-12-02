@@ -249,3 +249,56 @@ describe('keyring import', () => {
     });
   });
 });
+
+describe('keyring load', () => {
+  const texts = () =>
+    renderer.root
+      .findAll((n) => typeof n.props.children === 'string')
+      .map((n) => n.props.children as string);
+
+  // A failed read is never "you have no keys": it says so and offers a retry.
+  it('shows a failed first load as failed with a retry, not as an empty keyring', async () => {
+    mockKeyring.getAllKeyPairs.mockRejectedValueOnce(new Error('secure store locked'));
+    await mount();
+    expect(texts().some((t) => t.startsWith('Generate or import a key'))).toBe(false);
+    expect(texts()).toContain("Couldn't load your keys");
+
+    mockKeyring.getAllKeyPairs.mockResolvedValueOnce([
+      { publicKeyHex: CURRENT_P2PK, secretKey: new Uint8Array(32) },
+    ]);
+    await act(async () => press('keyring-load-retry'));
+    expect(mockKeyring.getAllKeyPairs).toHaveBeenCalledTimes(2);
+    expect(texts()).not.toContain("Couldn't load your keys");
+  });
+
+  // After a key is added the list is read again. If that read fails, the rows
+  // on screen are the old ones: they stay, and the list says it is not current.
+  it('says a failed reload failed, with a retry, beside the keys already listed', async () => {
+    mockKeyring.getAllKeyPairs.mockResolvedValueOnce([
+      { publicKeyHex: CURRENT_P2PK, secretKey: new Uint8Array(32) },
+    ]);
+    await mount();
+    const titles = () =>
+      renderer.root
+        .findAll((n) => typeof n.props.title === 'string')
+        .map((n) => n.props.title as string);
+    expect(titles()).toContain('Your Keys (1)');
+
+    mockKeyring.getAllKeyPairs.mockRejectedValueOnce(new Error('secure store locked'));
+    await openImportAndSubmit(SECRET_HEX);
+
+    expect(texts()).toContain("Couldn't load your keys");
+    expect(titles()).not.toContain('Your Keys (1)');
+    expect(
+      renderer.root.findAll((n) => n.props.keypair?.publicKeyHex === CURRENT_P2PK)
+    ).not.toEqual([]);
+
+    mockKeyring.getAllKeyPairs.mockResolvedValueOnce([
+      { publicKeyHex: CURRENT_P2PK, secretKey: new Uint8Array(32) },
+      { publicKeyHex: `02${'ab'.repeat(32)}`, secretKey: new Uint8Array(32) },
+    ]);
+    await act(async () => press('keyring-load-retry'));
+    expect(texts()).not.toContain("Couldn't load your keys");
+    expect(titles()).toContain('Your Keys (2)');
+  });
+});

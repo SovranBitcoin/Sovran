@@ -42,8 +42,17 @@ jest.mock('@/features/search/hooks/useLocalSearchCandidates', () => ({
     mints: [{ mintUrl: 'https://mint.alpha.example', displayName: 'Alpha' }],
   }),
 }));
+let mockMintStatus = 'ready';
+let mockMintError: string | null = null;
+let mockMintResults: object[] = [];
+const mockMintRefresh = jest.fn();
 jest.mock('@/features/mint/hooks/useMintSearch', () => ({
-  useMintSearch: () => ({ results: [] }),
+  useMintSearch: () => ({
+    results: mockMintResults,
+    status: mockMintStatus,
+    error: mockMintError,
+    refresh: mockMintRefresh,
+  }),
 }));
 jest.mock('@/features/bitchat/hooks/useLocationTiers', () => ({
   ...jest.requireActual('@/features/bitchat/hooks/useLocationTiers'),
@@ -54,6 +63,10 @@ jest.mock('@/features/bitchat/hooks/useLocationTiers', () => ({
 beforeEach(() => {
   mockRemoteQueries.length = 0;
   mockRemoteStatus = 'idle';
+  mockMintStatus = 'ready';
+  mockMintError = null;
+  mockMintResults = [];
+  mockMintRefresh.mockReset();
 });
 
 const lastRemoteQuery = () => mockRemoteQueries[mockRemoteQueries.length - 1];
@@ -114,4 +127,28 @@ it('records a settled word search that found something, and not while it loads',
   expect(renderHook(() => useSearchAggregates('alice')).result.current.recordable).toBe(true);
   // Matches nothing ('i' is not a geohash letter either).
   expect(renderHook(() => useSearchAggregates('iiii')).result.current.recordable).toBe(false);
+});
+
+// A failed mint discovery is said under the Mints rows, with its own retry.
+it('says the mint discovery failed and retries it', () => {
+  mockMintStatus = 'error';
+  const { result } = renderHook(() => useSearchAggregates('alpha'));
+  expect(result.current.items.map((item) => item.id)).toEqual([
+    'header:mints',
+    'mint:mint.alpha.example',
+    'mints-error',
+  ]);
+  result.current.retryMints();
+  expect(mockMintRefresh).toHaveBeenCalledTimes(1);
+});
+
+// A saved discovery list keeps the read "ready" when its refresh fails. The
+// saved matches stay, and the row still says the search for more failed.
+it('says a failed refresh of a saved mint list failed, under the saved matches', () => {
+  mockMintError = 'Failed to load mints';
+  mockMintResults = [{ url: 'https://mint.saved.example', name: 'Alpha saved' }];
+  const { result } = renderHook(() => useSearchAggregates('alpha'));
+  const ids = result.current.items.map((item) => item.id);
+  expect(ids).toContain('mint:mint.saved.example');
+  expect(ids[ids.length - 1]).toBe('mints-error');
 });

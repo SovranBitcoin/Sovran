@@ -109,6 +109,7 @@ jest.mock('@/shared/ui/primitives/Text', () => ({ Text: 'Text' }));
 jest.mock('@/shared/ui/composed/Surface', () => ({ Surface: 'Surface' }));
 jest.mock('@/shared/ui/composed/Section', () => ({ Section: 'Section' }));
 jest.mock('@/shared/ui/composed/CapsuleButton', () => ({ CapsuleButton: 'CapsuleButton' }));
+jest.mock('@/shared/ui/primitives/Button', () => ({ Button: 'Button' }));
 
 const allAvailable = { onchain: true, bolt12: true, creq: true };
 function props(available = allAvailable): React.ComponentProps<typeof ReceiveUnifiedTab> {
@@ -221,5 +222,90 @@ describe('Unified rails and payload', () => {
     expect(renderer.root.findAllByType(PaymentInfo)).toHaveLength(0);
     expect(railsState()).toBe('onchain:0,bolt12:0,creq:0');
     expect(JSON.stringify(renderer.toJSON())).not.toContain('private upstream detail');
+  });
+
+  // A failed rail is a failure with a way forward, never a skeleton that never
+  // resolves or advice to add another mint.
+  it('shows a rail that failed to load as failed, and retries it on tap', () => {
+    const input = props({ onchain: true, bolt12: false, creq: false });
+    const retry = jest.fn();
+    mockQuote.mockReturnValue({ quote: null, isLoading: false, error: { message: 'x' }, retry });
+    act(() => {
+      renderer = TestRenderer.create(<ReceiveUnifiedTab {...input} />);
+    });
+    const json = JSON.stringify(renderer.toJSON());
+    expect(json).not.toContain('Add a mint');
+    expect(json).toContain("Couldn't load");
+    const failed = control('receive-unified-failed-onchain');
+    expect(failed.props.accessibilityState).toMatchObject({ busy: false });
+    act(() => {
+      failed.props.onPress();
+    });
+    expect(retry).toHaveBeenCalledTimes(1);
+    act(() => {
+      control('receive-unified-retry').props.onPress();
+    });
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+
+  const controls = (testID: string) =>
+    renderer.root.findAll((node) => typeof node.type === 'string' && node.props.testID === testID);
+
+  it('shows a failed rail loading again as loading, not as a failure whose button does nothing', () => {
+    const input = props({ onchain: true, bolt12: false, creq: false });
+    mockQuote.mockReturnValue({
+      quote: null,
+      isLoading: false,
+      error: { message: 'x' },
+      retry: jest.fn(),
+    });
+    act(() => {
+      renderer = TestRenderer.create(<ReceiveUnifiedTab {...input} />);
+    });
+    expect(controls('receive-unified-retry').length).toBe(1);
+    // Try again was tapped: the hook is loading and has cleared its failure.
+    mockQuote.mockReturnValue({ quote: null, isLoading: true, error: null, retry: jest.fn() });
+    const only = { onchain: true, bolt12: false, creq: false };
+    act(() => renderer.update(<ReceiveUnifiedTab {...props(only)} />));
+    expect(controls('receive-unified-retry').length).toBe(0);
+    expect(controls('receive-unified-failed-onchain').length).toBe(0);
+    expect(renderer.root.findAllByType('PaymentQRCodePlaceholder' as never).length).toBe(1);
+    expect(control('receive-unified-copy-onchain').props.accessibilityState).toMatchObject({
+      busy: true,
+    });
+  });
+
+  it('offers no Unified link row that loads forever once there is no link to wait for', () => {
+    const input = props({ onchain: true, bolt12: false, creq: false });
+    mockQuote.mockReturnValue({
+      quote: null,
+      isLoading: false,
+      error: { message: 'x' },
+      retry: jest.fn(),
+    });
+    act(() => {
+      renderer = TestRenderer.create(<ReceiveUnifiedTab {...input} />);
+    });
+    expect(controls('receive-unified-copy').length).toBe(0);
+    // Nothing included: no link is on its way either.
+    act(() =>
+      renderer.update(
+        <ReceiveUnifiedTab {...props({ onchain: false, bolt12: false, creq: false })} />
+      )
+    );
+    expect(controls('receive-unified-copy').length).toBe(0);
+  });
+
+  it('keeps the rails that loaded in the QR when another rail failed', () => {
+    const input = props();
+    input.creq = { ...input.creq, request: null, error: { message: 'x', authored: false } };
+    act(() => {
+      renderer = TestRenderer.create(<ReceiveUnifiedTab {...input} />);
+    });
+    expect(qr()).toBe('bitcoin:bc1fixture?lno=lnofixture');
+    act(() => {
+      control('receive-unified-failed-creq').props.onPress();
+    });
+    expect(input.creq.rotate).toHaveBeenCalledTimes(1);
   });
 });

@@ -252,6 +252,7 @@ async function loadKeypairsImpl(
   io: {
     setIsLoading: (value: boolean) => void;
     setKeypairs: (value: Keypair[]) => void;
+    setLoadFailed: (value: boolean) => void;
   }
 ): Promise<void> {
   if (!manager) return;
@@ -260,9 +261,12 @@ async function loadKeypairsImpl(
     io.setIsLoading(true);
     const allKeys = await manager.keyring.getAllKeyPairs();
     io.setKeypairs(allKeys);
+    io.setLoadFailed(false);
   } catch (error) {
     log.error('settings.keyring.load_failed', { error });
     staticPopup('keys-load-failed');
+    // Keys already listed stay, under a line that says this read failed.
+    io.setLoadFailed(true);
   } finally {
     io.setIsLoading(false);
   }
@@ -407,6 +411,7 @@ export const SettingsKeyringScreen: React.FC = () => {
 
   const [keypairs, setKeypairs] = useState<Keypair[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isImportingCurrentNsec, setIsImportingCurrentNsec] = useState(false);
 
@@ -424,7 +429,7 @@ export const SettingsKeyringScreen: React.FC = () => {
    */
   // ast-grep-ignore: no-manual-memo-tsx
   const loadKeypairs = useCallback(
-    () => loadKeypairsImpl(manager, { setIsLoading, setKeypairs }),
+    () => loadKeypairsImpl(manager, { setIsLoading, setKeypairs, setLoadFailed }),
     [manager]
   );
 
@@ -613,7 +618,8 @@ export const SettingsKeyringScreen: React.FC = () => {
       </Section>
 
       {/* Keys List */}
-      <Section title={`Your Keys (${keypairs.length})`}>
+      {/* No count after a failed read: the rows below may not be all of them. */}
+      <Section title={loadFailed ? 'Your Keys' : `Your Keys (${keypairs.length})`}>
         <ListGroup variant="secondary">
           {isLoading ? (
             <VStack align="center" className="p-6">
@@ -622,20 +628,39 @@ export const SettingsKeyringScreen: React.FC = () => {
                 Loading keys...
               </Text>
             </VStack>
-          ) : keypairs.length === 0 ? (
-            <VStack align="center" className="p-6">
-              <Icon name="mdi:key-variant" size={40} color={withAlpha(foreground, 0.65)} />
-              <Text
-                size={14}
-                className="mt-3 text-center"
-                style={{ color: withAlpha(foreground, 0.4) }}>
-                Generate or import a key to get started with P2PK-locked ecash
+          ) : null}
+          {!isLoading && loadFailed ? (
+            <View className="items-center gap-3 p-6">
+              <Icon name="mdi:cloud-off-outline" size={40} color={withAlpha(foreground, 0.65)} />
+              <Text size={14} className="text-foreground/40 text-center">
+                Couldn&apos;t load your keys
               </Text>
-            </VStack>
+              <PillButton
+                variant="secondary"
+                size="sm"
+                onPress={() => void loadKeypairs()}
+                accessibilityLabel="Load keys again"
+                testID="keyring-load-retry">
+                <PillButton.Label>Try again</PillButton.Label>
+              </PillButton>
+            </View>
+          ) : null}
+          {isLoading ? null : keypairs.length === 0 ? (
+            loadFailed ? null : (
+              <VStack align="center" className="p-6">
+                <Icon name="mdi:key-variant" size={40} color={withAlpha(foreground, 0.65)} />
+                <Text
+                  size={14}
+                  className="mt-3 text-center"
+                  style={{ color: withAlpha(foreground, 0.4) }}>
+                  Generate or import a key to get started with P2PK-locked ecash
+                </Text>
+              </VStack>
+            )
           ) : (
             [...keypairs].reverse().map((keypair, index) => (
               <React.Fragment key={keypair.publicKeyHex}>
-                {index > 0 && <Separator className="mx-4" />}
+                {(index > 0 || loadFailed) && <Separator className="mx-4" />}
                 {index === 0 ? (
                   <CurrentKeyItem keypair={keypair} onCopy={handleCopyKey} />
                 ) : (

@@ -162,6 +162,10 @@ interface Props {
   embedded?: boolean;
   history: HistoryEntry[];
   isFetching?: boolean; // Loading state for fetching transactions
+  /** The history could not be read: the empty list says so, never "none found". */
+  loadFailed?: boolean;
+  /** Read the history again after a failure. */
+  onRetry?: () => void;
   /** Older history is still to come; the virtualized list waits for it (capped). */
   hasMore?: boolean;
   // Filtering options
@@ -296,6 +300,8 @@ export const Transactions = React.memo(
     embedded = false,
     history,
     isFetching = false,
+    loadFailed = false,
+    onRetry,
     hasMore = false,
     filter = 'all',
     type = 'all',
@@ -812,16 +818,29 @@ export const Transactions = React.memo(
           renderLoading={() => <Spinner size={22} style={{ alignSelf: 'center', marginTop: 48 }} />}
           renderEmpty={() => (
             <View className="pt-8">
-              <EmptyStateCard
-                title="No transactions found"
-                subtitle="Try adjusting your filters or check back later"
-              />
+              {loadFailed ? (
+                <Pressable
+                  onPress={onRetry}
+                  accessibilityRole="button"
+                  testID="transactions-load-retry">
+                  <EmptyStateCard
+                    icon="mdi:cloud-off-outline"
+                    title="Couldn't load your transactions"
+                    subtitle="Tap to try again"
+                  />
+                </Pressable>
+              ) : (
+                <EmptyStateCard
+                  title="No transactions found"
+                  subtitle="Try adjusting your filters or check back later"
+                />
+              )}
             </View>
           )}
           renderData={() => null}
         />
       ),
-      [isFetching]
+      [isFetching, loadFailed, onRetry]
     );
 
     if (embedded) {
@@ -990,14 +1009,22 @@ function ViewAllButton({ count }: { count: number }) {
   );
 }
 
-function EmptyStateCard({ title, subtitle }: { title: string; subtitle: string }) {
+function EmptyStateCard({
+  title,
+  subtitle,
+  icon = 'fluent:clock-12-filled',
+}: {
+  title: string;
+  subtitle: string;
+  icon?: string;
+}) {
   const paint = useStylePaint();
   // On a bare surface the group above already supplies the breathing room.
   const paddingVertical = paint.cardIsBare ? paint.style.space.item : paint.style.space.section;
   return (
     <Surface>
       <View style={[styles.emptyState, { gap: paint.style.space.related, paddingVertical }]}>
-        <Icon name="fluent:clock-12-filled" size={28} color={paint.text.tertiary} />
+        <Icon name={icon} size={28} color={paint.text.tertiary} />
         <Text semibold size={16} color={paint.text.primary} style={styles.centered}>
           {title}
         </Text>
