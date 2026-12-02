@@ -349,9 +349,8 @@ describe('a search across discovered mints', () => {
     await swipe(renderer);
 
     expect(mockAddMint.mock.calls.map((call) => call[0])).toEqual([MINT_A, HIT_EMPTY, HIT_FUNDED]);
-    expect(mockUntrustMint.mock.calls.map((call) => call[0]).sort()).toEqual(
-      [HIT_EMPTY, MISS].sort()
-    );
+    // The miss was only asked, never trusted (probeMintForHistoryTrust.test.ts).
+    expect(mockUntrustMint.mock.calls.map((call) => call[0])).toEqual([HIT_EMPTY]);
     expect(texts(renderer)).toContain('Recovery Complete');
     // Gate mode keeps its own UI: no popup over the wallet that mounts next.
     expect(paramPopup).not.toHaveBeenCalled();
@@ -536,11 +535,9 @@ describe('stopping a run', () => {
     );
     expect(mockAddMint).not.toHaveBeenCalled();
     expect(texts(renderer)).toContain('Recovery stopped');
-    // Every probed mint is untrusted again, the one that held history among them:
-    // it was never restored, so no funds were found there.
-    expect(mockUntrustMint.mock.calls.map((call) => call[0]).sort()).toEqual(
-      candidates.slice(0, 4).sort()
-    );
+    // Probing trusted none of them. The one that held history was never
+    // restored, so no funds were found there and it is untrusted to be sure.
+    expect(mockUntrustMint.mock.calls.map((call) => call[0])).toEqual([candidates[0]]);
   });
 });
 

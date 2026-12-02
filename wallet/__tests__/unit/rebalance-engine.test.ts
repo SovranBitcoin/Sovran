@@ -453,6 +453,60 @@ describe('createRebalanceEngine (Coco ops.mintSwap)', () => {
     expect(wallet.mintSwap.execute).toHaveBeenCalledTimes(3); // 1 direct + 2 hops
   });
 
+  describe('giving back the trust a route was given', () => {
+    function engineFor(wallet: ReturnType<typeof makeWallet>) {
+      return createRebalanceEngine({
+        wallet: wallet.port,
+        findRoutes: async () => [],
+        trustedMintUrls: new Set([MINT_A, MINT_B]),
+        minTransferThreshold: 10,
+        minFeeReserve: 2,
+        lock: createRebalanceLock(),
+        clock: makeClock(),
+        logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+    }
+    const viaMiddleman = [MINT_A, MINT_MID, MINT_B];
+
+    it('untrusts the middleman once nothing is arriving at it', async () => {
+      const wallet = makeWallet();
+
+      await engineFor(wallet).withTemporaryTrust(viaMiddleman, makeSink(), async () => undefined);
+
+      expect(wallet.port.trustMint).toHaveBeenCalledWith(MINT_MID);
+      expect(wallet.port.releaseTrust).toHaveBeenCalledWith([MINT_MID]);
+    });
+
+    it('keeps the middleman trusted while a paid swap is still arriving at it', async () => {
+      const wallet = makeWallet({
+        mintSwap: {
+          listActive: vi.fn(async () => [
+            makeSwapOp({ id: 'hop-1', state: 'destination_pending', destinationMintUrl: MINT_MID }),
+          ]),
+        },
+      });
+
+      await engineFor(wallet).withTemporaryTrust(viaMiddleman, makeSink(), async () => undefined);
+
+      expect(wallet.port.releaseTrust).toHaveBeenCalledWith([]);
+    });
+
+    it('keeps the middleman trusted when the active swaps cannot be listed', async () => {
+      const wallet = makeWallet({
+        mintSwap: {
+          listActive: vi.fn(async () => {
+            throw new Error('database is busy');
+          }),
+        },
+      });
+
+      await engineFor(wallet).withTemporaryTrust(viaMiddleman, makeSink(), async () => undefined);
+
+      expect(wallet.port.trustMint).toHaveBeenCalledWith(MINT_MID);
+      expect(wallet.port.releaseTrust).not.toHaveBeenCalled();
+    });
+  });
+
   it('returns RebalanceRoutesExhaustedError when multiple candidate middleman routes all fail', async () => {
     const wallet = makeWallet({
       mintSwap: {

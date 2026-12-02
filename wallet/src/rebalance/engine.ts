@@ -183,12 +183,17 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     report: { sink: Pick<RebalanceEventSink, 'legUpdated'>; warnLegId?: string }
   ): Promise<void> {
     if (temporarilyTrusted.length === 0 || sessionSignal?.aborted) return;
-    // Keep any intermediary trusted while a funded Coco mintSwap is still arriving at it.
-    let activeSwaps: MintSwapOperation[] = [];
+    // Keep any intermediary trusted while a funded Coco mintSwap is still arriving at it,
+    // and all of them when the swaps cannot be listed: one may be arriving.
+    let activeSwaps: MintSwapOperation[];
     try {
       activeSwaps = await wallet.mintSwap.listActive();
-    } catch {
-      activeSwaps = [];
+    } catch (error) {
+      log.warn('mint.rebalance.trust_kept_swaps_unlisted', {
+        count: temporarilyTrusted.length,
+        error: errField(error),
+      });
+      return;
     }
     if (sessionSignal?.aborted) return;
     const releasable = temporarilyTrusted.filter(

@@ -308,10 +308,6 @@ async function recover(
   const t0 = performance.now();
   let allMintUrls = knownMintUrls;
   const probeMintUrls: string[] = [];
-  // Probing calls addMint({ trusted: true }) on EVERY candidate, so the
-  // misses must be untrusted too — they are not in `allMintUrls`, so the
-  // discovered-but-empty cleanup below cannot see them.
-  const probeMissUrls: string[] = [];
 
   const manager = CocoManager.getInstance();
   // Pending mint operations are read before anything is restored: only those
@@ -344,7 +340,6 @@ async function recover(
         )
       );
       probeMintUrls.push(...hits.filter((url): url is string => url != null));
-      probeMissUrls.push(...slice.filter((url) => !hits.includes(url)));
       await yieldToEventLoop();
     }
     cashuLog.info('recovery.probe.done', {
@@ -641,19 +636,14 @@ async function recover(
 
   // Untrust discovered mints that returned no funds; one that timed out
   // may yet, and is left trusted until its late result decides it, and one
-  // whose balance could not be read may hold funds and is left trusted. `wallet.restore`
-  // calls `mintService.addMintByUrl(url, { trusted: true })` for every
-  // probed URL (see ../coco/packages/core/api/WalletApi.ts), which would
-  // otherwise leave attacker-supplied URLs from the audit API permanently
-  // in the trusted-mints set used by the routing surface.
-  const untrustUrls = [
-    ...new Set([
-      ...rows()
-        .filter((r) => r.isDiscovered && knownEmpty(r))
-        .map((r) => r.mint),
-      ...probeMissUrls,
-    ]),
-  ].filter((url) => !knownMintUrls.includes(url));
+  // whose balance could not be read may hold funds and is left trusted. The
+  // restore above trusts every discovered mint it walks (probing trusts
+  // none), which would otherwise leave attacker-supplied URLs from the audit
+  // API permanently in the trusted-mints set used by the routing surface.
+  const untrustUrls = rows()
+    .filter((r) => r.isDiscovered && knownEmpty(r))
+    .map((r) => r.mint)
+    .filter((url) => !knownMintUrls.includes(url));
   if (untrustUrls.length > 0) {
     dispatch({ type: 'labelled', label: `Tidying up ${untrustUrls.length} probed mints` });
     await Promise.all(

@@ -319,10 +319,11 @@ const PROBE_COUNTER_WINDOW = 100;
  * building the outputs from the seed here rather than through `Wallet`.
  *
  * Read-only: `Wallet.restore` returns proofs without persisting. Only mints
- * that answer yes go on to a real restore.
+ * that answer yes go on to a real restore, which is what trusts them: asking
+ * never does, so a run that stops after probing has no trust to take back.
  */
 export async function probeMintForHistory(manager: Manager, mintUrl: string): Promise<boolean> {
-  const { keysets } = await manager.mint.addMint(mintUrl, { trusted: true });
+  const { keysets } = await manager.mint.addMint(mintUrl);
   for (const keyset of keysets) {
     if (!isRestorableKeysetId(keyset.id)) continue;
     const unit = (keyset.unit ?? 'sat').toLowerCase();
