@@ -123,6 +123,17 @@ async function mediaFiles(state, apple) {
   }
   return files;
 }
+const inventoryEntry = (file) => ({ path: file.path.slice(7), size: file.bytes.length, sha256: sha256(file.bytes) });
+// A run that committed the site files and then lost its checkpoint leaves this
+// version's inventory on the site. Apple can serve the same screenshot as
+// other bytes later, which would change that immutable file, so the rerun
+// keeps the screenshots already published beside this exact package.
+function publishedMedia(recorded, packaged) {
+  let entries; try { entries = JSON.parse(recorded.bytes); } catch { return null; }
+  if (!Array.isArray(entries) || JSON.stringify(entries.slice(0, packaged.length)) !== JSON.stringify(packaged)) return null;
+  const media = entries.slice(packaged.length);
+  return media.length > 0 && media.every((entry) => /^[a-f\d]{64}$/.test(entry?.sha256) && entry.path === `ios/media/${entry.sha256}.png` && Number.isSafeInteger(entry.size) && entry.size > 0) ? media : null;
+}
 export async function hostApple(ledger, { apple = () => new Apple(), site = () => new GitHub(required('WEBSITE_TOKEN'), config.websiteRepository) } = {}) {
   const state = ledger.state;
   if (!state.adpId || !state.appleVersionId || state.steps.assetsHosted) return;
@@ -145,14 +156,17 @@ export async function hostApple(ledger, { apple = () => new Apple(), site = () =
     const manifest = JSON.parse(readFileSync(path.join(destination, 'manifest.json')));
     validateManifest(manifest, state);
     const files = inventory.map((file) => ({ path: `public/ios/releases/${state.adpId}/${file.path}`, bytes: readFileSync(path.join(destination, file.path)), immutable: true }));
-    const media = await mediaFiles(state, apple()); files.push(...media);
-    state.screenshots = media.map((file) => `${config.website}/${file.path.slice(7)}`);
+    const packaged = files.map(inventoryEntry), website = site();
+    const recorded = await website.file(`public/releases/${state.version}-ios.json`);
+    let media = recorded && publishedMedia(recorded, packaged);
+    if (!media) { const fetched = await mediaFiles(state, apple()); files.push(...fetched); media = fetched.map(inventoryEntry); }
+    state.screenshots = media.map((entry) => `${config.website}/${entry.path}`);
     // Inventory is outside the signed Apple package. Never pretty-print manifest.json.
-    state.inventory = files.map((file) => ({ path: file.path.slice(7), size: file.bytes.length, sha256: sha256(file.bytes) }));
+    state.inventory = [...packaged, ...media];
     state.adp = { minOSVersion: manifest.minimumSystemVersions.ios, size: inventory.reduce((n, f) => n + f.size, 0), url: `${config.website}/ios/releases/${state.adpId}/` };
     files.push({ path: `public/releases/${state.version}-ios.json`, bytes: Buffer.from(JSON.stringify(state.inventory, null, 2) + '\n'), immutable: true });
     files.push({ path: 'src/releaseMedia.json', bytes: Buffer.from(JSON.stringify({ version: state.version, primary: state.screenshots.map((url) => new URL(url).pathname) }, null, 2) + '\n') });
-    await commitFiles(site(), files, `chore: publish Sovran ${state.version} iOS assets`);
+    await commitFiles(website, files, `chore: publish Sovran ${state.version} iOS assets`);
     await ledger.save(); // On lost acknowledgement, immutable identical bytes are reused.
     state.steps.assetsHosted = await verifyHosted(state.inventory); await ledger.save();
   });

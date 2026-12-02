@@ -42,14 +42,16 @@ test('oversized provider data fails closed', async () => {
 });
 
 test('write-ahead intent survives lost acknowledgement and is not issued twice', async () => {
-  let saved; let calls = 0;
+  let saved; let calls = 0; let offline = true;
   const gh = {
-    file: async () => saved ? { sha: 'one', bytes: saved } : null,
+    // The run that lost the reply cannot read the ledger back either.
+    file: async () => { if (offline) throw new Error('offline'); return saved ? { sha: 'one', bytes: saved } : null; },
     put: async (_file, bytes) => { saved = Buffer.from(bytes); calls++; throw new Error('lost acknowledgement'); },
   };
   const ledger = new Ledger(gh);
   ledger.state = { schema: 1, version: '1.0.0', sourceSha: 'a'.repeat(40), intents: {} };
-  await assert.rejects(ledger.intent('build-ios'));
+  await assert.rejects(ledger.intent('build-ios'), /lost acknowledgement/);
+  offline = false;
   const resumed = new Ledger(gh); await resumed.load();
   assert.equal(await resumed.intent('build-ios'), false);
   assert.equal(calls, 1);

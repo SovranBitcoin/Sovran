@@ -152,14 +152,23 @@ export class Ledger {
   async save() {
     const bytes = JSON.stringify(this.state, null, 2) + '\n';
     if (this.bytes?.equals(Buffer.from(bytes))) return;
-    const result = await this.gh.put('active.json', bytes, config.stateBranch, this.sha, `chore: checkpoint release ${this.state.version}`);
-    this.sha = result.content.sha;
+    let stored;
+    try { stored = (await this.gh.put('active.json', bytes, config.stateBranch, this.sha, `chore: checkpoint release ${this.state.version}`)).content; }
+    catch (error) {
+      // A write can land although its reply is lost. Only the stored ledger
+      // holding exactly these bytes proves that; anything else is a failed save.
+      try { stored = await this.gh.file('active.json', config.stateBranch); } catch { throw error; }
+      if (!stored?.bytes.equals(Buffer.from(bytes))) throw error;
+    }
+    this.sha = stored.sha;
     this.bytes = Buffer.from(bytes);
   }
   async intent(name) {
     if (this.state.intents[name]) return false;
     this.state.intents[name] = new Date().toISOString();
-    await this.save(); // Write ahead of non-idempotent provider requests.
+    // Write ahead of non-idempotent provider requests. The request is not made
+    // when the save fails, so a later save in this run must not record it.
+    try { await this.save(); } catch (error) { delete this.state.intents[name]; throw error; }
     return true;
   }
 }
