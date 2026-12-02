@@ -1690,6 +1690,12 @@ export class CocoManager {
       for (const dbName of dbNames) {
         await this.deleteDatabase(dbName);
       }
+      // Database exports hold spendable proofs too: older builds left theirs
+      // in the documents folder, and an app killed while sharing leaves one in
+      // the cache. A copy that stays makes the wipe incomplete.
+      for (const directory of [FileSystem.documentDirectory, FileSystem.cacheDirectory]) {
+        await this.removeExportCopy(directory);
+      }
       if (listingError) throw new Error('Wallet databases could not be listed');
 
       this.clearSensitiveRuntimeState();
@@ -1700,50 +1706,72 @@ export class CocoManager {
     }
   }
 
-  static async exportDatabase(): Promise<string> {
-    const dbName = this.getDbName();
-    const dbDirectory = FileSystem.documentDirectory;
-    const dbPath = `${dbDirectory}SQLite/${dbName}`;
+  /**
+   * Remove a database export, and the -wal builds before the export was one
+   * self-contained file left beside it, from one folder.
+   */
+  private static async removeExportCopy(directory: string | null): Promise<void> {
+    if (!directory) return;
+    const path = `${directory}coco-export.db`;
+    for (const file of [path, `${path}-wal`]) {
+      await FileSystem.deleteAsync(file, { idempotent: true });
+    }
+  }
 
-    // Copy to a shareable location
-    const exportPath = `${dbDirectory}coco-export.db`;
+  /** The export under way; a second tap joins it, as both would use one path. */
+  private static exportInFlight: Promise<void> | null = null;
 
-    // Also copy WAL file if it exists (contains uncommitted transactions)
-    const walPath = `${dbPath}-wal`;
+  /**
+   * Share a copy of the wallet database. The copy holds spendable proofs, so
+   * it goes to the cache (not backed up, purgeable) and is removed once the
+   * share sheet closes.
+   */
+  static exportDatabase(): Promise<void> {
+    this.exportInFlight ??= this.shareDatabaseCopy().finally(() => {
+      this.exportInFlight = null;
+    });
+    return this.exportInFlight;
+  }
 
+  private static async shareDatabaseCopy(): Promise<void> {
+    const exportPath = `${FileSystem.cacheDirectory}coco-export.db`;
     try {
-      await FileSystem.copyAsync({
-        from: dbPath,
-        to: exportPath,
-      });
-
-      // Try to copy WAL file too
-      try {
-        const walInfo = await FileSystem.getInfoAsync(walPath);
-        if (walInfo.exists) {
-          await FileSystem.copyAsync({
-            from: walPath,
-            to: `${exportPath}-wal`,
-          });
-        }
-      } catch {
-        // WAL might not exist, that's okay
+      // VACUUM INTO refuses a target that already exists.
+      await this.removeExportCopy(FileSystem.cacheDirectory);
+      const dbName = this.getDbName();
+      // Opening a database that is not there would create an empty one.
+      if (!(await FileSystem.getInfoAsync(this.getDbPaths(dbName).dbPath)).exists) {
+        throw new Error('There is no wallet database to export');
       }
-
+      // A connection of the export's own: Coco's may be inside a transaction,
+      // where SQLite refuses VACUUM. VACUUM INTO reads every committed write,
+      // the journal's too, so the one shared file is the whole wallet.
+      const source = await SQLite.openDatabaseAsync(dbName, { useNewConnection: true });
+      try {
+        const target = decodeURIComponent(exportPath.replace(/^file:\/\//, ''));
+        await source.execAsync(`VACUUM INTO '${target.replaceAll("'", "''")}'`);
+      } finally {
+        await source
+          .closeAsync()
+          .catch((error: unknown) =>
+            cashuLog.warn('cashu.manager.db_export_close_failed', { error })
+          );
+      }
       cashuLog.info('cashu.manager.db_exported', { exportPath });
 
-      // Share the file
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(exportPath, {
           mimeType: 'application/x-sqlite3',
           dialogTitle: 'Export Coco Database',
         });
       }
-
-      return exportPath;
     } catch (error) {
       cashuLog.error('cashu.manager.db_export_failed', { error });
       throw error;
+    } finally {
+      await this.removeExportCopy(FileSystem.cacheDirectory).catch((error: unknown) =>
+        cashuLog.warn('cashu.manager.db_export_cleanup_failed', { error })
+      );
     }
   }
 }
