@@ -60,7 +60,9 @@ export async function commitFiles(gh, files, message) {
   const head = (await gh.api('git/ref/heads/main')).object.sha;
   const commit = await gh.api(`git/commits/${head}`);
   const tree = await gh.api(`git/trees/${commit.tree.sha}?recursive=1`);
-  check(!tree.truncated, 'Website tree truncated');
+  // GitHub cuts a recursive tree short above its size limit; the clone reads
+  // each path from the whole tree and applies the same checks.
+  if (tree.truncated) return commitFilesGit(gh, files, message);
   const entries = [];
   for (const file of files) {
     const previous = tree.tree.find((entry) => entry.path === file.path);
