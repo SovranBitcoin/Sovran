@@ -16,8 +16,9 @@
  * `SILENT_READS_BEFORE_LEFT_OUT` reads in a row; the next read goes without it
  * (`readNewestOwnEvent`), so one dead default relay cannot hold a new account
  * back. A read that failed, or that still did not finish, marks nothing and is
- * tried again on returning to the foreground, when the network comes back and
- * when a relay connects. A retry asks every relay an earlier attempt asked as well as
+ * tried again on returning to the foreground, when the network comes back,
+ * when a relay connects and when the store finishes loading; so is a first-run
+ * publish that no relay took. A retry asks every relay an earlier attempt asked as well as
  * the saved ones now: a partial answer is taken into the store, and may have
  * replaced the saved relay that holds the newer list.
  *
@@ -111,14 +112,21 @@ async function syncOwnRelayList(
       { status: 'read', newest: undefined, relays: read.relays, asked: read.asked },
       () => !isCancelled()
     );
-    if (published.isOk()) nostrLog.info('nostr.relays.first_run_published');
-    return 'discovered';
+    if (published.isOk()) {
+      nostrLog.info('nostr.relays.first_run_published');
+      return 'discovered';
+    }
+    // The list stays known; the next trigger reads again and publishes if
+    // the relays still hold none.
+    nostrLog.warn('nostr.relays.first_run_unpublished', { error: published.error.type });
+    return 'unanswered';
   } catch (error) {
     nostrLog.warn('nostr.relays.sync_failed', {
       error: error instanceof Error ? error.message : String(error),
     });
-    // A failure after the answer (the first-run publish) leaves it discovered.
-    return useRelayListStore.getState().discoveredFor === pubkey ? 'discovered' : 'unanswered';
+    // Tried again on the next trigger. `discoveredFor` may be an earlier
+    // client's, so it says nothing about this attempt.
+    return 'unanswered';
   }
 }
 
@@ -150,6 +158,8 @@ export function useOwnRelayListSync(
 
     const timer = setTimeout(() => void run(), SYNC_DEFER_MS);
     const offRelayConnect = client.on('relay:connect', () => again());
+    // An attempt that found the store unloaded had nothing to read from.
+    const offHydrated = useRelayListStore.persist.onFinishHydration(() => again());
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') again();
     });
@@ -161,6 +171,7 @@ export function useOwnRelayListSync(
       clearTimeout(timer);
       subscription.remove();
       offRelayConnect();
+      offHydrated();
       retry.current = () => undefined;
     };
   }, [client, pubkey]);

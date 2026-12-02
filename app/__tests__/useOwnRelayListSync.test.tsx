@@ -438,6 +438,54 @@ describe('first-run publish of the default relays', () => {
   });
 });
 
+describe('retrying within the session', () => {
+  it('tries the first-run publish again on the next trigger when no relay accepted it', async () => {
+    mockPublishEvent.mockReturnValueOnce(errAsync({ type: 'no-relay-accepted' }));
+    const view = await mountAndWait(A);
+    expect(store().hasPublished).toBe(false);
+
+    await act(async () => {
+      for (const listener of mockAppStateListeners) listener('active');
+    });
+
+    expect(mockPublishEvent).toHaveBeenCalledTimes(2);
+    expect(store().hasPublished).toBe(true);
+    view.unmount();
+  });
+
+  it('reads once the store finishes loading after the first attempt found it unloaded', async () => {
+    const hydrated = jest.spyOn(useRelayListStore.persist, 'hasHydrated').mockReturnValue(false);
+    const view = await mountAndWait(A);
+    expect(mockAsked).toHaveLength(0);
+
+    hydrated.mockRestore();
+    await act(async () => {
+      await useRelayListStore.persist.rehydrate();
+    });
+
+    expect(mockAsked.length).toBeGreaterThan(0);
+    expect(getKnownOwnWriteRelays(A)).toEqual([...DEFAULT_URLS]);
+    view.unmount();
+  });
+
+  it('does not count discovery from an earlier client as this attempt succeeding when the read throws', async () => {
+    useRelayListStore.setState({ discoveredFor: A });
+    mockRelays.set(DAMUS, { events: [REMOTE()] });
+    mockSeedPool.mockImplementationOnce(() => {
+      throw new Error('pool gone');
+    });
+    const view = await mountAndWait(A);
+    const asked = mockAsked.length;
+
+    await act(async () => {
+      for (const listener of mockAppStateListeners) listener('active');
+    });
+
+    expect(mockAsked.length).toBeGreaterThan(asked);
+    view.unmount();
+  });
+});
+
 describe('unmount and account change', () => {
   it('never reads when unmounted before the delay ends', async () => {
     const view = renderHook(() => useOwnRelayListSync(mockClient, A));
