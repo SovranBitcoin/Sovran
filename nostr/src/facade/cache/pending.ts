@@ -1,3 +1,5 @@
+import { nostrLog } from '../../log';
+
 // ---------------------------------------------------------------------------
 // PendingSet — reference-counted "a fetch is in flight for this key" tracker.
 //
@@ -28,12 +30,21 @@ export function createPendingSet(): PendingSet {
   const listeners = new Set<() => void>();
   const keyListeners = new Map<string, Set<() => void>>();
 
+  // A listener that throws must not skip the others or stop the counting: a key
+  // left counted shows a skeleton for good.
+  function call(listener: () => void): void {
+    try {
+      listener();
+    } catch (thrown) {
+      nostrLog.warn('nostr.pending.listener_threw', { message: String(thrown) });
+    }
+  }
   function notifyGlobal(): void {
-    for (const listener of listeners) listener();
+    for (const listener of [...listeners]) call(listener);
   }
   function notifyKey(key: string): void {
     const set = keyListeners.get(key);
-    if (set) for (const listener of set) listener();
+    if (set) for (const listener of [...set]) call(listener);
   }
 
   return {

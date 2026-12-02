@@ -76,6 +76,18 @@ interface ManagedRelay {
 
 let subCounter = 0;
 
+/**
+ * Runs a subscriber's handler from socket dispatch. A throw there must not
+ * stop the other subscriptions being told, or the reconnect being scheduled.
+ */
+function callHandler(handler: () => void): void {
+  try {
+    handler();
+  } catch {
+    // As in `emit`: a subscriber's error never destabilizes socket dispatch.
+  }
+}
+
 function isVerifiedEvent(raw: unknown): raw is VerifiedEvent {
   if (!raw || typeof raw !== 'object') return false;
   const e = raw as Record<string, unknown>;
@@ -546,9 +558,8 @@ export class NostrClient {
       if (type === 'EVENT' && typeof frame[1] === 'string') {
         const sub = relay.subscriptions.get(frame[1]);
         if (!sub) return;
-        if (isVerifiedEvent(frame[2])) {
-          sub.handlers.onEvent(frame[2]);
-        }
+        const event = frame[2];
+        if (isVerifiedEvent(event)) callHandler(() => sub.handlers.onEvent(event));
         return;
       }
 
@@ -556,7 +567,7 @@ export class NostrClient {
         const sub = relay.subscriptions.get(frame[1]);
         if (!sub || sub.eoseSeen) return;
         sub.eoseSeen = true;
-        sub.handlers.onEose();
+        callHandler(() => sub.handlers.onEose());
         return;
       }
 
@@ -565,7 +576,7 @@ export class NostrClient {
         if (!sub) return;
         relay.subscriptions.delete(frame[1]);
         const reason = typeof frame[2] === 'string' ? frame[2] : 'Subscription closed';
-        sub.handlers.onError?.(new Error(reason));
+        callHandler(() => sub.handlers.onError?.(new Error(reason)));
         this.maybeReleaseEphemeral(relay);
       }
     };
@@ -598,7 +609,7 @@ export class NostrClient {
     const res = sendWebSocket(relay.socket, ['REQ', sub.id, ...sub.filters]);
     if (res.isErr()) {
       relay.subscriptions.delete(sub.id);
-      sub.handlers.onError?.(new Error(res.error.message));
+      callHandler(() => sub.handlers.onError?.(new Error(res.error.message)));
     }
   }
 
@@ -610,7 +621,7 @@ export class NostrClient {
     }
     for (const sub of [...relay.subscriptions.values()]) {
       relay.subscriptions.delete(sub.id);
-      sub.handlers.onError?.(error);
+      callHandler(() => sub.handlers.onError?.(error));
     }
   }
 

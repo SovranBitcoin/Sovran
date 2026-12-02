@@ -266,6 +266,8 @@ export interface NostrEntityCache {
 
   /** Drop everything — call on profile switch to prevent cross-profile bleed. */
   clear(): void;
+  /** `clear()` for a cache being thrown away: a read still in flight can no longer arm its miss timer. */
+  dispose(): void;
 }
 
 export function createNostrEntityCache(
@@ -297,7 +299,9 @@ export function createNostrEntityCache(
   const missExpiries = new Map<string, number>();
   let wakeTimer: ReturnType<typeof setTimeout> | null = null;
   let wakeAt = Infinity;
+  let disposed = false;
   const armWake = () => {
+    if (disposed) return;
     let earliest = Infinity;
     for (const until of missExpiries.values()) earliest = Math.min(earliest, until);
     if (earliest === wakeAt && wakeTimer) return;
@@ -330,6 +334,15 @@ export function createNostrEntityCache(
       }
       pending.end(keys);
     },
+  };
+
+  const clear = () => {
+    profiles.clear();
+    settledProfiles.clear();
+    profileMisses.clear();
+    missExpiries.clear();
+    armWake();
+    profileStats.clear();
   };
 
   return {
@@ -442,13 +455,10 @@ export function createNostrEntityCache(
       return profileStats.get(pubkey);
     },
 
-    clear() {
-      profiles.clear();
-      settledProfiles.clear();
-      profileMisses.clear();
-      missExpiries.clear();
-      armWake();
-      profileStats.clear();
+    clear,
+    dispose() {
+      clear();
+      disposed = true;
     },
   };
 }

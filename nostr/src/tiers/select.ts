@@ -35,7 +35,13 @@ export async function resolveAcrossTiers<T>(
   for (const candidate of candidates) {
     nostrLog.debug('nostr.tier.try', { ...ctx, tier: candidate.tier });
     const startedAt = Date.now();
-    const outcome = await candidate.attempt();
+    let outcome: Awaited<ReturnType<typeof candidate.attempt>>;
+    try {
+      outcome = await candidate.attempt();
+    } catch (thrown) {
+      // Engine boundary, as in the aggregate engine: a throwing attempt is a failed attempt.
+      outcome = { kind: 'failed', error: { type: 'network', message: String(thrown), cause: thrown } };
+    }
     const durationMs = Date.now() - startedAt;
     switch (outcome.kind) {
       case 'answered':
