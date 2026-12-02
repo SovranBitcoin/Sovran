@@ -50,7 +50,13 @@ jest.mock('@/shared/ui/composed/AmountFormatter', () => ({
 const mockManager = {
   wallet: { balances: { byMint: jest.fn() } },
   history: { getPaginatedHistory: async () => [] },
-  ops: { receive: { listInFlight: async () => [] } },
+  ops: {
+    send: {
+      listPrepared: async () => [],
+      listInFlight: jest.fn(async (): Promise<object[]> => []),
+    },
+    receive: { listInFlight: async () => [] },
+  },
   on: jest.fn(),
   off: jest.fn(),
 };

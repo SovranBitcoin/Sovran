@@ -32,6 +32,7 @@ import { TransferCard, TransferEntryRow, TransferSeparator } from '@/shared/bloc
 import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { DetailsList } from '@/shared/ui/composed/DetailsList';
 import { Screen } from '@/shared/ui/composed/Screen';
+import { Spinner } from '@/shared/ui/primitives/Spinner';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -46,7 +47,8 @@ import {
   aiRequestDisplayAmount,
   isAiRequestReturned,
 } from '@/features/transactions/lib/aiRequestPresentation';
-import { useHistoryWithMelts } from '@/features/transactions';
+import { HistoryLoadRetry } from '@/features/transactions/components/HistoryLoadRetry';
+import { useCompleteHistory } from '@/features/transactions/hooks/useCompleteHistory';
 import { getTransactionActionDirection } from '@/features/transactions/lib/transactionPresentation';
 import { useSwapMintInfo } from '../hooks/useSwapMintInfo';
 
@@ -100,7 +102,7 @@ export function AiRequestScreen({ groupId }: Props) {
     'success',
     'danger',
   ] as const);
-  const { history } = useHistoryWithMelts();
+  const { history, coverage, retry } = useCompleteHistory();
 
   // Regrouped from live history rather than handed over the route: a leg that
   // settles while this screen is open must change what it says.
@@ -115,11 +117,23 @@ export function AiRequestScreen({ groupId }: Props) {
   );
   const mintInfoMap = useSwapMintInfo(mintUrls);
 
-  if (!group) {
+  // A request's legs can sit pages apart. Until all of history is read, a
+  // miss is not "not found" and the legs found so far are not its totals.
+  if (!group || coverage !== 'complete') {
     return (
       <Screen name="AiRequestScreen">
         <View className="flex-1 items-center justify-center p-5">
-          <Text color={withAlpha(foreground, 0.66)}>AI request not found.</Text>
+          {coverage === 'loading' ? (
+            <Spinner size={32} color={withAlpha(foreground, 0.66)} />
+          ) : coverage === 'failed' ? (
+            <HistoryLoadRetry
+              title="Couldn't load this request"
+              onRetry={() => void retry()}
+              testID="ai-request-load-retry"
+            />
+          ) : (
+            <Text color={withAlpha(foreground, 0.66)}>AI request not found.</Text>
+          )}
         </View>
       </Screen>
     );

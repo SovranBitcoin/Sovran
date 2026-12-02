@@ -31,7 +31,7 @@ vi.mock("../../src/react/ColadaProvider", () => ({
 }));
 
 function managerFixture() {
-  const listeners = new Map<string, Set<() => void>>();
+  const listeners = new Map<string, Set<(payload?: object) => void>>();
   const off = vi.fn((event: string, listener: () => void) => {
     listeners.get(event)?.delete(listener);
   });
@@ -50,8 +50,15 @@ function managerFixture() {
           mint("first"),
         ],
       ),
+      getHistoryEntryById: vi.fn(async (_id: string): Promise<HistoryEntry | null> => null),
     },
-    ops: { receive: { listInFlight: vi.fn(async () => []) } },
+    ops: {
+      send: {
+        listPrepared: vi.fn(async (): Promise<object[]> => []),
+        listInFlight: vi.fn(async (): Promise<object[]> => []),
+      },
+      receive: { listInFlight: vi.fn(async (): Promise<object[]> => []) },
+    },
     paymentRequests: { incoming: { list: vi.fn(async () => []) } },
     on: vi.fn((event: string, listener: () => void) => {
       let set = listeners.get(event);
@@ -66,8 +73,8 @@ function managerFixture() {
   };
   return {
     manager,
-    emit: (event: string) => {
-      for (const listener of listeners.get(event) ?? []) listener();
+    emit: (event: string, payload?: object) => {
+      for (const listener of listeners.get(event) ?? []) listener(payload);
     },
     listenerCount: () =>
       [...listeners.values()].reduce((n, set) => n + set.size, 0),
@@ -220,10 +227,10 @@ test("seven balance consumers share initial and event reads", async () => {
     350, 350, 350, 350, 350, 350, 350,
   ]);
   expect(fixture.manager.wallet.balances.byMint).toHaveBeenCalledTimes(1);
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(1);
+  expect(fixture.manager.ops.send.listInFlight).toHaveBeenCalledTimes(1);
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(1);
   await act(async () => fixture.emit("history:updated"));
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
+  expect(fixture.manager.ops.send.listInFlight).toHaveBeenCalledTimes(2);
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
 });
 
@@ -294,7 +301,9 @@ test("different managers do not share either read model", async () => {
   ]);
   for (const { manager } of [fixture, other]) {
     expect(manager.wallet.balances.byMint).toHaveBeenCalledTimes(1);
-    expect(manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
+    // The balance reads no history: the list's own page is the only read.
+    expect(manager.history.getPaginatedHistory).toHaveBeenCalledTimes(1);
+    expect(manager.ops.send.listInFlight).toHaveBeenCalledTimes(1);
     expect(manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
   }
 });
@@ -309,6 +318,12 @@ test("page sizes have independent pagination windows", async () => {
     [0, 2],
   ]);
 });
+
+/** The read only that model makes: the balance's sends, the list's page. */
+const ownRead = (kind: string) =>
+  (kind === "balance"
+    ? fixture.manager.ops.send.listInFlight
+    : fixture.manager.history.getPaginatedHistory) as ReturnType<typeof vi.fn>;
 
 test.each(["balance", "history"])(
   "%s listeners live until the last consumer and remount reads fresh",
@@ -335,9 +350,7 @@ test.each(["balance", "history"])(
     ]);
     const remount = await mount(read);
     expect(remount.values[0]).toEqual(kind === "balance" ? 30 : ["fresh"]);
-    expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(
-      2,
-    );
+    expect(ownRead(kind)).toHaveBeenCalledTimes(2);
     expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
     await remount.unmount();
     expect(fixture.manager.on).toHaveBeenCalledTimes(listeners * 2);
@@ -350,9 +363,7 @@ test.each(["balance", "history"])(
   "late %s reads cannot publish or replay queued work after last unsubscribe",
   async (kind) => {
     const pending = deferred<HistoryEntry[]>();
-    fixture.manager.history.getPaginatedHistory.mockReturnValueOnce(
-      pending.promise,
-    );
+    ownRead(kind).mockReturnValueOnce(pending.promise);
     const read = () =>
       kind === "balance"
         ? useColadaBalance().total
@@ -368,9 +379,7 @@ test.each(["balance", "history"])(
     expect(fresh.values[0]).toEqual(kind === "balance" ? 30 : ["first"]);
     await act(async () => pending.resolve([mint("late")]));
     expect(fresh.values[0]).toEqual(kind === "balance" ? 30 : ["first"]);
-    expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(
-      2,
-    );
+    expect(ownRead(kind)).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -408,7 +417,7 @@ test("shared balance bursts discard invalidated results and run exactly one trai
   expect(mounted.values.map((v) => v.total)).toEqual([
     300, 300, 300, 300, 300, 300, 300,
   ]);
-  expect(fixture.manager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
+  expect(fixture.manager.ops.send.listInFlight).toHaveBeenCalledTimes(2);
   expect(fixture.manager.ops.receive.listInFlight).toHaveBeenCalledTimes(2);
 });
 
@@ -440,7 +449,8 @@ async function onCocoBus(readMs: number | null) {
       }) as never);
     };
     slow(fixture.manager.wallet.balances.byMint as never);
-    slow(fixture.manager.history.getPaginatedHistory as never);
+    slow(fixture.manager.ops.send.listPrepared as never);
+    slow(fixture.manager.ops.send.listInFlight as never);
     slow(fixture.manager.ops.receive.listInFlight as never);
   }
   return {
@@ -482,7 +492,7 @@ const receiveFinalized: [string, object] = [
 
 const balanceReads = () => [
   fixture.manager.wallet.balances.byMint.mock.calls.length,
-  fixture.manager.history.getPaginatedHistory.mock.calls.length,
+  fixture.manager.ops.send.listInFlight.mock.calls.length,
   fixture.manager.ops.receive.listInFlight.mock.calls.length,
 ];
 
@@ -811,4 +821,145 @@ test("history diagnostics are not built when the host drops info logs", async ()
     setLogger(null);
     toISOString.mockRestore();
   }
+});
+
+function sendOp(id: string, state: string, amount: number, extra: object = {}) {
+  return { id, state, amount: Amount.from(amount), unit: "sat", mintUrl: "https://one.example", ...extra };
+}
+
+// Coco reads sends by state off an index, so the total costs the same however
+// long the history is, and a send behind any number of newer entries counts.
+test("pending totals the prepared and unclaimed sends without reading history", async () => {
+  fixture.manager.ops.send.listPrepared.mockResolvedValue([sendOp("prepared", "prepared", 4)]);
+  fixture.manager.ops.send.listInFlight.mockResolvedValue([
+    sendOp("old", "pending", 21),
+    sendOp("locked", "pending", 8, { methodData: { pubkey: "02ab" } }),
+    sendOp("other-mint", "pending", 100, { mintUrl: "https://two.example" }),
+    sendOp("other-unit", "pending", 1000, { unit: "usd" }),
+    // Neither holds a claimable token: not yet handed over, or being taken back.
+    sendOp("executing", "executing", 10_000),
+    sendOp("rolling-back", "rolling_back", 10_000),
+  ]);
+  const inAccount = (url: string) => url === "https://one.example";
+  const mounted = await mount(() => [
+    useColadaBalance(),
+    useColadaBalance("sat", inAccount),
+    useColadaBalance("usd"),
+  ]);
+  expect(mounted.values[0].map((view) => view.pending)).toEqual([133, 33, 1000]);
+  await act(async () => fixture.emit("history:updated"));
+  expect(fixture.manager.history.getPaginatedHistory).not.toHaveBeenCalled();
+  // One read of the sends and of the receives per Coco state, shared by every
+  // unit and view; only the proofs are read per unit.
+  expect(balanceReads()).toEqual([4, 2, 2]);
+  expect(fixture.manager.ops.send.listPrepared).toHaveBeenCalledTimes(2);
+});
+
+const failInFlight = {
+  pending: () => fixture.manager.ops.send.listInFlight.mockRejectedValueOnce(new Error("busy")),
+  redeeming: () => fixture.manager.ops.receive.listInFlight.mockRejectedValueOnce(new Error("busy")),
+};
+
+// The proof balance is the money. A failed pending or redeeming read is said
+// beside it with a retry: it neither hides the balance nor reads as 0.
+test.each(["pending", "redeeming"] as const)(
+  "a failed %s read is reported beside the balance it could not hide",
+  async (figure) => {
+    failInFlight[figure]();
+    const mounted = await mount(() => useColadaBalance());
+    const first = mounted.values[0];
+    if (first.status !== "ready") throw new Error("the proof balance was read");
+    expect(first.total).toBe(350);
+    expect(first.unread).toMatchObject({
+      pending: figure === "pending",
+      redeeming: figure === "redeeming",
+    });
+    fixture.manager.ops.send.listInFlight.mockResolvedValue([sendOp("s", "pending", 21)]);
+    fixture.manager.ops.receive.listInFlight.mockResolvedValue([sendOp("r", "executing", 9)]);
+    await act(async () => first.unread!.retry());
+    expect(mounted.values[0]).toMatchObject({ status: "ready", pending: 21, redeeming: 9 });
+    expect(mounted.values[0]).not.toHaveProperty("unread");
+  },
+);
+
+test.each(["pending", "redeeming"] as const)(
+  "a payment's new total is published while the %s read fails, with the last figure kept",
+  async (figure) => {
+    fixture.manager.ops.send.listInFlight.mockResolvedValue([sendOp("s", "pending", 21)]);
+    fixture.manager.ops.receive.listInFlight.mockResolvedValue([sendOp("r", "executing", 9)]);
+    const mounted = await mount(() => useColadaBalance());
+    expect(mounted.values[0]).toMatchObject({ total: 350, pending: 21, redeeming: 9 });
+    fixture.manager.wallet.balances.byMint.mockResolvedValue({
+      "https://one.example": balance(40),
+      "https://two.example": balance(0),
+    });
+    failInFlight[figure]();
+    await act(async () => fixture.emit("proofs:state-changed"));
+    expect(mounted.values[0]).toMatchObject({
+      status: "ready",
+      total: 40,
+      pending: 21,
+      redeeming: 9,
+      unread: { pending: figure === "pending", redeeming: figure === "redeeming" },
+    });
+    // The next Coco change reads again: nothing waits on a tap.
+    await act(async () => fixture.emit("proofs:state-changed"));
+    expect(mounted.values[0]).not.toHaveProperty("unread");
+  },
+);
+
+// A failed first page is a failed read, not an empty history; a later good
+// read clears it, and a failed refresh keeps the rows already shown.
+test("history reports a failed first page until a read succeeds", async () => {
+  fixture.manager.history.getPaginatedHistory.mockRejectedValueOnce(new Error("busy"));
+  const mounted = await mount(() => useColadaTransactions(10));
+  expect(mounted.values[0].history).toEqual([]);
+  expect(mounted.values[0].loadFailed).toBe(true);
+  await act(async () => mounted.values[0].refresh());
+  expect(mounted.values[0].loadFailed).toBe(false);
+  expect(mounted.values[0].history.map((entry) => entry.id)).toEqual(["first"]);
+  fixture.manager.history.getPaginatedHistory.mockRejectedValueOnce(new Error("busy"));
+  await act(async () => mounted.values[0].refresh());
+  expect(mounted.values[0].loadFailed).toBe(false);
+  expect(mounted.values[0].history.map((entry) => entry.id)).toEqual(["first"]);
+});
+
+function paged(entries: HistoryEntry[]) {
+  fixture.manager.history.getPaginatedHistory.mockImplementation(
+    async (offset: number, limit: number) => entries.slice(offset, offset + limit),
+  );
+}
+
+// Coco's event names the entry that changed. A refresh re-reads only the
+// first page, so a loaded row older than that is read again on its own.
+test("a loaded row beyond the first page follows the change Coco announces", async () => {
+  const send = { ...mint("old-send"), type: "send", state: "pending" } as unknown as HistoryEntry;
+  paged([mint("a"), mint("b"), mint("c"), send]);
+  const mounted = await mount(() => useColadaTransactions(2));
+  await act(async () => mounted.values[0].loadMore());
+  const state = () =>
+    (mounted.values[0].history.find((entry) => entry.id === "old-send") as { state?: string }).state;
+  expect(state()).toBe("pending");
+  const finalized = { ...send, state: "finalized" } as HistoryEntry;
+  fixture.manager.history.getHistoryEntryById.mockResolvedValue(finalized);
+  await act(async () => fixture.emit("history:updated", { entry: finalized }));
+  expect(state()).toBe("finalized");
+  expect(fixture.manager.history.getHistoryEntryById.mock.calls).toEqual([["old-send"]]);
+  // A first-page row is covered by the refresh: no second read for it.
+  await act(async () => fixture.emit("history:updated", { entry: mint("a") }));
+  expect(fixture.manager.history.getHistoryEntryById).toHaveBeenCalledTimes(1);
+});
+
+// What a reader needs to say "everything back to here is loaded" or "it is
+// not, and the read failed": the oldest Coco entry held and a failed next page.
+test("history says how far back it is loaded and when the next page failed", async () => {
+  const at = (id: string, createdAt: number) => ({ ...mint(id), createdAt }) as HistoryEntry;
+  paged([at("a", 400), at("b", 300), at("c", 200), at("d", 100)]);
+  const mounted = await mount(() => useColadaTransactions(2));
+  expect(mounted.values[0]).toMatchObject({ loadedBackTo: 300, moreFailed: false, hasMore: true });
+  fixture.manager.history.getPaginatedHistory.mockRejectedValueOnce(new Error("busy"));
+  await act(async () => mounted.values[0].loadMore());
+  expect(mounted.values[0]).toMatchObject({ loadedBackTo: 300, moreFailed: true, hasMore: true });
+  await act(async () => mounted.values[0].loadMore());
+  expect(mounted.values[0]).toMatchObject({ loadedBackTo: 100, moreFailed: false });
 });

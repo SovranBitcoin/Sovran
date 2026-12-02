@@ -263,13 +263,41 @@ describe('putting swap groups into the history list', () => {
     expect(sections()[0]![2]).toEqual(['swap:sat-swap', 'swap:usd-swap']);
   });
 
-  it('ignores the mint filter and the testnut split for groups, though their legs follow them', async () => {
-    seedGroups(group('b-to-c', NOV_3, { legs: [] }));
+  it('under a mint filter keeps only groups with a leg at that mint; ignores the testnut split', async () => {
+    seedGroups(
+      group('b-to-c', NOV_3, { legs: [] }),
+      group('a-to-b', NOV_3 - 1000),
+      group('a-to-c', NOV_3 - 2000, {
+        legs: [
+          {
+            id: 'hop',
+            fromMintUrl: MINT_A,
+            toMintUrl: MINT_B,
+            amount: 1,
+            chainPath: [MINT_A, MINT_B, MINT_C],
+          },
+        ],
+      })
+    );
     const history = [entry('rx-a', NOV_2), entry('rx-test', NOV_2 - 1000, { mintUrl: TESTNUT })];
 
     await render({ history, mintUrlFilter: MINT_C });
-    // QUIRK (D3): a swap between other mints still shows under mint C's filter.
-    expect(sections()).toEqual([[day(NOV_3), '2026-11', ['swap:b-to-c']]]);
+    // A swap between other mints stays out of mint C's view; one routed to C is in it.
+    expect(sections()).toEqual([[day(NOV_3), '2026-11', ['swap:a-to-c']]]);
+
+    await act(async () => {
+      renderer.update(
+        <Transactions
+          account={{ unit: 'sat' }}
+          showMore={false}
+          history={history}
+          mintUrlFilter={MINT_B}
+        />
+      );
+    });
+    expect(sections()).toEqual([[day(NOV_3), '2026-11', ['swap:a-to-b', 'swap:a-to-c']]]);
+
+    await act(async () => seedGroups(group('b-to-c', NOV_3, { legs: [] })));
 
     await act(async () => {
       renderer.update(

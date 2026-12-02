@@ -10,14 +10,11 @@
 //   pending    — cancellable ecash SENDS awaiting finalize (subset of reserved)
 //   redeeming  — received-but-unredeemed (executing) ecash, not in balance yet
 //
-// `spendable/reserved/total` come from coco's balance API; `pending` is derived
-// from history (reserved sends) and `redeeming` from in-flight receive ops.
-// Pure helpers here; the React binding (useColadaBalance) wires the data.
+// `spendable/reserved/total` come from coco's balance API; `pending` from its
+// prepared and pending send operations and `redeeming` from in-flight receive
+// ops. The React binding (useColadaBalance) wires the data.
 
-import type { BalancesByMint, HistoryEntry } from "@cashu/coco-core";
-
-import { amountToNumber, type AmountValue } from "../amount";
-import { isReservedPendingEcash } from "../history/filters";
+import type { BalancesByMint } from "@cashu/coco-core";
 
 export interface WalletBalanceBreakdown {
   spendable: number;
@@ -26,24 +23,6 @@ export interface WalletBalanceBreakdown {
   pending: number;
   redeeming: number;
   byMint: BalancesByMint;
-}
-
-/**
- * Sum the amounts of reserved pending ecash sends in a history slice.
- *
- * Reserved, not cancellable: a P2PK-locked send cannot be taken back, but its
- * funds are just as gone from the spendable balance as any other pending
- * send's. Counting only the cancellable ones would report locked money as
- * spendable.
- */
-export function sumReservedSends(history: readonly HistoryEntry[]): number {
-  return history.reduce(
-    (sum, entry) =>
-      isReservedPendingEcash(entry)
-        ? sum + amountToNumber((entry as { amount?: AmountValue }).amount)
-        : sum,
-    0,
-  );
 }
 
 export function emptyBalanceBreakdown(): WalletBalanceBreakdown {

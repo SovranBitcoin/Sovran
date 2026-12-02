@@ -30,6 +30,12 @@ interface UseColadaTransactionsResult {
   hasMore: boolean;
   /** Whether a fetch is in flight. */
   isFetching: boolean;
+  /** The first page could not be read and no history is loaded: not an empty wallet. */
+  loadFailed: boolean;
+  /** The last `loadMore` read failed: older history exists and is not loaded. */
+  moreFailed: boolean;
+  /** `createdAt` of the oldest Coco entry loaded (every newer one is too); null before the first page. */
+  loadedBackTo: number | null;
 }
 
 /**
@@ -215,6 +221,9 @@ function transactionStore(
       if (previous && previous.history === history &&
           previous.hasMore === snapshot.hasMore &&
           previous.isFetching === snapshot.isFetching &&
+          previous.loadFailed === snapshot.loadFailed &&
+          previous.moreFailed === snapshot.moreFailed &&
+          previous.loadedBackTo === snapshot.loadedBackTo &&
           previous.refresh === snapshot.refresh) return previous;
       previous = { ...snapshot, history };
       return previous;
@@ -236,7 +245,8 @@ function transactionStore(
 
 function emptyTransactions(): UseColadaTransactionsResult {
   return {
-    history: [], hasMore: true, isFetching: false,
+    history: [], hasMore: true, isFetching: false, loadFailed: false,
+    moreFailed: false, loadedBackTo: null,
     loadMore: async () => {}, refresh: async () => {},
   };
 }
@@ -254,6 +264,9 @@ function createTransactionStore(
     let pendingRequestEntries: HistoryEntry[] = [];
     let history: HistoryEntry[] = [];
     let isFetching = false;
+    // The last read of the first page failed; rows already loaded still win.
+    let headFailed = false;
+    let moreFailed = false;
     let hasMore = true;
     let offset = -pageSize;
     let refreshPending = false;
@@ -264,7 +277,11 @@ function createTransactionStore(
       history = keepIfSame(history, mergeTransactionSources({
         cocoHistory, receiveEntries, pendingRequestEntries,
       }));
-      publish({ history, loadMore, refresh, hasMore, isFetching });
+      const loadFailed = headFailed && cocoHistory.length === 0;
+      const loadedBackTo = cocoHistory.at(-1)?.createdAt ?? null;
+      publish({
+        history, loadMore, refresh, hasMore, isFetching, loadFailed, moreFailed, loadedBackTo,
+      });
     };
     const applyHistory = (next: HistoryEntry[], reason: string) => {
       const previous = cocoHistory;
@@ -319,6 +336,7 @@ function createTransactionStore(
         const supplements = fetchSupplements();
         // Refresh the head at any scroll depth without dropping older pages.
         const page = await fetchPage(0);
+        headFailed = !page;
         if (page && !cancelled) {
           if (offset <= 0) hasMore = page.length === pageSize;
           offset = Math.max(0, offset);
@@ -336,6 +354,8 @@ function createTransactionStore(
       const run = async () => {
         const nextOffset = offset + pageSize;
         const page = await fetchPage(nextOffset);
+        if (nextOffset === 0) headFailed = !page;
+        moreFailed = !page;
         if (page && !cancelled) {
           hasMore = page.length === pageSize;
           const seen = new Set<string>();
@@ -351,7 +371,27 @@ function createTransactionStore(
       };
       await run().finally(() => { if (!cancelled) setFetching(false); });
     };
-    const onHistory = () => void refresh();
+    // A refresh re-reads the first page only. Coco names the entry that
+    // changed, so a loaded row older than that page is read again on its own.
+    const rereadEntry = async (id: string) => {
+      try {
+        const raw = await manager.history.getHistoryEntryById(id);
+        if (!raw || cancelled) return;
+        const [fresh] = normalizeHistoryEntries([raw]);
+        applyHistory(cocoHistory.map((entry) => (entry.id === id ? fresh : entry)), "event");
+      } catch (err) {
+        logger.warn("history.transactions.entry_failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    };
+    const onHistory = (event?: { entry?: { id?: string } }) => {
+      void refresh();
+      const id = event?.entry?.id;
+      if (id && cocoHistory.findIndex((entry) => entry.id === id) >= pageSize) {
+        void rereadEntry(id);
+      }
+    };
     const onReceive = () => void fetchSupplements();
     manager.on("history:updated", onHistory);
     const receiveEvents = [
@@ -363,6 +403,7 @@ function createTransactionStore(
     void (async () => {
       const supplements = fetchSupplements();
       const page = await fetchPage(0);
+      headFailed = !page;
       if (page && !cancelled) {
         hasMore = page.length === pageSize;
         offset = 0;

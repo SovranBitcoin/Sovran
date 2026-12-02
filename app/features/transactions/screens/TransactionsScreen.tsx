@@ -25,7 +25,7 @@ import {
 import { MonthSelector } from '@/features/transactions/components/MonthSelector';
 import type { MonthItem } from '@/features/transactions/lib/months';
 import { HistoryEntry, SendHistoryEntry } from '@cashu/coco-core';
-import { useHistoryWithMelts } from '@/features/transactions/hooks/useHistoryWithMelts';
+import { useCompleteHistory } from '@/features/transactions/hooks/useCompleteHistory';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
@@ -40,10 +40,6 @@ import { pendingSweepOf, reclaimPendingSend } from '../lib/pendingSweep';
 import type { TransactionFilters } from '../components/TransactionsFilterContext';
 
 const MONTH_SELECTOR_HEIGHT = 48;
-
-// Most wallets fit in one read. The rest is read right after it, so every month
-// is offered and the list stops changing before anyone can tap a date.
-const HISTORY_PAGE_SIZE = 500;
 
 interface TransactionsScreenProps {
   /** The filters chosen in the filter flow; `status` picks the tab. */
@@ -109,17 +105,7 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
     }
   };
 
-  const { history, isFetching, loadMore, hasMore } = useHistoryWithMelts(HISTORY_PAGE_SIZE);
-
-  // Read on until it is all here. A page that brought nothing (a failed read)
-  // is not asked for again from here; reaching the end of the list retries it.
-  const requestedAtRef = useRef(0);
-  useEffect(() => {
-    if (isFetching || !hasMore || history.length <= requestedAtRef.current) return;
-    requestedAtRef.current = history.length;
-    log.info('transactions.history.load_more', { loaded: history.length });
-    void loadMore();
-  }, [isFetching, hasMore, loadMore, history.length]);
+  const { history, isFetching, loadMore, hasMore } = useCompleteHistory();
 
   // No month in the key: the active month changes as the user scrolls, and a
   // remount on every month change would reset the scroll position it tracks.

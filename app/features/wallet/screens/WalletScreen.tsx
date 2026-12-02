@@ -3,7 +3,8 @@ import { Platform, StyleSheet, useWindowDimensions, type View as RNView } from '
 import { usePullToAiRefreshControl } from '@/shared/blocks/PullToAiRefreshControl';
 
 import {
-  useHistoryWithMelts,
+  HistoryLoadRetry,
+  useMonthHistory,
   ReceivedThisMonth,
   SpentThisMonth,
   Transactions,
@@ -77,8 +78,10 @@ export function WalletScreen() {
   // ALL units, unfiltered: the transaction list is shared by every carousel
   // account, so switching accounts never reloads it — which was the
   // remaining content shift on commit (the list re-filtered and re-rendered
-  // exactly as the unit landed).
-  const { history, refresh } = useHistoryWithMelts(100);
+  // exactly as the unit landed). The newest page, read further back only when
+  // the month the charts total does not fit in it: this is the screen the app
+  // opens on, and all of history is not its to read.
+  const { history, refresh, coverage, retry } = useMonthHistory();
   const handlePullToAiRefresh = () => {
     void refresh();
   };
@@ -266,8 +269,15 @@ export function WalletScreen() {
               />
             </View>
             {/* A month of nothing is two empty charts. They appear with the
-                first payment. */}
-            {history.length > 0 ? (
+                first payment, once the whole month is read: part of a month
+                is not charted as its total. */}
+            {coverage === 'failed' ? (
+              <HistoryLoadRetry
+                title="Couldn't load this month's totals"
+                onRetry={() => void retry()}
+                testID="wallet-month-load-retry"
+              />
+            ) : history.length > 0 && coverage === 'complete' ? (
               <>
                 <SpentThisMonth history={history} unit={account.unit} />
                 <ReceivedThisMonth history={history} unit={account.unit} />

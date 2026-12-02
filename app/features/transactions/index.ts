@@ -43,3 +43,5 @@ export {
 } from './components/TransactionsFilterContext';
 export { useIsTransactionHistoryView } from './lib/transactionHistoryView';
 export { useHistoryWithMelts } from './hooks/useHistoryWithMelts';
+export { useMonthHistory } from './hooks/useCompleteHistory';
+export { HistoryLoadRetry } from './components/HistoryLoadRetry';

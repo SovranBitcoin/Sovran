@@ -336,9 +336,19 @@ export const Transactions = React.memo(
     const swapGroupsById = mockMode ? MOCK_SWAP_GROUPS : liveSwapGroups;
 
     const swapGroups = useMemo(() => {
-      if (account.unit === 'all') return Object.values(swapGroupsById);
-      return Object.values(swapGroupsById).filter((g) => g.unit === toRealUnit(account.unit));
-    }, [swapGroupsById, account.unit]);
+      const unit = account.unit === 'all' ? null : toRealUnit(account.unit);
+      // A mint's view keeps the swaps that moved money through that mint.
+      const touchesMint = (g: SwapGroup) =>
+        g.legs.some(
+          (leg) =>
+            leg.fromMintUrl === mintUrlFilter ||
+            leg.toMintUrl === mintUrlFilter ||
+            !!leg.chainPath?.includes(mintUrlFilter)
+        );
+      return Object.values(swapGroupsById).filter(
+        (g) => (!unit || g.unit === unit) && (mintUrlFilter === 'all' || touchesMint(g))
+      );
+    }, [swapGroupsById, account.unit, mintUrlFilter]);
     const isTestnutMint = useIsTestnutMint();
 
     // Grouped rows replace their legs, so they may only do so on the view that

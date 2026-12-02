@@ -18,7 +18,7 @@ import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { Screen as ScreenWrapper } from '@/shared/ui/composed/Screen';
 import { extractDomain } from '@/shared/lib/url';
 import { mintHistoryEntryExpired } from '@/shared/lib/utils';
-import { useHistoryWithMelts } from '@/features/transactions/hooks/useHistoryWithMelts';
+import { useCompleteHistory } from '@/features/transactions/hooks/useCompleteHistory';
 import { log, useLifecycleLogger } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import {
@@ -94,7 +94,7 @@ const ZAP_OPTIONS = {
 export function FiltersScreen() {
   useLifecycleLogger('FiltersScreen');
   const { trustedMints } = useMints();
-  const { history } = useHistoryWithMelts();
+  const { history, coverage } = useCompleteHistory();
   const isTestnutMint = useIsTestnutMint();
   // Every real account, plus the testnut accounts this wallet actually has.
   const { availableUnits } = useActiveUnit();
@@ -217,7 +217,11 @@ export function FiltersScreen() {
                 // The count is said aloud, not squeezed into half a row: beside
                 // Reset this slot holds about twelve characters.
                 text: 'Apply',
-                accessibilityLabel: `Apply filters, ${resultCount} results`,
+                // Only a count of all of history: a partial one is a wrong number.
+                accessibilityLabel:
+                  coverage === 'complete'
+                    ? `Apply filters, ${resultCount} results`
+                    : 'Apply filters',
                 variant: 'primary',
                 onPress: async () => handleApply(),
               },

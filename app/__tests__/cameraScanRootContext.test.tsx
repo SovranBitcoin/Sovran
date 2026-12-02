@@ -120,7 +120,7 @@ jest.mock('@/shared/blocks/PullToAiRefreshControl', () => ({
   usePullToAiRefreshControl: () => ({ refreshControl: null }),
 }));
 jest.mock('@/features/transactions', () => ({
-  useHistoryWithMelts: () => ({ history: [], refresh: jest.fn() }),
+  useMonthHistory: () => ({ history: [], refresh: jest.fn(), coverage: 'complete' }),
   ReceivedThisMonth: mockNothing,
   SpentThisMonth: mockNothing,
   Transactions: mockNothing,
