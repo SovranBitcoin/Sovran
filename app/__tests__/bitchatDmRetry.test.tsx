@@ -180,7 +180,10 @@ jest.mock('@/shared/stores/profile/ignoreStore', () => {
   const useFeedIgnoreStore = (selector: (s: ReturnType<typeof state>) => unknown) =>
     selector(state());
   useFeedIgnoreStore.getState = state;
-  return { useFeedIgnoreStore };
+  const { normalizeIgnoreHex } = jest.requireActual<
+    typeof import('@/shared/stores/profile/ignoreStore')
+  >('@/shared/stores/profile/ignoreStore');
+  return { useFeedIgnoreStore, normalizeIgnoreHex };
 });
 jest.mock('@/shared/hooks/useThemeColor', () => ({
   useThemeColor: (keys: string | readonly string[]) =>
