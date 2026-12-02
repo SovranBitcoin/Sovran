@@ -50,7 +50,10 @@ export function isOutgoingTransaction(entry: Pick<HistoryEntry, 'type'>): boolea
 }
 
 /** False when there is no payment request, or it does not decode. */
-export function mintHistoryEntryExpired(historyEntry: AnyMintHistoryEntry): boolean {
+export function mintHistoryEntryExpired(
+  historyEntry: AnyMintHistoryEntry,
+  currentTimeMs: number = Date.now()
+): boolean {
   if (!historyEntry.paymentRequest) {
     return false;
   }
@@ -63,12 +66,13 @@ export function mintHistoryEntryExpired(historyEntry: AnyMintHistoryEntry): bool
   const timestampSec = info.timestampSec ?? 0;
   const expiresAt = (timestampSec + expirySec) * 1000;
 
-  return Date.now() > expiresAt;
+  return currentTimeMs > expiresAt;
 }
 
 /** "expires in 14m 32s", or null with no expiry or once expired. */
 export function getMintHistoryEntryTimeUntilExpiry(
-  historyEntry: AnyMintHistoryEntry
+  historyEntry: AnyMintHistoryEntry,
+  currentTimeMs: number = Date.now()
 ): string | null {
   if (!historyEntry.paymentRequest) {
     return null;
@@ -82,7 +86,7 @@ export function getMintHistoryEntryTimeUntilExpiry(
   const timestampSec = info.timestampSec ?? 0;
   const expiresAt = (timestampSec + expirySec) * 1000;
 
-  return formatExpiryCountdown(Math.floor((expiresAt - Date.now()) / 1000));
+  return formatExpiryCountdown(Math.floor((expiresAt - currentTimeMs) / 1000));
 }
 
 /**

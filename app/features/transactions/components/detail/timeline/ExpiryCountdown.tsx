@@ -57,9 +57,9 @@ export function getExpiryBadgeText(
     historyEntry.type === 'mint' &&
     !isOnchainMint &&
     String(historyEntry.state) === MintQuoteState.UNPAID &&
-    !mintHistoryEntryExpired(historyEntry)
+    !mintHistoryEntryExpired(historyEntry, currentTime)
   ) {
-    const expiryInfo = getMintHistoryEntryTimeUntilExpiry(historyEntry);
+    const expiryInfo = getMintHistoryEntryTimeUntilExpiry(historyEntry, currentTime);
     if (expiryInfo) return expiryInfo;
   }
 
