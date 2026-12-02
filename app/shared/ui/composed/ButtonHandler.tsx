@@ -79,7 +79,8 @@ async function runMenuItemAction(button: ButtonHandlerButton): Promise<void> {
 // The inner shared `Button` already routes its onPress through
 // `useSingleFlight`, so a rapid second tap is dropped before reaching
 // this wrapper. We track the in-flight button by its visible-array index
-// so siblings keep their own visual state while one action runs.
+// so siblings keep their own visual state while one action runs. A failure
+// reaches the user as the error popup, as it does behind the dots.
 async function runButtonAction(
   button: ButtonHandlerButton,
   idx: number,
@@ -94,6 +95,7 @@ async function runButtonAction(
       testID: button.testID,
       error: error instanceof Error ? error.message : String(error),
     });
+    generalErrorPopup();
   } finally {
     setLoadingIdx((current) => (current === idx ? null : current));
   }

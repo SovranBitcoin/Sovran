@@ -66,6 +66,7 @@ import {
 import { actionMenuSheet } from '@/shared/lib/popup/popups/actionMenuSheet';
 import { usePopupStore } from '@/shared/stores/runtime/popupStore';
 import { log } from '@/shared/lib/logger';
+import { generalErrorPopup } from '@/shared/lib/popup/popups/generalError';
 
 export interface ActionMenuVariant {
   /** Stable id — e.g. 'text' | 'emoji' | 'ecash' | 'lightning' | 'offlineEcash' | 'onchain'. */
@@ -132,7 +133,26 @@ interface ActionMenuButtonProps {
 
 const MENU_WIDTH = 260;
 
-/** Map a variant to an `actionMenuPopup` item, wrapping onPress error logging. */
+/** Run a variant; the menu has closed by the time it fails, so a failure
+ *  reaches the user as the error popup. */
+async function runVariant(
+  v: ActionMenuVariant,
+  testID: string | undefined,
+  event = 'ui.action_menu.menu_action_failed'
+): Promise<void> {
+  try {
+    await v.onPress();
+  } catch (error) {
+    log.error(event, {
+      testID,
+      variantId: v.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    generalErrorPopup();
+  }
+}
+
+/** Map a variant to an `actionMenuPopup` item. */
 function toActionMenuItem(v: ActionMenuVariant, rootTestID: string | undefined): ActionMenuItem {
   const itemTestID = v.testID ?? `${rootTestID ?? 'action-menu-button'}-menu-${v.id}`;
   return {
@@ -145,17 +165,7 @@ function toActionMenuItem(v: ActionMenuVariant, rootTestID: string | undefined):
     variant: v.isDestructive ? 'dangerous' : undefined,
     isCaution: v.isCaution,
     testID: itemTestID,
-    onPress: async () => {
-      try {
-        await v.onPress();
-      } catch (error) {
-        log.error('ui.action_menu.menu_action_failed', {
-          testID: itemTestID,
-          variantId: v.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
+    onPress: () => runVariant(v, itemTestID),
   };
 }
 
@@ -227,15 +237,7 @@ export function ActionMenuButton({
 
   const handlePrimaryPress = useCallback(async () => {
     if (!defaultVariant || primaryDisabled) return;
-    try {
-      await defaultVariant.onPress();
-    } catch (error) {
-      log.error('ui.action_menu.primary_action_failed', {
-        testID,
-        variantId: defaultVariant.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    await runVariant(defaultVariant, testID, 'ui.action_menu.primary_action_failed');
   }, [defaultVariant, primaryDisabled, testID]);
 
   const primaryIconNode = icon ? <Icon name={icon} size={18} /> : undefined;
@@ -424,17 +426,7 @@ function MenuPopover({
                 onPress={() => {
                   if (v.isDisabled) return;
                   onClose();
-                  void (async () => {
-                    try {
-                      await v.onPress();
-                    } catch (error) {
-                      log.error('ui.action_menu.menu_action_failed', {
-                        testID: itemTestID,
-                        variantId: v.id,
-                        error: error instanceof Error ? error.message : String(error),
-                      });
-                    }
-                  })();
+                  void runVariant(v, itemTestID);
                 }}>
                 <SheetMenuRowContent
                   singleLineTitle={false}

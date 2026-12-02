@@ -179,6 +179,53 @@ describe('menu action failure containment', () => {
     expect(mockGeneralError).toHaveBeenCalledTimes(1);
   });
 
+  it('tells the user when an inline footer button action fails', async () => {
+    let renderer: TestRenderer.ReactTestRenderer;
+    const failingCopy = jest.fn(async () => {
+      throw new Error('mint unreachable');
+    });
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <ButtonHandler
+          buttons={[{ testID: 'copy', text: 'Copy', variant: 'primary', onPress: failingCopy }]}
+        />
+      );
+    });
+    await act(async () => {
+      await findByTestID(renderer!, 'copy').props.onPress();
+    });
+    expect(failingCopy).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith('ui.button_handler.action_failed', {
+      testID: 'copy',
+      error: 'mint unreachable',
+    });
+    expect(mockGeneralError).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the user when the primary half of a split button fails', async () => {
+    let renderer: TestRenderer.ReactTestRenderer;
+    const failingDefault = jest.fn(async () => {
+      throw new Error('mint unreachable');
+    });
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <ActionMenuButton
+          label="Next"
+          testID="amount-next"
+          variants={[{ id: 'lightning', label: 'as Lightning', onPress: failingDefault }]}
+        />
+      );
+    });
+    await act(async () => {
+      const primary = renderer!.root.findAll(
+        (node) => node.props.testID === 'amount-next' && typeof node.props.onPress === 'function'
+      )[0]!;
+      await primary.props.onPress();
+    });
+    expect(failingDefault).toHaveBeenCalledTimes(1);
+    expect(mockGeneralError).toHaveBeenCalledTimes(1);
+  });
+
   it('asks the overflow sheet to start an action only after it has closed, when the action says so', async () => {
     let renderer: TestRenderer.ReactTestRenderer;
     await act(async () => {
@@ -306,6 +353,8 @@ describe('menu action failure containment', () => {
       variantId: 'emoji',
       error: 'variant failed',
     });
+    // The popover has closed: the failure reaches the user.
+    expect(mockGeneralError).toHaveBeenCalledTimes(1);
   });
 
   it('routes the default popover through the global host on Android (no inline Menu)', async () => {
@@ -363,6 +412,7 @@ describe('menu action failure containment', () => {
         variantId: 'emoji',
         error: 'variant failed',
       });
+      expect(mockGeneralError).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: original });
     }

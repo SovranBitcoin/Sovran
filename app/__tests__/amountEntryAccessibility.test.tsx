@@ -23,6 +23,7 @@ jest.mock('@/shared/hooks/useThemeColor', () => ({
 jest.mock('@/shared/lib/logger', () => ({
   cashuLog: { debug: jest.fn(), info: jest.fn() },
 }));
+jest.mock('@/shared/lib/popup/popups/generalError', () => ({ generalErrorPopup: jest.fn() }));
 jest.mock('@/shared/ui/composed/AmountFormatter', () => ({
   AMOUNT_FONT_FAMILY: { heavy: 'MonaSans-Black' },
   AmountFormatter: () => null,
