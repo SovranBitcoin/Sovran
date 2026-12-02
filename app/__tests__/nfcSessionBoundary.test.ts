@@ -265,6 +265,18 @@ describe('reading a payment request', () => {
     await expect(adapter.writeToken(TOKEN)).rejects.toMatchObject({ code: 'TAG_LOST' });
     expect(native.cancelTechnologyRequest).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses a token too large to write back before sending anything', async () => {
+    mockTag.current = terminalWith(CREQ);
+    const adapter = createNfcAdapter();
+    await adapter.readPaymentRequest();
+    mockTag.current.log = [];
+
+    await expect(adapter.writeToken('x'.repeat(70_000))).rejects.toMatchObject({
+      code: 'NDEF_TOO_LARGE',
+    });
+    expect(mockTag.current.log).toEqual([]);
+  });
 });
 
 describe('a payment machine tap over the adapter', () => {
@@ -381,6 +393,14 @@ describe('writing a token to a tag', () => {
     mockTag.current.cc = cc({ maxNdef: 64 });
     await expect(writeTokenToNFC(TOKEN)).rejects.toMatchObject({ code: 'TAG_TOO_SMALL' });
     expect(mockTag.current.log.some((l) => l.startsWith('UPDATE'))).toBe(false);
+  });
+
+  it('refuses a token too large for any tag before asking for one', async () => {
+    await expect(writeTokenToNFC('x'.repeat(70_000))).rejects.toMatchObject({
+      code: 'NDEF_TOO_LARGE',
+    });
+    expect(native.requestTechnology).not.toHaveBeenCalled();
+    expect(mockTag.current.log).toEqual([]);
   });
 
   it('writes without checks to a tag with no capability container', async () => {

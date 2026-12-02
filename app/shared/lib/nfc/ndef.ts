@@ -58,6 +58,14 @@ export function buildTextNdef(text: string, opts?: { lang?: string }): number[] 
   }
 
   const nlen = recordHeader.length;
+  // NLEN, the file size a tag states and every write offset are two bytes: a
+  // longer file would be written with a wrapped length over its own start.
+  if (nlen + 2 > 0xffff) {
+    throw new NfcError(
+      `Too large to write over NFC: ${nlen + 2} bytes, and the most is 65535.`,
+      'NDEF_TOO_LARGE'
+    );
+  }
   nfcLog.debug('nfc.ndef.build_complete', { totalBytes: nlen + 2, nlen });
   return [(nlen >> 8) & 0xff, nlen & 0xff, ...recordHeader];
 }
