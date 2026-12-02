@@ -161,4 +161,23 @@ describe('createNutzapProfileResolver', () => {
     await resolve(IDENTITY);
     expect(getMock).toHaveBeenCalledTimes(2);
   });
+
+  it('a lookup still out when the payment context is cleared fills nothing afterwards', async () => {
+    const answers: ((event: unknown) => void)[] = [];
+    const { resolve, getMock } = resolverOver(
+      () => new Promise((settle) => answers.push(settle)) as never
+    );
+    const stale = resolve(IDENTITY);
+    clearNutzapProfileCache();
+    const fresh = resolve(IDENTITY);
+    expect(getMock).toHaveBeenCalledTimes(2);
+    answers[1](null);
+    await fresh;
+    answers[0](nutzapInfoEvent([['pubkey', `02${WALLET_KEY_X}`]]));
+    await stale;
+
+    getMock.mockResolvedValue(null);
+    await expect(resolve(IDENTITY)).resolves.toMatchObject({ source: 'identityFallback' });
+    expect(getMock).toHaveBeenCalledTimes(3);
+  });
 });

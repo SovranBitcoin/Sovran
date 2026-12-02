@@ -125,9 +125,14 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
   });
   registerAccountScoped(
     `plaintext-cache:${opts.storagePrefix}`,
-    () => {
+    async () => {
+      // Save the last debounce window first: each scope writes only its own key.
       for (const state of scopes.values()) {
         if (state.flushTimer) clearTimeout(state.flushTimer);
+        state.flushTimer = null;
+        if (state.dirty || state.dirtyNeg) await flush(state).catch(() => undefined);
+      }
+      for (const state of scopes.values()) {
         state.memory.clear();
         state.negative.clear();
         state.dirty = false;

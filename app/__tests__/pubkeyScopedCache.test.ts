@@ -16,6 +16,7 @@ import {
   removePlaintextCaches,
 } from '@/shared/lib/cache/createPubkeyScopedCache';
 import type { Logger } from '@/shared/lib/logger';
+import { accountHolders } from '@/shared/lib/account/accountRegistry';
 
 const mockDisk = new Map<string, string>();
 
@@ -47,6 +48,7 @@ function makeCache(extra: { maxEntries?: number; maxNegEntries?: number; neg?: b
   });
   return {
     cache,
+    holder: () => accountHolders.find((h) => h.name === `plaintext-cache:${prefix}`)!,
     key: (scope: string) => `${prefix}:${scope}`,
     negKey: (scope: string) => `${prefix}-neg:${scope}`,
   };
@@ -246,6 +248,21 @@ test('without a negative prefix failed keys are never remembered', () => {
   const { cache } = makeCache({ neg: false });
   cache.markFailed(ALICE, 'bad');
   expect(cache.isKnownFailed(ALICE, 'bad')).toBe(false);
+});
+
+test('a switch saves what was decrypted in the last debounce window before dropping it', async () => {
+  const { cache, holder, key, negKey } = makeCache();
+  cache.put(ALICE, 'event-1', 'just decrypted');
+  cache.markFailed(ALICE, 'bad-1');
+
+  await holder().dispose();
+
+  expect(onDisk(key(ALICE))).toEqual({
+    'event-1': { value: 'just decrypted', cachedAt: 1_000_000 },
+  });
+  expect(onDisk(negKey(ALICE))).toEqual({ 'bad-1': 1_000_000 });
+  expect(holder().inspect!()).toBe(true);
+  expect(cache.get(ALICE, 'event-1')).toBeUndefined();
 });
 
 test('clear empties memory, cancels the pending save and removes both blobs', async () => {

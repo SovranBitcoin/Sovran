@@ -53,6 +53,9 @@ const cache = new Map<string, CacheEntry>();
  */
 const inflight = new Map<string, Promise<NutzapProfile>>();
 
+/** Bumped on every clear, so a lookup that was out when it happened caches nothing. */
+let generation = 0;
+
 /**
  * Drop everything we know about where people want ecash locked.
  *
@@ -61,10 +64,11 @@ const inflight = new Map<string, Promise<NutzapProfile>>();
  * identity's payment intent into another's.
  */
 export function clearNutzapProfileCache(): void {
+  generation += 1;
+  inflight.clear();
   if (cache.size === 0) return;
   nostrLog.info('nostr.nutzapProfile.cacheCleared', { entries: cache.size });
   cache.clear();
-  inflight.clear();
 }
 
 function readCache(pubkey: string, now: number): NutzapProfile | null {
@@ -101,6 +105,7 @@ export function createNutzapProfileResolver(deps: {
 }): (pubkeyHex: string) => Promise<NutzapProfile> {
   const clock = deps.now ?? (() => Date.now());
   async function lookup(pubkeyHex: string): Promise<NutzapProfile> {
+    const startedIn = generation;
     const pool = deps.openPool();
     let profile: NutzapProfile;
     try {
@@ -127,7 +132,9 @@ export function createNutzapProfileResolver(deps: {
       pool.destroy();
     }
     // A timeout/absence is not evidence that the identity key is the wallet key.
-    if (profile.source === 'nutzapInfo') writeCache(pubkeyHex, profile, clock());
+    if (profile.source === 'nutzapInfo' && startedIn === generation) {
+      writeCache(pubkeyHex, profile, clock());
+    }
     return profile;
   }
 
@@ -140,7 +147,7 @@ export function createNutzapProfileResolver(deps: {
     // resolve to the identity fallback), so the entry is cleared on settle
     // purely to bound the map.
     const started = lookup(pubkeyHex).finally(() => {
-      inflight.delete(pubkeyHex);
+      if (inflight.get(pubkeyHex) === started) inflight.delete(pubkeyHex);
     });
     inflight.set(pubkeyHex, started);
     return started;
@@ -172,6 +179,7 @@ export function prefetchNutzapProfile(pubkeyHex: string | undefined | null): voi
 registerAccountScoped(
   'nostr.nutzap-profile-cache',
   () => {
+    generation += 1;
     cache.clear();
     inflight.clear();
   },
