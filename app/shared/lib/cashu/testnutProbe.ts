@@ -1,14 +1,8 @@
 /**
- * Local NUT-04 testnut detector — replaces nagg's server-side unpaid-quote probe.
- *
- * A testnut / FakeWallet mint marks an unpaid 1-unit NUT-04 bolt11 mint quote
- * as PAID without anyone ever paying the Lightning invoice (either immediately
- * on POST or within ~1–2 seconds on GET). A real mainnet Lightning mint leaves
- * an unpaid invoice in state UNPAID.
- *
- * Known testnut hosts (`testnut.cashu.space`, `*.testnut.cashu.space`) are
- * recognized synchronously even before the first probe finishes, so test funds
- * never briefly merge into real accounts on cold boot.
+ * Local test-mint detector. A FakeWallet mint marks an unpaid 1-unit NUT-04
+ * bolt11 quote PAID without anyone paying it (at once or within ~1–2 s), and a
+ * mint on testnet, signet or regtest hands out an invoice for that network.
+ * A real mainnet Lightning mint does neither.
  */
 import { z } from 'zod';
 import { parseWith } from '@sovranbitcoin/schemas';
@@ -33,6 +27,7 @@ const KeysetsSchema = z.looseObject({
 
 const QuoteSchema = z.looseObject({
   quote: z.string().optional(),
+  request: z.string().optional().catch(undefined),
   state: z.string().optional(),
   paid: z.boolean().optional(),
 });
@@ -41,6 +36,12 @@ const parseKeysets = parseWith(KeysetsSchema, 'mint/v1/keysets');
 const parseQuote = parseWith(QuoteSchema, 'mint/v1/mint/quote/bolt11');
 
 type QuotePayload = z.infer<typeof QuoteSchema>;
+
+/** An invoice for testnet, signet or regtest (`lntb`, `lntbs`, `lnbcrt`) is test money. */
+const forTestNetwork = (invoice = '') =>
+  /^ln(?!bc(\d|$))[a-z]+(\d+[munp]?)?$/.test(
+    invoice.slice(0, invoice.lastIndexOf('1')).toLowerCase()
+  );
 
 function interpretQuoteState(payload: QuotePayload): boolean | null {
   if (payload.paid === true) return true;
@@ -97,10 +98,9 @@ interface ProbeMintTestnutOptions {
 }
 
 /**
- * Probe a single mint locally via NUT-04:
- * - Returns `true` if known testnut host or unpaid 1-unit quote turns PAID.
- * - Returns `false` if unpaid quote remains UNPAID after the check delay.
- * - Returns `null` if the mint is unreachable, aborted, or unsupported.
+ * Probe one mint via NUT-04: `true` for a known testnut host, a test-network
+ * invoice or an unpaid quote that turns PAID; `false` if it stays UNPAID;
+ * `null` if the mint is unreachable, aborted or unsupported.
  */
 export async function probeMintTestnut(
   mintUrl: string,
@@ -129,7 +129,7 @@ export async function probeMintTestnut(
   if (created.isErr()) return null;
 
   const immediate = interpretQuoteState(created.value);
-  if (immediate === true) return true;
+  if (immediate === true || forTestNetwork(created.value.request)) return true;
 
   const quoteId = created.value.quote;
   if (!quoteId) return immediate;

@@ -64,6 +64,49 @@ describe('probeMintTestnut', () => {
     );
   });
 
+  it.each([
+    ['signet', 'lntbs10n1pjq8xyzpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq'],
+    ['testnet', 'lntb10n1pjq8xyzpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq'],
+    ['regtest', 'lnbcrt10n1pjq8xyzpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq'],
+    ['an amountless regtest invoice', 'LNBCRT1PJQ8XYZPP5QQQSYQCYQ5RQWZQFQQQSYQCYQ5RQWZQFQYPQ'],
+  ])(
+    'knows a mint whose invoice is for %s as a test mint, without waiting',
+    async (_n, request) => {
+      mockFetchJson
+        .mockImplementationOnce(async (_url, parse) =>
+          parse({ keysets: [{ id: '01sat', unit: 'sat', active: true }] })
+        )
+        .mockImplementationOnce(async (_url, parse) =>
+          parse({ quote: 'q-test', state: 'UNPAID', request })
+        );
+
+      await expect(probeMintTestnut('https://signet.example.com', { delayMs: 0 })).resolves.toBe(
+        true
+      );
+      expect(mockFetchJson).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('does not take a mainnet invoice, or one it cannot read, as a sign of a test mint', async () => {
+    for (const request of [
+      'lnbc10n1pjq8xyzpp5qqqsyqcyq5rqwzqfqypq',
+      'lnbc1pjq8xyzpp5qq',
+      'nonsense',
+    ]) {
+      mockFetchJson
+        .mockImplementationOnce(async (_url, parse) =>
+          parse({ keysets: [{ id: '01sat', unit: 'sat', active: true }] })
+        )
+        .mockImplementationOnce(async (_url, parse) =>
+          parse({ quote: 'q-real', state: 'UNPAID', request })
+        )
+        .mockImplementationOnce(async (_url, parse) => parse({ quote: 'q-real', state: 'UNPAID' }));
+      await expect(probeMintTestnut('https://real.example.com', { delayMs: 0 })).resolves.toBe(
+        false
+      );
+    }
+  });
+
   it('classifies a real mainnet mint whose unpaid quote stays UNPAID as false', async () => {
     mockFetchJson
       .mockImplementationOnce(async (_url, parse) =>

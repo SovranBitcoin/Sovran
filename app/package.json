@@ -63,9 +63,9 @@
   "dependencies": {
     "@bacons/apple-targets": "^4.0.6",
     "@cashu/cashu-ts": "5.0.0-rc.4",
-    "@cashu/coco-core": "0.0.0-nightly-20261120132306-58abfae",
-    "@cashu/coco-expo-sqlite": "0.0.0-nightly-20261120132306-58abfae",
-    "@cashu/coco-react": "0.0.0-nightly-20261120132306-58abfae",
+    "@cashu/coco-core": "0.0.0-nightly-20261201121507-540cb2f",
+    "@cashu/coco-expo-sqlite": "0.0.0-nightly-20261201121507-540cb2f",
+    "@cashu/coco-react": "0.0.0-nightly-20261201121507-540cb2f",
     "@expo/ui": "~56.0.26",
     "@gandlaf21/bc-ur": "^1.1.12",
     "@noble/curves": "2.3.0",

@@ -4,12 +4,7 @@ import { SquircleView } from '@/shared/ui/primitives/SquircleView';
 import Animated from 'react-native-reanimated';
 
 import { Pressable } from '@/shared/ui/primitives/Pressable';
-import {
-  DEFAULT_SIZE,
-  usePublishAnchorInWindow,
-  useQRButtonAnchorRegistration,
-  useQRButtonChrome,
-} from './QRButton.shared';
+import { DEFAULT_SIZE, useQRButtonAnchor, useQRButtonChrome } from './QRButton.shared';
 import type { QRButtonProps } from './QRButton.shared';
 import { QRButtonFace, QRButtonGlyph } from './QRButtonFace';
 
@@ -27,12 +22,7 @@ export function QRButton(props: QRButtonProps): React.ReactElement {
     pressFeedback,
   } = useQRButtonChrome(size);
 
-  // Android's UI-thread measurement can report pageX/pageY in a different
-  // space than the root view during boot on devices with variable system
-  // nav bars. The splash morph consumes window coordinates, so keep this
-  // path on measureInWindow only.
-  const publishAnchor = usePublishAnchorInWindow(animatedRef, borderRadius);
-  useQRButtonAnchorRegistration(publishAnchor);
+  const publishAnchor = useQRButtonAnchor(animatedRef, borderRadius);
 
   return (
     <>

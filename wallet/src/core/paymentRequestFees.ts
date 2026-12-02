@@ -70,7 +70,7 @@ export async function assertPaymentRequestFeesSupported(
   const keysets = knownKeysets.filter(
     (keyset) => (keyset.unit || "sat").toLowerCase() === requestUnit,
   );
-  // Coco 58abfae excludes BLS keysets from stored and refreshed Send metadata,
+  // Coco 540cb2f excludes BLS keysets from stored and refreshed Send metadata,
   // then chooses the cheapest active, verified hex keyset for this exact unit.
   if (requiresPreV3Keyset && !keysets.some((k) => hasVerifiedPreV3Keys(k, requestUnit))) {
     throw new AuthoredError("This locked request needs an active pre-v3 keyset for its unit.");

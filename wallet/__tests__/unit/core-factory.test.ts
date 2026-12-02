@@ -80,7 +80,7 @@ function createMockManager() {
       return () => eventHandlers.get(event)?.delete(handler);
     }),
     // Changed on 2026-11-28 with the owner's approval: the fake offered notes
-    // as `proofService.getReadyProofs`, which the pinned Coco (58abfae) does
+    // as `proofService.getReadyProofs`, which the pinned Coco does
     // not have. It now offers the read Coco has and the wallet uses,
     // `proofRepository.getAvailableProofs`, reached by the same cast.
     proofRepository: {

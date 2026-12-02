@@ -132,7 +132,7 @@ function RowStatPill({
   );
 }
 
-/** Stable columns for progressively enriched people, with a full domain line at large text sizes. */
+/** Domain, shield, followers: packed from the left. A long domain truncates; numbers never do. */
 export function PersonSearchStats({
   stats,
   nip05,
@@ -148,15 +148,15 @@ export function PersonSearchStats({
   ) : null;
   const statsLine =
     stats.length || (domain && !stacked) ? (
-      <HStack className="mt-0.5 gap-1">
-        {!stacked && <View className="min-w-0 flex-1">{domain}</View>}
+      <HStack className="mt-0.5 gap-3">
+        {!stacked && domain && <View className="min-w-0 shrink">{domain}</View>}
         {[STAT_ICONS.reputation, STAT_ICONS.followers].map((icon) => {
           const stat = stats.find((item) => item.icon === icon);
-          return (
-            <View key={icon} className={stacked ? 'min-w-0 flex-1' : 'w-1/5 min-w-0'}>
-              {stat && <RowStatPill stat={stat} singleLine />}
+          return stat ? (
+            <View key={icon} className="shrink-0">
+              <RowStatPill stat={stat} singleLine />
             </View>
-          );
+          ) : null;
         })}
       </HStack>
     ) : loading ? (

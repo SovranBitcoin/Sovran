@@ -1,4 +1,5 @@
-import { Platform, StyleSheet, useWindowDimensions } from 'react-native';
+import { useLayoutEffect, useRef } from 'react';
+import { Platform, StyleSheet, useWindowDimensions, type View as RNView } from 'react-native';
 import { usePullToAiRefreshControl } from '@/shared/blocks/PullToAiRefreshControl';
 
 import {
@@ -14,6 +15,8 @@ import { MessageEcashToReview } from '@/features/payments/components/MessageEcas
 import { hasFeature } from '@/shared/config/features';
 import { BitcoinNearYou } from '@/features/wallet/components/BitcoinNearYou';
 import { BootEntrance } from '@/shared/ui/composed/BootEntrance';
+import { setQRButtonFrame } from '@/shared/lib/qrButtonAnchor';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { LayoutDebugWrapper } from '@/shared/ui/composed/LayoutDebugWrapper';
 import { HomeTop } from '@/features/wallet/home/HomeLayouts';
 import type { HomeActions } from '@/features/wallet/home/types';
@@ -46,6 +49,15 @@ export function WalletScreen() {
   useBackgroundConfig({ blurMode: 'partial' });
 
   const { height: windowHeight } = useWindowDimensions();
+  // The boot splash docks on the QR button, measured within the top of the scroll content.
+  const headerHeight = useHeaderHeight();
+  const topRef = useRef<RNView>(null);
+  useLayoutEffect(() => {
+    const node = topRef.current;
+    if (!node) return;
+    setQRButtonFrame({ node, insetTop: Platform.OS === 'ios' ? headerHeight : null });
+    return () => setQRButtonFrame(null);
+  }, [headerHeight]);
   // Phone-dimension floor for the balance region. It grows naturally with its
   // contents (PENDING/RESERVED/REDEEMING pills) above this minimum so nothing
   // clips, and stays balanced when empty. The boot-splash → QR morph remeasures
@@ -223,7 +235,7 @@ export function WalletScreen() {
         <Log name="WalletScreen" style={styles.screen}>
           <WalletGradientOverlay store={contentHeight} />
 
-          <View style={styles.topArea}>
+          <View ref={topRef} collapsable={false} style={styles.topArea}>
             <HomeTop
               actions={actions}
               balance={<Account minHeight={minBalanceHeight} />}

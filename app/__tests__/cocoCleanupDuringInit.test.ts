@@ -273,7 +273,6 @@ describe('background start-up and a teardown', () => {
     const wallet = {
       use: jest.fn(),
       ensureSubscriptions: jest.fn().mockResolvedValue(undefined),
-      requeuePaidMintQuotes: jest.fn().mockResolvedValue({ requeued: [] }),
       dispose: jest.fn().mockResolvedValue(undefined),
     };
     openAs(wallet);

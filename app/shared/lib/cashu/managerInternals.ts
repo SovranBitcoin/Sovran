@@ -70,7 +70,7 @@ function internals(manager: Manager): ManagerInternals {
 }
 
 /**
- * Coco 58abfae8 has one factory for local setup and network recovery. Its
+ * Coco 540cb2f has one factory for local setup and network recovery. Its
  * owner selection is fixed at construction, and disabling owners still runs
  * startup recovery. Split the pinned startup sequence here so recovery and
  * automatic claims can wait for Sovran's restore gate. Keep this adapter in

@@ -1,6 +1,6 @@
 # Coco offline exact send patch
 
-`ops.send.prepare` in Coco `master` (58abfae) refreshes mint data once the
+`ops.send.prepare` in Coco `master` (540cb2f) refreshes mint data once the
 stored copy is older than five minutes and throws `MintFetchError` when the
 mint is unreachable. Sending proofs the wallet already holds creates no
 outputs and needs nothing from the mint, so without this patch an exact send
@@ -55,7 +55,7 @@ today's choice and the figure shown for it.
 ## Source
 
 [`sources/coco-core/0001-offline-exact-send.patch`](sources/coco-core/0001-offline-exact-send.patch)
-is the change as a commit on Coco `master` 58abfae, with its unit tests, docs
+is the change as a commit on Coco `master` 540cb2f, with its unit tests, docs
 and changeset. It is [cashubtc/coco#533](https://github.com/cashubtc/coco/pull/533)
 (open, unreviewed on 2026-11-28) rebased without conflict. Review that file,
 not the bundle diff.
@@ -70,6 +70,10 @@ not the bundle diff.
    published names and rewrite the references to them.
 3. `bun patch @cashu/coco-core`, copy the patched `dist/` in,
    `bun patch --commit node_modules/@cashu/coco-core --patches-dir app/patches`.
+   Before copying, check `stat -c %h node_modules/@cashu/coco-core/dist/index.js`
+   prints `1`. Bun installs are hard links into one cache shared by every
+   checkout on the machine, so writing through a link rewrites the installed
+   Coco of all of them (this happened on 2026-12-01).
 4. Update the digests in `app/__tests__/cocoCoreUnmodified.test.ts`: the
    SHA-256 of the patch file (`PATCH_SHA256`) and of every file it changes as
    installed (`PATCHED_FILE_SHA256`), taken after
@@ -90,7 +94,7 @@ the app whatever this patch did. A read that fails is now reported as "notes
 unavailable", and `wallet/__tests__/integration/coco-internals-shape.test.ts`
 fails by name if an upgrade moves the internal.
 
-Built on 2026-11-28 with 2,512 Coco unit tests passing.
+Built on 2026-12-01 with 2,513 Coco unit tests passing.
 `wallet/__tests__/integration/offline-send-stale-mint.test.ts` runs the app's
 send against the installed bundle with a dead network,
 `offline-send-held-notes.test.ts` runs it from the notes the real tracker

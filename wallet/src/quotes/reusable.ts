@@ -55,7 +55,7 @@ function isUnexpired(expiry: number | null, nowSeconds: number): boolean {
   // with the same meaning for reusable offers (observed in the field:
   // bolt12 quotes with expiry 0) — treating 0 as a 1970 timestamp made the
   // standing offer "eternally expired" and rotated the QR on every open.
-  // Coco (58abfae) watches and claims a pending mint quote whatever its
+  // Coco (540cb2f) watches and claims a pending mint quote whatever its
   // expiry, so this rule only decides what the wallet shows and keeps.
   return expiry === null || expiry <= 0 || expiry > nowSeconds;
 }
