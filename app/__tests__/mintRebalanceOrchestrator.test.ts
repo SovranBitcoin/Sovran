@@ -27,6 +27,10 @@ jest.mock('@/shared/lib/logger', () => {
   };
   return new Proxy(named, { get: (target, key: string) => (key in target ? target[key] : log) });
 });
+// A transfer Lightning cannot route reads the mints' audits, on the first run too.
+jest.mock('@/shared/lib/getDiscoveredMintMetadata', () => ({
+  getDiscoveredMintMetadata: jest.fn(),
+}));
 jest.mock('@/shared/stores/profile/swapTransactionsStore', () => ({
   useSwapTransactionsStore: { getState: () => mockTransactions },
 }));
@@ -38,8 +42,8 @@ jest.mock('@/shared/stores/runtime/swapStatusStore', () => ({
 }));
 jest.mock('@/features/mint/components/rebalance', () => ({
   MIN_FEE_RESERVE: 5,
-  buildSwapGraph: jest.fn(),
-  pickIntermediaryPath: jest.fn(),
+  buildSwapGraph: jest.fn(() => new Map()),
+  pickIntermediaryPath: jest.fn(() => ({ path: null, reason: '' })),
   addLocalHistoryEdges: jest.fn(),
   getLocalCandidatesForDestination: () => mockLocalCandidates,
   releaseTrustWindow: (...args: unknown[]) => mockReleaseTrust(...args),

@@ -47,8 +47,8 @@ jest.mock('@/shared/stores/runtime/swapStatusStore', () => ({
 // helpers and quote preparation wrappers still execute against the fake manager.
 jest.mock('@/features/mint/components/rebalance', () => ({
   MIN_FEE_RESERVE: 5,
-  buildSwapGraph: jest.fn(),
-  pickIntermediaryPath: jest.fn(),
+  buildSwapGraph: jest.fn(() => new Map()),
+  pickIntermediaryPath: (...args: unknown[]) => mockPickPath(...args),
   addLocalHistoryEdges: jest.fn(),
   getLocalCandidatesForDestination: () => mockLocalCandidates,
   releaseTrustWindow: (...args: unknown[]) => mockReleaseTrust(...args),
@@ -58,6 +58,7 @@ jest.mock('@/features/mint/components/rebalance', () => ({
 const SOURCE = 'https://source.example';
 const DESTINATION = 'https://destination.example';
 const mockReleaseTrust = jest.fn().mockResolvedValue({ stranded: [], untrustErrors: [] });
+const mockPickPath = jest.fn((..._args: unknown[]) => ({ path: null, reason: '' }));
 let mockLocalCandidates: string[] = [];
 const mockTransactions = {
   groups: {},
@@ -504,6 +505,19 @@ test('a run aborted by a wallet change ends its group as cancelled, and says its
   expect(mockStatus.complete).not.toHaveBeenCalled();
   expect(mockStatus.fail).not.toHaveBeenCalled();
   expect(result.current.runStatus).toBe('cancelled');
+});
+
+test('the first run searches the auditor graph for a transfer Lightning could not route', async () => {
+  failNextMelt();
+  const { result } = mount();
+  await act(async () => result.current.handleStart());
+  await finishRun();
+
+  expect(result.current.stepStates['step-1'].status).toBe('failed');
+  expect(mockPickPath).toHaveBeenCalledTimes(1);
+  expect(mockPickPath).toHaveBeenCalledWith(
+    expect.objectContaining({ from: SOURCE, to: DESTINATION })
+  );
 });
 
 test('retry-failed runs a failed step again', async () => {

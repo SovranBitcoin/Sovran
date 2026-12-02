@@ -27,9 +27,11 @@ type EdgeStats = {
   lastTs: number;
   /** Whether the most recent swap was OK. */
   lastOk: boolean;
-  /** Average fee of successful swaps (sats). */
+  /** Successful swaps whose fee and time are known: the two averages are over these. */
+  measuredCount: number;
+  /** Average fee of those swaps (sats). */
   avgFee: number;
-  /** Average time taken of successful swaps (ms). */
+  /** Average time taken of those swaps (ms). */
   avgTimeTaken: number;
 };
 
@@ -53,11 +55,17 @@ function addEdge(
   {
     from,
     to,
-    fee,
-    timeTaken,
+    measured,
     ts,
     ok,
-  }: { from: string; to: string; fee: number; timeTaken: number; ts: number; ok: boolean }
+  }: {
+    from: string;
+    to: string;
+    /** Fee (sats) and time (ms) of a successful swap, where they are known. */
+    measured?: { fee: number; timeTaken: number };
+    ts: number;
+    ok: boolean;
+  }
 ) {
   if (!from || !to) return;
   if (from === to) return;
@@ -67,13 +75,17 @@ function addEdge(
   const nextTotalCount = (prev?.totalCount ?? 0) + 1;
   const nextOkCount = (prev?.okCount ?? 0) + (ok ? 1 : 0);
 
-  // Average fee/time only over successful swaps
+  // Average fee/time only over successful swaps that measured them. A swap
+  // with neither counts as a success and leaves the averages alone: read as a
+  // fee of 0 it would pull an edge under the fee limit.
+  const prevMeasured = prev?.measuredCount ?? 0;
+  let nextMeasured = prevMeasured;
   let nextAvgFee = prev?.avgFee ?? 0;
   let nextAvgTime = prev?.avgTimeTaken ?? 0;
-  if (ok) {
-    const prevOk = prev?.okCount ?? 0;
-    nextAvgFee = prevOk > 0 ? (prev!.avgFee * prevOk + fee) / nextOkCount : fee;
-    nextAvgTime = prevOk > 0 ? (prev!.avgTimeTaken * prevOk + timeTaken) / nextOkCount : timeTaken;
+  if (ok && measured) {
+    nextMeasured = prevMeasured + 1;
+    nextAvgFee = (nextAvgFee * prevMeasured + measured.fee) / nextMeasured;
+    nextAvgTime = (nextAvgTime * prevMeasured + measured.timeTaken) / nextMeasured;
   }
 
   // Track the most recent swap's state
@@ -86,6 +98,7 @@ function addEdge(
     totalCount: nextTotalCount,
     lastTs: nextLastTs,
     lastOk: nextLastOk,
+    measuredCount: nextMeasured,
     avgFee: nextAvgFee,
     avgTimeTaken: nextAvgTime,
   });
@@ -108,8 +121,7 @@ export function buildSwapGraph(audits: LegacyMintAudit[]): SwapGraph {
       addEdge(graph, {
         from,
         to,
-        fee: swap.fee ?? 0,
-        timeTaken: swap.time_taken ?? 0,
+        measured: { fee: swap.fee ?? 0, timeTaken: swap.time_taken ?? 0 },
         ts: parseTs(swap.created_at),
         ok,
       });
@@ -175,11 +187,14 @@ const TRUSTED_BONUS_PER_HOP = 100_000;
 
 /**
  * Find the best intermediary path from `from` to `to` through up to `maxHops` intermediaries.
+ * The direct swap is never the answer: it is what has just failed.
  *
  * Uses BFS with quality filtering:
  * - Each edge must pass success rate, last-OK, and fee filters.
  * - Total fee across all hops must not exceed `maxFee`.
  * - In `trusted_only` mode, intermediary nodes must be in `trustedMintUrls`.
+ * - An intermediary `mayRouteThrough` refuses is passed over, so the best path
+ *   is the best among those that may be used.
  * - In `allow_untrusted` mode, trusted intermediaries receive a large scoring bonus
  *   so they are always preferred when available.
  * - Among all valid paths, pick the one with the highest score.
@@ -190,6 +205,7 @@ export function pickIntermediaryPath({
   graph,
   settings,
   trustedMintUrls,
+  mayRouteThrough,
 }: {
   from: string;
   to: string;
@@ -197,6 +213,8 @@ export function pickIntermediaryPath({
   settings?: MiddlemanRoutingSettings;
   /** Set of mint URLs the user trusts. Used for trust-mode filtering. */
   trustedMintUrls?: Set<string>;
+  /** Whether a mint may stand between the two ends; every mint may when absent. */
+  mayRouteThrough?: (mintUrl: string) => boolean;
 }): RoutingResult {
   const cfg = settings ?? DEFAULT_SETTINGS;
   const maxDepth = cfg.maxHops + 1; // maxHops intermediaries = maxHops+1 edges
@@ -230,12 +248,15 @@ export function pickIntermediaryPath({
 
     for (const [neighbor, edge] of neighbors.entries()) {
       if (!neighbor) continue;
+      // A route has at least one mint between the two ends.
+      if (neighbor === to && entry.node === from) continue;
       // Don't revisit nodes (avoid cycles); only `to` may appear as the terminal node
       if (entry.path.includes(neighbor) && neighbor !== to) continue;
 
       // Trust check for intermediary nodes (not the final destination)
       if (neighbor !== to) {
         if (cfg.trustMode === 'trusted_only' && !trusted.has(neighbor)) continue;
+        if (mayRouteThrough && !mayRouteThrough(neighbor)) continue;
       }
 
       // Check edge quality
@@ -315,13 +336,11 @@ export function addLocalHistoryEdges(graph: SwapGraph, groups: SwapGroup[]): voi
       const failed = leg.localStatus === 'failed';
       if (!ok && !failed) continue;
 
-      // We don't track exact fees/time per leg, so use 0 for both.
+      // A leg's fee and time are not kept, so it adds neither.
       // The timestamp comes from the parent group.
       addEdge(graph, {
         from: leg.fromMintUrl,
         to: leg.toMintUrl,
-        fee: 0,
-        timeTaken: 0,
         ts: group.createdAt,
         ok,
       });

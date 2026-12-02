@@ -49,8 +49,8 @@ jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
 }));
 jest.mock('@/features/mint/components/rebalance', () => ({
   MIN_FEE_RESERVE: 5,
-  buildSwapGraph: jest.fn(),
-  pickIntermediaryPath: jest.fn(),
+  buildSwapGraph: jest.fn(() => new Map()),
+  pickIntermediaryPath: jest.fn(() => ({ path: null, reason: '' })),
   addLocalHistoryEdges: jest.fn(),
   getLocalCandidatesForDestination: () => [],
   releaseTrustWindow: async () => ({ stranded: [], untrustErrors: [] }),

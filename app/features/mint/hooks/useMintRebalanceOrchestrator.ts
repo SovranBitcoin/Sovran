@@ -193,6 +193,11 @@ export function useMintRebalanceOrchestrator({
   }, [manager]);
 
   const [runPlan, setRunPlan] = useState<RebalancePlan | null>(null);
+  /**
+   * The running plan's steps, for the route search. A ref, because the engine
+   * a run started with was built before the plan was frozen.
+   */
+  const planStepsRef = useRef<readonly TransferStep[] | null>(null);
   const [stepStates, setStepStates] = useState<Record<string, StepState>>({});
   const stepStatesRef = useRef<Record<string, StepState>>({});
   const [runStatus, setRunStatus] = useState<RebalanceRunStatus>('idle');
@@ -279,6 +284,9 @@ export function useMintRebalanceOrchestrator({
   useEffect(() => {
     stepStatesRef.current = stepStates;
   }, [stepStates]);
+  useEffect(() => {
+    if (runPlan) planStepsRef.current = runPlan.steps;
+  }, [runPlan]);
 
   // No unmount-abort: the run is a closure-bound async loop, and
   // `useSwapStatusStore` + the unified swap toast both live outside the
@@ -316,9 +324,10 @@ export function useMintRebalanceOrchestrator({
       sessionSignal,
       findRoutes: (fromMintUrl, toMintUrl) =>
         findRebalanceRouteCandidates({
+          unit,
           fromMintUrl,
           toMintUrl,
-          planSteps: runPlan?.steps ?? null,
+          planSteps: planStepsRef.current,
           isInAccount,
           trustedMintUrls,
           mintInfoMap,
@@ -334,7 +343,6 @@ export function useMintRebalanceOrchestrator({
     manager,
     unit,
     isInAccount,
-    runPlan,
     trustedMints,
     mintInfoMap,
     middlemanRouting,
@@ -453,6 +461,7 @@ export function useMintRebalanceOrchestrator({
     // and reopened): a second one would overlap coco's mint/melt services.
     const run = claimRun(() => {
       setRunPlan(snapshot);
+      planStepsRef.current = snapshot.steps;
 
       // Start a swap group for this run (used for Transactions grouping)
       swapLegIdByStepIdRef.current = {};
