@@ -273,3 +273,60 @@ describe("rotateReusableMintQuote", () => {
     expect(resolved.quoteId).toBe("standing-2");
   });
 });
+
+describe("rotateReusableMintQuote when rotations overlap", () => {
+  const input = { mintUrl: MINT, method: "onchain" as const, unit: "sat" };
+  const key = reusableQuoteKey(input);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("gives two rotations that waited on the same load one fresh quote", async () => {
+    const finish: ((value: unknown) => void)[] = [];
+    const create = vi.fn().mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    const manager = mockManager({ create });
+    const store = memoryStore();
+
+    const first = ensureReusableMintQuote(manager, input, store);
+    const deposit = rotateReusableMintQuote(manager, input, store, "deposit_received");
+    const manual = rotateReusableMintQuote(manager, input, store, "manual");
+    finish[0](quote({ quoteId: "first" }));
+    await first;
+    await settle();
+
+    expect(create).toHaveBeenCalledTimes(2);
+    finish[1](quote({ quoteId: "rotated" }));
+    expect(await deposit).toMatchObject({ quoteId: "rotated" });
+    expect(await manual).toMatchObject({ quoteId: "rotated" });
+    expect(store.map[key]).toBe("rotated");
+  });
+
+  it("joins a rotation already under way instead of creating a second quote", async () => {
+    const finish: ((value: unknown) => void)[] = [];
+    const create = vi.fn().mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    const manager = mockManager({ create });
+    const store = memoryStore({ [key]: "standing-1" });
+
+    const one = rotateReusableMintQuote(manager, input, store, "deposit_received");
+    const two = rotateReusableMintQuote(manager, input, store, "manual");
+    finish[0](quote({ quoteId: "rotated" }));
+    expect(await one).toMatchObject({ quoteId: "rotated" });
+    await settle();
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(await two).toMatchObject({ quoteId: "rotated" });
+  });
+
+  it("rotates again once the earlier rotation has finished", async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce(quote({ quoteId: "second" }))
+      .mockResolvedValueOnce(quote({ quoteId: "third" }));
+    const manager = mockManager({ create });
+    const store = memoryStore({ [key]: "standing-1" });
+
+    await rotateReusableMintQuote(manager, input, store, "manual");
+    await rotateReusableMintQuote(manager, input, store, "manual");
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(store.map[key]).toBe("third");
+  });
+});

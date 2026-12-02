@@ -19,7 +19,7 @@
 // in colada; the app persists the operation identity per unit and renders.
 
 import { PaymentRequest, decodePaymentRequest } from "@cashu/cashu-ts";
-import type { Manager } from "@cashu/coco-core";
+import { OperationInProgressError, type Manager } from "@cashu/coco-core";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 
 import { AuthoredError } from "./errors";
@@ -287,6 +287,17 @@ async function createStanding(
     singleUse: false,
     transport: "nostr",
   });
+  let standing: StandingPaymentRequest;
+  try {
+    standing = toStanding(operation, input);
+  } catch (error) {
+    // Only a request that can be shown is recorded: the one recorded before
+    // stays, and this one, which nobody has seen, is closed again.
+    await manager.paymentRequests.incoming
+      .cancel(operation.id, "not shown")
+      .catch(() => undefined);
+    throw error;
+  }
   identityStore.set(key, operation.id);
   logger.info("creq.standing.created", {
     reason,
@@ -296,8 +307,40 @@ async function createStanding(
     encodedLength: operation.encodedRequest.length,
     hasP2pkLock: !!input.lockP2pkPubkey,
   });
-  return toStanding(operation, input);
+  return standing;
 }
+
+const RETIRE_RETRY_MS = 500;
+const RETIRE_TRIES = 20;
+
+/**
+ * Cancel a request that has been replaced. Coco refuses while a claim holds
+ * the operation, and that claim's own rotation finds the request already
+ * replaced, so the cancel is tried again until the claim has let go.
+ */
+async function retire(manager: Manager, operationId: string): Promise<void> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      await manager.paymentRequests.incoming.cancel(operationId, "rotated");
+      return;
+    } catch (error) {
+      if (
+        !(error instanceof OperationInProgressError) ||
+        tries === RETIRE_TRIES
+      ) {
+        // Already terminal / unknown — nothing to retire.
+        logger.debug("creq.standing.cancel_skipped", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RETIRE_RETRY_MS));
+    }
+  }
+}
+
+// The flights that are rotations: a rotation asked for meanwhile joins one.
+const rotations = new WeakSet<Promise<StandingPaymentRequest>>();
 
 const flights = new WeakMap<
   Manager,
@@ -438,9 +481,12 @@ export async function ensureStandingPaymentRequest(
 }
 
 /**
- * Retire the standing request (cancel the durable op — its transport
- * deactivates) and record a fresh one with a NEW request id. The Cashu
- * rail's "new request" affordance; also self-heals a stale mint list.
+ * Record a fresh standing request with a NEW request id, then retire the one
+ * it replaces (cancel the durable op — its transport deactivates). The old
+ * request is cancelled only once its replacement exists: a rotation that
+ * fails leaves the request a payer may already have scanned claimable. A
+ * rotation asked for while one is under way joins it: one new request is made.
+ * The Cashu rail's "new request" affordance; also self-heals a stale mint list.
  */
 export async function rotateStandingPaymentRequest(
   manager: Manager,
@@ -450,29 +496,39 @@ export async function rotateStandingPaymentRequest(
   const key = standingPaymentRequestKey(input.unit, input.purpose);
   const inFlight = flightsFor(manager);
   const pending = inFlight.get(key);
+  if (pending && rotations.has(pending)) {
+    // Its request is the fresh one this caller wants, encoded here for this
+    // caller's lock and mints. A rotation that failed fails this one too.
+    await pending;
+    return ensureStandingPaymentRequest(manager, input, identityStore);
+  }
   if (pending) {
     await pending.catch(() => undefined);
     return rotateStandingPaymentRequest(manager, input, identityStore);
   }
 
   const task = (async () => {
+    // Refused before anything is made when the input alone shows it.
+    narrowDisplayMints(input.mints, input.displayMints, true);
     const recordedId = identityStore.get(key);
-    if (recordedId) {
-      try {
-        await manager.paymentRequests.incoming.cancel(recordedId, "rotated");
-      } catch (error) {
-        // Already terminal / unknown — nothing to retire.
-        logger.debug("creq.standing.cancel_skipped", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+    const fresh = await createStanding(
+      manager,
+      input,
+      identityStore,
+      key,
+      "rotated",
+    );
+    // Not awaited: a claim on the old request must not hold back the new one.
+    if (recordedId && recordedId !== fresh.operationId) {
+      void retire(manager, recordedId);
     }
-    return createStanding(manager, input, identityStore, key, "rotated");
+    return fresh;
   })().then((resolved) => {
     cacheFor(manager).set(cacheKey(input), resolved);
     return resolved;
   });
 
+  rotations.add(task);
   inFlight.set(key, task);
   try {
     return await task;

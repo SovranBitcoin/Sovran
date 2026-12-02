@@ -275,6 +275,44 @@ test('a rotation recorded from outside swaps the mounted request; re-recording t
   expect(result.current.request?.requestId).toBe('sov-external');
 });
 
+test('a request replaced from outside is taken down when its replacement cannot be shown', async () => {
+  // Only mint B is advertised; the replacement accepts mint A alone.
+  const { result } = renderStanding({ input: { ...INPUT, displayMints: [MINT_B] } });
+  await flush();
+  expect(result.current.request?.operationId).toBe('op-1');
+
+  const replacement = await fake.incoming.create({
+    amount: 1,
+    unit: 'sat',
+    mints: [MINT_A],
+    requestId: 'sov-external',
+    singleUse: false,
+  });
+  await fake.incoming.cancel('op-1', 'rotated');
+  await act(async () => store.setExternally(KEY, replacement.id));
+
+  // The request that was on screen is cancelled: showing it would have a
+  // payer send to a request this wallet no longer claims.
+  expect(result.current.request).toBeNull();
+  expect(result.current.error).toEqual({
+    message: 'No accepted mints in standing request',
+    authored: true,
+  });
+});
+
+test('two rotations asked for at once make one new request', async () => {
+  const { result } = renderStanding({ input: INPUT });
+  await flush();
+
+  await act(async () => {
+    await Promise.all([result.current.rotate(), result.current.rotate()]);
+  });
+
+  expect(fake.incoming.create).toHaveBeenCalledTimes(2);
+  expect(result.current.request?.operationId).toBe('op-2');
+  expect(fake.ops.get('op-2')?.state).toBe('active');
+});
+
 test('rotate cancels the current request and records a new one', async () => {
   const { result } = renderStanding({ input: INPUT });
   await flush();
@@ -287,7 +325,7 @@ test('rotate cancels the current request and records a new one', async () => {
   expect(store.get(KEY)).toBe('op-2');
 });
 
-test('a failed load shows the error, and a successful rotate afterwards leaves it showing', async () => {
+test('a failed load shows the error, and a successful rotate afterwards clears it', async () => {
   fake.incoming.create.mockRejectedValueOnce(new Error('relay down'));
   const { result } = renderStanding({ input: INPUT });
   await flush();
@@ -301,9 +339,53 @@ test('a failed load shows the error, and a successful rotate afterwards leaves i
     await result.current.rotate();
   });
   expect(result.current.request?.operationId).toBe('op-1');
-  // QUIRK: rotate never clears the earlier error, so the request and the
-  // failure are shown together. A later fix should change this on purpose.
-  expect(result.current.error).toEqual({ message: 'relay down', authored: false });
+  expect(result.current.error).toBeNull();
+});
+
+test('a failed rotate keeps the request that is still live and reports the error', async () => {
+  const { result } = renderStanding({ input: INPUT });
+  await flush();
+  fake.incoming.create.mockRejectedValueOnce(new Error('db error'));
+
+  await act(async () => {
+    await result.current.rotate();
+  });
+
+  expect(result.current.error).toEqual({ message: 'db error', authored: false });
+  expect(result.current.request?.operationId).toBe('op-1');
+  // The request on screen was not retired, so a payer who scans it is claimed.
+  expect(fake.incoming.cancel).not.toHaveBeenCalled();
+  expect(fake.ops.get('op-1')?.state).toBe('active');
+  expect(store.get(KEY)).toBe('op-1');
+});
+
+test('a rotation that finishes after the unit changed never replaces the request now shown', async () => {
+  const { result, rerender } = renderStanding({ input: INPUT });
+  await flush();
+
+  const create = fake.incoming.create.getMockImplementation()!;
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fake.incoming.create.mockImplementationOnce(async (args: CreateArgs) => {
+    await held;
+    return create(args);
+  });
+  let rotation: Promise<void> = Promise.resolve();
+  await act(async () => {
+    rotation = result.current.rotate();
+  });
+
+  rerender({ input: { ...INPUT, unit: 'usd' } });
+  await flush();
+  expect(result.current.request?.unit).toBe('usd');
+
+  await act(async () => {
+    release();
+    await rotation;
+  });
+  expect(result.current.request?.unit).toBe('usd');
 });
 
 test('a null input clears the request, the loading flag and the error', async () => {

@@ -49,18 +49,23 @@ const ParamsSchema = z.object({
 });
 
 /**
- * Re-encode a single-use payment request, falling back to the original on
- * failure. At module scope: the catch builds its message with a ternary, and
- * React Compiler cannot lower a value block inside a try/catch.
+ * Re-encode a single-use payment request for display, or null when that
+ * fails. The request as Coco made it is never shown in its place: it carries
+ * neither the lock nor the narrowed mint list. At module scope: the catch
+ * builds its message with a ternary, and React Compiler cannot lower a value
+ * block inside a try/catch.
  */
-function reencodeOrFallback(encodedRequest: string, options: SingleUseReencodeOptions): string {
+function reencodeForDisplay(
+  encodedRequest: string,
+  options: SingleUseReencodeOptions
+): string | null {
   try {
     return reencodeSingleUsePaymentRequest(encodedRequest, options).encodedRequest;
   } catch (error) {
     paymentLog.warn('receive.creq.fixed_amount.reencode_failed', {
       error: error instanceof Error ? error.message : String(error),
     });
-    return encodedRequest;
+    return null;
   }
 }
 
@@ -245,12 +250,12 @@ export const ReceivePaymentRequestQuoteScreen = memo(function ReceivePaymentRequ
   );
 
   const displayedRequest = useMemo(() => {
-    if (!entry) return '';
+    if (!entry) return null;
     const options: SingleUseReencodeOptions = {
       displayMints: mintSelection.displayMints,
       lockP2pkPubkey: mintSelection.p2pkLockEffective ? p2pkKey : undefined,
     };
-    return reencodeOrFallback(entry.encodedRequest, options);
+    return reencodeForDisplay(entry.encodedRequest, options);
   }, [entry, mintSelection.displayMints, mintSelection.p2pkLockEffective, p2pkKey]);
 
   const handleP2pkLockChange = useCallback(
@@ -289,8 +294,13 @@ export const ReceivePaymentRequestQuoteScreen = memo(function ReceivePaymentRequ
     [persistCustomization, currentExcludedArray, effectiveP2pkLock]
   );
 
-  if (!entry) {
-    return <ScreenErrorState message="Invalid payment request" onGoBack={() => router.back()} />;
+  if (!entry || displayedRequest === null) {
+    return (
+      <ScreenErrorState
+        message={entry ? 'Could not show this payment request.' : 'Invalid payment request'}
+        onGoBack={() => router.back()}
+      />
+    );
   }
 
   return (

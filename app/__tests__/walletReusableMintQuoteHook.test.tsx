@@ -8,6 +8,7 @@
  * a fake Coco manager.
  */
 
+import { useEffect } from 'react';
 import { act, renderHook } from '@testing-library/react-native';
 
 import {
@@ -296,6 +297,81 @@ test('a slow load for the previous mint never replaces the quote of the mint now
 
   await act(async () => slow.resolve(quote('late-for-first-mint')));
   expect(result.current.quote?.quoteId).toBe('created-1');
+});
+
+test('switching mint stops showing the previous mint’s address while the new one loads', async () => {
+  const OTHER = 'https://other.example';
+  const { result, rerender } = renderHook(
+    ({ input }: { input: EnsureReusableMintQuoteInput }) => useReusableMintQuote(input, store),
+    { initialProps: { input: INPUT } }
+  );
+  await flush();
+  expect(result.current.quote?.quoteId).toBe('created-1');
+
+  const slow = deferred<Quote>();
+  fake.manager.quotes.mint.create.mockImplementationOnce(() => slow.promise);
+  rerender({ input: { ...INPUT, mintUrl: OTHER } });
+  await flush();
+  expect(result.current.quote).toBeNull();
+  expect(result.current.isLoading).toBe(true);
+
+  await act(async () => slow.resolve(quote('for-other', { mintUrl: OTHER })));
+  expect(result.current.quote?.quoteId).toBe('for-other');
+});
+
+test('no render that reaches the screen shows the previous mint’s address under the new mint', async () => {
+  const OTHER = 'https://other.example';
+  // What a consumer publishes from its own effect (the receive tab hands the
+  // address to the footer's copy button this way), one entry per commit.
+  const published: string[] = [];
+  const { rerender } = renderHook(
+    ({ input }: { input: EnsureReusableMintQuoteInput }) => {
+      const value = useReusableMintQuote(input, store);
+      const shown = `${input.mintUrl} shows ${value.quote?.quoteId ?? 'nothing'}`;
+      useEffect(() => {
+        published.push(shown);
+      });
+      return value;
+    },
+    { initialProps: { input: INPUT } }
+  );
+  await flush();
+  expect(published).toContain(`${MINT} shows created-1`);
+
+  fake.manager.quotes.mint.create.mockImplementationOnce(() => deferred<Quote>().promise);
+  rerender({ input: { ...INPUT, mintUrl: OTHER } });
+  await flush();
+
+  expect(published).not.toContain(`${OTHER} shows created-1`);
+  expect(published.at(-1)).toBe(`${OTHER} shows nothing`);
+});
+
+test('a rotation that finishes after the mint changed never replaces the quote now shown', async () => {
+  const OTHER = 'https://other.example';
+  const { result, rerender } = renderHook(
+    ({ input }: { input: EnsureReusableMintQuoteInput }) => useReusableMintQuote(input, store),
+    { initialProps: { input: INPUT } }
+  );
+  await flush();
+
+  const slow = deferred<Quote>();
+  fake.manager.quotes.mint.create.mockImplementationOnce(() => slow.promise);
+  let rotation: Promise<boolean> = Promise.resolve(false);
+  await act(async () => {
+    rotation = result.current.rotate();
+  });
+
+  rerender({ input: { ...INPUT, mintUrl: OTHER } });
+  await flush();
+  const shownForOther = result.current.quote?.quoteId;
+  expect(shownForOther).toBe('created-2');
+
+  await act(async () => {
+    slow.resolve(quote('late-rotation'));
+    // The rotation still happened; only this screen no longer shows that mint.
+    await expect(rotation).resolves.toBe(true);
+  });
+  expect(result.current.quote?.quoteId).toBe(shownForOther);
 });
 
 test('unmounting stops listening for quote updates', async () => {

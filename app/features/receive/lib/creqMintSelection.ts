@@ -75,13 +75,15 @@ export function deriveCreqMintSelection(params: {
   const p2pkLockEffective = p2pkLockActive && hasP2pkCapableMint;
   const candidates = p2pkLockEffective ? mints.filter(supportsP2pk) : mints;
   const enabledCandidates = candidates.filter((m) => !excluded[m.mintUrl]);
-  // Contradictory persisted state (lock on + every capable mint excluded):
-  // advertise the capable set anyway — an empty list would mean "any mint",
-  // the one thing the lock filter must never produce — and flag the caller
-  // to reset the stale exclusions.
-  const needsExclusionReset =
-    p2pkLockEffective && candidates.length > 0 && enabledCandidates.length === 0;
-  const effective = needsExclusionReset ? candidates : enabledCandidates;
+  // Contradictory persisted state (every candidate excluded — the switches
+  // never allow it, but an exclusion outlives the removal of the other mint):
+  // advertise the candidates anyway. An empty list would mean "any mint", the
+  // one thing the lock filter must never produce, and with the lock off the
+  // standing request refuses to encode it ("No accepted mints"). Under the
+  // lock the caller is also flagged to reset the stale exclusions.
+  const noneEnabled = candidates.length > 0 && enabledCandidates.length === 0;
+  const needsExclusionReset = p2pkLockEffective && noneEnabled;
+  const effective = noneEnabled ? candidates : enabledCandidates;
   const displayMints = effective.slice(0, maxAdvertised).map((m) => m.mintUrl);
   const advertised = new Set(displayMints);
 
@@ -98,7 +100,7 @@ export function deriveCreqMintSelection(params: {
         reason: REASON_NO_P2PK,
       };
     }
-    const enabled = !excluded[m.mintUrl] || needsExclusionReset;
+    const enabled = !excluded[m.mintUrl] || noneEnabled;
     const isLastEnabled = enabled && effective.length === 1;
     const overCap = enabled && !advertised.has(m.mintUrl);
     return {

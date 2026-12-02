@@ -17,6 +17,7 @@ jest.mock('@/features/receive/components/ReceiveRailPlaceholder', () => ({
   ReceiveRailPlaceholder: 'placeholder',
 }));
 jest.mock('@/shared/ui/composed/ActionSegmentsCard', () => ({ ActionSegmentsCard: 'segments' }));
+jest.mock('@/shared/ui/composed/Notice', () => ({ Notice: 'notice' }));
 jest.mock('@/shared/ui/primitives/Button', () => ({ Button: 'button' }));
 jest.mock('@/shared/ui/primitives/Text', () => ({ Text: 'text' }));
 jest.mock('@/shared/ui/primitives/View/View', () => ({ View: 'view' }));
@@ -72,10 +73,61 @@ describe('the Cashu receive tab when its request could not be made', () => {
     expect(rotate).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the request, not the failure, once one exists', () => {
+  it('keeps a request that exists on screen and says what failed beside it', () => {
     const request = { encodedRequest: 'creqA…' };
     const renderer = render({ request, error: failure, isLoading: false, rotate: jest.fn() });
     expect(renderer.root.findAllByProps({ testID: 'receive-creq-retry' })).toHaveLength(0);
     expect(renderer.root.findAllByType('payment-info' as never)).toHaveLength(1);
+    expect(renderer.root.findByProps({ testID: 'receive-creq-error' }).props.description).toBe(
+      'Could not update the payment request. Nostr transport unavailable: no profile key'
+    );
+  });
+
+  it('shows no failure beside a request that loaded', () => {
+    const request = { encodedRequest: 'creqA…' };
+    const renderer = render({ request, error: null, isLoading: false, rotate: jest.fn() });
+    expect(renderer.root.findAllByProps({ testID: 'receive-creq-error' })).toHaveLength(0);
+  });
+});
+
+describe('New request on the Cashu receive tab', () => {
+  const request = { encodedRequest: 'creqA…' };
+  const newRequest = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.findByType('segments' as never).props.segments[0];
+
+  it('makes one request however often it is tapped while that one is being made', async () => {
+    let finish: () => void = () => {};
+    const rotate = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const renderer = render({ request, error: null, isLoading: false, rotate });
+
+    act(() => {
+      newRequest(renderer).onPress();
+    });
+    act(() => {
+      newRequest(renderer).onPress();
+    });
+    expect(rotate).toHaveBeenCalledTimes(1);
+    expect(newRequest(renderer).dimmed).toBe(true);
+
+    await act(async () => finish());
+    expect(newRequest(renderer).dimmed).toBe(false);
+    act(() => {
+      newRequest(renderer).onPress();
+    });
+    expect(rotate).toHaveBeenCalledTimes(2);
+  });
+
+  it('can be tapped again after a request that could not be made', async () => {
+    const rotate = jest.fn(() => Promise.reject(new Error('unexpected')));
+    const renderer = render({ request, error: null, isLoading: false, rotate });
+
+    await act(async () => newRequest(renderer).onPress());
+    await act(async () => newRequest(renderer).onPress());
+    expect(rotate).toHaveBeenCalledTimes(2);
   });
 });

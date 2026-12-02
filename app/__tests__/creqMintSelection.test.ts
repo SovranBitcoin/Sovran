@@ -69,6 +69,25 @@ describe('deriveCreqMintSelection', () => {
     expect(s.options[2].reason).toBe(REASON_OVER_CAP);
   });
 
+  it('still advertises a mint when a stale exclusion covers every one, with the lock off', () => {
+    // The other mint was removed after this one was switched off.
+    const s = deriveCreqMintSelection({
+      ...base,
+      mints: [A],
+      excluded: { [A.mintUrl]: true },
+    });
+    // An empty list makes the standing request fail with "No accepted mints".
+    expect(s.displayMints).toEqual([A.mintUrl]);
+    expect(s.advertisedCount).toBe(1);
+    expect(s.options[0]).toMatchObject({
+      enabled: true,
+      switchDisabled: true,
+      reason: REASON_LAST_MINT,
+    });
+    // Saved exclusions are only cleared under the lock.
+    expect(s.needsExclusionReset).toBe(false);
+  });
+
   describe('P2PK lock active', () => {
     it('forces off mints without NUT-11 support, with a reason', () => {
       const s = deriveCreqMintSelection({ ...base, mints: [A, B, C], p2pkLockActive: true });

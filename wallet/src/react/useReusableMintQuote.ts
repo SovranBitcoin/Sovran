@@ -132,6 +132,18 @@ export function useReusableMintQuote(
   const method = input?.method ?? null;
   const unit = input?.unit ?? null;
 
+  // The quote and its error belong to the wallet, mint, method and unit they
+  // were resolved for. They are swapped during render, not in an effect, so
+  // that no render that reaches the screen shows another mint's address,
+  // offer or failure.
+  const quoteKey = input ? reusableQuoteKey(input) : null;
+  const [heldFor, setHeldFor] = useState({ manager, quoteKey });
+  if (heldFor.manager !== manager || heldFor.quoteKey !== quoteKey) {
+    setHeldFor({ manager, quoteKey });
+    setQuote(input ? peekReusableMintQuote(manager, input) : null);
+    setError(null);
+  }
+
   useEffect(() => {
     if (!mintUrl || !method || !unit) {
       setQuote(null);
@@ -167,6 +179,16 @@ export function useReusableMintQuote(
       cancelled = true;
     };
   }, [manager, mintUrl, method, unit, generation]);
+
+  // Bumped when the input the quote is resolved for changes, and on unmount,
+  // so a rotation still in flight can tell its result is stale.
+  const inputEpochRef = useRef(0);
+  useEffect(
+    () => () => {
+      inputEpochRef.current += 1;
+    },
+    [manager, mintUrl, method, unit],
+  );
 
   // Keep the standing quote's observed state fresh (amountPaid/amountIssued
   // live in quoteData) — only updates for THIS quote trigger a re-read.
@@ -206,18 +228,19 @@ export function useReusableMintQuote(
   const rotate = useCallback(
     async (reason: "manual" | "deposit_received" = "manual") => {
       if (!mintUrl || !method || !unit) return false;
+      const epoch = inputEpochRef.current;
       const outcome = await rotateReusableQuote(
         manager,
         { mintUrl, method, unit },
         identityStoreRef.current,
         reason,
       );
-      if (!mountedRef.current) return outcome.ok;
+      if (epoch !== inputEpochRef.current) return outcome.ok;
       if (outcome.ok) setQuote(outcome.quote);
       else setError(outcome.failure);
       return outcome.ok;
     },
-    [manager, mintUrl, method, unit, identityStoreRef, mountedRef],
+    [manager, mintUrl, method, unit, identityStoreRef, inputEpochRef],
   );
 
   return { quote, isLoading, error, rotate };

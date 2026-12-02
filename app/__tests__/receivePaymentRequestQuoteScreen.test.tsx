@@ -14,6 +14,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { decodePaymentRequest, PaymentRequest, PaymentRequestTransportType } from '@cashu/cashu-ts';
 
+import { reencodeSingleUsePaymentRequest } from 'wallet';
 import { ReceivePaymentRequestQuoteScreen } from '@/features/receive/screens/ReceivePaymentRequestQuoteScreen';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useTransactionAnnotationStore } from '@/shared/stores/profile/transactionAnnotationStore';
@@ -40,6 +41,15 @@ function mockRecorder(name: string) {
   };
 }
 
+// The real encoder, replaceable by one that fails.
+jest.mock('wallet', () => {
+  const actual = jest.requireActual('wallet');
+  return {
+    ...actual,
+    reencodeSingleUsePaymentRequest: jest.fn(actual.reencodeSingleUsePaymentRequest),
+  };
+});
+const mockedReencode = jest.mocked(reencodeSingleUsePaymentRequest);
 jest.mock('wallet/react', () => {
   const { decodeAnnotation } = jest.requireActual('wallet');
   const { useTransactionAnnotationStore: store } = jest.requireActual(
@@ -155,6 +165,7 @@ beforeEach(() => {
   mockLockKey = `02${'ab'.repeat(32)}`;
   useMintStore.setState({ creqP2pkLock: false, creqExcludedMints: {} });
   useTransactionAnnotationStore.setState({ annotations: {} });
+  mockedReencode.mockImplementation(jest.requireActual('wallet').reencodeSingleUsePaymentRequest);
 });
 
 afterEach(() => {
@@ -230,6 +241,23 @@ test('shows the request with its amount, single-use, without a lock by default',
   expect(shown.singleUse).toBe(true);
   expect(shown.nut10).toBeUndefined();
   expect(shown.mints).toEqual([MINT_A, MINT_B]);
+});
+
+test('a request whose lock and mints cannot be applied is not shown without them', async () => {
+  useMintStore.setState({ creqP2pkLock: true });
+  mockedReencode.mockImplementation(() => {
+    throw new Error('encode failed');
+  });
+  await mount();
+  await act(async () => {});
+
+  // The request as Coco made it carries no lock and every mint: a payer who
+  // scanned it would send ecash anyone could spend, under a card that says locked.
+  expect(mockProps.PaymentInfo ?? []).toEqual([]);
+  expect(cardShown()).toBe(0);
+  expect(last<{ message: string }>('ScreenErrorState')?.message).toBe(
+    'Could not show this payment request.'
+  );
 });
 
 test('turning the lock on saves it for this request only and re-encodes the request for lock-capable mints', async () => {
