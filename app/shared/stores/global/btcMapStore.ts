@@ -16,34 +16,45 @@ import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { createFileCacheStorage } from '@/shared/lib/persist/fileCacheStorage';
 
 // Upstream BTCMap exposes colon-keyed `osm:*` properties under the schema's
-// `passthrough()` envelope; surface the ones the detail screen actually
-// reads as a typed extension so consumers don't need ad-hoc casts.
-type OsmContactField =
-  | 'osm:contact:instagram'
-  | 'osm:contact:twitter'
-  | 'osm:contact:facebook'
-  | 'osm:contact:phone'
-  | 'osm:contact:website'
-  | 'osm:contact:email';
-
-type OsmPaymentField =
-  | 'osm:payment:onchain'
-  | 'osm:payment:lightning'
-  | 'osm:payment:lightning_contactless'
-  | 'osm:payment:bitcoin'
-  | 'osm:payment:uri'
-  | 'osm:payment:coinos'
-  | 'osm:payment:pouch';
-
-type OsmMetaField =
-  | 'osm:amenity'
-  | 'osm:category'
-  | 'osm:survey:date'
-  | 'osm:check_date'
-  | 'osm:check_date:currency:XBT';
+// `passthrough()` envelope, which leaves their values unchecked; these are the
+// ones the detail screen reads, as text.
+const OSM_TEXT_FIELDS = [
+  'osm:contact:instagram',
+  'osm:contact:twitter',
+  'osm:contact:facebook',
+  'osm:contact:phone',
+  'osm:contact:website',
+  'osm:contact:email',
+  'osm:payment:onchain',
+  'osm:payment:lightning',
+  'osm:payment:lightning_contactless',
+  'osm:payment:bitcoin',
+  'osm:payment:uri',
+  'osm:payment:coinos',
+  'osm:payment:pouch',
+  'osm:amenity',
+  'osm:category',
+  'osm:survey:date',
+  'osm:check_date',
+  'osm:check_date:currency:XBT',
+] as const;
 
 export type BTCMapPlaceDetails = BtcMapPlaceDetailsBase &
-  Partial<Record<OsmContactField | OsmPaymentField | OsmMetaField, string>>;
+  Partial<Record<(typeof OSM_TEXT_FIELDS)[number], string>>;
+
+function osmFieldsAreText(place: Record<string, unknown>): boolean {
+  return OSM_TEXT_FIELDS.every((key) => place[key] === undefined || typeof place[key] === 'string');
+}
+
+/** Drops `osm:*` values that are not text, so the screen's string calls hold. */
+function withTextOsmFields(place: BtcMapPlaceDetailsBase): BTCMapPlaceDetails {
+  if (osmFieldsAreText(place)) return place as BTCMapPlaceDetails;
+  const narrowed: Record<string, unknown> = { ...place };
+  for (const key of OSM_TEXT_FIELDS) {
+    if (typeof narrowed[key] !== 'string') delete narrowed[key];
+  }
+  return narrowed as BTCMapPlaceDetails;
+}
 
 interface PlacesCache {
   data: BtcMapPlace[];
@@ -99,24 +110,7 @@ const BTCMAP_PLACE_DETAILS_FIELDS = [
   'osm_id',
   'osm_url',
   'required_app_url',
-  'osm:contact:instagram',
-  'osm:contact:twitter',
-  'osm:contact:facebook',
-  'osm:contact:phone',
-  'osm:contact:website',
-  'osm:contact:email',
-  'osm:payment:onchain',
-  'osm:payment:lightning',
-  'osm:payment:lightning_contactless',
-  'osm:payment:bitcoin',
-  'osm:payment:uri',
-  'osm:payment:coinos',
-  'osm:payment:pouch',
-  'osm:amenity',
-  'osm:category',
-  'osm:survey:date',
-  'osm:check_date',
-  'osm:check_date:currency:XBT',
+  ...OSM_TEXT_FIELDS,
 ].join(',');
 
 export const BTCMAP_PLACES_URL = `${BTCMAP_BASE_URL}/places?fields=${BTCMAP_PLACES_FIELDS}`;
@@ -219,6 +213,21 @@ type BTCMapStore = BTCMapState & BTCMapActions;
 // promise eliminates duplicate work and the second 3s blocker.
 let inflightPlacesFetch: Promise<BtcMapPlace[]> | null = null;
 
+// One details request per place at a time. The shared request carries no
+// caller's signal, so one caller leaving cannot fail another's wait; a caller
+// that leaves stops waiting, and the small result is still cached.
+const inflightPlaceDetails = new Map<number, Promise<BTCMapPlaceDetails>>();
+
+function waitUnlessAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 // Epoch advanced by `reset()`. fetchPlaces captures the value at start and
 // skips its set() if it has changed by the time the network response lands —
 // otherwise an in-flight fetch resolving between AsyncStorage.clear() and
@@ -309,8 +318,8 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
             });
             set({ isLoading: false, error: errorMessage });
 
-            const cache = get().placesCache;
-            if (cache && cache.data.length > 0) return cache.data;
+            const stale = readablePlaces(get().placesCache?.data);
+            if (stale.length > 0) return stale;
 
             throw result.error;
           }
@@ -350,7 +359,10 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
         const cache = get().placeDetailsCache[id];
         if (!cache || isCacheExpired(cache.timestamp, PLACE_DETAILS_CACHE_TTL_MS, Date.now()))
           return null;
-        return cache.data;
+        // Saved entries load unchecked: one of the wrong shape is a miss.
+        const parsed = BtcMapPlaceDetailsSchema.safeParse(cache.data);
+        if (!parsed.success || !osmFieldsAreText(parsed.data)) return null;
+        return cache.data as BTCMapPlaceDetails;
       },
 
       fetchPlaceDetails: async (id: number, forceRefresh = false, controls) => {
@@ -361,56 +373,74 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
           if (cached) return cached;
         }
 
-        storeLog.info('store.btc_map.fetch_details.start', { id, forceRefresh });
-        const startTime = performance.now();
+        const signal = controls?.signal;
+        const shared = inflightPlaceDetails.get(id);
+        if (shared) return waitUnlessAborted(shared, signal);
+        if (signal?.aborted) throw signal.reason;
 
-        const result = await fetchJson(
-          btcMapPlaceDetailsUrl(id),
-          parsePlaceDetails,
-          'app/btcmap/places/:id',
-          undefined,
-          controls
-        );
+        const run = async (): Promise<BTCMapPlaceDetails> => {
+          storeLog.info('store.btc_map.fetch_details.start', { id, forceRefresh });
+          const startTime = performance.now();
+          const startEpoch = storeEpoch;
 
-        if (result.isErr()) {
-          storeLog.error('store.btc_map.fetch_details_failed', {
-            error: redactError(result.error),
-          });
-          throw result.error;
-        }
+          const result = await fetchJson(
+            btcMapPlaceDetailsUrl(id),
+            parsePlaceDetails,
+            'app/btcmap/places/:id',
+            undefined,
+            { timeoutMs: controls?.timeoutMs }
+          );
 
-        const data = result.value as BTCMapPlaceDetails;
-        storeLog.info('store.btc_map.fetch_details.success', {
-          id,
-          duration_ms: Math.round((performance.now() - startTime) * 100) / 100,
-        });
-
-        set((s) => {
-          const next: PlaceDetailsCache = {
-            ...s.placeDetailsCache,
-            [id]: { data, timestamp: Date.now() },
-          };
-          // Bound by insertion order — JS object keys are insertion-ordered
-          // for non-numeric strings, but numeric ids sort numerically. Use
-          // the entry with the oldest timestamp to drop instead, which gives
-          // an LRU-by-write semantics that matches the TTL contract.
-          const ids = Object.keys(next);
-          if (ids.length > MAX_PLACE_DETAILS_ENTRIES) {
-            let oldestId: string | null = null;
-            let oldestTs = Infinity;
-            for (const key of ids) {
-              const ts = next[Number(key)].timestamp;
-              if (ts < oldestTs) {
-                oldestTs = ts;
-                oldestId = key;
-              }
-            }
-            if (oldestId !== null) delete next[Number(oldestId)];
+          if (result.isErr()) {
+            storeLog.error('store.btc_map.fetch_details_failed', {
+              error: redactError(result.error),
+            });
+            throw result.error;
           }
-          return { placeDetailsCache: next };
-        });
 
-        return data;
+          const data = withTextOsmFields(result.value);
+          storeLog.info('store.btc_map.fetch_details.success', {
+            id,
+            duration_ms: Math.round((performance.now() - startTime) * 100) / 100,
+          });
+
+          // reset() ran while the request was in flight: hand the caller the
+          // place, but do not write it into the store that was just cleared.
+          if (storeEpoch !== startEpoch) return data;
+
+          set((s) => {
+            const next: PlaceDetailsCache = {
+              ...s.placeDetailsCache,
+              [id]: { data, timestamp: Date.now() },
+            };
+            // Bound by insertion order — JS object keys are insertion-ordered
+            // for non-numeric strings, but numeric ids sort numerically. Use
+            // the entry with the oldest timestamp to drop instead, which gives
+            // an LRU-by-write semantics that matches the TTL contract.
+            const ids = Object.keys(next);
+            if (ids.length > MAX_PLACE_DETAILS_ENTRIES) {
+              let oldestId: string | null = null;
+              let oldestTs = Infinity;
+              for (const key of ids) {
+                const ts = next[Number(key)].timestamp;
+                if (ts < oldestTs) {
+                  oldestTs = ts;
+                  oldestId = key;
+                }
+              }
+              if (oldestId !== null) delete next[Number(oldestId)];
+            }
+            return { placeDetailsCache: next };
+          });
+
+          return data;
+        };
+
+        const request = run().finally(() => {
+          if (inflightPlaceDetails.get(id) === request) inflightPlaceDetails.delete(id);
+        });
+        inflightPlaceDetails.set(id, request);
+        return waitUnlessAborted(request, signal);
       },
 
       setError: (error) => {
@@ -421,6 +451,7 @@ export const useBTCMapStore = create<BTCMapStore>({ name: 'btcmap-store', scope:
       reset: () => {
         storeEpoch += 1;
         inflightPlacesFetch = null;
+        inflightPlaceDetails.clear();
         storeLog.info('store.btc_map.reset', { epoch: storeEpoch });
         set({
           placesCache: null,
