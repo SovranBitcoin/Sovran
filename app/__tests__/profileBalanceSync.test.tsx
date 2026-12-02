@@ -131,27 +131,24 @@ test('an active index with no profile behind it writes nothing', () => {
   expect(useProfileStore.getState().profiles.map((p) => p.cachedBalanceSats)).toEqual([11, 22, 33]);
 });
 
-test('in mock mode the mock balance is saved on the real active profile', () => {
+test('in mock mode the demo balance is never saved on the real profile', () => {
   mockTotal = 1_234;
   useMockDataStore.setState({ mockBalance: 42_000 });
   useSettingsStore.setState({ mockMode: true });
   renderHook(() => useProfileBalanceSync(1));
-
-  // QUIRK (D6): mock mode writes the demo total into the real profile's saved
-  // balance, which the profile switcher then shows. A later fix should skip
-  // the sync in mock mode and change this assertion on purpose.
-  expect(cached(1)).toBe(42_000);
-});
-
-test('turning mock mode off saves the live balance again', () => {
-  mockTotal = 1_234;
-  useMockDataStore.setState({ mockBalance: 42_000 });
-  useSettingsStore.setState({ mockMode: true });
-  renderHook(() => useProfileBalanceSync(1));
-  expect(cached(1)).toBe(42_000);
+  expect(cached(1)).toBe(1_234);
 
   act(() => {
     useSettingsStore.setState({ mockMode: false });
   });
   expect(cached(1)).toBe(1_234);
+});
+
+test('in mock mode an unread balance preserves the saved one', () => {
+  mockStatus = 'loading';
+  useMockDataStore.setState({ mockBalance: 42_000 });
+  useSettingsStore.setState({ mockMode: true });
+  renderHook(() => useProfileBalanceSync(1));
+
+  expect(cached(1)).toBe(22);
 });
