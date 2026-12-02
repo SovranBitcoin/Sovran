@@ -24,4 +24,6 @@ When Coco v3 is published, adopting it replaces the port's implementation with a
 Upgraded `@cashu/coco-core` to `0.0.0-nightly-20261120132306-58abfae` (`cashubtc/coco@58abfae8`),
 which ships `manager.ops.mintSwap`. `wallet/src/rebalance/engine.ts` now drives
 `manager.ops.mintSwap` directly for every hop, and the interim `SingleLegTransferPort` shim
-(`wallet/src/rebalance/singleLegPort.ts`) has been removed.
+(`wallet/src/rebalance/singleLegPort.ts`) has been removed. `unsettledMints` went with it: a step
+is now held while Coco still lists a swap arriving at its source mint (`mintSwap.listActive`), and
+a leg whose outcome is unknown is left payment-pending for the swap reconciler.
