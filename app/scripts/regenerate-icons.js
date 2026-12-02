@@ -85,10 +85,57 @@ function chunkByUrlLength(names, urlPrefix) {
   return chunks;
 }
 
+/** The fields that place an icon's box. */
+const BOX = ['left', 'top', 'width', 'height'];
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isOptional = (value, check) => value === undefined || check(value);
+const isOffset = (value) => typeof value === 'number' && Number.isFinite(value);
+const isDimension = (value) => isOffset(value) && value > 0;
+
+/** The box and transform fields an Iconify icon or alias may carry. */
+function hasIconProps(entry) {
+  return (
+    isObject(entry) &&
+    isOptional(entry.left, isOffset) &&
+    isOptional(entry.top, isOffset) &&
+    isOptional(entry.width, isDimension) &&
+    isOptional(entry.height, isDimension) &&
+    isOptional(entry.rotate, Number.isInteger) &&
+    isOptional(entry.hFlip, (flip) => typeof flip === 'boolean') &&
+    isOptional(entry.vFlip, (flip) => typeof flip === 'boolean')
+  );
+}
+
+/** Check an Iconify icon-set reply before any of it reaches generated.json. */
+function parseIconSet(reply, prefix) {
+  const fail = (what) => {
+    throw new Error(`[${prefix}] malformed API reply: ${what}`);
+  };
+  if (!isObject(reply)) fail('not an object');
+  if (!hasIconProps(reply)) fail('box');
+  const icons = reply.icons ?? {};
+  const aliases = reply.aliases ?? {};
+  if (!isObject(icons) || !isObject(aliases)) fail('icons or aliases');
+  for (const [name, icon] of Object.entries(icons)) {
+    if (!hasIconProps(icon) || typeof icon.body !== 'string') fail(`icon ${name}`);
+  }
+  for (const [name, alias] of Object.entries(aliases)) {
+    // An alias takes its body from its parent; it never carries one.
+    if (!hasIconProps(alias) || typeof alias.parent !== 'string' || 'body' in alias) {
+      fail(`alias ${name}`);
+    }
+  }
+  const notFound = reply.not_found ?? [];
+  if (!Array.isArray(notFound) || notFound.some((n) => typeof n !== 'string')) fail('not_found');
+  const { left, top, width, height } = reply;
+  return { left, top, width, height, icons, aliases, notFound };
+}
+
 async function fetchPrefix(prefix, names) {
   const urlPrefix = `${API_BASE}/${prefix}.json?icons=`;
   const chunks = chunkByUrlLength(names, urlPrefix);
-  const merged = { icons: {}, aliases: {}, width: undefined, height: undefined };
+  const merged = { icons: {}, aliases: {} };
 
   for (const chunk of chunks) {
     const url = `${urlPrefix}${chunk.join(',')}`;
@@ -97,30 +144,69 @@ async function fetchPrefix(prefix, names) {
       console.warn(`[${prefix}] HTTP ${res.status} for ${chunk.length} icons`);
       continue;
     }
-    const body = await res.json();
-    if (body.width != null) merged.width = body.width;
-    if (body.height != null) merged.height = body.height;
-    Object.assign(merged.icons, body.icons ?? {});
-    Object.assign(merged.aliases, body.aliases ?? {});
-    if (Array.isArray(body.not_found) && body.not_found.length > 0) {
-      console.warn(`[${prefix}] not found: ${body.not_found.join(', ')}`);
+    const body = parseIconSet(await res.json(), prefix);
+    for (const key of BOX) if (body[key] != null) merged[key] = body[key];
+    Object.assign(merged.icons, body.icons);
+    Object.assign(merged.aliases, body.aliases);
+    if (body.notFound.length > 0) {
+      console.warn(`[${prefix}] not found: ${body.notFound.join(', ')}`);
     }
   }
   return merged;
 }
 
-function resolveAlias(aliases, icons, name, seen = new Set()) {
+/** An icon, or an alias merged onto its parent as Iconify merges them: its
+ *  own box fields win, quarter turns add up and flips cancel in pairs. */
+function resolveIcon(collection, name, seen = new Set()) {
+  if (collection.icons[name]) return collection.icons[name];
   if (seen.has(name)) return null; // cycle guard
   seen.add(name);
-  const alias = aliases[name];
-  if (!alias || !alias.parent) return null;
-  if (icons[alias.parent]) return icons[alias.parent];
-  return resolveAlias(aliases, icons, alias.parent, seen);
+  const alias = collection.aliases[name];
+  if (!alias) return null;
+  const parent = resolveIcon(collection, alias.parent, seen);
+  if (!parent) return null;
+  const merged = {
+    ...parent,
+    rotate: (parent.rotate ?? 0) + (alias.rotate ?? 0),
+    hFlip: Boolean(parent.hFlip) !== Boolean(alias.hFlip),
+    vFlip: Boolean(parent.vFlip) !== Boolean(alias.vFlip),
+  };
+  for (const key of BOX) if (alias[key] !== undefined) merged[key] = alias[key];
+  return merged;
 }
 
-function formatSvg(body, viewBoxW, viewBoxH) {
+/** Bake an icon's flips and rotation into its body, as Iconify's iconToSVG
+ *  does: flip, then turn about the box's centre; a flip moves the box to the
+ *  origin and a quarter turn swaps its sides. */
+function transformIcon(icon, box) {
+  let { left, top, width, height } = box;
+  const transforms = [];
+  let rotation = icon.rotate ?? 0;
+  if (icon.hFlip && icon.vFlip) rotation += 2;
+  else if (icon.hFlip || icon.vFlip) {
+    transforms.push(
+      icon.hFlip
+        ? `translate(${width + left} ${0 - top}) scale(-1 1)`
+        : `translate(${0 - left} ${height + top}) scale(1 -1)`
+    );
+    left = top = 0;
+  }
+  rotation = ((rotation % 4) + 4) % 4;
+  if (rotation === 1) transforms.unshift(`rotate(90 ${height / 2 + top} ${height / 2 + top})`);
+  if (rotation === 2) {
+    transforms.unshift(`rotate(180 ${width / 2 + left} ${height / 2 + top})`);
+  }
+  if (rotation === 3) transforms.unshift(`rotate(-90 ${width / 2 + left} ${width / 2 + left})`);
+  if (rotation % 2 === 1) [left, top, width, height] = [top, left, height, width];
+  const body = transforms.length
+    ? `<g transform="${transforms.join(' ')}">${icon.body}</g>`
+    : icon.body;
+  return { body, viewBox: [left, top, width, height] };
+}
+
+function formatSvg(body, viewBox) {
   // Match the committed format exactly: viewBox + width/height="1em", no xmlns.
-  return `<svg viewBox="0 0 ${viewBoxW} ${viewBoxH}" width="1em" height="1em" >${body}</svg>`;
+  return `<svg viewBox="${viewBox.join(' ')}" width="1em" height="1em" >${body}</svg>`;
 }
 
 function parseInternalSvg(text, name) {
@@ -157,7 +243,7 @@ function loadInternalIcons() {
     const { body, width, height } = parseInternalSvg(text, name);
     entries.push([
       `internal:${name}`,
-      { svg: formatSvg(body, width, height), width: 16, height: 16 },
+      { svg: formatSvg(body, [0, 0, width, height]), width: 16, height: 16 },
     ]);
   }
   return entries;
@@ -182,20 +268,22 @@ function loadInternalIcons() {
       let hits = 0;
       for (const name of names) {
         const full = `${prefix}:${name}`;
-        let icon = collection.icons[name];
-        if (!icon) {
-          icon = resolveAlias(collection.aliases, collection.icons, name);
-        }
+        const icon = resolveIcon(collection, name);
         if (!icon) {
           console.warn(`\n    [${full}] not returned by API`);
           continue;
         }
-        const w = icon.width ?? collection.width ?? 16;
-        const h = icon.height ?? collection.height ?? 16;
+        // Iconify's defaults: a 16x16 box at the origin.
+        const drawn = transformIcon(icon, {
+          left: icon.left ?? collection.left ?? 0,
+          top: icon.top ?? collection.top ?? 0,
+          width: icon.width ?? collection.width ?? 16,
+          height: icon.height ?? collection.height ?? 16,
+        });
         entries.push([
           full,
           {
-            svg: formatSvg(icon.body, w, h),
+            svg: formatSvg(drawn.body, drawn.viewBox),
             width: 16, // stored width/height default to 16 in committed file
             height: 16,
           },
