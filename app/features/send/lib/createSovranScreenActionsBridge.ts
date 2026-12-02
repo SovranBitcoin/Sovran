@@ -240,7 +240,10 @@ export function shouldApplySovranEntryUpdate(
   if (updated._npcMintUpdate && current.type === 'receive') return true;
   if (updated._p2pkKeyUpdate && current.type === 'receive') return true;
   if (updated._mintEnrichment && typeof current.mintUrl === 'string') return true;
-  if (updated._mintInfoFetched && typeof current.mintUrl === 'string') return true;
+  // A read's answer is for the mint it asked, which a reseeded entry may no longer be.
+  if (updated._mintInfoFetched && typeof current.mintUrl === 'string') {
+    return updated._mintInfoUrl === undefined || updated._mintInfoUrl === current.mintUrl;
+  }
   if (updated._mintItemAdded && Array.isArray(current.items)) return true;
   return defaultShouldApply(current, updated);
 }
@@ -352,12 +355,23 @@ interface CreateSovranScreenActionsBridgeConfig {
   subscribeOfflineChanged: (listener: () => void) => () => void;
 }
 
-// The mounted mint-info screen's "fetch NUT-06 again" hook. Set while a
-// mintInfo entry subscription is live; the screen's Retry calls the exported
-// `retryMintInfoFetch` after a failed identity read.
-let mintInfoRetry: (() => void) | null = null;
+/**
+ * One mounted mint-info screen. Mint pages stack (a mint's operator section
+ * opens another mint), so each keeps its own: where its NUT-06 read is
+ * delivered, and its current read (the mint it asks and whether it failed),
+ * whose object identity is the token an answer must match. `null` once the
+ * screen has gone, so a late answer lands nowhere.
+ */
+interface MintInfoSubscription {
+  callback: (entry: EntryRecord) => void;
+  read: { url: string; failed: boolean } | null;
+}
 
-/** Re-run the mint-info NUT-06 read for the mounted mint-info screen. Returns false when none is mounted. */
+// Each mounted mint-info screen's "fetch NUT-06 again" hook, held while its
+// entry subscription is live; a screen's Retry calls the exported
+// `retryMintInfoFetch` after a failed identity read.
+const mintInfoRetries = new Set<(mintUrl: string) => boolean>();
+
 /**
  * The name a mint page shows once the mint's own info arrives. A mint that
  * leaves its name blank keeps the name the list showed for it (the route's
@@ -371,10 +385,15 @@ export function mintInfoDisplayName(
   return infoName?.trim() || (typeof seedName === 'string' && seedName.trim()) || mintUrl;
 }
 
-export function retryMintInfoFetch(): boolean {
-  if (!mintInfoRetry) return false;
-  mintInfoRetry();
-  return true;
+/**
+ * Re-run the NUT-06 read of the mounted mint-info screens on `mintUrl` whose
+ * read failed; a read still running or one that succeeded is left alone.
+ * Returns false when there was none to re-run.
+ */
+export function retryMintInfoFetch(mintUrl: string): boolean {
+  let retried = false;
+  for (const retry of [...mintInfoRetries]) retried = retry(mintUrl) || retried;
+  return retried;
 }
 
 export function createSovranScreenActionsBridge({
@@ -382,9 +401,6 @@ export function createSovranScreenActionsBridge({
   subscribeP2pkKeyRefreshed,
   subscribeOfflineChanged,
 }: CreateSovranScreenActionsBridgeConfig): ScreenActionsBridge {
-  let mintInfoCallback: ((entry: EntryRecord) => void) | null = null;
-  let mintInfoFetchingUrl: string | null = null;
-
   return {
     getExtraContext: () => ({ manager }),
     bindSubscriptionBus: (bus) => {
@@ -472,11 +488,7 @@ export function createSovranScreenActionsBridge({
       };
       unsubscribes.push(subscribeP2pkKeyRefreshed(p2pkSubscriber));
 
-      const publishMintEnrichment = () =>
-        bus.publish({
-          type: 'mintInfo.enrichmentChanged',
-          mintUrl: mintInfoFetchingUrl ?? undefined,
-        });
+      const publishMintEnrichment = () => bus.publish({ type: 'mintInfo.enrichmentChanged' });
       unsubscribes.push(
         useMintMetadataStore.subscribe((state) => state.byMintUrl, publishMintEnrichment)
       );
@@ -552,20 +564,35 @@ export function createSovranScreenActionsBridge({
     subscribeEntryUpdates: (screenType, callback, bus) => {
       const unsubscribes: (() => void)[] = [];
 
-      if (screenType === 'mintInfo') {
-        mintInfoCallback = callback;
-        callback({ _mintEnrichment: true });
-        // Retry after a failed identity read: clear the "already fetching this
-        // mint" latch and re-enter the enrichment merge, which refetches
-        // because the failed read left `displayName` unset.
-        mintInfoRetry = () => {
-          mintInfoFetchingUrl = null;
-          callback({ _mintEnrichment: true });
+      // An enrichment pass carries the screen it is for: the merge below is
+      // shared by every screen and starts that screen's NUT-06 read.
+      const mintInfo: MintInfoSubscription | null =
+        screenType === 'mintInfo' ? { callback, read: null } : null;
+      const deliver = (update: EntryRecord) =>
+        callback(
+          mintInfo && update._mintEnrichment
+            ? { ...update, _mintInfoSubscription: mintInfo }
+            : update
+        );
+
+      if (mintInfo) {
+        deliver({ _mintEnrichment: true });
+        // Retry after a failed identity read: drop the failed read and
+        // re-enter the enrichment merge, which refetches because the failed
+        // read left `displayName` unset.
+        const retry = (mintUrl: string) => {
+          const { read } = mintInfo;
+          if (!read?.failed || normalizeMintUrlKey(read.url) !== normalizeMintUrlKey(mintUrl)) {
+            return false;
+          }
+          mintInfo.read = null;
+          deliver({ _mintEnrichment: true });
+          return true;
         };
+        mintInfoRetries.add(retry);
         unsubscribes.push(() => {
-          mintInfoCallback = null;
-          mintInfoFetchingUrl = null;
-          mintInfoRetry = null;
+          mintInfo.read = null;
+          mintInfoRetries.delete(retry);
         });
       }
 
@@ -586,7 +613,7 @@ export function createSovranScreenActionsBridge({
       unsubscribes.push(
         bus.subscribe({ type: types }, (event) => {
           const update = subscriptionEventToEntryUpdate(screenType, event);
-          if (update) callback(update);
+          if (update) deliver(update);
         })
       );
 
@@ -608,15 +635,23 @@ export function createSovranScreenActionsBridge({
         const enrichment = getSovranMintEnrichment(current.mintUrl);
         const merged = { ...current, ...enrichment };
         const mintUrl = current.mintUrl;
+        const screen = updated._mintInfoSubscription as MintInfoSubscription | undefined;
 
         if (
           !current.displayName &&
           !current._mintInfoFetched &&
-          mintInfoCallback &&
-          mintInfoFetchingUrl !== mintUrl
+          screen &&
+          screen.read?.url !== mintUrl
         ) {
-          mintInfoFetchingUrl = mintUrl;
-          const cb = mintInfoCallback;
+          const read = { url: mintUrl, failed: false };
+          screen.read = read;
+          // Only while this is the screen's current read, tagged with the mint
+          // it asked so an entry reseeded since refuses it.
+          const cb = (answer: EntryRecord) => {
+            if (screen.read !== read) return;
+            read.failed = typeof answer._mintInfoError === 'string';
+            screen.callback({ ...answer, _mintInfoUrl: mintUrl });
+          };
           const readId = newReadId('mintDetail');
           const keyHash = readKeyHash(normalizeMintUrlKey(mintUrl));
           const hadCachedInfo = !!useMintMetadataStore.getState().getCached(mintUrl)?.info;
@@ -692,6 +727,7 @@ export function createSovranScreenActionsBridge({
                 isTrusted,
               });
             } catch (error) {
+              read.failed = true;
               paymentLog.warn('send.mint_info_fetch_failed', {
                 ...mintUrlLogFields(mintUrl),
                 error: error instanceof Error ? error : new Error(String(error)),
@@ -703,7 +739,7 @@ export function createSovranScreenActionsBridge({
         return merged;
       }
       if (updated._mintInfoFetched && typeof current?.mintUrl === 'string') {
-        const { _mintInfoFetched, ...rest } = updated;
+        const { _mintInfoFetched, _mintInfoUrl, ...rest } = updated;
         // A failed read stays retryable: `_mintInfoFetched` is left false so the
         // next enrichment pass (Retry) fetches again.
         const failed = typeof rest._mintInfoError === 'string';

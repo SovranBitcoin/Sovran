@@ -30,10 +30,19 @@ jest.mock('@/shared/lib/logger', () => {
   return {
     paymentLog: stub,
     storeLog: stub,
+    cashuLog: stub,
     log: stub,
     redactError: (err: unknown) => err,
+    mintUrlLogFields: () => ({}),
   };
 });
+
+jest.mock('@/shared/lib/read/readLog', () => ({
+  newReadId: () => 'read',
+  readKeyHash: () => 'key',
+  readErrorType: () => 'unknown',
+  readEvents: { request: jest.fn(), failed: jest.fn(), done: jest.fn() },
+}));
 
 jest.mock('@/shared/stores/global/mintMetadataStore', () => ({
   useMintMetadataStore: {
@@ -82,10 +91,15 @@ jest.mock('@/shared/stores/profile/transactionDistributionStore', () => ({
 import { Amount } from '@cashu/cashu-ts';
 import type { BalancesByMint } from '@cashu/coco-core';
 
+import type { ColadaSubscriptionBus, ColadaSubscriptionEvent, Manager } from 'wallet';
+
+import { getCachedMintInfo } from '@/shared/stores/global/mintMetadataStore';
 import {
   applyMintItemAddedUpdate,
   buildAddedMintItem,
+  createSovranScreenActionsBridge,
   mintInfoDisplayName,
+  retryMintInfoFetch,
   shouldApplySovranEntryUpdate,
 } from './createSovranScreenActionsBridge';
 
@@ -257,5 +271,189 @@ describe('mintInfoDisplayName', () => {
     expect(mintInfoDisplayName('  ', 'Listed Name', url)).toBe('Listed Name');
     expect(mintInfoDisplayName(undefined, undefined, url)).toBe(url);
     expect(mintInfoDisplayName('', '', url)).toBe(url);
+  });
+});
+
+describe('mint info pages open at the same time', () => {
+  const X = 'https://x.example';
+  const Y = 'https://y.example';
+
+  /** Each NUT-06 read the bridge starts, for the test to answer. */
+  type Read = { mintUrl: string; answer: (name: string) => void; fail: () => void };
+  const reads: Read[] = [];
+  /** Every page a test opened, so none outlives its test. */
+  const pages: { close: () => void }[] = [];
+  const readsOf = (mintUrl: string) => reads.filter((read) => read.mintUrl === mintUrl);
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  function bus(): ColadaSubscriptionBus {
+    const listeners = new Set<(event: ColadaSubscriptionEvent) => void>();
+    return {
+      subscribe: (filter, listener) => {
+        const types = ([] as string[]).concat(filter.type ?? []);
+        const filtered = (event: ColadaSubscriptionEvent) => {
+          if (types.includes(event.type)) (listener as (e: ColadaSubscriptionEvent) => void)(event);
+        };
+        listeners.add(filtered);
+        return () => listeners.delete(filtered);
+      },
+      subscribeAll: () => () => {},
+      publish: (event) => listeners.forEach((listener) => listener(event)),
+    };
+  }
+
+  function setup() {
+    const manager = { mint: { isTrustedMint: async () => true } } as unknown as Manager;
+    const bridge = createSovranScreenActionsBridge({
+      manager,
+      subscribeP2pkKeyRefreshed: () => () => {},
+      subscribeOfflineChanged: () => () => {},
+    });
+    const events = bus();
+    /** One mounted mint info page: its entry, kept the way a screen-action session keeps it. */
+    const open = (mintUrl: string) => {
+      const entry: Record<string, unknown> = { mintUrl };
+      const page = { entry, close: () => {} };
+      pages.push(page);
+      page.close = bridge.subscribeEntryUpdates!(
+        'mintInfo',
+        (updated) => {
+          if (!bridge.shouldApplyEntryUpdate!(page.entry, updated)) return;
+          page.entry = bridge.mergeEntryUpdate!(page.entry, updated);
+        },
+        events
+      );
+      return page;
+    };
+    const metadataChanged = () => events.publish({ type: 'mintInfo.enrichmentChanged' });
+    return { open, metadataChanged };
+  }
+
+  beforeEach(() => {
+    reads.length = 0;
+    jest.mocked(getCachedMintInfo).mockImplementation(
+      (_fetcher, mintUrl) =>
+        new Promise((resolve, reject) => {
+          reads.push({
+            mintUrl,
+            answer: (name) => {
+              const info = { name };
+              resolve(info as unknown as Awaited<ReturnType<typeof getCachedMintInfo>>);
+            },
+            fail: () => reject(new Error('The mint did not respond.')),
+          });
+        })
+    );
+  });
+  afterEach(() => {
+    for (const page of pages.splice(0)) page.close();
+  });
+
+  it('gives each page its own mint, whichever answers first', async () => {
+    const { open } = setup();
+    const x = open(X);
+    const y = open(Y);
+
+    readsOf(Y)[0]!.answer('Mint Y');
+    await flush();
+    expect(y.entry.displayName).toBe('Mint Y');
+    expect(x.entry.displayName).toBeUndefined();
+
+    readsOf(X)[0]!.answer('Mint X');
+    await flush();
+    expect(x.entry.displayName).toBe('Mint X');
+    expect(y.entry.displayName).toBe('Mint Y');
+  });
+
+  it('never shows the mint of the page beneath on the page above', async () => {
+    const { open, metadataChanged } = setup();
+    const x = open(X);
+    readsOf(X)[0]!.fail();
+    await flush();
+    expect(x.entry._mintInfoError).toEqual(expect.any(String));
+
+    const y = open(Y);
+    readsOf(Y)[0]!.answer('Mint Y');
+    await flush();
+    // Anything the store learns about any mint reaches both pages.
+    metadataChanged();
+    for (const read of readsOf(X).slice(1)) read.answer('Mint X');
+    await flush();
+
+    expect(y.entry.displayName).toBe('Mint Y');
+    // A failed read waits for Retry; it is not asked again behind the page above.
+    expect(readsOf(X)).toHaveLength(1);
+    expect(x.entry.displayName).toBeUndefined();
+  });
+
+  it('keeps Retry working on the page beneath once the page above has closed', async () => {
+    const { open } = setup();
+    const x = open(X);
+    readsOf(X)[0]!.fail();
+    await flush();
+    const y = open(Y);
+    readsOf(Y)[0]!.answer('Mint Y');
+    await flush();
+    y.close();
+
+    expect(retryMintInfoFetch(X)).toBe(true);
+    expect(readsOf(X)).toHaveLength(2);
+    readsOf(X)[1]!.answer('Mint X');
+    await flush();
+
+    expect(x.entry).toMatchObject({ displayName: 'Mint X', _mintInfoError: null });
+  });
+
+  it('leaves the read of the page beneath running when the page above closes first', async () => {
+    const { open } = setup();
+    const x = open(X);
+    const y = open(Y);
+    y.close();
+
+    readsOf(Y)[0]!.answer('Mint Y');
+    readsOf(X)[0]!.answer('Mint X');
+    await flush();
+
+    expect(x.entry.displayName).toBe('Mint X');
+    expect(y.entry.displayName).toBeUndefined();
+  });
+
+  it('has nothing to retry once every page has closed', () => {
+    const { open } = setup();
+    open(X).close();
+
+    expect(retryMintInfoFetch(X)).toBe(false);
+  });
+
+  it('retries only the page whose read failed, not one still loading', async () => {
+    const { open } = setup();
+    const x = open(X);
+    const y = open(Y);
+    readsOf(Y)[0]!.fail();
+    await flush();
+
+    expect(retryMintInfoFetch(Y)).toBe(true);
+    expect(readsOf(X)).toHaveLength(1);
+    expect(readsOf(Y)).toHaveLength(2);
+
+    readsOf(X)[0]!.answer('Mint X');
+    readsOf(Y)[1]!.answer('Mint Y');
+    await flush();
+    expect(x.entry.displayName).toBe('Mint X');
+    expect(y.entry.displayName).toBe('Mint Y');
+  });
+
+  it('never gives a page the answer for the mint it showed before it was given another', async () => {
+    const { open } = setup();
+    const page = open(X);
+    // The session replaces the entry in place (`setEntrySeed`) and keeps its subscription.
+    page.entry = { mintUrl: Y };
+
+    readsOf(X)[0]!.answer('Mint X');
+    await flush();
+
+    expect(page.entry).toEqual({ mintUrl: Y });
   });
 });
