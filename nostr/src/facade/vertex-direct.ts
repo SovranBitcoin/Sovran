@@ -60,10 +60,13 @@ export interface SendDirectVertexOptions {
   servicePubkey?: string;
 }
 
+/** Number('') is 0, so a blank string is a missing value, never a number. */
+const numberFromText = (v: string): number => (v.trim() === '' ? NaN : Number(v));
+
 const NumericLikeSchema = z.union([
   z.number(),
   z.string().transform((v, ctx) => {
-    const n = Number(v);
+    const n = numberFromText(v);
     if (!Number.isFinite(n)) {
       ctx.addIssue({ code: 'custom', message: 'not a finite number' });
       return z.NEVER;
@@ -249,7 +252,7 @@ export function sendDirectVertexRequest(
           return;
         }
         const nodesTag = ev.tags.find((t) => t[0] === 'nodes')?.[1];
-        const nodes = nodesTag !== undefined ? Number(nodesTag) : undefined;
+        const nodes = nodesTag !== undefined ? numberFromText(nodesTag) : undefined;
         finish({
           ok: true,
           kind: logicalKind(signed.kind),
