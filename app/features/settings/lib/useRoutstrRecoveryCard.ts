@@ -95,14 +95,18 @@ export function useRoutstrRecoveryCard(enabled: boolean): {
   );
 
   const collect = async () => {
-    if (!enabled || collecting) return;
-    passRef.current?.abort();
+    // The ref, not `collecting`: two presses can land before the render that
+    // shows it. A second pass that stopped the first would join its sweep and
+    // report the rows that sweep never reached as settled.
+    if (!enabled || passRef.current) return;
     const controller = new AbortController();
     passRef.current = controller;
     setCollecting(true);
     setStatus(null);
     const next = await runCollect(controller.signal);
+    // Stopped by an account change, which has already cleared the ref.
     if (next === null) return;
+    passRef.current = null;
     setStatus(next);
     setCollecting(false);
     setReadCount((n) => n + 1);
