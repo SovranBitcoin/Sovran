@@ -623,8 +623,8 @@ export const MINT_INFO_MAX_URLS = 50;
 /**
  * Resolve mint testnut verdicts locally via NUT-04 unpaid-quote probes (plus
  * known testnut hosts), falling back to enabled auditors only for mints that
- * did not answer the local probe. Never downgrades a saved testnut verdict
- * without a fresh probe.
+ * did not answer the local probe and have no probed verdict saved. A saved
+ * probed verdict changes only when a probe answers again.
  */
 export const fetchMintInfos = async (
   mintUrls: readonly string[],
@@ -668,8 +668,12 @@ export const fetchMintInfos = async (
     }
   }
 
-  // Only consult multi-auditor discovery for probed mints whose local probe was indeterminate.
-  const unresolved = toProbe.filter((mintUrl) => probeResults.get(mintUrl) === null);
+  // Ask the auditors only about mints the probe could not answer for and that have no probed
+  // verdict to keep: their word alone must not move a mint between the real and test accounts.
+  const unresolved = toProbe.filter(
+    (mintUrl) =>
+      probeResults.get(mintUrl) === null && existing[normalizeMintUrlKey(mintUrl)]?.probedAt == null
+  );
   let auditorByKey = new Map<string, DiscoverMint>();
   if (unresolved.length > 0 && !controls?.signal?.aborted) {
     const discovered = await discoverMints({ signal: controls?.signal });
@@ -684,7 +688,7 @@ export const fetchMintInfos = async (
     mintUrls.map((mintUrl) => {
       const key = normalizeMintUrlKey(mintUrl);
       const saved = existing[key];
-      if (!probeResults.has(mintUrl) && saved?.probedAt != null) {
+      if (probeResults.get(mintUrl) == null && saved?.probedAt != null) {
         return {
           mintUrl,
           testnut: saved.testnut,

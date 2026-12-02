@@ -58,7 +58,7 @@ interface MintTestnutState {
   byMintUrl: Record<string, MintTestnutEntry>;
   /** Apply a `/nostr/mint/info` answer. Unprobed rows only move the clock. */
   applyMintInfos: (rows: readonly MintInfoRow[]) => void;
-  /** Learn testnuts from a discover response (its `false` is not a verdict). */
+  /** Learn testnuts from a discover response: its `false` is no verdict, its `true` never beats a probe. */
   applyDiscover: (mints: readonly DiscoverMint[]) => void;
   clear: () => void;
 }
@@ -103,6 +103,9 @@ export const useMintTestnutStore = create<MintTestnutState>({
             // checkedAt 0: the next background pass still asks nagg for the
             // probe time, and an LRU trim drops these seeds first.
             const previous = ownEntry(next, key);
+            // A probed verdict stands: a directory's word alone must not move a
+            // mint's money from the real account to the test one.
+            if (previous?.probedAt != null) continue;
             next[key] = { ...previous, checkedAt: previous?.checkedAt ?? 0, testnut: true };
           }
           evictIfOverCap(next);

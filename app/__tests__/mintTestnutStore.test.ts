@@ -85,6 +85,22 @@ describe('applyDiscover', () => {
     expect(isTestnutMint('https://other.testnut.example')).toBe(true);
     expect(isTestnutMint(REAL)).toBe(false);
   });
+
+  it('does not let a directory move a mint the probe found real into the test account', () => {
+    const store = useMintTestnutStore.getState();
+    store.applyMintInfos([{ mintUrl: REAL, testnut: false, probedAt: 1_790_000_000 }]);
+    const probed = useMintTestnutStore.getState().byMintUrl;
+    store.applyDiscover([{ mintUrl: REAL, testnut: true }] as never);
+    expect(isTestnutMint(REAL)).toBe(false);
+    expect(useMintTestnutStore.getState().byMintUrl).toEqual(probed);
+  });
+
+  it('still learns a testnut for a mint that was asked about but never probed', () => {
+    const store = useMintTestnutStore.getState();
+    store.applyMintInfos([{ mintUrl: REAL, testnut: false }]);
+    store.applyDiscover([{ mintUrl: REAL, testnut: true }] as never);
+    expect(isTestnutMint(REAL)).toBe(true);
+  });
 });
 
 describe('refreshMintTestnutVerdicts', () => {

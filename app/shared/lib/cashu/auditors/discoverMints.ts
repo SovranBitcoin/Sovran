@@ -32,7 +32,7 @@ function mergeUnits(a?: string[], b?: string[]): string[] {
   const set = new Set<string>();
   for (const u of a ?? []) if (u) set.add(u.toLowerCase());
   for (const u of b ?? []) if (u) set.add(u.toLowerCase());
-  return set.size > 0 ? [...set] : ['sat'];
+  return [...set];
 }
 
 function rankScore(mint: DiscoverMint): number {
@@ -175,6 +175,8 @@ export function mergeAuditorEntries(entries: readonly AuditorMintEntry[]): Disco
   const rowSchema = DiscoverMintsResponse.shape.mints.element;
   const validated: DiscoverMint[] = [];
   for (const row of byKey.values()) {
+    // Assumed only once no auditor named a unit, so the guess never sits beside a real answer.
+    if (!row.supportedUnits?.length) row.supportedUnits = ['sat'];
     const parsed = rowSchema.safeParse(row);
     if (parsed.success) validated.push(parsed.data);
   }
