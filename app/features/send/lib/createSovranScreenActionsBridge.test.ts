@@ -1,6 +1,7 @@
 /* eslint-disable import/first */
 
 jest.mock('wallet', () => ({
+  isTestnutUnit: (unit: string) => unit.startsWith('t'),
   meltOperationToScreenActionEntry: jest.fn(),
   mergeEntryUpdate: (
     current: Record<string, unknown> | null,
@@ -40,6 +41,14 @@ jest.mock('@/shared/stores/global/mintMetadataStore', () => ({
     subscribe: jest.fn(() => () => {}),
   },
   getCachedMintInfo: jest.fn(),
+}));
+
+let mockActiveUnit = 'sat';
+jest.mock('@/shared/stores/profile/mintStore', () => ({
+  useMintStore: { getState: () => ({ activeUnit: mockActiveUnit }) },
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  isTestnutMint: (mintUrl: string) => mintUrl.includes('testnut'),
 }));
 
 jest.mock('@/shared/stores/global/settingsStore', () => ({
@@ -164,6 +173,44 @@ describe('applyMintItemAddedUpdate', () => {
     };
 
     expect(applyMintItemAddedUpdate(current, { mintUrl: 'https://mint.example' })).toBe(current);
+  });
+});
+
+describe('applyMintItemAddedUpdate across the testnut split', () => {
+  const REAL = 'https://real.example';
+  const TESTNUT = 'https://testnut.example';
+  const outside = { status: 'disabled', reason: { code: 'MINT_OUTSIDE_ACCOUNT' } };
+  const added = (entry: Record<string, unknown>, mintUrl: string) =>
+    (
+      applyMintItemAddedUpdate(
+        { items: [], ...entry },
+        buildAddedMintItem(mintUrl, null, cocoBalances(mintUrl, 21))
+      ).items as Record<string, unknown>[]
+    )[0];
+
+  afterEach(() => {
+    mockActiveUnit = 'sat';
+  });
+
+  // The entry of a flow picker carries the default scope ('selected') beside
+  // its destination; the receive-rail and npub.cash pickers carry their own.
+  it.each([
+    { destination: 'sendEcash', scope: 'selected' },
+    { destination: 'mintQuote', scope: 'selected' },
+    { scope: 'onchain' },
+    { scope: 'npc' },
+  ])('a picker for $destination $scope cannot pick a mint from the other account', (entry) => {
+    expect(added(entry, TESTNUT)).toMatchObject(outside);
+    expect(added(entry, REAL)).toMatchObject({ status: 'available' });
+
+    mockActiveUnit = 'tsat';
+    expect(added(entry, REAL)).toMatchObject(outside);
+    expect(added(entry, TESTNUT)).toMatchObject({ status: 'available' });
+  });
+
+  it("keeps both accounts pickable in the wallet's own picker, which moves the wallet to the mint", () => {
+    expect(added({ scope: 'selected' }, TESTNUT)).toMatchObject({ status: 'available' });
+    expect(added({ scope: 'selected' }, REAL)).toMatchObject({ status: 'available' });
   });
 });
 

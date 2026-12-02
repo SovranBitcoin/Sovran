@@ -113,17 +113,21 @@ export function FiltersScreen() {
   const { currency, paymentType, direction, status, mintUrl, source, lock, counterparty, zap } =
     draft;
 
-  const mintOptions = useMemo(
-    () => [
-      { mintUrl: 'all', name: 'All Mints', icon_url: undefined as string | undefined },
-      ...trustedMints.map((mint) => ({
+  // A currency is one account, on one side of the testnut split: a mint on the
+  // other side has no entry there, so it is neither offered nor kept as a filter.
+  const onSide = (url: string, unit: string) =>
+    url === 'all' || unit.toLowerCase() === 'all' || isTestnutMint(url) === isTestnutUnit(unit);
+  const mintOptions = [
+    { mintUrl: 'all', name: 'All Mints', icon_url: undefined as string | undefined },
+    ...trustedMints
+      // A filter that arrived set stays in sight, so it can be taken off.
+      .filter((mint) => onSide(mint.mintUrl, currency) || mint.mintUrl === mintUrl)
+      .map((mint) => ({
         mintUrl: mint.mintUrl,
         name: mint.mintInfo?.name || extractDomain(mint.mintUrl) || 'Unknown',
         icon_url: mint.mintInfo?.icon_url,
       })),
-    ],
-    [trustedMints]
-  );
+  ];
 
   const handleApply = () => {
     log.info('tx.filters.apply', {
@@ -267,7 +271,10 @@ export function FiltersScreen() {
             tabs={currencyTabs}
             labelFor={(value) => (isTestnutUnit(value) ? accountUnitLabel(value) : value)}
             activeTab={currency.toUpperCase()}
-            onTabChange={(value) => change({ currency: value.toLowerCase() })}
+            onTabChange={(value) => {
+              const next = value.toLowerCase();
+              change({ currency: next, mintUrl: onSide(mintUrl, next) ? mintUrl : 'all' });
+            }}
             accessibilityRole="radio"
             testIDFor={(value) => `filter-currency-${value.toLowerCase()}`}
           />

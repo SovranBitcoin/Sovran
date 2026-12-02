@@ -100,10 +100,11 @@ jest.mock('@/shared/styles/appStyle', () => ({
   }),
 }));
 const TESTNUT = 'https://testnut.example';
-jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
-  useIsTestnutMint: () => (mintUrl: string) => mintUrl === 'https://testnut.example',
-  isTestnutMint: (mintUrl: string) => mintUrl === 'https://testnut.example',
-}));
+const TESTNUT_B = 'https://testnut-b.example';
+jest.mock('@/shared/stores/global/mintTestnutStore', () => {
+  const isTestnutMint = (mintUrl: string) => mintUrl.startsWith('https://testnut');
+  return { useIsTestnutMint: () => isTestnutMint, isTestnutMint };
+});
 const mockNavigate = jest.fn();
 jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { navigate: (...args: unknown[]) => mockNavigate(...args) },
@@ -149,9 +150,16 @@ function entry(id: string, createdAt: number, over: Record<string, unknown> = {}
   };
   return value as unknown as HistoryEntry;
 }
-const swapLeg = (id: string, createdAt: number, groupId: string, type: 'melt' | 'mint') =>
+const swapLeg = (
+  id: string,
+  createdAt: number,
+  groupId: string,
+  type: 'melt' | 'mint',
+  mintUrl = MINT_A
+) =>
   entry(id, createdAt, {
     type,
+    mintUrl,
     state: type === 'melt' ? 'PAID' : 'ISSUED',
     metadata: { swapGroupId: groupId },
   });
@@ -263,7 +271,7 @@ describe('putting swap groups into the history list', () => {
     expect(sections()[0]![2]).toEqual(['swap:sat-swap', 'swap:usd-swap']);
   });
 
-  it('under a mint filter keeps only groups with a leg at that mint; ignores the testnut split', async () => {
+  it('under a mint filter keeps only groups with a leg at that mint', async () => {
     seedGroups(
       group('b-to-c', NOV_3, { legs: [] }),
       group('a-to-b', NOV_3 - 1000),
@@ -296,19 +304,91 @@ describe('putting swap groups into the history list', () => {
       );
     });
     expect(sections()).toEqual([[day(NOV_3), '2026-11', ['swap:a-to-b', 'swap:a-to-c']]]);
+  });
 
-    await act(async () => seedGroups(group('b-to-c', NOV_3, { legs: [] })));
+  // Changed on 2026-12-02 (file audit task 14): this used to pin, as QUIRK
+  // (D3), that the testnut account showed a real-mint sat swap. A rebalance
+  // saves its group with the real unit ('sat') on either account, so the
+  // group's mints are what tell the two apart.
+  it('keeps a group on its own side of the testnut split, like its legs', async () => {
+    seedGroups(
+      group('real-swap', NOV_3),
+      group('test-swap', NOV_3 - 1000, {
+        legs: [{ id: 'test-leg', fromMintUrl: TESTNUT, toMintUrl: TESTNUT_B, amount: 500 }],
+      }),
+      // No leg saved yet: nothing to place it by, so it goes by unit alone.
+      group('no-legs', NOV_3 - 2000, { legs: [] })
+    );
+    const history = [entry('rx-a', NOV_2), entry('rx-test', NOV_2 - 1000, { mintUrl: TESTNUT })];
+    const show = async (unit: string) => {
+      await act(async () => {
+        renderer.update(<Transactions account={{ unit }} showMore={false} history={history} />);
+      });
+      return sections();
+    };
 
-    await act(async () => {
-      renderer.update(
-        <Transactions account={{ unit: 'tsat' }} showMore={false} history={history} />
-      );
-    });
-    // QUIRK (D3): the testnut account shows a real-mint sat swap.
+    await render({ history });
     expect(sections()).toEqual([
-      [day(NOV_3), '2026-11', ['swap:b-to-c']],
+      [day(NOV_3), '2026-11', ['swap:real-swap', 'swap:no-legs']],
+      [day(NOV_2), '2026-11', ['rx-a']],
+    ]);
+    expect(await show('tsat')).toEqual([
+      [day(NOV_3), '2026-11', ['swap:test-swap', 'swap:no-legs']],
       [day(NOV_2), '2026-11', ['rx-test']],
     ]);
+    expect((await show('all'))[0]![2]).toEqual([
+      'swap:real-swap',
+      'swap:test-swap',
+      'swap:no-legs',
+    ]);
+  });
+
+  // A mint can be found to be a test mint after a swap was saved. The row
+  // stands for its hidden legs, so it shows wherever one of them is.
+  it('keeps a group that spans the split on both sides, and in the view of each mint it used', async () => {
+    seedGroups(
+      group('spans', NOV_3, {
+        legs: [{ id: 'spans-leg', fromMintUrl: TESTNUT, toMintUrl: MINT_B, amount: 500 }],
+      }),
+      group('routed', NOV_3 - 1000, {
+        legs: [
+          {
+            id: 'routed-leg',
+            fromMintUrl: TESTNUT,
+            toMintUrl: TESTNUT_B,
+            amount: 500,
+            chainPath: [TESTNUT, MINT_C, TESTNUT_B],
+          },
+        ],
+      })
+    );
+    const history = [
+      swapLeg('leg-at-b', NOV_3 - 500, 'spans', 'mint', MINT_B),
+      swapLeg('leg-at-test', NOV_3 - 600, 'spans', 'melt', TESTNUT),
+    ];
+    const show = async (unit: string, mintUrlFilter = 'all') => {
+      await act(async () => {
+        renderer.update(
+          <Transactions
+            account={{ unit }}
+            showMore={false}
+            history={history}
+            mintUrlFilter={mintUrlFilter}
+          />
+        );
+      });
+      return sections().flatMap((section) => section[2]);
+    };
+
+    await render({ history });
+    expect(await show('sat')).toEqual(['swap:spans', 'swap:routed']);
+    expect(await show('tsat')).toEqual(['swap:spans', 'swap:routed']);
+    expect(await show('sat', MINT_B)).toEqual(['swap:spans']);
+    expect(await show('sat', MINT_C)).toEqual(['swap:routed']);
+    // A mint's view stays inside the account: the test mint has no real-side view.
+    expect(await show('sat', TESTNUT)).toEqual([]);
+    expect(await show('tsat', TESTNUT)).toEqual(['swap:spans', 'swap:routed']);
+    expect(await show('tsat', MINT_B)).toEqual([]);
   });
 
   it('under a direction or type filter injects no group, and its legs stay hidden too', async () => {

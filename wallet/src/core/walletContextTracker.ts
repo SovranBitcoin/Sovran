@@ -73,7 +73,6 @@ export function createWalletContextTracker(
   let notesUnavailable: string[] = [];
   let proofAmountsByUnit: Record<string, Record<string, HeldNotes>> = {};
   let balancesByMintAndUnit: Record<string, Record<string, number>> = {};
-  let unitBalances: Record<string, Record<string, number>> = {};
   let revision = 0;
 
   let unitView: {
@@ -83,6 +82,7 @@ export function createWalletContextTracker(
     outsideAccountKey: string;
     trustedMintUrls: string[];
     mintBalances: Record<string, number>;
+    unitBalances: Record<string, Record<string, number>>;
     proofAmounts: Record<string, number[]>;
     mintMethodCapabilities: WalletContext['mintMethodCapabilities'];
   } | null = null;
@@ -108,6 +108,15 @@ export function createWalletContextTracker(
     ) {
       return unitView;
     }
+    // Every unit's totals, for the account's own mints only: the NFC funded
+    // check reads these, and test ecash must not fund a real account's tap.
+    const unitBalances: Record<string, Record<string, number>> = {};
+    for (const [mintUrl, byUnit] of Object.entries(balancesByMintAndUnit)) {
+      if (outsideAccount(mintUrl)) continue;
+      for (const [balanceUnit, balance] of Object.entries(byUnit)) {
+        (unitBalances[balanceUnit] ??= {})[mintUrl] = balance;
+      }
+    }
     unitView = {
       unit,
       revision,
@@ -119,6 +128,7 @@ export function createWalletContextTracker(
           outsideAccount(url) ? 0 : (byUnit[unit] ?? 0),
         ]),
       ),
+      unitBalances,
       proofAmounts: Object.fromEntries(
         noteMints.map((url) => [
           url,
@@ -220,12 +230,6 @@ export function createWalletContextTracker(
           ),
         ]),
       );
-      unitBalances = {};
-      for (const [mintUrl, byUnit] of Object.entries(balancesByMintAndUnit)) {
-        for (const [unit, balance] of Object.entries(byUnit)) {
-          (unitBalances[unit] ??= {})[mintUrl] = balance;
-        }
-      }
       noteMints = Object.keys(notes);
       notesUnavailable = unreadable;
       proofAmountsByUnit = {};
@@ -307,7 +311,7 @@ export function createWalletContextTracker(
       return {
         trustedMintUrls: view.trustedMintUrls,
         mintBalances: view.mintBalances,
-        unitBalances,
+        unitBalances: view.unitBalances,
         mintMethodCapabilities: view.mintMethodCapabilities,
         proofAmounts: view.proofAmounts,
         proofAmountsByUnit,

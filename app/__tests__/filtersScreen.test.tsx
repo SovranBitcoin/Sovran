@@ -44,10 +44,10 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { dismissTo: (...args: unknown[]) => mockDismissTo(...args) },
 }));
 jest.mock('@/shared/lib/nav/useRouteParams', () => ({ useRouteParams: () => mockParams }));
+const REAL_MINT = { mintUrl: 'https://mint.example', mintInfo: { name: 'Example Mint' } };
+let mockTrustedMints = [REAL_MINT];
 jest.mock('@cashu/coco-react', () => ({
-  useMints: () => ({
-    trustedMints: [{ mintUrl: 'https://mint.example', mintInfo: { name: 'Example Mint' } }],
-  }),
+  useMints: () => ({ trustedMints: mockTrustedMints }),
 }));
 jest.mock(
   '@/features/transactions/hooks/useHistoryWithMelts',
@@ -159,6 +159,7 @@ async function press(testID: string) {
 beforeEach(() => {
   mockParams = {};
   mockAvailableUnits = ['sat', 'usd'];
+  mockTrustedMints = [REAL_MINT];
   setPagedHistory([]);
   mockDismissTo.mockClear();
 });
@@ -306,6 +307,47 @@ it('counts a test account the way the transaction list scopes it', async () => {
   expect(control('filters-apply').props.accessibilityLabel).toBe('Apply filters, 1 results');
   await press('filter-currency-all');
   expect(control('filters-apply').props.accessibilityLabel).toBe('Apply filters, 2 results');
+});
+
+it('offers the mints of the chosen account, and drops a mint filter the new currency cannot have', async () => {
+  mockAvailableUnits = ['sat', 'tsat'];
+  mockTrustedMints = [REAL_MINT, { mintUrl: TESTNUT, mintInfo: { name: 'Test Mint' } }];
+  const offered = () =>
+    renderer.root
+      .findAll(
+        (node) =>
+          typeof node.type === 'string' && String(node.props.testID).startsWith('filter-mint-')
+      )
+      .map((node) => String(node.props.testID).slice('filter-mint-'.length));
+  act(() => {
+    renderer = TestRenderer.create(<FiltersScreen />);
+  });
+  expect(offered()).toEqual(['all', REAL_MINT.mintUrl]);
+  await press('filter-currency-tsat');
+  expect(offered()).toEqual(['all', TESTNUT]);
+
+  await press(`filter-mint-${TESTNUT}`);
+  await press('filter-currency-all');
+  expect(offered()).toEqual(['all', REAL_MINT.mintUrl, TESTNUT]);
+  expect(control(`filter-mint-${TESTNUT}`).props.accessibilityState.checked).toBe(true);
+
+  await press('filter-currency-sat');
+  expect(offered()).toEqual(['all', REAL_MINT.mintUrl]);
+  expect(control('filter-mint-all').props.accessibilityState.checked).toBe(true);
+  await press('filters-apply');
+  expect(mockDismissTo.mock.calls[0][0].params).toMatchObject({
+    filterCurrency: 'sat',
+    filterMintUrl: 'all',
+  });
+});
+
+it('keeps a mint filter that arrived with another account’s currency in sight', () => {
+  mockTrustedMints = [REAL_MINT, { mintUrl: TESTNUT, mintInfo: { name: 'Test Mint' } }];
+  mockParams = { currency: 'sat', mintUrl: TESTNUT };
+  act(() => {
+    renderer = TestRenderer.create(<FiltersScreen />);
+  });
+  expect(control(`filter-mint-${TESTNUT}`).props.accessibilityState.checked).toBe(true);
 });
 
 it('counts every page of history, not only the newest 100 entries', async () => {

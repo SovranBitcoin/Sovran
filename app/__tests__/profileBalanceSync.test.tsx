@@ -21,13 +21,20 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 let mockTotal = 0;
 let mockStatus = 'ready';
+/** Sats at mints beyond `mockTotal`, counted only when the read includes the mint. */
+let mockSatsByMint: Record<string, number> = {};
 jest.mock('wallet/react', () => ({
-  useColadaBalance: () => ({
-    status: mockStatus,
-    total: mockTotal,
-    spendable: mockTotal,
-    reserved: 0,
-  }),
+  useColadaBalance: (_unit?: string, includeMint: (mintUrl: string) => boolean = () => true) => {
+    const total =
+      mockTotal +
+      Object.entries(mockSatsByMint)
+        .filter(([mintUrl]) => includeMint(mintUrl))
+        .reduce((sum, [, sats]) => sum + sats, 0);
+    return { status: mockStatus, total, spendable: total, reserved: 0 };
+  },
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  useIsTestnutMint: () => (mintUrl: string) => mintUrl.includes('testnut'),
 }));
 
 const profile = (accountIndex: number, cachedBalanceSats?: number) => ({
@@ -45,6 +52,7 @@ function cached(accountIndex: number) {
 beforeEach(() => {
   mockTotal = 0;
   mockStatus = 'ready';
+  mockSatsByMint = {};
   useSettingsStore.setState({ mockMode: false });
   useMockDataStore.setState({ mockBalance: 0 });
   useProfileStore.setState({
@@ -60,6 +68,13 @@ test('the live balance is saved on the active profile only', () => {
   expect(cached(1)).toBe(5_000);
   expect(cached(0)).toBe(11);
   expect(cached(2)).toBe(33);
+});
+
+test('sats at a test mint are not saved as the profile balance', () => {
+  mockSatsByMint = { 'https://real.example': 1_000, 'https://testnut.example': 5_000 };
+  renderHook(() => useProfileBalanceSync(1));
+
+  expect(cached(1)).toBe(1_000);
 });
 
 test('a new balance is saved again on the same profile', () => {

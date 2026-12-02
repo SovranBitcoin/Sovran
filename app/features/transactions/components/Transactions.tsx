@@ -55,7 +55,6 @@ import {
   type ScanMethod,
   type TransactionDirection,
   type TransactionPaymentType,
-  toRealUnit,
 } from 'wallet';
 import { log, Log, SHOW_LOGS, timedDerive } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
@@ -341,21 +340,30 @@ export const Transactions = React.memo(
     const liveSwapGroups = useSwapTransactionsStore((state) => state.groups);
     const swapGroupsById = mockMode ? MOCK_SWAP_GROUPS : liveSwapGroups;
 
-    const swapGroups = useMemo(() => {
-      const unit = account.unit === 'all' ? null : toRealUnit(account.unit);
-      // A mint's view keeps the swaps that moved money through that mint.
-      const touchesMint = (g: SwapGroup) =>
-        g.legs.some(
-          (leg) =>
-            leg.fromMintUrl === mintUrlFilter ||
-            leg.toMintUrl === mintUrlFilter ||
-            !!leg.chainPath?.includes(mintUrlFilter)
-        );
-      return Object.values(swapGroupsById).filter(
-        (g) => (!unit || g.unit === unit) && (mintUrlFilter === 'all' || touchesMint(g))
-      );
-    }, [swapGroupsById, account.unit, mintUrlFilter]);
     const isTestnutMint = useIsTestnutMint();
+    // A swap saves the real unit on either side of the testnut split, so its
+    // mints place the group. Its row stands for its hidden legs, so it shows
+    // wherever one of them would: on the account of each mint it moved money
+    // through (two, once a mint is found to be a test mint after the swap),
+    // and in a mint's view when that mint is one of them.
+    const swapGroups = useMemo(
+      () =>
+        Object.values(swapGroupsById).filter((group) => {
+          const inAccount = (mintUrl?: string) =>
+            belongsToAccount(account.unit, { unit: group.unit, mintUrl }, isTestnutMint);
+          const mints = group.legs.flatMap((leg) => [
+            leg.fromMintUrl,
+            leg.toMintUrl,
+            ...(leg.chainPath ?? []),
+          ]);
+          if (mintUrlFilter !== 'all') {
+            return mints.includes(mintUrlFilter) && inAccount(mintUrlFilter);
+          }
+          // No leg saved yet: nothing to place it by, so it goes by unit alone.
+          return mints.length === 0 ? inAccount() : mints.some(inAccount);
+        }),
+      [swapGroupsById, account.unit, isTestnutMint, mintUrlFilter]
+    );
 
     // Grouped rows replace their legs, so they may only do so on the view that
     // actually renders them. Under a direction/type filter — or embedded in a

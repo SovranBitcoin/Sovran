@@ -18,6 +18,8 @@ const mockQuote = jest.fn<unknown, unknown[]>(() => ({
 let mockSupports = true;
 let mockRail = 'bolt12';
 let mockActiveUnit = 'sat';
+// The saved account names a unit no mint serves any more, so the wallet shows real sats.
+let mockSavedUnitRetired = false;
 const mockTrustListeners = new Map<string, Set<() => void>>();
 const mockIsTrustedMint = jest.fn(async (_mintUrl: string) => true);
 const mockManager = {
@@ -70,6 +72,9 @@ jest.mock('wallet', () => ({
 }));
 jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
   isTestnutMint: (mintUrl: string) => mintUrl.includes('testnut'),
+}));
+jest.mock('@/features/wallet/hooks/useActiveUnit', () => ({
+  useActiveUnit: () => ({ testnut: !mockSavedUnitRetired && mockActiveUnit.startsWith('t') }),
 }));
 jest.mock('@/features/receive/hooks/useReceiveMethodMint', () => ({
   useReceiveMethodMint: () => ({
@@ -434,6 +439,45 @@ describe('receive rail presentation', () => {
     });
     expect(retry()).toHaveLength(0);
     expect(emptyShown()).toBe(true);
+    act(() => renderer.unmount());
+  });
+  it.each(['sat', 'tsat'])(
+    'asks for the payment requests on the %s account side of the testnut split',
+    async (activeUnit) => {
+      mockRail = 'paymentRequest';
+      mockActiveUnit = activeUnit;
+      mockLoadItems.mockClear();
+      mockLoadItems.mockResolvedValue([]);
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<ReceiveRailListScreen />);
+      });
+      const { includeMint } = mockLoadItems.mock.calls[0][1] as {
+        includeMint?: (mintUrl: string) => boolean;
+      };
+      expect(includeMint?.('https://mint.example')).toBe(activeUnit === 'sat');
+      expect(includeMint?.('https://testnut.example')).toBe(activeUnit === 'tsat');
+      mockActiveUnit = 'sat';
+      act(() => renderer.unmount());
+    }
+  );
+  it('lists the side of the account Receive shows when the saved one is no longer served', async () => {
+    mockRail = 'paymentRequest';
+    mockActiveUnit = 'tsat';
+    mockSavedUnitRetired = true;
+    mockLoadItems.mockClear();
+    mockLoadItems.mockResolvedValue([]);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<ReceiveRailListScreen />);
+    });
+    const { includeMint } = mockLoadItems.mock.calls[0][1] as {
+      includeMint: (mintUrl: string) => boolean;
+    };
+    expect(includeMint('https://mint.example')).toBe(true);
+    expect(includeMint('https://testnut.example')).toBe(false);
+    mockActiveUnit = 'sat';
+    mockSavedUnitRetired = false;
     act(() => renderer.unmount());
   });
   it.each([

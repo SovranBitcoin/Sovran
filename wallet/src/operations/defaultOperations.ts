@@ -1366,6 +1366,10 @@ export function createDefaultOperations(
             (config.isTestnutMint?.(mintUrl) ?? false) === testnutAccount,
         )
         .slice(0, 5);
+      // Coco encodes an empty list as "any mint", which is every mint on the
+      // other side of the split too. The amount screen already withholds "as
+      // Ecash" from an account with no mint; this holds if that gate is missed.
+      if (mints.length === 0) throw new AuthoredError("No trusted mints");
       const operation = await mgr.paymentRequests.incoming.create({
         amount,
         unit,

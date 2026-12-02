@@ -1522,6 +1522,60 @@ describe("createPaymentRequestReceive — single-use invariant", () => {
 });
 
 // ---------------------------------------------------------------------------
+// createPaymentRequestReceive — the allow-list stops at the testnut split
+// ---------------------------------------------------------------------------
+
+describe("createPaymentRequestReceive — testnut split", () => {
+  const TESTNUT = "https://testnut.example";
+
+  function setup(trusted: string[], testnutAccount: boolean) {
+    const create = vi.fn().mockImplementation(async (input) => ({
+      id: "pr-op-1",
+      encodedRequest: "creqAbc",
+      mints: input.mints,
+      unit: input.unit,
+    }));
+    const mockManager = createMockManager({
+      mint: {
+        getAllTrustedMints: vi
+          .fn()
+          .mockResolvedValue(trusted.map((mintUrl) => ({ mintUrl }))),
+      },
+      paymentRequests: { incoming: { create } },
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      isTestnutMint: (mintUrl) => mintUrl === TESTNUT,
+      isTestnutAccount: () => testnutAccount,
+    });
+    return { create, ops };
+  }
+
+  it("names only the active account's mints", async () => {
+    const real = setup([MINT1, TESTNUT], false);
+    await real.ops.createPaymentRequestReceive!({ amount: 100, unit: "sat" });
+    expect(real.create.mock.calls[0][0].mints).toEqual([MINT1]);
+
+    const test = setup([MINT1, TESTNUT], true);
+    await test.ops.createPaymentRequestReceive!({ amount: 100, unit: "sat" });
+    expect(test.create.mock.calls[0][0].mints).toEqual([TESTNUT]);
+  });
+
+  // Coco encodes an empty list as "any mint", and a NUT-18 payer reads no list
+  // the same way: a real sat request would then take test ecash.
+  it.each([
+    ["a real account whose only mint is a testnut", [TESTNUT], false],
+    ["a test account whose only mint is real", [MINT1], true],
+  ])("creates no request for %s", async (_name, trusted, testnutAccount) => {
+    const { create, ops } = setup(trusted, testnutAccount);
+    await expect(
+      ops.createPaymentRequestReceive!({ amount: 100, unit: "sat" }),
+    ).rejects.toThrow("No trusted mints");
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // quoteMelt + executeMelt pre-created quote reuse (BTC-05)
 // ---------------------------------------------------------------------------
 

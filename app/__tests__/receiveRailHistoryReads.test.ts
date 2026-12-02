@@ -116,3 +116,20 @@ test('onchain links match both mint and quote before stopping the history walk',
   ]);
   expect(isRailItemCopyable(items[0].status)).toBe(false);
 });
+
+test('payment requests are kept to one side of the testnut split by the mints they accept', async () => {
+  const TESTNUT = 'https://testnut.example';
+  const { manager } = fixture([
+    { ...request('real', 'active'), mints: [MINT] },
+    { ...request('test', 'active'), mints: [TESTNUT] },
+    // Names no mint: there is nothing to place it by, so both sides keep it.
+    { ...request('unlisted', 'active'), mints: [] },
+  ]);
+  const keys = async (includeMint: (mintUrl: string) => boolean) =>
+    (await buildPaymentRequestItems(manager, { standingId: undefined, includeMint })).map(
+      (item) => item.key
+    );
+
+  expect(await keys((mintUrl) => mintUrl !== TESTNUT)).toEqual(['pr-real', 'pr-unlisted']);
+  expect(await keys((mintUrl) => mintUrl === TESTNUT)).toEqual(['pr-test', 'pr-unlisted']);
+});

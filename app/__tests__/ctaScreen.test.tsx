@@ -33,7 +33,12 @@ jest.mock('react-native', () => ({
   BackHandler: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
 }));
 jest.mock('@cashu/coco-react', () => ({
-  useBalanceContext: () => ({ balances: { totalByUnit: { sat: { total: 1, unit: 'sat' } } } }),
+  useBalanceContext: () => ({
+    balances: { byMintAndUnit: { 'https://mint.example': { sat: { total: 1, unit: 'sat' } } } },
+  }),
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  useIsTestnutMint: () => () => false,
 }));
 jest.mock('@/shared/ui/composed/SheetGrabber', () => ({ SheetGrabber: 'Grabber' }));
 jest.mock('@/assets/icons', () => 'Icon');

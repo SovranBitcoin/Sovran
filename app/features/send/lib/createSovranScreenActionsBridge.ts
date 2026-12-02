@@ -15,6 +15,7 @@ import {
   candidateKeys,
   decodeAnnotation,
   isMintQuotePaymentObserved,
+  isTestnutUnit,
   meltOperationToScreenActionEntry,
   mergeAnnotationRecords,
   mergeEntryUpdate as defaultMerge,
@@ -30,7 +31,9 @@ import { paymentLog, mintUrlLogFields } from '@/shared/lib/logger';
 import { newReadId, readErrorType, readEvents, readKeyHash } from '@/shared/lib/read/readLog';
 import { normalizeMintUrlKey } from '@/shared/lib/url';
 import { getCachedMintInfo, useMintMetadataStore } from '@/shared/stores/global/mintMetadataStore';
+import { isTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
+import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useNpcMintStore } from '@/shared/stores/profile/npcMintStore';
 import { useScanHistoryStore } from '@/shared/stores/profile/scanHistoryStore';
 import { useTransactionDistributionStore } from '@/shared/stores/profile/transactionDistributionStore';
@@ -254,9 +257,21 @@ export function applyMintItemAddedUpdate(current: EntryRecord, newItem: EntryRec
   const needsBalance =
     destination === 'paymentRequest' || destination === 'meltQuote' || destination === 'sendEcash';
   const skipBalance = !needsBalance || scope === 'selected' || scope === 'npc';
+  // Test and real funds never meet in one payment (wallet `mint-list-rows`).
+  // Only the wallet's own picker, which has no destination and moves the wallet
+  // to the picked mint's account, offers a mint from the other account.
+  const flowPicker = !!destination || scope === 'npc' || scope === 'bolt12' || scope === 'onchain';
+  const otherAccount =
+    isTestnutMint(String(item.mintUrl)) !== isTestnutUnit(useMintStore.getState().activeUnit);
 
   const balance = typeof item.balance === 'number' ? item.balance : 0;
-  if (!skipBalance && balance <= 0) {
+  if (flowPicker && otherAccount) {
+    item.status = 'disabled';
+    item.reason = {
+      code: 'MINT_OUTSIDE_ACCOUNT',
+      message: 'Mint belongs to a different account (test vs real funds)',
+    };
+  } else if (!skipBalance && balance <= 0) {
     item.status = 'disabled';
     item.reason = { code: 'NO_BALANCE', message: 'No balance' };
   }

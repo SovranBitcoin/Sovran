@@ -409,8 +409,10 @@ interface ReceiveMethodMintResolution {
  * Resolve the mint backing a standing receive rail (Bolt12 offer / Onchain
  * address). Policy: an EXPLICIT user pick is honored while that mint is
  * still trusted (even if it stopped advertising the method — the rail shows
- * its unsupported state rather than silently moving the user's choice);
- * otherwise AUTO-pick the first trusted mint supporting the method. The
+ * its unsupported state rather than silently moving the user's choice) and
+ * belongs to the active account: one pick is shared by every account, so a
+ * pick across the testnut split is set aside, never left to back the rail.
+ * Otherwise AUTO-pick the first trusted mint supporting the method. The
  * auto pick is derived, never persisted — untrusting that mint self-heals
  * to the next supporting one. The rails never fall back to the preferred
  * or npub.cash mints; the four selections are independent.
@@ -420,7 +422,7 @@ export function resolveReceiveMethodMint(
   explicitMintUrl: string | undefined,
   requirement: MintMethodRequirement,
 ): ReceiveMethodMintResolution {
-  if (explicitMintUrl && ctx.trustedMintUrls.includes(explicitMintUrl)) {
+  if (explicitMintUrl && accountMintUrls(ctx).includes(explicitMintUrl)) {
     return { mintUrl: explicitMintUrl, source: "explicit" };
   }
   const auto = ctx.trustedMintUrls.find((mintUrl) => {

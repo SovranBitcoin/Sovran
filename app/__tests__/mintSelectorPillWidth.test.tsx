@@ -45,8 +45,12 @@ jest.mock('@cashu/coco-react', () => ({
   useBalanceContext: () => ({ balances: { byMint: {} } }),
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => ({
-  useMintStore: (select: (s: { selectedMint: string | undefined }) => unknown) =>
-    select({ selectedMint: undefined }),
+  useMintStore: (
+    select: (s: { selectedMint: string | undefined; activeUnit: string }) => unknown
+  ) => select({ selectedMint: undefined, activeUnit: 'sat' }),
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  useIsTestnutMint: () => () => false,
 }));
 jest.mock('@/shared/stores/global/settingsStore', () => {
   const state = { mockMode: false, mockNoGlass: false };

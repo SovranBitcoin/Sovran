@@ -331,6 +331,43 @@ describe('createWalletContextTracker', () => {
     tracker.dispose();
   });
 
+  it('lists per-unit totals for the active account only', async () => {
+    // MINT2 is a testnut mint holding the same units as the real MINT1. The
+    // NFC funded check and its unit switch read these totals, so test ecash
+    // must not make a real account look funded (or the reverse).
+    mockManager.manager.wallet.balances.byMintAndUnit.mockResolvedValue({
+      [MINT1]: {
+        sat: { spendable: 1000, reserved: 0, total: 1000 },
+        usd: { spendable: 250, reserved: 0, total: 250 },
+      },
+      [MINT2]: {
+        sat: { spendable: 21_000, reserved: 0, total: 21_000 },
+        usd: { spendable: 9_000, reserved: 0, total: 9_000 },
+      },
+    });
+    let testnutAccount = false;
+    const tracker = createWalletContextTracker(mockManager.manager, {
+      isTestnutMint: (mintUrl) => mintUrl === MINT2,
+      isTestnutAccount: () => testnutAccount,
+    });
+    await settle();
+    await tracker.refresh();
+
+    expect(tracker.getContext().unitBalances).toEqual({
+      sat: { [MINT1]: 1000 },
+      usd: { [MINT1]: 250 },
+    });
+
+    // Read live, like the rest of the split.
+    testnutAccount = true;
+    expect(tracker.getContext().unitBalances).toEqual({
+      sat: { [MINT2]: 21_000 },
+      usd: { [MINT2]: 9_000 },
+    });
+
+    tracker.dispose();
+  });
+
   it('refreshes on Manager proofs:saved event', async () => {
     const tracker = createWalletContextTracker(mockManager.manager);
     await tracker.refresh();
