@@ -70,6 +70,10 @@ not the bundle diff.
    published names and rewrite the references to them.
 3. `bun patch @cashu/coco-core`, copy the patched `dist/` in,
    `bun patch --commit node_modules/@cashu/coco-core --patches-dir app/patches`.
+   Before copying, check `stat -c %h node_modules/@cashu/coco-core/dist/index.js`
+   prints `1`. Bun installs are hard links into one cache shared by every
+   checkout on the machine, so writing through a link rewrites the installed
+   Coco of all of them (this happened on 2026-12-01).
 4. Update the digests in `app/__tests__/cocoCoreUnmodified.test.ts`: the
    SHA-256 of the patch file (`PATCH_SHA256`) and of every file it changes as
    installed (`PATCHED_FILE_SHA256`), taken after
