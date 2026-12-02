@@ -74,6 +74,9 @@ async function ensureWallpaperDir(): Promise<void> {
   }
 }
 
+/** A theme name usable as a file name in wallpapers/. */
+const SAFE_THEME_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
 /**
  * Download a wallpaper image from a URL and save it locally.
  * Returns the local file:// URI.
@@ -86,10 +89,13 @@ export async function downloadWallpaper(
   if (!url) {
     throw new Error(`No download URL for wallpaper "${themeName}"`);
   }
+  const localUri = getWallpaperUri(themeName);
+  if (!localUri) {
+    throw new Error(`Unsafe wallpaper theme name "${themeName}"`);
+  }
 
   await ensureWallpaperDir();
 
-  const localUri = getWallpaperUri(themeName);
   const stagingUri = `${WALLPAPER_DIR}.download-${Date.now()}-${++downloadSequence}.png`;
   activeDownloadFiles.add(stagingUri);
   let acceptingProgress = true;
@@ -187,15 +193,17 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  */
 export async function isWallpaperDownloaded(themeName: string): Promise<boolean> {
   const uri = getWallpaperUri(themeName);
+  if (!uri) return false;
   const info = await FileSystem.getInfoAsync(uri);
   return info.exists;
 }
 
 /**
- * Get the expected local URI for a wallpaper.
+ * Get the expected local URI for a wallpaper, or null for a name that is not
+ * a plain file name (no separators, no dot files): it never names a path.
  */
-export function getWallpaperUri(themeName: string): string {
-  return `${WALLPAPER_DIR}${themeName}.png`;
+export function getWallpaperUri(themeName: string): string | null {
+  return SAFE_THEME_NAME.test(themeName) ? `${WALLPAPER_DIR}${themeName}.png` : null;
 }
 
 /**

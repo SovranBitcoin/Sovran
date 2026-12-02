@@ -21,6 +21,7 @@ import {
   resolveUnitWallpaper,
 } from '@/shared/lib/theme/resolveUnitWallpaper';
 import { useWallpaperStore } from '@/shared/stores/global/wallpaperStore';
+import { isThemeRegistered } from '@/shared/lib/downloadedThemeRegistry';
 import { log } from '@/shared/lib/logger';
 import { popup } from '@/shared/lib/popup/popups/engine';
 
@@ -224,8 +225,9 @@ async function applyTheme(snapshot: ThemeSnapshot): Promise<boolean> {
   // If we flip themeStore first, the effect fires against an
   // unregistered name, bails, and never re-runs once the download
   // registers the theme — leaving the chrome on the previous palette.
+  // A saved entry the engine turned down (a partial palette) is not ready.
   const entry =
-    primary && !wallpaperState.downloaded[primary]
+    primary && !(wallpaperState.downloaded[primary] && isThemeRegistered(primary))
       ? wallpaperState.catalog.find((w) => w.themeName === primary)
       : undefined;
   // The newest Apply is what a reopened editor starts from.
@@ -255,7 +257,7 @@ async function applyTheme(snapshot: ThemeSnapshot): Promise<boolean> {
   const enqueued = new Set<string>();
   for (const theme of Object.values(unitWallpapers)) {
     if (!theme || theme === primary || enqueued.has(theme)) continue;
-    if (wallpaperState.downloaded[theme]) continue;
+    if (wallpaperState.downloaded[theme] && isThemeRegistered(theme)) continue;
     const other = wallpaperState.catalog.find((w) => w.themeName === theme);
     if (!other) continue;
     enqueued.add(theme);

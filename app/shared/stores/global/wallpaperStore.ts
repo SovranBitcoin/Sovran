@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { redactError, storeLog } from '@/shared/lib/logger';
 import { unreadableKey } from '@/shared/lib/persist/preserveUnreadable';
 import {
+  canRegisterDownloadedTheme,
   registerDownloadedTheme,
   unregisterDownloadedTheme,
 } from '@/shared/lib/downloadedThemeRegistry';
@@ -165,6 +166,12 @@ export const useWallpaperStore = create<WallpaperState>({
         }));
 
         try {
+          // A theme the engine would turn down (a bundled name, a partial
+          // palette) is a failed download, checked before the file is
+          // fetched so it never replaces an installed wallpaper's image.
+          if (!canRegisterDownloadedTheme(themeName, entry.palette)) {
+            throw new Error(`Theme "${themeName}" cannot be registered`);
+          }
           const localUri = await downloadWallpaperFile(entry.blossomUrl, themeName, (progress) => {
             set((s) => ({
               activeDownloads: { ...s.activeDownloads, [themeName]: progress },
@@ -178,12 +185,9 @@ export const useWallpaperStore = create<WallpaperState>({
             downloadedAt: Date.now(),
           };
 
-          // Register theme in engine
-          registerDownloadedTheme({
-            themeName,
-            localUri,
-            palette: entry.palette,
-          });
+          if (!registerDownloadedTheme({ themeName, localUri, palette: entry.palette })) {
+            throw new Error(`Theme "${themeName}" could not be registered`);
+          }
 
           // Update store
           set((s) => {
@@ -219,6 +223,9 @@ export const useWallpaperStore = create<WallpaperState>({
 
         for (const themeName of Object.keys(downloaded)) {
           const expectedUri = getWallpaperUri(themeName);
+          // A name that is not a plain file name names no file to check; its
+          // entry is kept as it was saved.
+          if (!expectedUri) continue;
           const storedUri = downloaded[themeName]?.localUri;
           const exists = await isWallpaperDownloaded(themeName);
           if (!exists) {
@@ -310,6 +317,11 @@ export const useWallpaperStore = create<WallpaperState>({
           const normalizedDownloaded: Record<string, DownloadedWallpaper> = {};
           for (const [themeName, wallpaper] of Object.entries(state.downloaded)) {
             const localUri = getWallpaperUri(themeName);
+            // Kept as saved, and not drawn: no path is built from such a name.
+            if (!localUri) {
+              normalizedDownloaded[themeName] = wallpaper;
+              continue;
+            }
             normalizedDownloaded[themeName] = { ...wallpaper, localUri };
             registerDownloadedTheme({
               themeName,
