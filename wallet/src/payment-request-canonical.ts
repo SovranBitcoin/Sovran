@@ -132,6 +132,8 @@ export function cborItemEnd(bytes: Uint8Array, at: number): number {
  * The CBOR item at `at` as a plain value, for checking its shape before the
  * SDK reads it: integers, text, bytes, booleans, lists, and maps as objects.
  * A float or other simple value reads as a symbol, which is none of those.
+ * Throws on a map that names a key twice: the SDK would take the last one,
+ * and the scan for repeated fields does not get to read every request.
  */
 export function cborValue(bytes: Uint8Array, at = 0): { value: unknown; end: number } {
   const { major, arg, size } = cborHeader(bytes, at);
@@ -155,7 +157,11 @@ export function cborValue(bytes: Uint8Array, at = 0): { value: unknown; end: num
   }
   if (major === 4) return { value: items, end };
   const map: Record<string, unknown> = {};
-  for (let i = 0; i < items.length; i += 2) map[String(items[i])] = items[i + 1];
+  for (let i = 0; i < items.length; i += 2) {
+    const key = String(items[i]);
+    if (Object.hasOwn(map, key)) throw new UnsupportedCbor("repeated key");
+    map[key] = items[i + 1];
+  }
   return { value: map, end };
 }
 
@@ -174,8 +180,8 @@ export function canonicalizePaymentRequest(value: string): string {
     const out: number[] = [];
     if (copyItem(bytes, 0, out) !== bytes.length) return trimmed;
     return `creqA${base64UrlEncode(Uint8Array.from(out))}`;
-  } catch (error) {
-    if (error instanceof UnsupportedCbor) return trimmed;
-    throw error;
+  } catch {
+    // CBOR this cannot walk, or nested or sized past what the engine allows.
+    return trimmed;
   }
 }

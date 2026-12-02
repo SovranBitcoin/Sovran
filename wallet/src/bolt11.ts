@@ -3,7 +3,8 @@
 //
 // The single canonical place colada decodes a bolt11 invoice. `defaultDetectors`
 // delegates here for the amount, and wallet apps import this for invoice expiry
-// math. Reads only the fields in `Bolt11Info`; the signature is not checked.
+// math. Reads only the fields in `Bolt11Info`, and asks for the fields no node
+// pays without; the signature is not checked.
 // ---------------------------------------------------------------------------
 
 import { bech32 } from "@scure/base";
@@ -48,9 +49,13 @@ const DIVISORS = new Map([
   ["p", 1000000000000n],
 ]);
 
+const TIMESTAMP_WORDS = 7;
 const SIGNATURE_WORDS = 104;
+const HASH_WORDS = 52;
+const TAG_PAYMENT_HASH = 1;
 const TAG_EXPIRY = 6;
 const TAG_DESCRIPTION = 13;
+const TAG_DESCRIPTION_HASH = 23;
 
 const wordsToNumber = (words: number[]): number =>
   words.reduceRight(
@@ -76,13 +81,18 @@ const wordsToUtf8 = (words: number[]): string => {
   );
 };
 
-/** Millisats in the human-readable part (`2500u`). Throws when out of range. */
+/** Millisats in the human-readable part (`2500u`). Throws when zero or out of range. */
 const hrpMsats = (digits: string, multiplier: string): bigint => {
   const divisor = DIVISORS.get(multiplier);
   if (divisor === undefined) throw new Error("invalid multiplier");
   const amount = BigInt(digits);
   const msats = (amount * MSATS_PER_BTC) / divisor;
-  if ((multiplier === "p" && amount % 10n !== 0n) || msats > MAX_MSATS)
+  // BOLT 11 amounts are positive: `lnbc0…` is malformed, not amountless.
+  if (
+    amount === 0n ||
+    (multiplier === "p" && amount % 10n !== 0n) ||
+    msats > MAX_MSATS
+  )
     throw new Error("amount out of range");
   return msats;
 };
@@ -102,6 +112,10 @@ const decodeInvoice = (invoice: string): DecodedInvoice => {
     invoice as `${string}1${string}`,
     false,
   );
+  // Every invoice carries a timestamp and a signature; a bare prefix with a
+  // valid checksum is not one.
+  if (allWords.length < TIMESTAMP_WORDS + SIGNATURE_WORDS)
+    throw new Error("too short");
   const words = allWords.slice(0, -SIGNATURE_WORDS);
 
   let hrp = prefix.match(/^ln(\S+?)(\d*)([a-zA-Z]?)$/);
@@ -111,17 +125,27 @@ const decodeInvoice = (invoice: string): DecodedInvoice => {
 
   const decoded: DecodedInvoice = {
     msats: hrp[2] ? Number(hrpMsats(hrp[2], hrp[3])) : null,
-    timestamp: wordsToNumber(words.slice(0, 7)),
+    timestamp: wordsToNumber(words.slice(0, TIMESTAMP_WORDS)),
   };
+  let paymentHash = false;
+  let described = false;
   // Tagged fields: one tag word, two length words, then the value. First wins.
-  for (let at = 7; at < words.length; ) {
+  for (let at = TIMESTAMP_WORDS; at < words.length; ) {
     const end = at + 3 + wordsToNumber(words.slice(at + 1, at + 3));
+    if (end > words.length) throw new Error("field past the end");
     const value = words.slice(at + 3, end);
+    const hash = value.length === HASH_WORDS;
     if (words[at] === TAG_EXPIRY) decoded.expiry ??= wordsToNumber(value);
     if (words[at] === TAG_DESCRIPTION)
       decoded.description ??= wordsToUtf8(value);
+    if (words[at] === TAG_PAYMENT_HASH && hash) paymentHash = true;
+    if (words[at] === TAG_DESCRIPTION || (words[at] === TAG_DESCRIPTION_HASH && hash))
+      described = true;
     at = end;
   }
+  // BOLT 11: a reader fails an invoice with no payment hash, or with neither
+  // a description nor the hash of one.
+  if (!paymentHash || !described) throw new Error("required field missing");
   return decoded;
 };
 
@@ -145,7 +169,7 @@ export function decodeBolt11Invoice(invoice: string): Bolt11Info | null {
     return null;
   }
   // Sub-sat precision rounds UP to the next whole sat (see Bolt11Info.amountSat).
-  const amountMsat = decoded.msats || null;
+  const amountMsat = decoded.msats;
 
   const info: Bolt11Info = {
     amountSat: amountMsat === null ? null : Math.ceil(amountMsat / 1000),

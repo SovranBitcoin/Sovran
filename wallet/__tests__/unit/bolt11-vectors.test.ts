@@ -1,6 +1,13 @@
 /**
  * Invoices and what @gandlaf21/bolt11-decode (removed) read from them, recorded
  * while it was still installed. `null` is an invoice it refused.
+ *
+ * Four vectors differ from that record on purpose, each marked below: the old
+ * decoder accepted them, BOLT 11 does not.
+ *
+ * Six more were recorded without a payment hash, which the old decoder did not
+ * ask for. Each now carries one (and a description hash where it has no
+ * description), added after the recording; the fields read are as recorded.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -54,7 +61,8 @@ const VECTORS: [name: string, invoice: string, fields: Fields | null][] = [
   [
     'zero amount',
     'lnbc01pj48ugqpp58888888888888888888888888888888888888888888888888888dq2vdhkven9v5qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8q8ucks',
-    [null, null, 1700000000, null, 'coffee'],
+    // Was read as amountless. BOLT 11: the amount is a positive integer.
+    null,
   ],
   [
     'no amount',
@@ -108,43 +116,46 @@ const VECTORS: [name: string, invoice: string, fields: Fields | null][] = [
   ],
   [
     'byte-order mark kept',
-    'lnbc1u1pj48ugqdq8a7am77qqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8wqgzjy',
+    'lnbc1u1pj48ugqpp58888888888888888888888888888888888888888888888888888dq8a7am77qqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8qptdjk',
     [100, 100000, 1700000000, null, '\ufeffx'],
   ],
   [
     'empty description',
-    'lnbc1u1pj48ugqdqqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8ts3zv9',
+    'lnbc1u1pj48ugqpp58888888888888888888888888888888888888888888888888888dqqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8k6n7ud',
     [100, 100000, 1700000000, null, ''],
   ],
   [
     'first of two descriptions',
-    'lnbc1u1pj48ugqdq9dahx2dq9w3mk7qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8dyyrs0',
+    'lnbc1u1pj48ugqpp58888888888888888888888888888888888888888888888888888dq9dahx2dq9w3mk7qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8d39fzr',
     [100, 100000, 1700000000, null, 'one'],
   ],
   [
     'first of two expiries',
-    'lnbc1u1pj48ugqxqzpuxqzz6qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8kn820d',
+    'lnbc1u1pj48ugqpp58888888888888888888888888888888888888888888888888888hp58888888888888888888888888888888888888888888888888888xqzpuxqzz6qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8wgfnxe',
     [100, 100000, 1700000000, 60, null],
   ],
   [
     'empty expiry',
-    'lnbc1u1pj48ugqxqqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8cgeh4h',
+    'lnbc1u1pj48ugqpp58888888888888888888888888888888888888888888888888888hp58888888888888888888888888888888888888888888888888888xqqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8rgyg60',
     [100, 100000, 1700000000, 0, null],
   ],
   [
     'unknown tags skipped',
-    'lnbc1u1pj48ugqzqrpzrlqpydq2vdhkven9v5qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8ta7sxt',
+    'lnbc1u1pj48ugqpp58888888888888888888888888888888888888888888888888888zqrpzrlqpydq2vdhkven9v5qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8nfkc9m',
     [100, 100000, 1700000000, null, 'coffee'],
   ],
   [
     'length past the end',
     'lnbc1u1pj48ugqdpqvd6hgqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gu69s9',
-    [100, 100000, 1700000000, null, 'cut'],
+    // Was read with the description cut short at the signature.
+    null,
   ],
   [
     'no tags',
     'lnbc1u1pj48ugqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8jn2etr',
-    [100, 100000, 1700000000, null, null],
+    // Was read as an invoice for 100 sats. BOLT 11: a reader fails one with
+    // no payment hash.
+    null,
   ],
   [
     'upper case',
@@ -179,7 +190,8 @@ const VECTORS: [name: string, invoice: string, fields: Fields | null][] = [
   [
     'shorter than a signature',
     'lnbc1u1pzrn7fwva',
-    [100, 100000, 0, null, null],
+    // Was read with a timestamp of 0. An invoice always has a signature.
+    null,
   ],
   [
     'BOLT 11 donation',

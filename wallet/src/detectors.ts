@@ -13,6 +13,7 @@ import * as nip19 from "nostr-tools/nip19";
 
 import { decodeBolt11Invoice } from "./bolt11";
 import { isValidEcashToken as decodeIsValidEcashToken } from "./ecash";
+import { isLnurlpUri, parseLightningAddress } from "./lnurl";
 import { logger } from "./logger";
 import { P2PK_PUBKEY_RE } from "./p2pk";
 import { decodePaymentRequestInfo } from "./payment-request";
@@ -26,14 +27,9 @@ const tryDecode = <T>(fn: () => T): T | null => {
   }
 };
 
-const LN_ADDRESS_REGEX =
-  /^((?:[^<>()[\]\\.,;:\s@"]+(?:\.[^<>()[\]\\.,;:\s@"]+)*)|(?:".+"))@((?:\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(?:(?:[a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
-const LNURLP_REGEX =
-  /^lnurlp:\/\/([\w-]+\.)+[\w-]+(:\d{1,5})?(\/[\w-./?%&=]*)?$/;
-
-// Token / request / invoice decoding all live in the canonical decoder modules
-// (ecash.ts, payment-request.ts, bolt11.ts) — the detectors delegate so there
-// is exactly one decode implementation in colada.
+// Token / request / invoice / LNURL target decoding all live in the canonical
+// decoder modules (ecash.ts, payment-request.ts, bolt11.ts, lnurl.ts) — the
+// detectors delegate so there is exactly one decode implementation in colada.
 
 const isValidEcashToken = (v: string) => decodeIsValidEcashToken(v);
 
@@ -71,14 +67,14 @@ const getBolt12Amount = (_offer: string): number | null => {
 };
 
 const isLightningAddress = (v: string) => {
-  const valid = !!v && LN_ADDRESS_REGEX.test(v);
+  const valid = parseLightningAddress(v) !== null;
   if (valid)
     logger.debug("detectors.lightningAddress.valid", { inputLength: v.length });
   return valid;
 };
 
 const isLnurlp = (v: string) => {
-  const valid = !!v && LNURLP_REGEX.test(v);
+  const valid = !!v && isLnurlpUri(v);
   if (valid) logger.debug("detectors.lnurlp.valid", { inputLength: v.length });
   return valid;
 };

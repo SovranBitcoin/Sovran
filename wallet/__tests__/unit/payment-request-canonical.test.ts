@@ -54,6 +54,58 @@ describe("canonicalizePaymentRequest", () => {
     expect(canonicalizePaymentRequest("lnbc1")).toBe("lnbc1");
     expect(canonicalizePaymentRequest("creqA!!!")).toBe("creqA!!!");
   });
+
+  // A scanned or pasted request is hostile input: the parser must answer,
+  // never throw into the screen that asked.
+  it.each([
+    ["lists nested 400,000 deep", new Uint8Array(400_000).fill(0x81)],
+    [
+      "a 3 MB byte string",
+      Uint8Array.from([0x5a, 0x00, 0x2d, 0xc6, 0xc0, ...new Uint8Array(3_000_000)]),
+    ],
+    [
+      "a map holding a 3 MB byte string",
+      Uint8Array.from([0xa1, 0x61, 0x69, 0x5a, 0x00, 0x2d, 0xc6, 0xc0, ...new Uint8Array(3_000_000)]),
+    ],
+  ])("leaves %s unchanged and does not throw", (_name, cbor) => {
+    const raw = `creqA${Buffer.from(cbor).toString("base64url")}`;
+    expect(canonicalizePaymentRequest(raw)).toBe(raw);
+    expect(() => decodePaymentRequestInfo(raw)).not.toThrow();
+    expect(() => parsePaymentInput(raw, defaultDetectors)).not.toThrow();
+  });
+
+  // The SDK takes the last of a field named twice, so Sovran refuses one. The
+  // scan that does so first cannot read every request (one too big for it, or
+  // with a key that is not UTF-8); those must be refused all the same.
+  it.each([
+    ["a short description", [0x61, 0x64, 0x61, 0x78]],
+    [
+      "a 3 MB description",
+      [0x61, 0x64, 0x7a, 0x00, 0x2d, 0xc6, 0xc0, ...new Uint8Array(3_000_000).fill(0x78)],
+    ],
+    ["a key that is not UTF-8", [0x61, 0xff, 0x00]],
+    ["a field nested 400,000 deep", [0x61, 0x64, ...new Uint8Array(400_000).fill(0x81), 0x00]],
+  ])("offers no payment for an amount named twice after %s", (_name, first) => {
+    const amountTwice = [0x61, 0x61, 0x01, 0x61, 0x61, 0x02];
+    const cbor = Uint8Array.from([0xa3, ...first, ...amountTwice]);
+    const raw = `creqA${Buffer.from(cbor).toString("base64url")}`;
+    expect(decodePaymentRequestInfo(raw)).toBeNull();
+    expect(
+      parsePaymentInput(raw, defaultDetectors).options.filter(
+        (o) => o.kind === "paymentRequest",
+      ),
+    ).toEqual([]);
+  });
+
+  it("still reads a 3 MB request that names each field once", () => {
+    const cbor = Uint8Array.from([
+      0xa2, 0x61, 0x64, 0x7a, 0x00, 0x2d, 0xc6, 0xc0,
+      ...new Uint8Array(3_000_000).fill(0x78),
+      0x61, 0x61, 0x02,
+    ]);
+    const raw = `creqA${Buffer.from(cbor).toString("base64url")}`;
+    expect(decodePaymentRequestInfo(raw)?.amount).toBe(2);
+  });
 });
 
 describe("request mint spelling", () => {

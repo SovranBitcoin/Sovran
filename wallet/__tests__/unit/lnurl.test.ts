@@ -24,7 +24,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LnurlError, requestInvoiceFromLnurl } from '../../src/lnurl';
+import { defaultDetectors } from '../../src/detectors';
+import { LnurlError, decodeUrlOrAddress, requestInvoiceFromLnurl } from '../../src/lnurl';
 
 // 21-sat bolt11 invoice used as the "good" callback response.
 // Decodes to 21000 msats (LUD-06 amount).
@@ -356,6 +357,87 @@ describe('requestInvoiceFromLnurl — extras provider (NIP-57 / LUD-12)', () => 
     });
     expect(seen).toEqual([{ allowsNostr: false, nostrPubkey: undefined }]);
   });
+});
+
+describe('decodeUrlOrAddress — transport', () => {
+  it.each([
+    ['in the path', 'lnurlp://example.com/pay/x.onion', 'https://example.com/pay/x.onion'],
+    ['in the query', 'lnurlp://example.com/pay?to=x.onion', 'https://example.com/pay?to=x.onion'],
+    ['as a label of a clearnet host', 'lnurlp://x.onion.example.com/pay', 'https://x.onion.example.com/pay'],
+  ])('keeps https when .onion is only %s', (_where, target, url) => {
+    expect(decodeUrlOrAddress(target)).toBe(url);
+  });
+
+  it.each([
+    ['lnurlp://abc123def456.onion/pay', 'http://abc123def456.onion/pay'],
+    ['lnurlp://abc123def456.onion', 'http://abc123def456.onion'],
+    ['lnurlp://abc123def456.onion:8080/pay', 'http://abc123def456.onion:8080/pay'],
+    ['LNURLP://ABC123DEF456.ONION/Pay', 'http://abc123def456.onion/Pay'],
+    ['alice@ABC123DEF456.ONION', 'http://ABC123DEF456.ONION/.well-known/lnurlp/alice'],
+  ])('uses http for the onion host %s', (target, url) => {
+    expect(decodeUrlOrAddress(target)).toBe(url);
+  });
+
+  it('fetches the pay params of a clearnet host over https', async () => {
+    installFetch({
+      payParams: {
+        callback: 'https://example.com/lnurl-pay/cb',
+        minSendable: 1000,
+        maxSendable: 1_000_000_000,
+        metadata: '[]',
+        tag: 'payRequest',
+      },
+      invoiceResponse: { pr: BOLT11_21_SATS },
+    });
+
+    await requestInvoiceFromLnurl('lnurlp://example.com/.well-known/lnurlp/x.onion', 21);
+    expect(fetchCalls[0].url).toBe('https://example.com/.well-known/lnurlp/x.onion');
+  });
+});
+
+// What the scanner offers and what the pay path accepts are one rule: a target
+// offered as payable must resolve, and one that resolves must be offered.
+describe('detectors agree with the pay path', () => {
+  it.each(['a/b@example.com', 'a#b@example.com', 'a?b@example.com'])(
+    'does not offer %s as a lightning address',
+    (address) => {
+      expect(decodeUrlOrAddress(address)).toBeNull();
+      expect(defaultDetectors.isLightningAddress(address)).toBe(false);
+    },
+  );
+
+  it.each(['alice@example.com', 'alice+tips@example.com', 'a.b@sub.example.com'])(
+    'offers %s as a lightning address',
+    (address) => {
+      expect(decodeUrlOrAddress(address)).not.toBeNull();
+      expect(defaultDetectors.isLightningAddress(address)).toBe(true);
+    },
+  );
+
+  it.each(['lnurlp://example.com/x', 'LNURLP://example.com/x', 'LnUrlP://Example.com/x'])(
+    'offers %s as an lnurlp target',
+    (target) => {
+      expect(decodeUrlOrAddress(target)).toBe('https://example.com/x');
+      expect(defaultDetectors.isLnurlp(target)).toBe(true);
+    },
+  );
+
+  it.each([
+    'lnurlp://nodots/x',
+    'lnurlp://example.com/a b',
+    'https://example.com/x',
+    // Matches the pattern, but names no URL: a port above 65535, an IPv4
+    // address with a part above 255.
+    'lnurlp://example.com:99999/x',
+    'LNURLP://example.com:99999/x',
+    'lnurlp://1.2.3.999/x',
+  ])(
+    'does not offer %s as an lnurlp target',
+    (target) => {
+      expect(decodeUrlOrAddress(target)).toBeNull();
+      expect(defaultDetectors.isLnurlp(target)).toBe(false);
+    },
+  );
 });
 
 // Suppress the warn we emit on invalid pay params shapes — tests assert
