@@ -94,8 +94,9 @@ type FetchRelayEvents = (
  * other NUT-27 wallets publish, found with the key the seed derives. Read
  * only: nothing is published or saved. A relay answer is untrusted, so the
  * newest event signed by the derived key that decrypts is used, and its URLs
- * pass the same admission as discovered mints. No backup, a failed read or an
- * abort is an empty list, never an error.
+ * pass the same admission as discovered mints. A list with mints and none
+ * admitted is passed over for an older backup; a list emptied on purpose is
+ * not. No backup, a failed read or an abort is an empty list, never an error.
  */
 export async function fetchBackedUpMintUrls(
   knownUrls: readonly string[],
@@ -113,7 +114,11 @@ export async function fetchBackedUpMintUrls(
       return [];
     }
     if (signal?.aborted) return [];
-    const backup = latestMintBackup(keys, events);
+    const backup = latestMintBackup(
+      keys,
+      events,
+      (mints) => mints.length === 0 || mints.some((mint) => admitMintUrl(mint) !== null)
+    );
     return backup ? admitAll(backup.mints, knownUrls) : [];
   } finally {
     keys.privateKey.fill(0);

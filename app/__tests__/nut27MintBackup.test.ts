@@ -81,7 +81,7 @@ describe('NUT-27 event codec', () => {
     const event = encodeMintBackupEvent(
       k,
       { mints: MINTS, timestamp: 1703721600 },
-      { createdAt: 1703721600, client: 'sovran' }
+      { createdAtSec: 1703721600, client: 'sovran' }
     );
     expect(event.kind).toBe(MINT_BACKUP_KIND);
     expect(event.pubkey).toBe(VECTOR.publicKey);
@@ -93,7 +93,7 @@ describe('NUT-27 event codec', () => {
     expect(decodeMintBackupEvent(k, event)).toEqual({
       mints: MINTS,
       timestamp: 1703721600,
-      createdAt: 1703721600,
+      createdAtSec: 1703721600,
     });
   });
 
@@ -130,16 +130,21 @@ describe('NUT-27 event codec', () => {
       ['plaintext content', signed('{"mints":["https://evil.example"]}')],
       ['content that is not JSON', signed(nip44.v2.encrypt('not json', conversationKey))],
       ['mints that are not strings', signed(nip44.v2.encrypt('{"mints":[1,2]}', conversationKey))],
+      ['mints that are not a list', signed(nip44.v2.encrypt('{"mints":"x"}', conversationKey))],
       [
-        'too many mints',
-        signed(
-          nip44.v2.encrypt(
-            JSON.stringify({
-              mints: Array.from({ length: 201 }, (_, i) => `https://m${i}.example`),
-            }),
-            conversationKey
-          )
-        ),
+        // Signed by the right key, so only the shape check stands before the hash.
+        'ten thousand tags',
+        signed(nip44.v2.encrypt(JSON.stringify({ mints: MINTS }), conversationKey), [
+          ['d', 'mint-list'],
+          ...Array.from({ length: 10_000 }, (_, i) => ['t', String(i)]),
+        ]),
+      ],
+      [
+        'a tag value longer than any real one',
+        signed(nip44.v2.encrypt(JSON.stringify({ mints: MINTS }), conversationKey), [
+          ['d', 'mint-list'],
+          ['client', 'x'.repeat(2049)],
+        ]),
       ],
       [
         'another author',
@@ -164,6 +169,97 @@ describe('NUT-27 event codec', () => {
       ['nothing', null],
     ])('%s', (_name, event) => {
       expect(decodeMintBackupEvent(k, event)).toBeNull();
+    });
+  });
+
+  describe('reads what it can of a backup another wallet wrote loosely', () => {
+    const k = keys();
+    const conversationKey = nip44.v2.utils.getConversationKey(k.privateKey, k.publicKeyHex);
+    const backup = (payload: unknown) =>
+      finalizeEvent(
+        {
+          kind: 30078,
+          created_at: 7,
+          tags: [['d', 'mint-list']],
+          content: nip44.v2.encrypt(JSON.stringify(payload), conversationKey),
+        },
+        k.privateKey
+      );
+
+    it('keeps the valid mints when other entries are empty, too long or not text', () => {
+      const mints = ['', MINTS[0], `https://${'x'.repeat(2048)}.example`, 7, null, MINTS[1]];
+      expect(decodeMintBackupEvent(k, backup({ mints }))?.mints).toEqual(MINTS);
+    });
+
+    it.each([1703721600.5, -1, '1703721600', null])(
+      'keeps the mints when the timestamp is %p',
+      (timestamp) => {
+        expect(decodeMintBackupEvent(k, backup({ mints: MINTS, timestamp }))).toEqual({
+          mints: MINTS,
+          createdAtSec: 7,
+        });
+      }
+    );
+
+    it('keeps the first 200 mints of a longer list', () => {
+      const mints = Array.from({ length: 250 }, (_, i) => `https://m${i}.example`);
+      expect(decodeMintBackupEvent(k, backup({ mints }))?.mints).toEqual(mints.slice(0, 200));
+    });
+
+    it('falls back to an older backup when the newest lists nothing readable', () => {
+      const older = cashuMeStyleEvent(k, MINTS, 5);
+      expect(latestMintBackup(k, [backup({ mints: [1, ''] }), older])?.mints).toEqual(MINTS);
+    });
+  });
+
+  describe('bounds the tags before it walks them', () => {
+    const k = keys();
+    const conversationKey = nip44.v2.utils.getConversationKey(k.privateKey, k.publicKeyHex);
+    const content = nip44.v2.encrypt(JSON.stringify({ mints: MINTS }), conversationKey);
+    /** `items` as a relay could deliver them, counting each entry that is read. */
+    const counted = <T>(items: T[]) => {
+      const seen = { reads: 0 };
+      const list = new Proxy(items, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) seen.reads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      return { list, seen };
+    };
+    // Signed by the right key over these very tags: only the count stands
+    // between the event and the parse, the serialising and the hash.
+    const signedWith = (tags: string[][]) =>
+      finalizeEvent({ kind: 30078, created_at: 1, tags, content }, k.privateKey);
+
+    it('reads the tags of a backup of ordinary size', () => {
+      const event = signedWith([
+        ['d', 'mint-list'],
+        ['client', 'cashu.me'],
+      ]);
+      const { list, seen } = counted(event.tags);
+      expect(decodeMintBackupEvent(k, { ...event, tags: list })?.mints).toEqual(MINTS);
+      expect(seen.reads).toBeGreaterThan(0);
+    });
+
+    it('turns down ten thousand tags without reading one', () => {
+      const event = signedWith([
+        ['d', 'mint-list'],
+        ...Array.from({ length: 10_000 }, (_, i) => ['t', String(i)]),
+      ]);
+      const { list, seen } = counted(event.tags);
+      expect(decodeMintBackupEvent(k, { ...event, tags: list })).toBeNull();
+      expect(seen.reads).toBe(0);
+    });
+
+    it('turns down a tag of ten thousand values without reading one', () => {
+      const event = signedWith([
+        ['d', 'mint-list'],
+        Array.from({ length: 10_000 }, (_, i) => String(i)),
+      ]);
+      const { list, seen } = counted(event.tags[1]!);
+      expect(decodeMintBackupEvent(k, { ...event, tags: [event.tags[0], list] })).toBeNull();
+      expect(seen.reads).toBe(0);
     });
   });
 
@@ -216,6 +312,35 @@ describe('recovery: read-only NUT-27 discovery', () => {
     await expect(fetchBackedUpMintUrls([], seed(), fetchEvents)).resolves.toEqual([
       'https://ok.example/Bitcoin',
     ]);
+  });
+
+  describe('when the newest backup lists no mint recovery may search', () => {
+    const k = keys();
+    const FUNDED = 'https://funded.example';
+    const older = cashuMeStyleEvent(k, [FUNDED], 10);
+    const found = (newest: string[], known: string[] = []) =>
+      fetchBackedUpMintUrls(known, seed(), async () => [cashuMeStyleEvent(k, newest, 20), older]);
+
+    it.each([
+      ['an empty entry and a mint that is not a URL', ['', 'invalid-url']],
+      ['only a mint on this device', ['http://localhost:3338']],
+    ])('searches the older backup when it lists %s', async (_name, newest) => {
+      await expect(found(newest)).resolves.toEqual([FUNDED]);
+    });
+
+    it('keeps to the newest backup when one of its mints may be searched', async () => {
+      await expect(found(['invalid-url', 'https://new.example'])).resolves.toEqual([
+        'https://new.example',
+      ]);
+    });
+
+    it('keeps to the newest backup when the wallet already has all its mints', async () => {
+      await expect(found(['https://new.example'], ['https://new.example'])).resolves.toEqual([]);
+    });
+
+    it('keeps to the newest backup when its list was emptied on purpose', async () => {
+      await expect(found([])).resolves.toEqual([]);
+    });
   });
 
   it('finds nothing, without failing, when there is no backup or the read fails', async () => {

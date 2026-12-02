@@ -38,7 +38,7 @@ const audited = (urls: string[]) =>
   );
 
 const backupEvent = (mints: string[]) =>
-  encodeMintBackupEvent(deriveMintBackupKeys(seed()), { mints }, { createdAt: 10 });
+  encodeMintBackupEvent(deriveMintBackupKeys(seed()), { mints }, { createdAtSec: 10 });
 
 describe('discoverRecoveryMintUrls', () => {
   it('puts backed-up mints ahead of audited ones, without duplicates or known mints', async () => {
