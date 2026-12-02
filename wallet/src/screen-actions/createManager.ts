@@ -841,13 +841,14 @@ export function decorateEntry(
   }
 
   let p2pkPubkey: FormattedString | null = null;
-  const meta = raw.metadata as Record<string, string> | undefined;
-  if (meta?.p2pkPubkey) {
-    p2pkPubkey = new FormattedString(meta.p2pkPubkey, "middle", language);
-  } else if (token && (token as { proofs?: unknown[] }).proofs) {
-    const extracted = extractP2PKPubkey(
-      (token as { proofs: { secret: string }[] }).proofs,
-    );
+  // Saved data: read the lock only from fields of the shape it was written in.
+  const savedPubkey = (raw.metadata as Record<string, unknown> | undefined)
+    ?.p2pkPubkey;
+  const proofs = (token as { proofs?: unknown } | null | undefined)?.proofs;
+  if (typeof savedPubkey === "string" && savedPubkey) {
+    p2pkPubkey = new FormattedString(savedPubkey, "middle", language);
+  } else if (Array.isArray(proofs)) {
+    const extracted = extractP2PKPubkey(proofs as { secret: string }[]);
     if (extracted) {
       p2pkPubkey = new FormattedString(extracted, "middle", language);
     }

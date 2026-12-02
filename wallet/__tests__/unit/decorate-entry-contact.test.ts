@@ -26,3 +26,19 @@ describe("decorateEntry: a mint's contact list", () => {
     ]);
   });
 });
+
+describe("decorateEntry: saved lock fields", () => {
+  it("skips a p2pkPubkey that is not a string instead of showing it", () => {
+    const entry = decorateEntry(
+      { type: "send", metadata: { p2pkPubkey: { x: 1 } } } as never,
+      "en",
+    );
+    expect((entry as { p2pkPubkey: unknown }).p2pkPubkey).toBeNull();
+  });
+
+  it("reads no lock from token proofs that are not a list", () => {
+    expect(() =>
+      decorateEntry({ type: "send", token: { proofs: { 0: {} } } } as never, "en"),
+    ).not.toThrow();
+  });
+});

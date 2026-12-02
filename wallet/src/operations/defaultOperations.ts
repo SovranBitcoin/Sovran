@@ -97,7 +97,7 @@ import {
 import { getKeysetUnits } from "../core/keysetUnits";
 import { normalizeMintUrl } from "../transport/plan";
 import { assertPaymentRequestFeesSupported } from "../core/paymentRequestFees";
-import { parseHistoryEntryOnce } from "./historyEntry";
+import { parseHistoryEntryOnce, type ParsedHistoryEntry } from "./historyEntry";
 import { tellPrepared } from "./receiveOperations";
 import { withRollbackIntent } from "./rollbackIntent";
 import { outcomeOfFailedMeltExecute } from "../melt-outcome";
@@ -471,24 +471,6 @@ interface SyntheticSendEntry {
   operationId: string;
   token: CoreToken;
   metadata: { operationId: string };
-}
-
-/**
- * Send entry re-parsed from colada's JSON history contract — amounts are
- * serialized (number in synthetic entries; string when a coco v2 Amount was
- * stringified upstream), so this is deliberately NOT coco's SendHistoryEntry.
- */
-interface ParsedSendEntry {
-  id: string;
-  type: "send";
-  createdAt: number;
-  mintUrl: string;
-  unit: string;
-  state: string;
-  amount: number | string;
-  operationId?: string;
-  token?: CoreToken;
-  metadata?: Record<string, unknown>;
 }
 
 function buildSyntheticSendEntry(
@@ -2330,15 +2312,14 @@ export function createDefaultOperations(
         operationId,
         found: !!historyEntry,
       });
-      const baseEntry: ParsedSendEntry = historyEntry
-        ? // findSendHistoryEntryByOperationId only returns 'send' rows, so the
-          // narrow is safe; the cast is a pragmatic alternative to re-running
-          // the type guard inside parseHistoryEntryOnce's loose return.
-          ((parseHistoryEntryOnce(historyEntry) as ParsedSendEntry | null) ??
-          buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit))
-        : buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit);
+      // Only the fields the parser checked are read here; the rest of the
+      // row (its token included) is passed through as saved, and readers
+      // check the token before encoding it.
+      const baseEntry: ParsedHistoryEntry =
+        parseHistoryEntryOnce(historyEntry) ??
+        buildSyntheticPaymentRequestEntry(operationId, mintUrl, amount, unit);
       // Enrich with transport metadata so the screen can show progress
-      const enriched: ParsedSendEntry = {
+      const enriched = {
         ...baseEntry,
         operationId: baseEntry.operationId ?? operationId,
         metadata: {

@@ -609,6 +609,30 @@ describe("what a scanned request shows and records is where its ecash goes", () 
     }
   });
 
+  it("records a delivered send from its saved row, token and all", async () => {
+    const w = wallet();
+    const token = { mint: MINT, unit: "sat", proofs: [{ id: "00aa", amount: 50, C: `02${"b".repeat(64)}`, secret: "s" }] };
+    const history = vi.mocked(w.coco.manager.history.getHistoryEntryById);
+    const savedRow = history.getMockImplementation()!;
+    history.mockImplementation(async (historyId) => {
+      const row = await savedRow(historyId);
+      return row ? ({ ...row, token } as unknown as HistoryEntry) : null;
+    });
+
+    const recorded = JSON.parse(
+      (await w.operations.executePaymentRequest!({
+        mintUrl: MINT,
+        paymentRequest: encode([viaNostr(B, "17")]),
+        amount: 50,
+        unit: "sat",
+      })).historyEntry,
+    ) as { id?: string; operationId?: string; token?: unknown; metadata?: { phase?: string } };
+    expect(recorded.operationId).toBe("op-1");
+    expect(recorded.id).toBe(operationHistoryId("send", "op-1"));
+    expect(recorded.token).toEqual(token);
+    expect(recorded.metadata?.phase).toBe("delivered");
+  });
+
   it("[tagged-4 A] alone: goes nowhere, names nobody, and says so on every surface", async () => {
     const w = wallet();
     const encoded = encode([viaNostr(A, "4")]);
