@@ -3,8 +3,11 @@ import type Animated from 'react-native-reanimated';
 import { useAnimatedRef } from 'react-native-reanimated';
 import type { AnimatedRef } from 'react-native-reanimated';
 
-import { initLog } from '@/shared/lib/logger';
-import { registerQRButtonRemeasure, setQRButtonAnchor } from '@/shared/lib/qrButtonAnchor';
+import {
+  publishQRButtonAnchor,
+  registerQRButtonRemeasure,
+  setQRButtonAnchor,
+} from '@/shared/lib/qrButtonAnchor';
 import { useStylePaint } from '@/shared/styles/appStyle';
 import { qrButtonGeometry } from './qrButtonGeometry';
 import { useQRButtonPressFeedback } from './useQRButtonPressFeedback';
@@ -61,34 +64,21 @@ export function useQRButtonChrome(size: number) {
   };
 }
 
-/**
- * JS-thread anchor publish. measureInWindow is reliable on both platforms and
- * uses the window coordinate space the splash morph consumes; the anchor
- * store's identity check makes redundant publishes a no-op.
- */
-export function usePublishAnchorInWindow(
+/** Publishes where the button rests, for the boot splash to dock on, until the button unmounts. */
+export function useQRButtonAnchor(
   animatedRef: AnimatedRef<Animated.View>,
   borderRadius: number
 ): () => void {
-  return useCallback(() => {
-    const node = animatedRef.current as unknown as {
-      measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
-    } | null;
-    node?.measureInWindow?.((x, y, w, h) => {
-      if (!w || !h) return;
-      setQRButtonAnchor({ x, y, width: w, height: h, borderRadius });
-      initLog('QRButtonAnchor', `measureInWindow(JS) — x=${x} y=${y} width=${w} height=${h}`);
-    });
+  const publish = useCallback(() => {
+    const node = animatedRef.current as unknown as Parameters<typeof publishQRButtonAnchor>[0];
+    if (node) publishQRButtonAnchor(node, borderRadius);
   }, [animatedRef, borderRadius]);
-}
-
-/** Re-publish on demand for the lifetime of the button; clear the anchor on unmount. */
-export function useQRButtonAnchorRegistration(publishAnchor: () => void): void {
   useEffect(() => {
-    const unregister = registerQRButtonRemeasure(publishAnchor);
+    const unregister = registerQRButtonRemeasure(publish);
     return () => {
       unregister();
       setQRButtonAnchor(null);
     };
-  }, [publishAnchor]);
+  }, [publish]);
+  return publish;
 }
