@@ -235,17 +235,18 @@ export function SwapTransactionScreen({ groupId }: Props) {
 
   const toggleExpanded = useCallback(() => {
     log.debug('tx.swap.toggle_expanded', { groupId });
-    setExpanded((prev) => {
-      chevronRotation.value = withTiming(prev ? 0 : 180, {
+    // Animate outside the state updater: React may run an updater twice.
+    chevronRotation.set(
+      withTiming(expanded ? 0 : 180, {
         duration: 280,
         easing: Easing.bezier(0.25, 0.1, 0.25, 1),
-      });
-      return !prev;
-    });
-  }, [chevronRotation, groupId]);
+      })
+    );
+    setExpanded(!expanded);
+  }, [chevronRotation, expanded, groupId]);
 
   const chevronAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${chevronRotation.value}deg` }],
+    transform: [{ rotate: `${chevronRotation.get()}deg` }],
   }));
 
   const mintUrls = useMemo(() => {

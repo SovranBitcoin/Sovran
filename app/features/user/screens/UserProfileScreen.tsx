@@ -373,12 +373,10 @@ function ProfileStatsGrid({
 }
 
 function startFadeReveal(fadeAnim: SharedValue<number>, durationMs: number, onSettled: () => void) {
-  fadeAnim.value = withTiming(
-    1,
-    { duration: durationMs, easing: Easing.out(Easing.cubic) },
-    (finished) => {
+  fadeAnim.set(
+    withTiming(1, { duration: durationMs, easing: Easing.out(Easing.cubic) }, (finished) => {
       if (finished) runOnJS(onSettled)();
-    }
+    })
   );
 }
 
@@ -395,7 +393,7 @@ function TopFollowers({
   const profileEntry = useProfileEntry();
   const { width: screenWidth } = useWindowDimensions();
   const fadeAnim = useSharedValue(0);
-  const fadeStyle = useAnimatedStyle(() => ({ opacity: fadeAnim.value }));
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: fadeAnim.get() }));
   // Once revealed, opacity is handed back to React as a static style: a Fabric
   // re-render commit can rebuild this view's props from the JS-side style and
   // silently drop the UI-thread-applied opacity (elements vanish while the
@@ -598,8 +596,8 @@ function BannerWithAvatar({
   ] as const);
   const fadeAnim = useSharedValue(0);
   const avatarStyle = useAnimatedStyle(() => ({
-    opacity: fadeAnim.value,
-    transform: [{ scale: fadeAnim.value }],
+    opacity: fadeAnim.get(),
+    transform: [{ scale: fadeAnim.get() }],
   }));
   // Once revealed, opacity/scale are handed back to React as a static style —
   // a Fabric re-render commit can drop UI-thread-applied props (the invisible

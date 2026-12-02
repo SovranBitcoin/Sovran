@@ -57,7 +57,7 @@ export function BackupVerifyScreen() {
   const locked = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const offset = useSharedValue(0);
-  const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: offset.value }] }));
+  const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: offset.get() }] }));
   const visible = focused && active;
   useEffect(() => {
     if (visible) log.info('backup.flow.verify_started');

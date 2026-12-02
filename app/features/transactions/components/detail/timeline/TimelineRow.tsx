@@ -112,10 +112,11 @@ const AnimatedTimelineLine = React.memo(function AnimatedTimelineLine({
     });
     const firstRun = isFirstRunRef.current;
     isFirstRunRef.current = false;
-    fillHeight.value =
+    fillHeight.set(
       delayMs > 0
         ? withDelay(delayMs, withTiming(target, LINE_TIMING))
-        : withTiming(target, LINE_TIMING);
+        : withTiming(target, LINE_TIMING)
+    );
     if (target === 1) {
       // Mounted-filled starts at the target (visual no-op) — settle at once;
       // a live fill settles after its delay + animation.
@@ -128,7 +129,7 @@ const AnimatedTimelineLine = React.memo(function AnimatedTimelineLine({
   }, [lineType, delayMs, fillHeight, debugEntryId, debugRow]);
 
   const fillProps = useAnimatedProps(() => ({
-    height: fillHeight.value * RAIL_HEIGHT,
+    height: fillHeight.get() * RAIL_HEIGHT,
   }));
 
   const isGradient = lineType === 'expired-gradient' || lineType === 'rolled-back-gradient';

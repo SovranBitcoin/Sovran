@@ -66,7 +66,7 @@ function AnimatedScrollContainer({
 
   const animatedScrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
-      scrollY.value = Math.max(0, event.contentOffset.y);
+      scrollY.set(Math.max(0, event.contentOffset.y));
     },
   });
 

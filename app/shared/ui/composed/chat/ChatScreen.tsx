@@ -131,7 +131,7 @@ export function ChatScreen({
   //     keyboard-height blur band that persists after dismissal. Giving
   //     the wrapper a solid backing matches the AiChatScreen condition.
   //
-  // `keyboardHeight.value` is negative when the keyboard is shown (RNKC
+  // `keyboardHeight` is negative when the keyboard is shown (RNKC
   // convention: negative = up). The composer is handled by
   // `KeyboardStickyView`, so this style only drives the list lift.
   //
@@ -144,7 +144,7 @@ export function ChatScreen({
   // little perf (re-layout per frame) but chat content is light.
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const listKeyboardLiftStyle = useAnimatedStyle(() => ({
-    top: keyboardHeight.value,
+    top: keyboardHeight.get(),
   }));
 
   const groupingMap = useMessageGrouping(messages);

@@ -66,6 +66,7 @@ jest.mock('@/shared/ui/primitives/View/HStack', () => ({ HStack: mockHost('HStac
 jest.mock('@/shared/ui/primitives/View/Spacer', () => ({ Spacer: mockHost('Spacer') }));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: mockHost('Pressable') }));
 jest.mock('assets/icons', () => mockHost('Icon'));
+const mockSharedValueWrites: number[] = [];
 jest.mock('react-native-reanimated', () => {
   const R = jest.requireActual<typeof import('react')>('react');
   const View = (props: Record<string, unknown>) =>
@@ -75,7 +76,33 @@ jest.mock('react-native-reanimated', () => {
     default: { View },
     Easing: { bezier: () => 'bezier' },
     LinearTransition: { duration: () => 'layout' },
-    useSharedValue: (value: number) => ({ value }),
+    // A shared value that lives across renders and records every write,
+    // whether made through `.value` or `.set()`.
+    useSharedValue: (initial: number) => {
+      const ref = R.useRef<{
+        value: number;
+        get: () => number;
+        set: (next: number) => void;
+      } | null>(null);
+      if (!ref.current) {
+        let current = initial;
+        const write = (next: number) => {
+          mockSharedValueWrites.push(next);
+          current = next;
+        };
+        ref.current = {
+          get value() {
+            return current;
+          },
+          set value(next: number) {
+            write(next);
+          },
+          get: () => current,
+          set: write,
+        };
+      }
+      return ref.current;
+    },
     useAnimatedStyle: (worklet: () => Record<string, unknown>) => worklet(),
     withTiming: (target: number) => target,
   };
@@ -549,5 +576,25 @@ describe('an unknown group', () => {
 
     expect(renderer.root.findAllByType('DetailsList' as never)).toHaveLength(0);
     expect(renderer.root.findByType('Screen' as never).props.name).toBe('SwapTransactionScreen');
+  });
+});
+
+describe('the legs toggle', () => {
+  it('turns the chevron once per press, even when React runs the state update twice', async () => {
+    seedGroup({ legs: [leg('l1', { amount: 1000, meltQuoteId: 'melt1', mintQuoteId: 'mint1' })] });
+    // Strict Mode runs state updater functions twice, as concurrent rendering may.
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <React.StrictMode>
+          <SwapTransactionScreen groupId="g1" />
+        </React.StrictMode>
+      );
+    });
+    mockSharedValueWrites.length = 0;
+
+    await expand();
+    expect(mockSharedValueWrites).toEqual([180]);
+    await expand();
+    expect(mockSharedValueWrites).toEqual([180, 0]);
   });
 });

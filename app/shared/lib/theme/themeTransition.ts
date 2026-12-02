@@ -31,9 +31,9 @@ export const themeSurfaceProgress = makeMutable(1);
 
 /** First (boot) apply — set endpoints without animating. */
 export function primeThemeSurface(surface: string | null): void {
-  themeSurfaceFrom.value = surface;
-  themeSurfaceTo.value = surface;
-  themeSurfaceProgress.value = 1;
+  themeSurfaceFrom.set(surface);
+  themeSurfaceTo.set(surface);
+  themeSurfaceProgress.set(1);
 }
 
 /**
@@ -46,15 +46,17 @@ export function primeThemeSurface(surface: string | null): void {
  * full-bleed photo to a solid color and back reads as a flash.
  */
 export function runThemeTransition(nextSurface: string | null, swap: () => void): void {
-  themeSurfaceFrom.value = themeSurfaceTo.value;
-  if (nextSurface) themeSurfaceTo.value = nextSurface;
-  themeSurfaceProgress.value = 0;
-  themeSurfaceProgress.value = withTiming(1, { duration: COLOR_MS });
+  themeSurfaceFrom.set(themeSurfaceTo.get());
+  if (nextSurface) themeSurfaceTo.set(nextSurface);
+  themeSurfaceProgress.set(0);
+  themeSurfaceProgress.set(withTiming(1, { duration: COLOR_MS }));
 
-  themeLayerOpacity.value = withTiming(0, { duration: FADE_OUT_MS }, (finished) => {
-    if (finished) runOnJS(swap)();
-    themeLayerOpacity.value = withTiming(1, { duration: FADE_IN_MS });
-  });
+  themeLayerOpacity.set(
+    withTiming(0, { duration: FADE_OUT_MS }, (finished) => {
+      if (finished) runOnJS(swap)();
+      themeLayerOpacity.set(withTiming(1, { duration: FADE_IN_MS }));
+    })
+  );
 }
 
 /** The theme's base surface hex — endpoints for color interpolation. */
@@ -185,7 +187,7 @@ function clearCoverFallbackTimer(): void {
 export function coverWallpaperChange(previousTheme: string, targetTheme: string): void {
   if (coverTheme === null) {
     coverTheme = previousTheme;
-    overlayProgress.value = 1;
+    overlayProgress.set(1);
     notifyWallpaperListeners();
   }
   coverTargetTheme = targetTheme;
@@ -197,9 +199,11 @@ export function coverWallpaperChange(previousTheme: string, targetTheme: string)
 function releaseCoverNow(): void {
   coverTargetTheme = null;
   clearCoverFallbackTimer();
-  overlayProgress.value = withTiming(0, { duration: COVER_DISSOLVE_MS }, (finished) => {
-    if (finished) runOnJS(unmountCover)();
-  });
+  overlayProgress.set(
+    withTiming(0, { duration: COVER_DISSOLVE_MS }, (finished) => {
+      if (finished) runOnJS(unmountCover)();
+    })
+  );
 }
 
 function unmountCover(): void {

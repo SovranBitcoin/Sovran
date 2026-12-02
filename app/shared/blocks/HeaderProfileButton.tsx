@@ -40,7 +40,7 @@ export function HeaderProfileButton({ onPress, style }: HeaderProfileButtonProps
   const progress = useDrawerProgress();
 
   const animatedStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 1], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(progress.get(), [0, 1], [1, 0], Extrapolation.CLAMP),
   }));
 
   // Mint-selector chrome on Android — matches the app-wide header-button

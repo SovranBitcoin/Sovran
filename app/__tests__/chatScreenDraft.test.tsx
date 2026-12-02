@@ -17,7 +17,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('react-native-keyboard-controller', () => ({
   KeyboardStickyView: jest.requireMock<typeof import('react-native')>('react-native').View,
-  useReanimatedKeyboardAnimation: () => ({ height: { value: 0 } }),
+  useReanimatedKeyboardAnimation: () => ({ height: { value: 0, get: () => 0 } }),
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,

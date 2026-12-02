@@ -214,7 +214,7 @@ export function AnimatedBackgroundView({ children }: { children?: ReactNode }) {
   const blurSupported = supportsBlur();
 
   const fullBlurAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: fullBlurOpacity.value,
+    opacity: fullBlurOpacity.get(),
   }));
 
   // The wallpaper stack: one PERSISTENT layer per account-carousel page
@@ -234,7 +234,7 @@ export function AnimatedBackgroundView({ children }: { children?: ReactNode }) {
   const backgroundAnimatedStyle = useAnimatedStyle(() => ({
     // themeLayerOpacity dips to 0 during color-only theme switches so the
     // wallpaper swaps at the fade's midpoint.
-    opacity: backgroundOpacity.value * themeLayerOpacity.value,
+    opacity: backgroundOpacity.get() * themeLayerOpacity.get(),
   }));
 
   // Color-theme glide: while a color-only theme transition runs, an overlay
@@ -243,19 +243,19 @@ export function AnimatedBackgroundView({ children }: { children?: ReactNode }) {
   // hides itself (opacity 0) once the glide completes. Image transitions
   // don't need it — every wallpaper layer carries its own opaque surface.
   const surfaceGlideStyle = useAnimatedStyle(() => {
-    const from = themeSurfaceFrom.value;
-    const to = themeSurfaceTo.value;
-    if (!from || !to || themeSurfaceProgress.value >= 1) {
+    const from = themeSurfaceFrom.get();
+    const to = themeSurfaceTo.get();
+    if (!from || !to || themeSurfaceProgress.get() >= 1) {
       return { opacity: 0, backgroundColor: 'transparent' };
     }
     return {
       opacity: 1,
-      backgroundColor: interpolateColor(themeSurfaceProgress.value, [0, 1], [from, to]),
+      backgroundColor: interpolateColor(themeSurfaceProgress.get(), [0, 1], [from, to]),
     };
   });
 
   const backgroundColorAnimatedStyle = useAnimatedStyle(() => ({
-    backgroundColor: backgroundColor.value || surface,
+    backgroundColor: backgroundColor.get() || surface,
   }));
 
   return (
@@ -339,9 +339,9 @@ function WallpaperLayer({
   const isPage = pageIndex !== undefined && pageCount !== undefined;
   const layerStyle = useAnimatedStyle(() => ({
     opacity: overlay
-      ? overlayProgress.value
+      ? overlayProgress.get()
       : isPage
-        ? carouselLayerOpacity(carouselX.value, pageIndex as number, pageCount as number)
+        ? carouselLayerOpacity(carouselX.get(), pageIndex as number, pageCount as number)
         : 1,
   }));
   // Without an image the transparent→

@@ -96,19 +96,17 @@ export function NfcTapContent({ close, setFooterConfig }: CustomSheetSharedProps
   const pulse = useSharedValue(0);
   useEffect(() => {
     paymentLog.debug('nfc.tap_sheet.pulse_start', { phase });
-    pulse.value = withRepeat(
-      withTiming(1, { duration: PULSE_MS, easing: Easing.out(Easing.quad) }),
-      -1,
-      false
+    pulse.set(
+      withRepeat(withTiming(1, { duration: PULSE_MS, easing: Easing.out(Easing.quad) }), -1, false)
     );
     return () => {
       paymentLog.debug('nfc.tap_sheet.pulse_stop', { phase });
-      pulse.value = 0;
+      pulse.set(0);
     };
   }, [phase, pulse]);
   const ringStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 + pulse.value * (RING_MAX_SCALE - 1) }],
-    opacity: 0.5 * (1 - pulse.value),
+    transform: [{ scale: 1 + pulse.get() * (RING_MAX_SCALE - 1) }],
+    opacity: 0.5 * (1 - pulse.get()),
   }));
 
   const { title, subtitle } = PHASE_TEXT[phase];

@@ -397,11 +397,11 @@ export function LightningStrike({
     };
   }, [allValues]);
 
-  const groupTransform = useDerivedValue(() => [{ scale: pulseScale.value }]);
-  const scaledBolt0 = useDerivedValue(() => bolt0.value * crackleEnergy.value);
-  const scaledBolt1 = useDerivedValue(() => bolt1.value * crackleEnergy.value);
-  const scaledBolt2 = useDerivedValue(() => bolt2.value * crackleEnergy.value);
-  const scaledBolt3 = useDerivedValue(() => bolt3.value * crackleEnergy.value);
+  const groupTransform = useDerivedValue(() => [{ scale: pulseScale.get() }]);
+  const scaledBolt0 = useDerivedValue(() => bolt0.get() * crackleEnergy.get());
+  const scaledBolt1 = useDerivedValue(() => bolt1.get() * crackleEnergy.get());
+  const scaledBolt2 = useDerivedValue(() => bolt2.get() * crackleEnergy.get());
+  const scaledBolt3 = useDerivedValue(() => bolt3.get() * crackleEnergy.get());
   const scaledBolts = [scaledBolt0, scaledBolt1, scaledBolt2, scaledBolt3];
 
   return (
