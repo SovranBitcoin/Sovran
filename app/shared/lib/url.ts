@@ -44,6 +44,15 @@ export function validateExternalUrl(raw: string): Result<URL, OpenUrlError> {
 }
 
 /**
+ * A web address as people write it in a profile, with `https://` added when it
+ * has no web scheme. A host such as `httpbin.org` starts with "http" but has
+ * none; `https:/example.com` has one, and the URL parser repairs its slashes.
+ */
+export function withWebScheme(raw: string): string {
+  return /^https?:/i.test(raw) ? raw : `https://${raw}`;
+}
+
+/**
  * Open an externally-supplied URL through the native opener. Validates the
  * scheme first and surfaces both validation and `Linking.openURL` rejections
  * to the caller via `ResultAsync` so failures aren't silently swallowed.

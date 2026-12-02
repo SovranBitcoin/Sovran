@@ -45,7 +45,7 @@ import { OperatorRunsSection } from '@/shared/blocks/OperatorRunsSection';
 import Icon, { CurrencyIcon } from '@/assets/icons';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
 import { truncateMiddle } from '@/shared/lib/strings';
-import { openExternalUrl } from '@/shared/lib/url';
+import { openExternalUrl, withWebScheme } from '@/shared/lib/url';
 import * as Clipboard from 'expo-clipboard';
 import { CircleActionButton } from '@/shared/ui/composed/CircleActionButton';
 import { CapsuleButton } from '@/shared/ui/composed/CapsuleButton';
@@ -1151,7 +1151,7 @@ export function UserProfileScreen() {
 
   const handleOpenLink = async (url: string) => {
     nostrLog.info('user.profile.open_link', { url });
-    const fullUrl = url.startsWith('http') ? url : `https://${url}`;
+    const fullUrl = withWebScheme(url);
     const result = await openExternalUrl(fullUrl);
     if (result.isErr()) {
       nostrLog.error('user.profile.open_link.failed', { url, reason: result.error.type });
