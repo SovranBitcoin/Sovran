@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { ok } from 'neverthrow';
+import { facade } from 'nostr';
 import { useLayoutEffect } from 'react';
 import { useNostrProfile } from '@/shared/hooks/useNostrProfile';
 
@@ -8,16 +9,22 @@ jest.mock('@/runtime/nostrClient', () => ({
 }));
 jest.mock('@/shared/lib/nostr/vertex/refreshVertex', () => ({
   refreshVertex: (...args: unknown[]) => mockRefreshVertex(...args),
-  isVertexProfileStale: () => false,
+  // As the real one: no fetch time is stale; anything else here counts as fresh.
+  isVertexProfileStale: (fetchedAt?: number | null) => fetchedAt == null,
 }));
 
 const mockFetchProfile = jest.fn();
 const mockFetchStats = jest.fn();
 const mockRefreshVertex = jest.fn();
 const mockParseProfile = jest.fn();
+/** When set, the real parser reads the answer, as on a device. */
+let mockRealParser = false;
 jest.mock('@/shared/lib/apiClient', () => ({
   fetchNostrProfile: (...args: unknown[]) => mockFetchProfile(...args),
-  parseNostrProfileFor: () => mockParseProfile,
+  parseNostrProfileFor: (pubkey: string) =>
+    mockRealParser
+      ? jest.requireActual('@/shared/lib/apiClient').parseNostrProfileFor(pubkey)
+      : mockParseProfile,
 }));
 jest.mock('@/shared/lib/identity', () => ({ resolveIdentityName: jest.fn() }));
 jest.mock('@/shared/lib/nostr/client', () => ({ npubToPubkey: jest.fn() }));
@@ -35,7 +42,7 @@ jest.mock('@/shared/lib/nostr/fetchProfiles', () => ({
 }));
 const mockFetchFollowing = jest.fn();
 jest.mock('@/shared/lib/logger', () => {
-  const sink = { debug: jest.fn(), info: jest.fn(), warn: jest.fn() };
+  const sink = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   return {
     log: { ...sink, child: () => sink },
     monotonicNow: () => Date.now(),
@@ -50,6 +57,7 @@ beforeEach(() => {
   mockFetchFollowing.mockReset().mockResolvedValue(undefined);
   mockRefreshVertex.mockReset().mockResolvedValue(null);
   mockParseProfile.mockReset();
+  mockRealParser = false;
 });
 
 it('cancels a manual refresh when navigating to another profile and ignores its late result', async () => {
@@ -251,4 +259,122 @@ it('a focus change does not restart the ladder', async () => {
   rerender({ focused: false });
   await act(async () => {});
   expect(mockFetchStats).toHaveBeenCalledTimes(1);
+});
+
+it('does not ask Vertex again for a profile whose reputation is fresh', async () => {
+  mockFetchStats.mockResolvedValue({
+    tier: 'primal',
+    score: 0.4,
+    rank: 2,
+    vertexFetchedAt: Math.floor(Date.now() / 1000),
+  });
+  renderHook(() => useNostrProfile('frank', true));
+  await act(async () => {});
+  expect(mockRefreshVertex).not.toHaveBeenCalledWith(expect.objectContaining({ stale: true }));
+});
+
+it('a focus refresh keeps the joined date, name and counts it does not carry', async () => {
+  mockFetchStats.mockResolvedValue({
+    tier: 'primal',
+    metadata: { displayName: 'Gus' },
+    followersCount: 7,
+    joinedAtSec: 1_600_000_000,
+  });
+  const { result, rerender } = renderHook(
+    ({ focused }: { focused: boolean }) => useNostrProfile('gus', focused),
+    { initialProps: { focused: false } }
+  );
+  await act(async () => {});
+  mockRefreshVertex.mockResolvedValueOnce({ pubkeys: ['gus'], aggregates: {} });
+  mockParseProfile.mockReturnValue(ok({ pubkey: 'gus', score: 0.7, rank: 3, created_at: null }));
+  rerender({ focused: true });
+  await act(async () => {});
+
+  expect(result.current.data).toMatchObject({
+    displayName: 'Gus',
+    followers: 7,
+    created_at: 1_600_000_000,
+    score: 0.7,
+    rank: 3,
+  });
+});
+
+it('stops loading when a profile source throws', async () => {
+  mockFetchStats.mockRejectedValue(new Error('storage failed'));
+  const { result } = renderHook(() => useNostrProfile('hal'));
+  await act(async () => {});
+  expect(result.current.isLoading).toBe(false);
+  expect(result.current.error?.message).toBe('storage failed');
+});
+
+describe('a direct Vertex answer read by the real parser', () => {
+  const GUS = 'a'.repeat(64);
+  const OTHER = 'b'.repeat(64);
+  const answer = (entries: { pubkey: string; rank: number; followers?: number }[]) =>
+    facade.directVertexToProfilesEnvelope(
+      { ok: true, kind: 'profile', entries, fetchedAt: 1_700_000_000 },
+      GUS
+    );
+  beforeEach(() => {
+    mockRealParser = true;
+    mockFetchStats.mockResolvedValue({
+      tier: 'primal',
+      metadata: { displayName: 'Gus', picture: 'https://example.com/gus.png' },
+      score: 0.4,
+      rank: 2,
+      followersCount: 7,
+      followingCount: 3,
+      joinedAtSec: 1_600_000_000,
+    });
+  });
+
+  it('updates reputation and counts and keeps every other shown field', async () => {
+    mockRefreshVertex.mockResolvedValueOnce(answer([{ pubkey: GUS, rank: 0.9, followers: 11 }]));
+    const { result } = renderHook(() => useNostrProfile(GUS, true));
+    await act(async () => {});
+    expect(result.current.data).toMatchObject({
+      displayName: 'Gus',
+      picture: 'https://example.com/gus.png',
+      created_at: 1_600_000_000,
+      score: 0.9,
+      rank: 1,
+      vertexFetchedAt: 1_700_000_000,
+      followers: 11,
+      follows: 3,
+    });
+  });
+
+  it('keeps the shown score and rank when the answer does not list the person', async () => {
+    mockRefreshVertex.mockResolvedValueOnce(answer([{ pubkey: OTHER, rank: 0.9 }]));
+    const { result } = renderHook(() => useNostrProfile(GUS, true));
+    await act(async () => {});
+    expect(result.current.data).toMatchObject({ displayName: 'Gus', score: 0.4, rank: 2 });
+  });
+});
+
+it('ends the count loading when a count source fails while Vertex is still out', async () => {
+  mockFetchStats.mockResolvedValue({ tier: 'primal', followersCount: 120 });
+  mockFetchFollowing.mockRejectedValue(new Error('relay failed'));
+  mockRefreshVertex.mockImplementation(() => new Promise(() => {}));
+  const { result } = renderHook(() => useNostrProfile('ivy', true));
+  await act(async () => {});
+  expect(result.current.isLoading).toBe(false);
+  expect(result.current.isCountsLoading).toBe(false);
+  expect(result.current.data).toMatchObject({ followers: 120 });
+  expect(result.current.error).toBeNull();
+});
+
+it('a failed focus refresh is caught and keeps the header', async () => {
+  mockFetchStats.mockResolvedValue({ tier: 'primal', metadata: { displayName: 'Jo' } });
+  const { result, rerender } = renderHook(
+    ({ focused }: { focused: boolean }) => useNostrProfile('jo', focused),
+    { initialProps: { focused: false } }
+  );
+  await act(async () => {});
+  mockRefreshVertex.mockRejectedValueOnce(new Error('vertex failed'));
+  rerender({ focused: true });
+  // Jest fails the test on a rejection nothing handled.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  expect(result.current.data).toMatchObject({ displayName: 'Jo' });
 });

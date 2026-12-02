@@ -77,6 +77,29 @@ function keepCounts<T extends ProfileCounts>(next: T, previous: ProfileCounts | 
   };
 }
 
+/** A Vertex answer laid over the shown header. The direct answer has no
+ *  events, follower references or verification, and the parser fills those with
+ *  defaults: only its reputation (when it lists the person) and counts are taken. */
+function withVertexAnswer(
+  pubkey: string,
+  known: NostrProfileFull | null,
+  parsed: NostrProfileFull,
+  aggregates: Parameters<typeof aggregateValue>[0]
+): NostrProfileFull {
+  const followers =
+    aggregateValue(aggregates, pubkey, 'followers') ?? known?.followers ?? parsed.followers;
+  const follows =
+    aggregateValue(aggregates, pubkey, 'following') ?? known?.follows ?? parsed.follows;
+  return {
+    ...(known ?? parsed),
+    ...(typeof parsed.score === 'number'
+      ? { score: parsed.score, rank: parsed.rank, vertexFetchedAt: parsed.vertexFetchedAt }
+      : {}),
+    ...(followers !== undefined ? { followers } : {}),
+    ...(follows !== undefined ? { follows } : {}),
+  };
+}
+
 function countsMissing(profile: ProfileCounts): boolean {
   return profile.followers === undefined || profile.follows === undefined;
 }
@@ -236,10 +259,10 @@ export function useNostrProfile(
     const stats = await fetchProfileStatsViaFacade(pubkey, { signal });
     if (signal.aborted) return;
     let counting: Promise<void> = Promise.resolve();
-    if (stats) {
-      const data = profileFullFromStats(pubkey, stats);
-      settle(data);
-      counting = fillCounts(data, { skipStats: true });
+    const shown = stats ? profileFullFromStats(pubkey, stats) : seeded;
+    if (stats && shown) {
+      settle(shown);
+      counting = fillCounts(shown, { skipStats: true });
     } else {
       // Keep a seeded header on screen; only an unknown profile is an error.
       if (seeded) settle(seeded);
@@ -248,49 +271,54 @@ export function useNostrProfile(
     // A missing nagg profile does not imply that Vertex has no reputation for
     // this identity. Keep fallback content visible while the consent/budget
     // owner attempts the same signed refresh used for stale nagg profiles.
-    const refreshed = await refreshVertex({
+    // A reputation fetched within the week is not asked for again.
+    const refreshing = refreshVertex({
       kind: 'profile',
       target: pubkey,
-      stale: refreshReputationRef.current,
+      stale: refreshReputationRef.current && isVertexProfileStale(shown?.vertexFetchedAt),
       client,
       signal,
-    });
-    if (!signal.aborted && refreshed) {
+    }).then((refreshed) => {
+      if (signal.aborted || !refreshed) return;
       const parsed = parseNostrProfileFor(pubkey)(refreshed);
-      if (parsed.isOk()) {
-        setState((previous) => {
-          const known = previous.pubkey === pubkey ? previous.data : null;
-          const followers =
-            aggregateValue(refreshed.aggregates, pubkey, 'followers') ??
-            known?.followers ??
-            parsed.value.followers;
-          const follows =
-            aggregateValue(refreshed.aggregates, pubkey, 'following') ??
-            known?.follows ??
-            parsed.value.follows;
-          return {
-            pubkey,
-            data: {
-              ...known,
-              ...parsed.value,
-              ...(followers !== undefined ? { followers } : {}),
-              ...(follows !== undefined ? { follows } : {}),
-              created_at: parsed.value.created_at ?? known?.created_at ?? null,
-            },
-            isLoading: false,
-            countsLoading: known ? previous.countsLoading : false,
-            error: null,
-          };
-        });
-      }
-    }
-    await counting;
+      if (!parsed.isOk()) return;
+      setState((previous) => {
+        const known = previous.pubkey === pubkey ? previous.data : null;
+        return {
+          pubkey,
+          data: withVertexAnswer(pubkey, known, parsed.value, refreshed.aggregates),
+          isLoading: false,
+          countsLoading: known ? previous.countsLoading : false,
+          error: null,
+        };
+      });
+    });
+    // Both are observed from the start: a failed count ends the load at once,
+    // even while Vertex is still out, and neither can reject unhandled.
+    await Promise.all([counting, refreshing]);
   }, [pubkey, client, refreshReputationRef]);
 
-  useEffect(() => {
-    void fetchProfile();
-    return () => requestRef.current?.abort();
+  // Every source is meant to resolve; one that throws must still end the loading state.
+  const load = useCallback(() => {
+    const loading = fetchProfile();
+    // Set before fetchProfile's first await: this run's own request.
+    const request = requestRef.current;
+    loading.catch((error: unknown) => {
+      if (request?.signal.aborted) return;
+      log.warn('feed.profile.load_failed', { error });
+      setState((previous) => ({
+        ...previous,
+        isLoading: false,
+        countsLoading: false,
+        error: previous.data ? null : error instanceof Error ? error : new Error(String(error)),
+      }));
+    });
   }, [fetchProfile]);
+
+  useEffect(() => {
+    load();
+    return () => requestRef.current?.abort();
+  }, [load]);
 
   // Focus regained: refresh reputation only (and only when stale) — the header
   // keeps everything it has; no ladder re-run, no request when fresh.
@@ -305,23 +333,30 @@ export function useNostrProfile(
       stale: true,
       client,
       signal: controller.signal,
-    }).then((refreshed) => {
-      if (controller.signal.aborted || !refreshed) return;
-      const parsed = parseNostrProfileFor(pubkey)(refreshed);
-      if (!parsed.isOk()) return;
-      setState((previous) =>
-        previous.pubkey === pubkey && previous.data
-          ? { ...previous, data: keepCounts(parsed.value, previous.data) }
-          : previous
-      );
-    });
+    }).then(
+      (refreshed) => {
+        if (controller.signal.aborted || !refreshed) return;
+        const parsed = parseNostrProfileFor(pubkey)(refreshed);
+        if (!parsed.isOk()) return;
+        setState((previous) =>
+          previous.pubkey === pubkey && previous.data
+            ? {
+                ...previous,
+                data: withVertexAnswer(pubkey, previous.data, parsed.value, refreshed.aggregates),
+              }
+            : previous
+        );
+      },
+      // The header keeps what it has; only the reputation refresh failed.
+      (error: unknown) => {
+        if (!controller.signal.aborted) log.warn('feed.profile.vertex_refresh_failed', { error });
+      }
+    );
     return () => controller.abort();
     // Runs when focus is gained (refreshReputation flips true) for this pubkey.
   }, [refreshReputation, pubkey, client, dataRef]);
 
-  const refetch = useCallback(() => {
-    void fetchProfile();
-  }, [fetchProfile]);
+  const refetch = load;
   // Hide the previous person's stats on the first render of a new route,
   // before the effect can reset request state.
   const current = state.pubkey === pubkey;
