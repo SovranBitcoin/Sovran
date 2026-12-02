@@ -147,11 +147,19 @@ export function createRoutstrPersistence(options: RoutstrPersistenceOptions = {}
           return run(owner, async () => {
             const { envelope, secrets } = await load(owner, name);
             read.add(`${owner}:${name}`);
-            if (!envelope && secrets === EMPTY) return null;
+            if (!envelope) {
+              if (secrets === EMPTY) return null;
+              // Only the vault is left: a reinstall that kept the keychain, or
+              // a cleared chat store. 0.1.3, the last release at version 1,
+              // had no vault, so this is given no version and the store runs
+              // no migration over it. Stamped 1, the store took it for a 0.1.3
+              // blob and filed the key under that release's default node.
+              return JSON.stringify({ state: secrets });
+            }
             return JSON.stringify({
               version: 1,
               ...envelope,
-              state: { ...envelope?.state, ...secrets },
+              state: { ...envelope.state, ...secrets },
             });
           });
         })()

@@ -122,6 +122,18 @@ describe('Routstr secure migration', () => {
     expect(JSON.parse((await storage.getItem('routstr-store'))!).state.apiKey).toBe('sk-fixture');
   });
 
+  it('gives a blob rebuilt from the vault alone no version, so no old migration runs over it', async () => {
+    const storage = createRoutstrPersistence();
+    await storage.setItem(
+      'routstr-store',
+      JSON.stringify({ version: 3, state: { apiKey: 'sk-fixture', sessions: [] } })
+    );
+    mockPlain.clear();
+    expect(JSON.parse((await createRoutstrPersistence().getItem('routstr-store'))!)).toEqual({
+      state: { apiKey: 'sk-fixture', legacyAccounts: {}, pendingPayments: {} },
+    });
+  });
+
   it('does not write secrets again for a chat-only update', async () => {
     mockPlain.set(plainKey(), legacy);
     const storage = createRoutstrPersistence();
