@@ -276,7 +276,10 @@ it('lets B swap immediately and reconciles the funded leg when A is reopened', a
   await act(async () => {
     await reconcileSwapLegs({
       ops: {
-        mintSwap: { get: async () => ({ state: 'completed' }), cancel: async () => undefined },
+        mintSwap: {
+          get: async () => ({ state: 'completed' }),
+          cancel: async () => ({ state: 'completed' }),
+        },
         melt: { get: async () => ({ state: 'finalized' }), cancel: async () => {} },
         mint: { get: async () => ({ state: 'finalized' }) },
       },

@@ -19,7 +19,8 @@ interface SwapLegOperations {
   ops: {
     mintSwap?: {
       get(operationId: string): Promise<OperationSnapshot | null>;
-      cancel(operationId: string): Promise<unknown>;
+      /** Cancels a swap not yet authorized; one whose payment was sent is returned as it is. */
+      cancel(operationId: string): Promise<OperationSnapshot>;
     };
     mint: { get(operationId: string): Promise<OperationSnapshot | null> };
     melt: {
@@ -43,7 +44,9 @@ const MELT_ROLLED_BACK = 'The payment did not go through. The funds are back in 
  *   and a call that still holds it could send it, until it is cancelled. A
  *   melt Coco will not cancel leaves the leg as it is. Before that point a
  *   run that was cancelled may still send a prepared melt, so it proves
- *   nothing.
+ *   nothing. A leg a run that is gone left part-way, with a Coco mint swap
+ *   that was never authorized, is cancelled and failed the same way: only
+ *   that run would have authorized it.
  * - `paymentPending` (the melt was sent, its outcome unknown), and a leg a
  *   run that is gone left at `melting`, `verifying` or `invoiceReady` with a
  *   melt, becomes `settling` once the melt is finalized.
@@ -68,7 +71,7 @@ export async function reconcileSwapLegs(
   isCurrent: () => boolean = () => true
 ): Promise<boolean> {
   let legChangedWhileRead = false;
-  const unsettled: { groupId: string; leg: SwapLeg }[] = [];
+  const unsettled: { groupId: string; leg: SwapLeg; runGone: boolean }[] = [];
   const interrupted: string[] = [];
   for (const group of Object.values(useSwapTransactionsStore.getState().groups)) {
     const phase = swapGroupPhase(group);
@@ -78,12 +81,12 @@ export async function reconcileSwapLegs(
     for (const leg of group.legs) {
       const outcomeUnknown = leg.localStatus === 'settling' || leg.localStatus === 'paymentPending';
       if (outcomeUnknown || (runGone && legMoneyMayMove(leg))) {
-        unsettled.push({ groupId: group.id, leg });
+        unsettled.push({ groupId: group.id, leg, runGone });
       }
     }
   }
 
-  for (const { groupId, leg } of unsettled) {
+  for (const { groupId, leg, runGone } of unsettled) {
     try {
       let status = leg.localStatus;
       /**
@@ -123,13 +126,21 @@ export async function reconcileSwapLegs(
             move({ localStatus: 'done' });
           } else if (swap.state === 'failed' || swap.state === 'cancelled') {
             move({ localStatus: 'failed', errorMessage: MELT_ROLLED_BACK });
-          } else if (status === 'paymentPending' && swap.state === 'prepared') {
+          } else if (
+            (status === 'paymentPending' || runGone) &&
+            (swap.state === 'prepared' || swap.state === 'preparing')
+          ) {
             if (!stillRead()) continue;
-            // An execute that threw before starting the source melt leaves the
-            // parent in `prepared` with source proofs still reserved. Coco's
-            // cancel takes the source lock so it cannot race an active payment.
-            await manager.ops.mintSwap.cancel(leg.mintSwapOperationId);
-            move({ localStatus: 'failed', errorMessage: MELT_ROLLED_BACK });
+            // An execute that threw before starting the source melt, or a run
+            // that went away before its execute did, leaves the parent
+            // unauthorized with source proofs still reserved, and only an
+            // execute or a cancel moves it on. Coco's cancel waits for an
+            // execute under way and takes the source lock, so it cannot stop
+            // a payment: the leg fails only once Coco says nothing was paid.
+            const cancelled = await manager.ops.mintSwap.cancel(leg.mintSwapOperationId);
+            if (cancelled.state === 'cancelled' || cancelled.state === 'failed') {
+              move({ localStatus: 'failed', errorMessage: MELT_ROLLED_BACK });
+            }
           } else if (
             (swap.state === 'destination_funded' || swap.state === 'destination_pending') &&
             status !== 'settling'

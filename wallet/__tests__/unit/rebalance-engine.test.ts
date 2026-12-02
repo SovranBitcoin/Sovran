@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Amount, ProofValidationError, type MintSwapOperation } from '@cashu/coco-core';
 
+import { createChainSteps } from '../../src/rebalance/chain';
 import { createRebalanceEngine } from '../../src/rebalance/engine';
 import { createRebalanceLock } from '../../src/rebalance/lock';
 import {
@@ -601,5 +602,353 @@ describe('createRebalanceEngine (Coco ops.mintSwap)', () => {
 
     expect(result).toEqual({ status: 'finished', anyFailed: false, anyPending: true });
     expect(wallet.mintSwap.prepare).not.toHaveBeenCalled();
+  });
+
+  describe('a run that ends while a payment may still be moving', () => {
+    function engineFor(
+      wallet: ReturnType<typeof makeWallet>,
+      extra: Partial<Parameters<typeof createRebalanceEngine>[0]> = {}
+    ) {
+      return createRebalanceEngine({
+        wallet: wallet.port,
+        findRoutes: async () => [],
+        trustedMintUrls: new Set([MINT_A, MINT_B]),
+        minTransferThreshold: 10,
+        minFeeReserve: 2,
+        lock: createRebalanceLock(),
+        clock: makeClock(),
+        ...extra,
+      });
+    }
+
+    it('reports the payment as pending, not aborted, when the session closes while it is being sent', async () => {
+      const session = new AbortController();
+      const wallet = makeWallet({
+        mintSwap: {
+          execute: vi.fn(async () => {
+            session.abort();
+            throw new Error('database closed');
+          }),
+        },
+      });
+      const { sink, prepared, updates } = makeSink();
+
+      const outcome = await engineFor(wallet, { sessionSignal: session.signal }).executeTransfer(
+        step(),
+        { isActive: () => !session.signal.aborted, sink }
+      );
+
+      expect(outcome).toEqual({ status: 'pending', operationId: prepared[0]?.op.id });
+      expect(updates.at(-1)?.update.status).toBe('paymentPending');
+      // A closed session is not asked again.
+      expect(wallet.mintSwap.get).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['source_pending', { status: 'pending' }, 'paymentPending'],
+      ['destination_funded', { status: 'settling' }, 'settling'],
+      ['completed', { status: 'done' }, 'done'],
+    ] as const)(
+      'reports a swap left %s by a session that closed as it is, without waiting on it',
+      async (state, expected, legStatus) => {
+        const session = new AbortController();
+        const wallet = makeWallet({
+          mintSwap: {
+            execute: vi.fn(async (id) => {
+              session.abort();
+              return makeSwapOp({ id, state });
+            }),
+          },
+        });
+        const { sink, updates } = makeSink();
+
+        const outcome = await engineFor(wallet, { sessionSignal: session.signal }).executeTransfer(
+          step(),
+          { isActive: () => !session.signal.aborted, sink }
+        );
+
+        expect(outcome).toMatchObject(expected);
+        expect(updates.at(-1)?.update.status).toBe(legStatus);
+        expect(wallet.mintSwap.waitForOutcome).not.toHaveBeenCalled();
+      }
+    );
+
+    it('still reports aborted when the session closed and the swap did not pay', async () => {
+      const session = new AbortController();
+      const findRoutes = vi.fn(async () => []);
+      const wallet = makeWallet({
+        mintSwap: {
+          execute: vi.fn(async (id) => {
+            session.abort();
+            return makeSwapOp({
+              id,
+              state: 'failed',
+              failure: { code: 'source_payment_rejected' },
+            } as never);
+          }),
+        },
+      });
+      const { sink } = makeSink();
+
+      const outcome = await engineFor(wallet, {
+        sessionSignal: session.signal,
+        findRoutes,
+      }).executeTransfer(step(), { isActive: () => !session.signal.aborted, sink });
+
+      expect(outcome).toEqual({ status: 'aborted' });
+      expect(findRoutes).not.toHaveBeenCalled();
+    });
+
+    it('says a stopped run left a payment unsettled', async () => {
+      let active = true;
+      const wallet = makeWallet({
+        mintSwap: {
+          execute: vi.fn(async (id) => {
+            active = false;
+            return makeSwapOp({ id, state: 'destination_funded' });
+          }),
+          waitForOutcome: vi.fn(async (id) => ({
+            status: 'timeout' as const,
+            operation: makeSwapOp({ id, state: 'destination_funded' }) as never,
+          })),
+        },
+      });
+      const { sink } = makeSink();
+
+      const result = await engineFor(wallet).runTransfers([step(), step({ id: 'step-2' })], {
+        isActive: () => active,
+        isSettled: () => false,
+        sinkFor: () => sink,
+      });
+
+      expect(result).toEqual({ status: 'aborted', anyPending: true });
+      expect(wallet.mintSwap.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('says a run stopped before anything was sent left nothing unsettled', async () => {
+      const wallet = makeWallet();
+      const { sink } = makeSink();
+
+      const result = await engineFor(wallet).runTransfers([step()], {
+        isActive: () => false,
+        isSettled: () => false,
+        sinkFor: () => sink,
+      });
+
+      expect(result).toEqual({ status: 'aborted', anyPending: false });
+    });
+
+    it('reports a middleman hop left pending by a stopped run as pending', async () => {
+      let active = true;
+      let executes = 0;
+      const wallet = makeWallet({
+        mintSwap: {
+          execute: vi.fn(async (id) => {
+            executes += 1;
+            if (executes === 1) {
+              return makeSwapOp({
+                id,
+                state: 'failed',
+                failure: { code: 'source_payment_rejected' },
+              } as never);
+            }
+            active = false;
+            return makeSwapOp({ id, state: 'source_pending' });
+          }),
+          waitForOutcome: vi.fn(async (id) => ({
+            status: 'timeout' as const,
+            operation: makeSwapOp({ id, state: 'source_pending' }) as never,
+          })),
+        },
+      });
+      const { sink } = makeSink();
+
+      const outcome = await engineFor(wallet, {
+        findRoutes: async () => [
+          { path: [MINT_A, MINT_MID, MINT_B], pathNames: ['A', 'Mid', 'B'], source: 'graph' },
+        ],
+      }).executeTransfer(step(), { isActive: () => active, sink });
+
+      expect(outcome).toMatchObject({ status: 'pending' });
+    });
+  });
+
+  it('logs a prepared swap it could not cancel, whose ecash stays reserved', async () => {
+    let active = true;
+    const warn = vi.fn();
+    const wallet = makeWallet({
+      mintSwap: {
+        prepare: vi.fn(async (input) => {
+          active = false;
+          return makeSwapOp({ id: input.id, state: 'prepared' });
+        }),
+        cancel: vi.fn().mockRejectedValue(new Error('database is busy')),
+      },
+    });
+    const { sink, prepared } = makeSink();
+    const engine = createRebalanceEngine({
+      wallet: wallet.port,
+      findRoutes: async () => [],
+      trustedMintUrls: new Set([MINT_A, MINT_B]),
+      minTransferThreshold: 10,
+      minFeeReserve: 2,
+      lock: createRebalanceLock(),
+      clock: makeClock(),
+      logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
+    });
+
+    const outcome = await engine.executeTransfer(step(), { isActive: () => active, sink });
+
+    expect(outcome).toEqual({ status: 'aborted' });
+    expect(warn).toHaveBeenCalledWith(
+      'mint.rebalance.cancel_prepared_failed',
+      expect.objectContaining({ operationId: prepared[0]?.op.id })
+    );
+  });
+
+  it('cancels a swap that execute left unauthorized, so its ecash is not kept reserved', async () => {
+    const wallet = makeWallet({
+      mintSwap: {
+        // Coco could not reach the mint: it defers and hands the swap back as it was.
+        execute: vi.fn(async (id) => makeSwapOp({ id, state: 'prepared' })),
+      },
+    });
+    const { sink, prepared, updates } = makeSink();
+    const engine = createRebalanceEngine({
+      wallet: wallet.port,
+      findRoutes: async () => [],
+      trustedMintUrls: new Set([MINT_A, MINT_B]),
+      minTransferThreshold: 10,
+      minFeeReserve: 2,
+      lock: createRebalanceLock(),
+      clock: makeClock(),
+    });
+
+    const outcome = await engine.executeTransfer(step(), { isActive: () => true, sink });
+
+    expect(outcome.status).toBe('failed');
+    expect(wallet.mintSwap.cancel).toHaveBeenCalledWith(prepared[0]?.op.id);
+    expect(updates.at(-1)?.update.status).toBe('failed');
+  });
+
+  it.each([
+    ['rejects', vi.fn().mockRejectedValue(new Error('database is busy'))],
+    ['leaves it as it was', vi.fn(async (id: string) => makeSwapOp({ id, state: 'prepared' }))],
+  ])(
+    'keeps a swap that execute left unauthorized pending, not failed, when its cancel %s',
+    async (_how, cancel) => {
+      const warn = vi.fn();
+      const wallet = makeWallet({
+        mintSwap: {
+          execute: vi.fn(async (id) => makeSwapOp({ id, state: 'prepared' })),
+          cancel,
+        },
+      });
+      const { sink, prepared, updates } = makeSink();
+      const engine = createRebalanceEngine({
+        wallet: wallet.port,
+        findRoutes: async () => [],
+        trustedMintUrls: new Set([MINT_A, MINT_B]),
+        minTransferThreshold: 10,
+        minFeeReserve: 2,
+        lock: createRebalanceLock(),
+        clock: makeClock(),
+        logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
+      });
+
+      const outcome = await engine.executeTransfer(step(), { isActive: () => true, sink });
+      const parentId = prepared[0]?.op.id;
+
+      // Its ecash is still reserved, and nothing looks at a failed leg again:
+      // pending leaves it for the reconciler to cancel.
+      expect(cancel).toHaveBeenCalledWith(parentId);
+      expect(outcome).toEqual({ status: 'pending', operationId: parentId });
+      expect(updates.at(-1)?.update.status).toBe('paymentPending');
+      expect(updates.some(({ update }) => update.status === 'failed')).toBe(false);
+    }
+  );
+
+  describe('waiting for another transfer to finish', () => {
+    it('stops waiting, and does not take the lock, once its run is no longer wanted', async () => {
+      const clock = makeClock();
+      const lock = createRebalanceLock(clock);
+      expect(await lock.acquire()).toBe(true);
+      let polls = 0;
+
+      const acquired = await lock.acquire({
+        isWanted: () => {
+          polls += 1;
+          return polls < 3;
+        },
+      });
+
+      expect(acquired).toBe(false);
+      // Well short of the 30 s deadline.
+      expect(clock.now()).toBeLessThan(2_000);
+      lock.release();
+      expect(await lock.acquire()).toBe(true);
+    });
+
+    it('reports a transfer whose run was stopped while it waited as aborted', async () => {
+      const lock = createRebalanceLock(makeClock());
+      expect(await lock.acquire()).toBe(true);
+      let active = true;
+      const wallet = makeWallet();
+      // The first check is the engine's own, before it waits.
+      const isActive = vi.fn(() => {
+        const was = active;
+        active = false;
+        return was;
+      });
+      const { sink } = makeSink();
+      const engine = createRebalanceEngine({
+        wallet: wallet.port,
+        findRoutes: async () => [],
+        trustedMintUrls: new Set([MINT_A, MINT_B]),
+        minTransferThreshold: 10,
+        minFeeReserve: 2,
+        lock,
+        clock: makeClock(),
+      });
+
+      const outcome = await engine.executeTransfer(step(), { isActive, sink });
+
+      expect(outcome).toEqual({ status: 'aborted' });
+      expect(wallet.mintSwap.prepare).not.toHaveBeenCalled();
+    });
+  });
+
+  it('gives a middleman hop the transfer it stands in for, without its limits for the whole route', () => {
+    const hops = createChainSteps({
+      baseStep: step({ sourceDebitCap: 105, exactAmount: true, directOnly: true }),
+      chainPath: [MINT_A, MINT_MID, MINT_B],
+      chainId: 'chain-1',
+      idPrefix: 'reroute-step-1',
+      makeId: (label) => label,
+    });
+
+    expect(hops).toEqual([
+      {
+        id: 'reroute-step-1-0',
+        fromMintUrl: MINT_A,
+        toMintUrl: MINT_MID,
+        amount: 100,
+        directOnly: true,
+        chainId: 'chain-1',
+        chainPath: [MINT_A, MINT_MID, MINT_B],
+        chainHopIndex: 0,
+      },
+      {
+        id: 'reroute-step-1-1',
+        fromMintUrl: MINT_MID,
+        toMintUrl: MINT_B,
+        amount: 100,
+        directOnly: true,
+        chainId: 'chain-1',
+        chainPath: [MINT_A, MINT_MID, MINT_B],
+        chainHopIndex: 1,
+      },
+    ]);
+    expect(hops.every((hop) => !('sourceDebitCap' in hop) && !('exactAmount' in hop))).toBe(true);
   });
 });

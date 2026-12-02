@@ -562,9 +562,8 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
                       : undefined
                   }
                   onRetry={
-                    runStatus !== 'running' &&
-                    state.status === 'failed' &&
-                    !String(state.errorMessage ?? '').startsWith('Payment pending.')
+                    // A payment still in flight has a status of its own, never `failed`.
+                    runStatus !== 'running' && state.status === 'failed'
                       ? () => {
                           paymentLog.info('mint.rebalance_plan.step_retry_press', {
                             stepIdLength: step.id.length,
