@@ -1,5 +1,6 @@
 import { useNostrClient } from '@/runtime/nostrClient';
 import { actionMenuPopup, replaceActionMenuPopup, popup } from '@/shared/lib/popup';
+import { getActionMenuSnapshot } from '@/shared/lib/popup/popups/actionMenu';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import {
   BlockSyncError,
@@ -50,7 +51,9 @@ export function useModerationActions() {
   };
 
   const report = (pubkey: string, publicEventId?: string) => {
-    replaceActionMenuPopup({
+    // The menu this was picked from; a swap keeps its request number.
+    const { seq } = getActionMenuSnapshot();
+    replaceActionMenuPopup(seq, {
       title: 'Report reason',
       buttons: Object.entries(REPORT_REASONS).map(([reason, label]) => ({
         text: label,
@@ -58,7 +61,7 @@ export function useModerationActions() {
         icon: 'material-symbols:report-rounded',
         keepOpen: true,
         onPress: () =>
-          replaceActionMenuPopup({
+          replaceActionMenuPopup(seq, {
             title: 'Publish a public report?',
             buttons: [
               {

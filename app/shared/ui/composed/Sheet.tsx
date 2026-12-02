@@ -71,6 +71,8 @@ type SheetProps = {
   open: boolean;
   /** A swipe down or a scrim tap asked to close; the owner flips `open`. */
   onDismissRequest: () => void;
+  /** False while the owner will refuse a dismiss: a drag down then leaves the sheet in place. */
+  dragToDismiss?: boolean;
   /** The enter animation landed. */
   onPresented?: () => void;
   /** The exit animation landed; the owner may unmount. */
@@ -101,6 +103,7 @@ type SheetProps = {
 export function Sheet({
   open,
   onDismissRequest,
+  dragToDismiss = true,
   onPresented,
   onClosed,
   height,
@@ -159,8 +162,19 @@ export function Sheet({
     return () => subscription.remove();
   }, [open, onDismissRequest]);
 
+  // A drag that asked to close and was refused (`open` still true after the
+  // owner's answer renders) settles back instead of staying pulled down.
+  const [dragDismissAsks, setDragDismissAsks] = useState(0);
+  const requestDragDismiss = () => {
+    onDismissRequest();
+    setDragDismissAsks((count) => count + 1);
+  };
+  useEffect(() => {
+    if (dragDismissAsks > 0 && open) drag.set(withSpring(0, OPEN_SPRING));
+  }, [dragDismissAsks, open, drag]);
+
   const pan = Gesture.Pan()
-    .enabled(open)
+    .enabled(open && dragToDismiss)
     .activeOffsetY([-8, 8])
     .simultaneousWithExternalGesture(scrollGesture)
     .onUpdate((event) => {
@@ -170,7 +184,7 @@ export function Sheet({
     .onEnd((event, success) => {
       const far = drag.get() > measured.get() * DISMISS_SHARE;
       if (success && drag.get() > 0 && (far || event.velocityY > DISMISS_VELOCITY)) {
-        scheduleOnRN(onDismissRequest);
+        scheduleOnRN(requestDragDismiss);
       } else {
         drag.set(withSpring(0, OPEN_SPRING));
       }

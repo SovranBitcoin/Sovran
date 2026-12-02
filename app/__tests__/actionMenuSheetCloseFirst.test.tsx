@@ -150,3 +150,17 @@ it('leaves a keepOpen item sheet up', async () => {
   expect(close).not.toHaveBeenCalled();
   act(() => tree.unmount());
 });
+
+it('keeps answering taps on a keepOpen sheet, and reports its later swipe-dismiss', async () => {
+  const onPress = jest.fn(async () => undefined);
+  const { tree, onDismiss, press } = mount([
+    { testID: 'swap', text: 'More', onPress, keepOpen: true },
+  ]);
+  press('swap');
+  await act(async () => Promise.resolve());
+  press('swap');
+  await act(async () => Promise.resolve());
+  expect(onPress).toHaveBeenCalledTimes(2);
+  act(() => tree.unmount());
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+});

@@ -173,6 +173,48 @@ describe('Sheet', () => {
     expect(onDismissRequest).not.toHaveBeenCalled();
   });
 
+  it('settles back in place when a drag asks to close and the owner keeps it open', () => {
+    // The owner refuses (say a form is submitting): `open` stays true.
+    const onDismissRequest = jest.fn();
+    const r = mount({ onDismissRequest });
+    layOut(r, 400);
+    const detector = r.root.findAll(
+      (node) => String(node.type) === 'GestureDetector' && node.props.gesture.kind === 'pan'
+    )[0]!;
+    act(() => {
+      detector.props.gesture.handlers.onUpdate({ translationY: 200 });
+    });
+    expect(offset(r)).toBe(200);
+    act(() => {
+      detector.props.gesture.handlers.onEnd({ velocityY: 0 }, true);
+    });
+    expect(onDismissRequest).toHaveBeenCalledTimes(1);
+    expect(offset(r)).toBe(0);
+  });
+
+  it('leaves a drag where it is when the owner closes the sheet', () => {
+    let close!: () => void;
+    function Owner() {
+      const [open, setOpen] = React.useState(true);
+      close = () => setOpen(false);
+      return draw({ open, onDismissRequest: () => close() });
+    }
+    act(() => {
+      renderer = TestRenderer.create(<Owner />);
+    });
+    const r = renderer!;
+    layOut(r, 400);
+    const detector = r.root.findAll(
+      (node) => String(node.type) === 'GestureDetector' && node.props.gesture.kind === 'pan'
+    )[0]!;
+    act(() => {
+      detector.props.gesture.handlers.onUpdate({ translationY: 200 });
+      detector.props.gesture.handlers.onEnd({ velocityY: 0 }, true);
+    });
+    // It slides away from where the finger left it, not back up first.
+    expect(offset(r)).toBe(600);
+  });
+
   it('consumes Android hardware Back while open and closes', () => {
     const { BackHandler, Platform } = require('react-native');
     const prevOS = Platform.OS;

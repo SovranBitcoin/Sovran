@@ -100,9 +100,10 @@ export function ActionMenuSheetContent({
               variant={isDanger ? 'danger' : 'default'}
               onPress={() => {
                 // One action per open: a second tap while the sheet slides
-                // away must not run it (or a neighbour) again.
+                // away must not run it (or a neighbour) again. A keepOpen row
+                // leaves the sheet up, so it stays answerable and dismissable.
                 if (disabled || pickedRef.current) return;
-                pickedRef.current = true;
+                if (button.keepOpen !== true) pickedRef.current = true;
                 runSheetAction(button, close, whenClosed);
               }}>
               <SheetMenuRowContent

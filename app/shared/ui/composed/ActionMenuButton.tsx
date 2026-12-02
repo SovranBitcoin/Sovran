@@ -200,8 +200,7 @@ export function ActionMenuButton({
     if (owner.kind === 'sheet') {
       usePopupStore.getState().updateActionMenu(owner.seq, payload);
     } else {
-      const current = getActionMenuSnapshot();
-      if (current.payload && current.seq === owner.seq) replaceActionMenuPopup(payload);
+      replaceActionMenuPopup(owner.seq, payload);
     }
   }, [variants, menuTitle, testID]);
   const openMenu = useCallback(() => {

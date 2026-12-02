@@ -205,8 +205,11 @@ export function actionMenuPopup(payload: ActionMenuPayload): void {
   emit();
 }
 
-/** Replace a keepOpen menu in place, preserving its native presentation. */
-export function replaceActionMenuPopup(payload: ActionMenuPayload): void {
+/** Replace the menu opened as request `expectedSeq` in place, preserving its
+ *  native presentation. A replace that lands after that menu was dismissed or
+ *  replaced by another request is dropped. */
+export function replaceActionMenuPopup(expectedSeq: number, payload: ActionMenuPayload): void {
+  if (snapshot.payload === null || snapshot.seq !== expectedSeq) return;
   snapshot = { payload, seq: snapshot.seq };
   emit();
 }
