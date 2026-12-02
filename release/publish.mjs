@@ -101,6 +101,13 @@ export async function zapstoreRelease(ledger, { pool: createPool = (SimplePool) 
     const apkPath = path.join(dir, 'sovran.apk'); writeFileSync(apkPath, bytes, { mode: 0o600 });
     const currentApps = await query({ kinds: [32267], '#d': [config.bundleId] });
     const currentApp = currentApps.sort((a, b) => b.created_at - a.created_at)[0];
+    // The listing is one replaceable event: signing it from the defaults below
+    // erases its text and images. channels.zapstore carries over from the last
+    // release, so an empty answer then is a relay fault, not a first listing.
+    // Its absence proves nothing (the record can be lost or start late), so a
+    // first listing also needs zapstoreFirstListing set in config.json.
+    check(currentApp || !state.channels.zapstore, 'Zapstore relay returned no listing for an app already published there; retry before replacing it');
+    check(currentApp || config.zapstoreFirstListing === true, 'Zapstore relay returned no listing and a first listing is not allowed; retry, or allow it in config for an app never published there');
     const settings = { repository: `https://github.com/${config.repository}`, release_source: apkPath, pubkey: npub, name: 'Sovran', summary: 'Bitcoin and Nostr wallet', description: 'Sovran is a Bitcoin and Nostr wallet.', website: config.website, metadata_sources: [] };
     if (currentApp) {
       settings.description = currentApp.content;
