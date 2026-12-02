@@ -172,8 +172,7 @@ export function MintInfoScreen() {
   const audit = detail.meta.audit;
   const inputFees = useMintInputFees(mintUrl, isTrusted);
   const identityError = detail.identityError;
-  const contact = entry?.contact as
-    { method: string; info: import('wallet').FormattedString }[] | undefined;
+  const contact: unknown = entry?.contact;
   const contactRows = getSortedMintInfoContacts(contact);
   const motd = mintMotd(entry?.motd);
   // NUT-06 first; a placeholder there (e.g. the literal `npub…`) falls back to

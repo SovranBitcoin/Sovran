@@ -65,6 +65,22 @@ const byTitle = (rows: ReturnType<typeof buildMintDetailsRows>) =>
   Object.fromEntries(rows.map((row) => [row.title, row]));
 
 describe('mint details rows', () => {
+  it('draws the contact rows a malformed contact list still holds', () => {
+    const contact = [null, { info: 'no-method' }, { method: 'email', info: 'op@example.com' }];
+    const rows = byTitle(
+      buildMintDetailsRows({
+        mintUrl: MINT,
+        cached: { ...cached, info: { ...info, contact } as unknown as GetInfoResponse },
+        now: NOW,
+      })
+    );
+
+    expect(rows['Email contact']?.value).toBe('op@example.com');
+    expect(Object.keys(rows).filter((title) => title.endsWith('contact'))).toEqual([
+      'Email contact',
+    ]);
+  });
+
   it('groups every known fact under a human label', () => {
     const rows = buildMintDetailsRows({
       mintUrl: MINT,

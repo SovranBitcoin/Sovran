@@ -146,8 +146,7 @@ export function buildMintDetailsRows({
   add('Mint', 'Summary', text(entry?.description) ?? text(info?.description));
   add('Mint', 'Full description', text(entry?.longDescription) ?? text(info?.description_long));
   const contacts = getSortedMintInfoContacts(
-    (Array.isArray(entry?.contact) ? entry.contact : info?.contact) as
-      { method: string; info: string }[] | undefined
+    Array.isArray(entry?.contact) ? entry.contact : info?.contact
   );
   const seenMethods = new Map<string, number>();
   for (const contact of contacts) {

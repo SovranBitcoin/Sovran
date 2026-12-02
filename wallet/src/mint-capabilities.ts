@@ -95,12 +95,20 @@ function readCapability(
     };
   }
 
-  const minAmount = readAmountBound(match.min_amount ?? match.minAmount);
-  const maxAmount = readAmountBound(match.max_amount ?? match.maxAmount);
+  // Read as the melt offers read them, so a zero maximum is a limit that
+  // refuses every amount. Unlike them, a limit that cannot be read or is past
+  // every payable amount still counts as none stated here, and a zero minimum
+  // floors nothing.
+  const minAmount = finiteLimit(
+    readStatedLimit(match.min_amount ?? match.minAmount),
+  );
+  const maxAmount = finiteLimit(
+    readStatedLimit(match.max_amount ?? match.maxAmount),
+  );
   return {
     ...base,
     supported: true,
-    ...(minAmount != null ? { minAmount } : {}),
+    ...(minAmount ? { minAmount } : {}),
     ...(maxAmount != null ? { maxAmount } : {}),
   };
 }
@@ -136,8 +144,8 @@ export function meltMethodOffersFromInfo(
 }
 
 /**
- * A NUT-05 `min_amount` / `max_amount` exactly as the mint states it
- * (`<int|null>`, `nuts/05.md:266`): null when it states none (null or
+ * A NUT-04/05 `min_amount` / `max_amount` exactly as the mint states it
+ * (`<int|null>`, `nuts/04.md:181`, `nuts/05.md:266`): null when it states none (null or
  * absent), the number when it states one, zero included (a maximum of zero
  * melts nothing), and undefined when what it states is not a non-negative
  * whole number.
@@ -154,6 +162,10 @@ function readStatedLimit(value: unknown): number | null | undefined {
   return units > BigInt(Number.MAX_SAFE_INTEGER)
     ? Number.POSITIVE_INFINITY
     : Number(units);
+}
+
+function finiteLimit(limit: number | null | undefined): number | null {
+  return typeof limit === "number" && Number.isFinite(limit) ? limit : null;
 }
 
 /**
@@ -181,23 +193,6 @@ function wholeUnits(value: unknown): bigint | null {
   } catch {
     return null;
   }
-}
-
-/**
- * NUT-04/05 amount bounds are optional and UNTRUSTED mint input. cashu-ts types
- * them `AmountLike` (number, bigint, numeric string or an `Amount`), so every
- * one of those forms is a bound: reading numbers only would drop the minimum
- * and offer a rail below it.
- *
- * A bound is a count of minor units, so only a safe positive INTEGER is one.
- * Anything else reads as "no bound advertised" rather than a number the caller
- * would compare an amount against — `Number` alone would accept `"0x10"` as 16,
- * `"12.5"` as a fractional sat, and integers past `MAX_SAFE_INTEGER` that no
- * longer compare correctly.
- */
-function readAmountBound(value: unknown): number | null {
-  const amount = amountLikeToNumber(value);
-  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
 /** An `AmountLike` as a number; NaN for anything that is not one. */

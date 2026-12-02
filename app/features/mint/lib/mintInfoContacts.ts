@@ -4,11 +4,6 @@ import { extractMintNostrPubkey } from '@/shared/lib/nostr/extractMintNostrPubke
 import { isNostrPubkeyHex } from '@/shared/lib/protocolIds';
 import { truncateMiddle } from '@/shared/lib/strings';
 
-type MintInfoContactInput = {
-  method: string;
-  info: string | { toString(): string };
-};
-
 type MintInfoContactRow = {
   method: string;
   info: string;
@@ -22,19 +17,26 @@ type NostrProfileNameFields = {
   name?: string | null;
 };
 
-export function getSortedMintInfoContacts(
-  contact: readonly MintInfoContactInput[] | undefined
-): MintInfoContactRow[] {
-  return (contact ?? [])
-    .map((entry, originalIndex) => {
-      const method = entry.method;
-      const info = typeof entry.info === 'string' ? entry.info : entry.info.toString();
-      return {
-        method,
-        info,
-        isNostr: method.toLowerCase() === 'nostr',
-        originalIndex,
-      };
+/**
+ * A mint's NUT-06 contact list as rows, Nostr first. The list is the mint's
+ * own data, so an entry without a string method and info (a `FormattedString`
+ * counts) is skipped rather than allowed to stop the mint page.
+ */
+export function getSortedMintInfoContacts(contact: unknown): MintInfoContactRow[] {
+  return (Array.isArray(contact) ? (contact as unknown[]) : [])
+    .flatMap((entry, originalIndex) => {
+      if (typeof entry !== 'object' || entry === null) return [];
+      const { method, info } = entry as { method?: unknown; info?: unknown };
+      if (typeof method !== 'string') return [];
+      if (typeof info !== 'string' && !(info instanceof String)) return [];
+      return [
+        {
+          method,
+          info: info.toString(),
+          isNostr: method.toLowerCase() === 'nostr',
+          originalIndex,
+        },
+      ];
     })
     .sort((a, b) => Number(b.isNostr) - Number(a.isNostr) || a.originalIndex - b.originalIndex);
 }

@@ -140,6 +140,21 @@ describe('buildSearchSections', () => {
     ]);
   });
 
+  // A discovered mint's info is whatever the mint published: a name or icon
+  // that is not a string is left out, not drawn as text or an image source.
+  it('keeps a discovered mint whose name or icon is not a string, without them', () => {
+    const { items } = buildSearchSections({
+      ...EMPTY,
+      discoveredMints: [
+        { url: 'https://odd.example', info: { name: { en: 'Odd' }, icon_url: 42 } },
+      ] as unknown as MintSearchResult[],
+    });
+    const mint = items.find((item) => item.type === 'mint');
+    expect(mint).toMatchObject({ mintUrl: 'https://odd.example' });
+    expect(mint).not.toHaveProperty('displayName');
+    expect(mint).not.toHaveProperty('iconUrl');
+  });
+
   it('caps remote people and discovered mints for huge answers', () => {
     const { counts } = buildSearchSections({
       ...EMPTY,

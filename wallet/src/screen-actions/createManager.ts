@@ -877,10 +877,15 @@ export function decorateEntry(
 
   let contact: { method: string; info: FormattedString }[] | undefined;
   if (Array.isArray(raw.contact)) {
-    contact = (raw.contact as { method: string; info: string }[]).map((c) => ({
-      method: c.method,
-      info: new FormattedString(c.info, "middle", language),
-    }));
+    // The mint's own NUT-06 data: an entry that is not a method and an info
+    // string is no contact.
+    contact = (raw.contact as unknown[]).flatMap((c) => {
+      if (typeof c !== "object" || c === null) return [];
+      const { method, info } = c as { method?: unknown; info?: unknown };
+      return typeof method === "string" && typeof info === "string"
+        ? [{ method, info: new FormattedString(info, "middle", language) }]
+        : [];
+    });
   }
 
   return {

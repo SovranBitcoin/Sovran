@@ -165,14 +165,15 @@ function mintRows(input: SearchSectionsInput): SearchListItem[] {
     if (seen.has(key)) continue;
     seen.add(key);
     discovered += 1;
-    const info = (mint.info ?? {}) as { icon_url?: string | null; name?: string };
+    // The mint's own info, relayed untyped: only a string is a name or an icon.
+    const info = (mint.info ?? {}) as { icon_url?: unknown; name?: unknown };
     rows.push({
       type: 'mint',
       id: `mint:${key}`,
       mintUrl: mint.url,
       owned: false,
-      ...(info.name ? { displayName: info.name } : {}),
-      ...(info.icon_url ? { iconUrl: info.icon_url } : {}),
+      ...(typeof info.name === 'string' && info.name ? { displayName: info.name } : {}),
+      ...(typeof info.icon_url === 'string' && info.icon_url ? { iconUrl: info.icon_url } : {}),
       ...(typeof mint.review_score === 'number' ? { kymScore: mint.review_score } : {}),
       ...(typeof mint.review_count === 'number' ? { reviewCount: mint.review_count } : {}),
     });

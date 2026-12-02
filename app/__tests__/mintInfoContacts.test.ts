@@ -24,6 +24,22 @@ describe('mint info contacts', () => {
     expect(contacts.map((contact) => contact.method)).toEqual(['NOSTR', 'email', 'twitter']);
   });
 
+  // The list is the mint's own data: an entry that is not a method and an
+  // info string is skipped, so one bad entry cannot stop the mint page.
+  it('skips malformed contact entries instead of throwing', () => {
+    const contacts = getSortedMintInfoContacts([
+      null,
+      'email',
+      { info: 'no-method' },
+      { method: 7, info: 'x' },
+      { method: 'email', info: null },
+      { method: 'email', info: 'op@example.com' },
+    ]);
+
+    expect(contacts.map((c) => [c.method, c.info])).toEqual([['email', 'op@example.com']]);
+    expect(getSortedMintInfoContacts({ method: 'email', info: 'x' })).toEqual([]);
+  });
+
   it('extracts the first trusted Nostr pubkey from sorted contact rows', () => {
     const contacts = getSortedMintInfoContacts([
       { method: 'email', info: 'op@example.com' },

@@ -620,3 +620,40 @@ describe('meltMethodOffersFromInfo: limits larger than a JS number holds', () =>
     ).toEqual([{ method: 'bolt12', minAmount: null, maxAmount: 500 }]);
   });
 });
+
+// The amount screen and the rail menu read NUT-04/05 limits with the melt
+// offers' reader: zero is a limit, and a limit past what a JS number holds is
+// read without throwing.
+describe('mint method capability: the limits a mint states', () => {
+  const requirement: MintMethodRequirement = { operation: 'melt', method: 'bolt11', unit: 'sat' };
+  const capabilityFor = (entry: Record<string, unknown>) =>
+    deriveMintMethodSupportFromInfo(
+      { nuts: { '5': { methods: [{ method: 'bolt11', unit: 'sat', ...entry }] } } },
+      'sat'
+    ).melt.bolt11!;
+
+  it('reads a maximum of zero as a limit nothing fits under', () => {
+    const capability = capabilityFor({ max_amount: 0 });
+    expect(capability).toMatchObject({ supported: true, maxAmount: 0 });
+    expect(getCapabilityUnavailableReason(capability, requirement, 1)).toMatchObject({
+      code: 'AMOUNT_ABOVE_MINT_MAX',
+    });
+  });
+
+  it('reads a minimum of zero as no floor', () => {
+    expect(capabilityFor({ min_amount: 0 })).not.toHaveProperty('minAmount');
+  });
+
+  it('admits a small amount under a maximum stated as an SDK Amount past 2^53', () => {
+    const capability = capabilityFor({
+      max_amount: {
+        toBigInt: () => 2n ** 64n - 1n,
+        toNumber: () => {
+          throw new Error('Amount exceeds MAX_SAFE_INTEGER');
+        },
+      },
+    });
+    expect(capability.supported).toBe(true);
+    expect(getCapabilityUnavailableReason(capability, requirement, 100)).toBeNull();
+  });
+});

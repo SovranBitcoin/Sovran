@@ -16,6 +16,8 @@ type NutMethod = { method?: string; unit?: string };
 function methodsOf(nuts: MintNuts | undefined, nut: string): NutMethod[] {
   const entry = nuts?.[nut];
   if (!entry || typeof entry !== 'object') return [];
+  // NUT-04/05 Settings: a disabled NUT mints / melts nothing, whatever it lists.
+  if ((entry as { disabled?: unknown }).disabled === true) return [];
   const methods = (entry as { methods?: unknown }).methods;
   if (!Array.isArray(methods)) return [];
   const out: NutMethod[] = [];
