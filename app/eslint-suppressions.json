@@ -9,11 +9,6 @@
       "count": 1
     }
   },
-  "features/mint/components/rebalance/rebalancePlanner.ts": {
-    "@typescript-eslint/consistent-type-assertions": {
-      "count": 1
-    }
-  },
   "features/mint/components/rebalance/releaseTrustWindow.ts": {
     "@typescript-eslint/consistent-type-assertions": {
       "count": 1

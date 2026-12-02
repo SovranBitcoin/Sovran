@@ -38,8 +38,19 @@ export interface RebalancePlan {
   targetBalances: Record<string, number>;
 }
 
+/** A mint's share in basis points; a value that is not a positive number is no share. */
+function shareOf(bp: number | undefined): number {
+  return bp !== undefined && Number.isFinite(bp) && bp > 0 ? bp : 0;
+}
+
 /**
- * Compute target balances from current total and desired distribution (basis points)
+ * Compute target balances from the desired distribution (basis points).
+ *
+ * A mint the distribution does not name keeps its balance: 0% is a choice,
+ * an absent share is not (a mint trusted since the split was last opened).
+ * The named mints share their own total in the proportions of their shares,
+ * so a split that does not add up to 10,000 bp still shares out exactly that
+ * total. With no share at all, nothing moves.
  *
  * Uses "largest remainder" method for deterministic rounding that preserves total.
  */
@@ -48,25 +59,19 @@ function computeTargetBalances(
   distributionBp: Record<string, number>,
   mintUrls: string[]
 ): Record<string, number> {
-  const total = Object.values(currentBalances).reduce((sum, bal) => sum + bal, 0);
+  const targets: Record<string, number> = {};
+  for (const mintUrl of mintUrls) targets[mintUrl] = currentBalances[mintUrl] || 0;
 
-  if (total === 0) {
-    // No balance to distribute
-    return mintUrls.reduce(
-      (acc, url) => {
-        acc[url] = 0;
-        return acc;
-      },
-      {} as Record<string, number>
-    );
-  }
+  const named = mintUrls.filter((mintUrl) => distributionBp[mintUrl] !== undefined);
+  const total = named.reduce((sum, mintUrl) => sum + targets[mintUrl], 0);
+  const totalBp = named.reduce((sum, mintUrl) => sum + shareOf(distributionBp[mintUrl]), 0);
+  if (total === 0 || totalBp === 0) return targets;
 
   // Calculate raw targets and track remainders for rounding
   const rawTargets: { mintUrl: string; floor: number; remainder: number }[] = [];
 
-  for (const mintUrl of mintUrls) {
-    const bp = distributionBp[mintUrl] || 0;
-    const exact = (total * bp) / TOTAL_BASIS_POINTS;
+  for (const mintUrl of named) {
+    const exact = (total * shareOf(distributionBp[mintUrl])) / totalBp;
     const floor = Math.floor(exact);
     const remainder = exact - floor;
     rawTargets.push({ mintUrl, floor, remainder });
@@ -83,7 +88,6 @@ function computeTargetBalances(
     return a.mintUrl.localeCompare(b.mintUrl);
   });
 
-  const targets: Record<string, number> = {};
   for (const t of rawTargets) {
     if (remaining > 0) {
       targets[t.mintUrl] = t.floor + 1;
@@ -184,15 +188,16 @@ function computeTransferSteps(
     }
 
     const transferAmount = Math.min(maxFromSurplus, deficit.amount);
+    // The largest shortfall left is under the threshold, so every other one
+    // is: no further step, and no fee taken for a transfer that is not made.
+    if (transferAmount < threshold) break;
 
-    if (transferAmount >= threshold) {
-      steps.push({
-        id: `step-${stepId++}`,
-        fromMintUrl: surplus.mintUrl,
-        toMintUrl: deficit.mintUrl,
-        amount: transferAmount,
-      });
-    }
+    steps.push({
+      id: `step-${stepId++}`,
+      fromMintUrl: surplus.mintUrl,
+      toMintUrl: deficit.mintUrl,
+      amount: transferAmount,
+    });
 
     // Deduct transfer amount + estimated fee for this step.
     // This ensures later steps from the same surplus see the real
