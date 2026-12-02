@@ -27,7 +27,9 @@ import type {
  *                  ──► left-unclaimed   the person declined
  *   left-unclaimed ──► open     the person trusted the mint later
  *
- * `settled` and `could-not-claim` are final. Nothing is retried for ever.
+ * `settled` and `could-not-claim` are final. Nothing is retried for ever, with
+ * one exception: a receive that was sent is asked about until the wallet's own
+ * record says how it ended, because its value may already be in the wallet.
  *
  * Before any of that, a group's proofs are compared with account 0's wallet,
  * whichever account they belong in: releases 0.0.45 to 0.0.56 imported every
@@ -49,6 +51,9 @@ export interface LegacyMintQuoteAnswer {
 
 /** The run's wallet is no longer the open one. Nothing more may be written. */
 class LegacyClaimStopped extends Error {}
+
+/** A record did not reach the disk. That says nothing about a mint: the pass ends and no attempt is counted. */
+class LegacyRecordNotSaved extends Error {}
 
 /** A failure whose class is already known to the code that raised it. */
 export class LegacyClaimFault extends Error {
@@ -155,19 +160,21 @@ function stopWhenNotLive(ports: LegacyClaimPorts): LegacyClaimPorts {
       assertLive();
     }
   };
+  const saved = async (write: () => Promise<void>): Promise<void> => {
+    assertLive();
+    try {
+      await write();
+    } catch (error) {
+      throw new LegacyRecordNotSaved("legacy ecash record not saved", { cause: error });
+    }
+  };
   const { records, mint, wallet } = ports;
   return {
     ...ports,
     records: {
       read: () => records.read(),
-      writeGroup: (id, record) => {
-        assertLive();
-        return settled(records.writeGroup(id, record));
-      },
-      writeQuote: (id, record) => {
-        assertLive();
-        return settled(records.writeQuote(id, record));
-      },
+      writeGroup: (id, record) => settled(saved(() => records.writeGroup(id, record))),
+      writeQuote: (id, record) => settled(saved(() => records.writeQuote(id, record))),
     },
     mint: {
       checkStates: (mintUrl, proofs) => settled(mint.checkStates(mintUrl, proofs)),
@@ -378,6 +385,14 @@ async function workOnGroup(run: GroupRun): Promise<void> {
 
 async function recordFailure(run: GroupRun, error: unknown): Promise<void> {
   const errorClass = classifyLegacyClaimError(error);
+  if (run.record.claiming !== null) {
+    // A receive that was sent may have brought its value in. Until the wallet's
+    // record settles it, the group is asked about on every pass, no attempt is
+    // counted and it is never given up on.
+    logger.warn("legacy_ecash.group.failed", { errorClass, attempts: run.record.attempts, final: false, error });
+    await save(run, { lastError: errorClass });
+    return;
+  }
   const attempts = run.record.attempts + 1;
   const final = FINAL_ERROR_CLASSES.has(errorClass) || attempts >= LEGACY_CLAIM_MAX_ATTEMPTS;
   logger.warn("legacy_ecash.group.failed", { errorClass, attempts, final, error });
@@ -494,7 +509,7 @@ export async function runLegacyEcashClaim(
         try {
           await compareWithFirstAccount(run);
         } catch (error) {
-          if (error instanceof LegacyClaimStopped) throw error;
+          if (error instanceof LegacyClaimStopped || error instanceof LegacyRecordNotSaved) throw error;
           // A local read failed. Nothing is claimed until it has succeeded.
           logger.warn("legacy_ecash.compare.failed", { error });
         }
@@ -518,7 +533,7 @@ export async function runLegacyEcashClaim(
         if (!(await isDue(run))) continue;
         await workOnGroup(run);
       } catch (error) {
-        if (error instanceof LegacyClaimStopped) throw error;
+        if (error instanceof LegacyClaimStopped || error instanceof LegacyRecordNotSaved) throw error;
         await recordFailure(run, error);
       }
     }
@@ -526,7 +541,9 @@ export async function runLegacyEcashClaim(
   } catch (error) {
     if (error instanceof LegacyClaimStopped) return;
     // The record could not be saved. The next launch asks again.
-    logger.error("legacy_ecash.record.write_failed", { error });
+    logger.error("legacy_ecash.record.write_failed", {
+      error: error instanceof LegacyRecordNotSaved ? error.cause : error,
+    });
   }
 }
 

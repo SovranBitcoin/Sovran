@@ -196,6 +196,72 @@ describe("legacy ecash: which account receives", () => {
   });
 });
 
+describe("legacy ecash: what does not count as a failed attempt", () => {
+  const read = row([profile({ [MINT]: PROOFS })]);
+  const groupId = `0|${KEYSET}|${MINT}`;
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+  it("never gives up on a group while a receive it sent is still under way", async () => {
+    const w = world();
+    let receiveState: Awaited<ReturnType<LegacyClaimPorts["wallet"]["receiveState"]>> = "executing";
+    Object.assign(w.ports.wallet, {
+      executeReceive: async () => {
+        throw new TypeError("Network request failed");
+      },
+      receiveState: async () => receiveState,
+    });
+
+    for (let pass = 0; pass < 6; pass += 1) {
+      await runLegacyEcashClaim(read, { ...w.ports, nowMs: NOW_MS + pass * 2 * WEEK_MS });
+    }
+    expect(w.records.groups[groupId]).toMatchObject({
+      status: "open",
+      attempts: 0,
+      failed: 0,
+      lastError: "claim-in-flight",
+      claiming: { operationId: "op-1", amount: 96 },
+    });
+
+    // The wallet's own recovery finished the receive.
+    receiveState = "finalized";
+    await runLegacyEcashClaim(read, { ...w.ports, nowMs: NOW_MS + 12 * WEEK_MS });
+    expect(w.records.groups[groupId]).toMatchObject({ status: "settled", claimed: 96, failed: 0, claiming: null });
+    expect(legacyEcashVerdict(read, w.records).rowIsSpent).toBe(true);
+  });
+
+  it("ends the pass when a record cannot be saved, and the next pass claims", async () => {
+    const w = world();
+    const writeGroup = w.ports.records.writeGroup;
+    let failures = 1;
+    w.ports.records.writeGroup = async (id, record) => {
+      if (failures-- > 0) throw new Error("database or disk is full");
+      await writeGroup(id, record);
+    };
+
+    await runLegacyEcashClaim(read, w.ports);
+    // Nothing was asked of the mint after the save failed, and no attempt was recorded.
+    expect(w.calls).toEqual(["heldSecrets"]);
+    expect(w.records.groups).toEqual({});
+
+    await runLegacyEcashClaim(read, w.ports);
+    expect(w.received).toEqual([["secret-a", "secret-b"]]);
+    expect(w.records.groups[groupId]).toMatchObject({ status: "settled", claimed: 96, attempts: 0 });
+  });
+
+  it("ends the pass when the comparison with account 0 cannot be saved", async () => {
+    // Account 0 is open; the proofs belong to account 1, and the row holds an old invoice too.
+    const w = world({ accountIndex: 0 });
+    w.ports.records.writeGroup = async () => {
+      throw new Error("database or disk is full");
+    };
+
+    await runLegacyEcashClaim(row([profile({}, [invoice]), profile({ [MINT]: PROOFS })]), w.ports);
+    // The invoice was not asked about, or written, after the save failed.
+    expect(w.calls).toEqual(["heldSecrets"]);
+    expect(w.records).toEqual({ groups: {}, quotes: {} });
+  });
+});
+
 describe("legacy ecash: a wallet that closes mid-run", () => {
   const read = row([profile({ [MINT]: PROOFS }, [invoice])]);
 

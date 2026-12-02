@@ -44,11 +44,22 @@ async function withDeadline<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/** Proofs per NUT-07 request, as cashu-ts batches them. One request, one deadline. */
+const STATE_BATCH_SIZE = 500;
+
 export const legacyEcashMint: LegacyClaimPorts['mint'] = {
   async checkStates(mintUrl, proofs) {
-    const states = await withDeadline(
-      new Wallet(mintUrl).checkProofsStates(proofs.map(({ id, secret }) => ({ id, secret })))
-    );
+    const wallet = new Wallet(mintUrl);
+    const states = [];
+    // One at a time, so a large group at a slow mint is never one race against one deadline.
+    for (let start = 0; start < proofs.length; start += STATE_BATCH_SIZE) {
+      const batch = proofs.slice(start, start + STATE_BATCH_SIZE);
+      states.push(
+        ...(await withDeadline(
+          wallet.checkProofsStates(batch.map(({ id, secret }) => ({ id, secret })))
+        ))
+      );
+    }
     return states.map(({ state }) =>
       state === CheckStateEnum.SPENT
         ? 'SPENT'

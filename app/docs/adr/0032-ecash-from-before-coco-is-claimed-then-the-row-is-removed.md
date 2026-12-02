@@ -65,7 +65,10 @@ Each group ends in one of these, recorded in `legacy-ecash-store`:
 
 A receive is recorded as started, and that record confirmed on disk, before the mint
 is asked to swap. If the app dies in between, the next launch reads Coco's own
-operation record and counts the value once.
+operation record and counts the value once. While that record says the receive is
+still under way, the group stays open and no attempt is counted, because its value
+may already be in the wallet. A record that cannot be saved ends the pass, and is
+not an attempt either: it says nothing about the mint.
 
 Lightning receives the old app never recorded as paid are looked up at the mint. Both
 stored shapes are read: `quote` on the transaction up to 0.0.12, `mintQuote.quote` after.

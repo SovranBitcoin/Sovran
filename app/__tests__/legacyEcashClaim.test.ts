@@ -10,6 +10,7 @@ import { UnknownMintError, type Manager } from '@cashu/coco-core';
 import { readLegacyEcash } from 'wallet';
 
 import { claimLegacyEcash, startLegacyEcashClaim } from '@/shared/lib/cashu/legacyEcashClaim';
+import { legacyEcashMint } from '@/shared/lib/cashu/legacyEcashMint';
 import { retrieveMnemonic } from '@/shared/lib/nostr/secureStorage';
 import { legacyClaimPrompt, useLegacyEcashStore } from '@/shared/stores/global/legacyEcashStore';
 import { useProfileStore } from '@/shared/stores/global/profileStore';
@@ -642,6 +643,27 @@ describe('claiming', () => {
     expect(mockDisk.get(ROW)).toBe(row);
   });
 
+  it('gives each request for proof states its own deadline, and answers in proof order', async () => {
+    const many = Array.from({ length: 2500 }, (_, index) => proof(`many-${index}`, 1));
+    const isSpent = (index: number) => index % 3 === 0;
+    many.forEach(({ secret }, index) => isSpent(index) && mint.spent.add(secret));
+    // A healthy mint that takes 8 s a request: five requests do not fit in one 15 s deadline.
+    mintRequest.mockImplementation(async (url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 8_000));
+      return mintHttp(url, init);
+    });
+    jest.useFakeTimers({ doNotFake: ['Date'] });
+    try {
+      const answer = legacyEcashMint.checkStates(MINT, many).catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(await answer).toEqual(many.map((_, index) => (isSpent(index) ? 'SPENT' : 'UNSPENT')));
+      expect(mint.stateRequests).toBe(5);
+    } finally {
+      jest.useRealTimers();
+      mintRequest.mockImplementation(mintHttp);
+    }
+  });
+
   it('receives nothing when the record of the claim cannot be saved, and claims once it can', async () => {
     const row = oldRow([oldProfile({ [MINT]: PROOFS })]);
     mockDisk.set(ROW, row);
@@ -664,6 +686,26 @@ describe('claiming', () => {
     await launch(coco);
     expect(coco.saved).toEqual([96]);
     expect(group()).toMatchObject({ status: 'settled', claimed: 96 });
+  });
+
+  it('does not count a save that failed once as an attempt on the mint', async () => {
+    mockDisk.set(ROW, oldRow([oldProfile({ [MINT]: PROOFS })]));
+    const coco = fakeCoco();
+    await coldStart();
+    let failures = 1;
+    jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+      if (key === STORE && failures-- > 0) throw new Error('database or disk is full');
+      mockDisk.set(key, value);
+    });
+
+    await claimLegacyEcash(coco.manager(), () => true);
+    expect(coco.saved).toEqual([]);
+    expect(mintRequest).not.toHaveBeenCalled();
+
+    // The very next launch, with no wait: the mint was never the problem.
+    await launch(coco);
+    expect(coco.saved).toEqual([96]);
+    expect(group()).toMatchObject({ status: 'settled', claimed: 96, attempts: 0 });
   });
 });
 
@@ -858,6 +900,44 @@ describe('a claim interrupted between the mint’s swap and the record', () => {
     expect(afterKill.saved).toEqual([]);
     expect(afterKill.operations.size).toBe(1);
     expect(group()).toMatchObject({ status: 'settled', claimed: 0, spent: 96, claiming: null });
+  });
+
+  it('keeps a receive the mint may have taken open through any number of launches, then counts it once', async () => {
+    mockDisk.set(ROW, oldRow([oldProfile({ [MINT]: PROOFS })]));
+    const coco = fakeCoco();
+    await coldStart();
+    const manager = coco.manager();
+    const prepare = manager.ops.receive.prepare.bind(manager.ops.receive);
+    // The mint answers the state check, then stops answering as the swap is sent.
+    manager.ops.receive.prepare = async (input) => {
+      const prepared = await prepare(input);
+      mint.reachable = false;
+      return prepared;
+    };
+    await claimLegacyEcash(manager, () => true);
+
+    for (const waitHours of [1, 24, 72, 168, 168]) {
+      now += waitHours * HOUR_MS;
+      await launch(coco);
+    }
+    expect(group()).toMatchObject({
+      status: 'open',
+      attempts: 0,
+      failed: 0,
+      lastError: 'claim-in-flight',
+      claiming: { operationId: 'op-1', amount: 96 },
+    });
+    expect(coco.operations.size).toBe(1);
+
+    // The swap had reached the mint. The wallet's recovery restores its outputs.
+    for (const { secret } of PROOFS) mint.spent.add(secret);
+    mint.signed.set('op-1', 96);
+    mint.reachable = true;
+    await launch(coco);
+
+    expect(coco.saved).toEqual([96]);
+    expect(group()).toMatchObject({ status: 'settled', claimed: 96, failed: 0, claiming: null });
+    expect(mockDisk.has(ROW)).toBe(false);
   });
 
   it('settles as spent, without a second receive, when the wallet has no record of the claim', async () => {
