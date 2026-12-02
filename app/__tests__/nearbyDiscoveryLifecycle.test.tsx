@@ -629,6 +629,57 @@ describe('starting and stopping Bluetooth', () => {
     next.unmount();
   });
 
+  it('an owner unmounted while its start is pending tries nothing again when that start fails', async () => {
+    let fail!: (error: Error) => void;
+    mockNative.startBLE.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const view = await mount();
+    view.unmount();
+    await flush();
+
+    // The stop waits its turn behind the start, so the owner's stop is still owed here.
+    fail(new Error('bluetooth off'));
+    await flush(60_000);
+
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(1);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mockNativeListeners.get('onBLEStateChanged')?.size ?? 0).toBe(0);
+    expect(mod.useBLEPeerDirectory.getState().startFailed).toBe(false);
+  });
+
+  it('a stop whose clean-up throws still lets Bluetooth start again', async () => {
+    const view = await mount();
+    // The stop listens for app state while it is owed; taking that listener
+    // away fails and leaves it registered.
+    jest.mocked(AppState.addEventListener).mockImplementationOnce(((
+      _type: string,
+      listener: (state: string) => void
+    ) => {
+      mockAppStateListeners.add(listener);
+      return {
+        remove: () => {
+          throw new Error('listener already gone');
+        },
+      };
+    }) as never);
+    releaseRadio!();
+    releaseRadio = null;
+    await flush(GRACE);
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+
+    releaseRadio = openView();
+    await flush();
+    expect(mockNative.startBLE).toHaveBeenCalledTimes(2);
+    expect(mod.useBLEPeerDirectory.getState().session).toEqual({ publicMesh: false });
+
+    // The finished stop's listener must not stop the mesh started since.
+    moveApp('inactive');
+    moveApp('active');
+    await flush();
+    expect(mockNative.stopBLE).toHaveBeenCalledTimes(1);
+    expect(mod.useBLEPeerDirectory.getState().session).toEqual({ publicMesh: false });
+    view.unmount();
+  });
+
   it('a stop that native never answers is tried again after its deadline', async () => {
     const view = await mount();
     const stopping = deferred();
@@ -1511,6 +1562,24 @@ describe('the nearby payment journal', () => {
 
     expect(mockPayments.ingest).toHaveBeenCalledWith('{"x":1}', NOSTR_PUB, undefined);
     expect(mockPayments.drain).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('logs an incoming nearby payment the journal did not take', async () => {
+    const { bitchatLog } = require('@/shared/lib/logger') as {
+      bitchatLog: { warn: (event: string, params?: unknown) => void };
+    };
+    const warn = jest.spyOn(bitchatLog, 'warn');
+    mockNative.getBLEPeers.mockReturnValue([peer('abcdefabcdefabcd')]);
+    const view = await mount();
+    mockPayments.drain.mockClear();
+    mockPayments.ingest.mockRejectedValueOnce(new RangeError('Nearby inbox is full'));
+
+    emit('onBLEPrivateMessage', privateMessage('abcdefabcdefabcd', 'sovran:payment:1:{"x":1}'));
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith('bitchat.payment.ingest_failed', { error: 'RangeError' });
+    expect(mockPayments.drain).not.toHaveBeenCalled();
     view.unmount();
   });
 });
