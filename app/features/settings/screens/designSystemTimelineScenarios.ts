@@ -1,8 +1,9 @@
 import { MeltQuoteState, MintQuoteState, type MeltQuoteBolt11Response } from '@cashu/cashu-ts';
 import {
+  getMintTimelineState,
   isMeltQuoteExpired,
+  mintNothingRestored,
   normalizeTimelineMeltState,
-  normalizeTimelineMintState,
   type ChainOnchainConfirmationProgress,
 } from 'wallet';
 import type { HistoryEntry } from '@cashu/coco-core';
@@ -64,9 +65,9 @@ interface TimelineScenario {
  * Debug readout of the coco / cashu-ts state behind a {@link TimelineFrame}.
  *
  * The Timeline copy ("Payment received", "Sending", …) is deliberately friendly, which makes
- * it hard to tell which protocol state a given label maps to. {@link describeFrameState} derives
- * this from the exact same inputs `buildTimeline()` consumes, so the readout can never drift from
- * what the Timeline actually renders.
+ * it hard to tell which protocol state a given label maps to. {@link describeFrameState} reads the
+ * same frame through the wallet's own state helpers; `designSystemTimelineReadout.test.ts` holds
+ * every mint frame to the timeline that frame builds.
  */
 interface FrameStateInsight {
   /** Where the state lives in the stack, e.g. "cashu-ts · MintQuoteState". */
@@ -1169,9 +1170,8 @@ function isOnchainEntry(entry: HistoryEntry): boolean {
   return entry.metadata?.method === 'onchain';
 }
 
-// The real normalizers from colada's one state owner — the debug readout can
-// never drift from what buildTimeline actually renders.
-const normalizeMintState = (raw: string): string => normalizeTimelineMintState(raw);
+// The real normalizer from colada's one state owner. A mint goes through
+// `getMintTimelineState`, the same call the Timeline makes.
 const normalizeMeltState = (raw: string) => normalizeTimelineMeltState(raw);
 
 const BOLT11_MINT_MEANING: Record<string, string> = {
@@ -1236,23 +1236,45 @@ export function describeFrameState(frame: TimelineFrame): FrameStateInsight {
 
   switch (entry.type) {
     case 'mint': {
-      if (normalizeMintState(raw) === 'failed') {
+      const state = getMintTimelineState(entry);
+      if (state === 'failed') {
         return {
           source: 'coco · mint operation',
           code: 'op.state = "failed"',
           meaning: 'Mint operation failed — the quote never completed and no ecash was issued.',
         };
       }
+      // The Timeline's `unrestored` outcome: finished, and nothing arrived.
+      if (state === MintQuoteState.ISSUED && mintNothingRestored(entry.error)) {
+        return {
+          source: 'coco · mint operation',
+          code: `op.state = "${raw}"`,
+          meaning:
+            'Mint had already issued this quote and no proofs could be restored — no ecash was added.',
+        };
+      }
       const onchain = isOnchainEntry(entry);
-      const state = normalizeMintState(raw);
       const progress = frame.onchainConfirmationProgress;
+      const kind = onchain ? 'onchain mint' : 'bolt11 mint';
+      // The timeline can show a state the mint's quote is not in (a remote
+      // ISSUED on an unfinished operation is shown as PAID): name it as the
+      // timeline's, and show the quote's own beside it.
+      const remote = 'remoteState' in entry ? entry.remoteState : undefined;
+      const quoteDiffers =
+        typeof remote === 'string' &&
+        (Object.values(MintQuoteState) as string[]).includes(remote) &&
+        remote !== state;
+      const detail = [
+        ...(quoteDiffers ? [{ label: 'mint quote', value: `MintQuoteState.${remote}` }] : []),
+        ...(onchain && progress ? onchainDetail(progress) : []),
+      ];
       return {
-        source: onchain
-          ? 'cashu-ts · MintQuoteState (onchain mint)'
-          : 'cashu-ts · MintQuoteState (bolt11 mint)',
+        source: quoteDiffers
+          ? `wallet · timeline state (${kind})`
+          : `cashu-ts · MintQuoteState (${kind})`,
         code: `MintQuoteState.${state}`,
         meaning: (onchain ? ONCHAIN_MINT_MEANING : BOLT11_MINT_MEANING)[state] ?? '',
-        detail: onchain && progress ? onchainDetail(progress) : undefined,
+        detail: detail.length ? detail : undefined,
       };
     }
 

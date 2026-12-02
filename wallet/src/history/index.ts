@@ -40,9 +40,9 @@ export { normalizeHistoryEntry } from "./normalize";
 export {
   entryStateRank,
   isTerminalFailureState,
+  mintNothingRestored,
   normalizeContractState,
   normalizeTimelineMeltState,
-  normalizeTimelineMintState,
 } from "./states";
 export { getHistoryEntryRefreshLabel } from "./refresh";
 export {
@@ -53,6 +53,7 @@ export {
   buildTimeline,
   buildTimelineModel,
   getCardLabel,
+  getMintTimelineState,
   getStatusColorType,
   getStatusHeader,
   isSettledStepType,
