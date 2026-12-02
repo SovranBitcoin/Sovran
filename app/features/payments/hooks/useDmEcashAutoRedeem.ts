@@ -68,6 +68,12 @@ const SLOW_FOLLOW_UP_MS = 30_000;
  * window before a page of known messages is allowed to end it.
  */
 const BACKDATING_WINDOW_SEC = 2 * 24 * 60 * 60 + 60 * 60;
+/**
+ * How many times a message whose intake threw is read before it counts as
+ * examined: one that can never be read (a mint address the wallet refuses to
+ * parse) must not make every pass reread the whole inbox.
+ */
+const MAX_INTAKE_ATTEMPTS = 3;
 
 const queuePort: DmEcashQueuePort = {
   has: (tokenHash) => tokenHash in useNutDropRedeemQueueStore.getState().byTokenHash,
@@ -126,21 +132,25 @@ function useDmEcashAutoRedeem(): void {
     // land in unscoped storage and bring the wiped tokens back. The queue is
     // only this wallet's while the stores are scoped to this profile.
     const stillCurrent = () => !disposed && activePubkey() === pubkey;
-    // Envelope ids already handed to intake this session. Once one walk has
+    // Envelope ids intake has dealt with this session. Once one walk has
     // read the whole inbox, a later walk stops at the first page that holds
     // nothing new and lies past the backdating window, instead of rereading
     // all history on every foreground. Until then no page is skipped: an
     // earlier walk may have failed partway.
     const examined = new Set<string>();
+    // Envelope ids whose intake threw, with how many times. They are not
+    // examined, and no walk stops early while one is owed another read.
+    const failedIntakes = new Map<string, number>();
     let walkedToEnd = false;
     let walking = false;
     // One unit of work at a time, and a unit is at most one page: a live
     // arrival waits for the page in hand, never for the rest of the history.
     let chain: Promise<void> = Promise.resolve();
 
-    /** Returns how many tokens the page added to the queue. */
-    const ingest = async (page: DmEnvelopePage): Promise<number> => {
+    /** Returns how many tokens the page added to the queue, and the envelopes whose intake threw. */
+    const ingest = async (page: DmEnvelopePage) => {
       let queued = 0;
+      const failed = new Set<string>();
       let turnStarted = performance.now();
       for (const envelope of page.envelopes) {
         // Opening a message for the first time is tens of milliseconds of
@@ -151,7 +161,7 @@ function useDmEcashAutoRedeem(): void {
           await new Promise((resolve) => setTimeout(resolve, 0));
           turnStarted = performance.now();
         }
-        if (!stillCurrent()) return queued;
+        if (!stillCurrent()) return { queued, failed };
         for (const dm of decryptDmEnvelopes([envelope], pubkey, privateKey)) {
           // One message at a time, each on its own: what a message holds is the
           // sender's choice, and a token naming a malformed mint must not stop
@@ -164,12 +174,28 @@ function useDmEcashAutoRedeem(): void {
             stillCurrent,
           }).catch((error: unknown) => {
             paymentLog.warn('payment.dm_ecash.intake_failed', { error: redactError(error) });
+            failed.add(envelope.id);
             return 'failed' as const;
           });
           if (outcome === 'queued') queued += 1;
         }
       }
-      return queued;
+      return { queued, failed };
+    };
+
+    const markExamined = (page: DmEnvelopePage, failed: ReadonlySet<string>) => {
+      for (const { id } of page.envelopes) {
+        // Given up on: failing again must not open its retries afresh, or
+        // walks that reread its page would never stop early.
+        if (examined.has(id)) continue;
+        const attempts = failed.has(id) ? (failedIntakes.get(id) ?? 0) + 1 : 0;
+        if (attempts > 0 && attempts < MAX_INTAKE_ATTEMPTS) {
+          failedIntakes.set(id, attempts);
+        } else {
+          failedIntakes.delete(id);
+          examined.add(id);
+        }
+      }
     };
 
     // A failed redeem is given a time to try again, and nothing else wakes
@@ -210,10 +236,12 @@ function useDmEcashAutoRedeem(): void {
       armRetry();
     };
 
+    /** Returns the envelopes whose intake threw. */
     const ingestAndDrain = async (page: DmEnvelopePage) => {
-      const queued = await ingest(page);
+      const { queued, failed } = await ingest(page);
       if (queued > 0) paymentLog.info('payment.dm_ecash.queued', { queued });
       await drainIfNeeded(queued > 0);
+      return failed;
     };
 
     const run = (label: string, work: () => Promise<void>) => {
@@ -234,9 +262,9 @@ function useDmEcashAutoRedeem(): void {
       const unexamined = page.envelopes.filter((envelope) => !examined.has(envelope.id));
       // Redeem what this page brought before asking for the next one: a
       // later page failing must not hold back money already in hand.
-      await ingestAndDrain(page);
+      const failed = await ingestAndDrain(page);
       if (!stillCurrent()) return false;
-      for (const envelope of page.envelopes) examined.add(envelope.id);
+      markExamined(page, failed);
       // A page that repeats the walk so far is a transport that ignores the
       // cursor (the relay tier returns the whole inbox every time).
       const advanced = cursor.track(page) > 0;
@@ -246,7 +274,9 @@ function useDmEcashAutoRedeem(): void {
         return false;
       }
       const pastBackdating = (cursor.nextUntil() ?? 0) < Date.now() / 1000 - BACKDATING_WINDOW_SEC;
-      if (walkedToEnd && unexamined.length === 0 && pastBackdating) return false;
+      if (walkedToEnd && failedIntakes.size === 0 && unexamined.length === 0 && pastBackdating) {
+        return false;
+      }
       if (pageIndex + 1 >= MAX_PAGES_PER_PASS) {
         // Treated as a full walk so later ones can stop early; the tail past
         // the cap is not read by this build.
@@ -297,8 +327,8 @@ function useDmEcashAutoRedeem(): void {
     pass();
     const unsubscribe = subscribeDmEnvelopesLive(pubkey, (page) =>
       run('live', async () => {
-        await ingestAndDrain(page);
-        if (!disposed) for (const envelope of page.envelopes) examined.add(envelope.id);
+        const failed = await ingestAndDrain(page);
+        if (!disposed) markExamined(page, failed);
       })
     );
     // The drainer does nothing while a wallet restore is pending, and this

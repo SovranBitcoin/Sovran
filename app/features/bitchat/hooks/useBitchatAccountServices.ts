@@ -1,21 +1,28 @@
 import { useNearbyDiscovery } from '@/features/nearPay/hooks/useNearbyDiscovery';
 import { useEffect } from 'react';
-import { addBLEDeliveryStatusListener, addBLEPrivateMessageListener } from 'bitchat-module';
+import {
+  addBLEDeliveryStatusListener,
+  addBLEPrivateMessageListener,
+  type BLEPrivateMessageEvent,
+} from 'bitchat-module';
 import { useBitchatDmMessagesStore } from '@/features/bitchat/stores/bitchatDmMessages';
 import { isSovranProtocolMessage } from '../lib/sovranProtocol';
 import { useNutDropAutoRedeem } from '@/features/nearPay/hooks/useNutDropAutoRedeem';
 import { bitchatLog, useInitMount } from '@/shared/lib/logger';
-import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
+import { readNutDropDm } from '@/features/nearPay/lib/nutDropDm';
+import { cashuP2pkPubkeyFromNostrHex } from '@/shared/lib/protocolIds';
+import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 
 /**
  * A Nut Drop arrives as a private DM whose entire content is a cashu token.
- * Those are consumed by the auto-redeem pipeline and must NOT render as chat
- * bubbles, so suppress any DM that is nothing but a token. A normal chat
- * message that merely embeds a token (with surrounding text) is left alone.
+ * One the redeem queue takes (`useNutDropAutoRedeem`), and the echo of our own,
+ * must NOT render as a chat bubble. One the queue declines is shown: nothing
+ * else would tell the person it arrived. A normal chat message that merely
+ * embeds a token (with surrounding text) is left alone.
  */
-function isPureTokenDm(content: string): boolean {
-  const token = extractCashuToken(content);
-  return !!token && token.trim() === content.trim();
+function isQueuedTokenDm(event: BLEPrivateMessageEvent, myPubkey33: string | null): boolean {
+  const drop = readNutDropDm(event.content, myPubkey33);
+  return !!drop && (event.isOwn || !drop.declined);
 }
 
 /**
@@ -34,6 +41,8 @@ export function useBitchatAccountServices(): void {
   // via the persisted queue. Lives here (not on a screen) so drops are captured
   // and redeemed regardless of which surface is open.
   useNutDropAutoRedeem();
+  const { keys } = useNostrKeysContext();
+  const myPubkey33 = keys ? cashuP2pkPubkeyFromNostrHex(keys.pubkey) : null;
 
   // App-wide BLE-DM message + delivery-status listeners. Mounted here (not
   // on the DM screen) so:
@@ -51,10 +60,10 @@ export function useBitchatAccountServices(): void {
     bitchatLog.info('bitchat.provider.dm_listeners_mounted');
 
     const msgSub = addBLEPrivateMessageListener((event) => {
-      // Nut Drop token DMs are handled by useNutDropAutoRedeem; keep them out
-      // of the chat thread so a payment never shows up as a raw-token bubble.
+      // Nut Drop token DMs queued by useNutDropAutoRedeem stay out of the chat
+      // thread so a payment never shows up as a raw-token bubble.
       // Only the chat skips a protocol message; its own listeners still get it.
-      if (isSovranProtocolMessage(event.content) || isPureTokenDm(event.content)) {
+      if (isSovranProtocolMessage(event.content) || isQueuedTokenDm(event, myPubkey33)) {
         bitchatLog.info('bitchat.provider.dm_token_suppressed', {
           peerID: event.peerID,
           contentLen: event.content.length,
@@ -82,5 +91,5 @@ export function useBitchatAccountServices(): void {
       msgSub.remove();
       statusSub.remove();
     };
-  }, []);
+  }, [myPubkey33]);
 }

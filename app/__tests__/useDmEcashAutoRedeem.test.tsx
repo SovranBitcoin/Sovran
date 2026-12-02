@@ -378,6 +378,95 @@ describe('reading the message inbox for ecash', () => {
     expect(mockDrain).toHaveBeenCalledTimes(1);
   });
 
+  it('reads a message again on the next walk when its intake threw', async () => {
+    // A paged inbox, read to its end: without the failure the second walk
+    // would stop at the first page, which holds nothing new.
+    mockIntake.mockImplementation(async (id: string) => {
+      if (id === 'bad') throw new Error('wallet not ready');
+      return 'not-a-token';
+    });
+    mockFetch
+      .mockResolvedValueOnce(page(['a'], 1000, true))
+      .mockResolvedValueOnce(page(['bad'], 900, false));
+    await mount();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    mockIntake
+      .mockReset()
+      .mockImplementation(async (id: string) => (id === 'bad' ? 'queued' : 'not-a-token'));
+    mockFetch
+      .mockResolvedValueOnce(page(['a'], 1000, true))
+      .mockResolvedValueOnce(page(['bad'], 900, false));
+    await returnToForeground();
+    expect(mockIntake.mock.calls.flat()).toEqual(['a', 'bad']);
+    expect(mockDrain).toHaveBeenCalledTimes(1);
+
+    // Read without failing: later walks stop at the first known page again.
+    mockFetch.mockResolvedValue(page(['a'], 1000, true));
+    await returnToForeground();
+    expect(mockFetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('reads a live message again on the next walk when its intake threw', async () => {
+    mockFetch.mockResolvedValueOnce(page(['a'], 1000, false));
+    await mount();
+    mockIntake.mockRejectedValueOnce(new Error('wallet not ready'));
+    act(() => mockLive?.(page(['live'], 900, false)));
+    await settle();
+
+    mockIntake.mockClear();
+    mockFetch
+      .mockResolvedValueOnce(page(['a'], 1000, true))
+      .mockResolvedValueOnce(page(['live'], 900, false));
+    await returnToForeground();
+    expect(mockIntake.mock.calls.flat()).toEqual(['a', 'live']);
+  });
+
+  it('gives up on a message whose intake keeps throwing, so walks stop early again', async () => {
+    // For example a token naming a mint URL the wallet refuses to parse.
+    mockIntake.mockImplementation(async (id: string) => {
+      if (id === 'bad') throw new Error('Invalid mint URL');
+      return 'not-a-token';
+    });
+    const inbox = () =>
+      mockFetch
+        .mockResolvedValueOnce(page(['a'], 1000, true))
+        .mockResolvedValueOnce(page(['bad'], 900, false));
+    inbox();
+    await mount();
+    inbox();
+    await returnToForeground();
+    inbox();
+    await returnToForeground();
+    expect(mockIntake.mock.calls.flat().filter((id) => id === 'bad')).toHaveLength(3);
+
+    mockFetch.mockReset().mockResolvedValue(page(['a'], 1000, true));
+    await returnToForeground();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a message it gave up on given up while it stays on the first page', async () => {
+    mockIntake.mockImplementation(async (id: string) => {
+      if (id === 'bad') throw new Error('Invalid mint URL');
+      return 'not-a-token';
+    });
+    mockFetch.mockImplementation(async (params: { until?: number }) =>
+      params.until === undefined ? page(['bad', 'a'], 1000, true) : page(['b'], 900, false)
+    );
+    await mount();
+    await returnToForeground();
+    await returnToForeground();
+    expect(mockIntake.mock.calls.flat().filter((id) => id === 'bad')).toHaveLength(3);
+
+    // Read and failing on every walk, but given up on: each walk stops at the
+    // first page, which holds nothing new.
+    mockFetch.mockClear();
+    await returnToForeground();
+    await returnToForeground();
+    await returnToForeground();
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
   it('reads nothing until the stored queue has loaded', async () => {
     // Queuing into the empty default would overwrite the stored queue, and
     // the token would then be dropped when the stored map arrives.

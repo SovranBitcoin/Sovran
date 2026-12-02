@@ -5,19 +5,15 @@ import {
   beginBLEBackgroundTask,
   endBLEBackgroundTask,
 } from 'bitchat-module';
-import { classifyMeshToken, meshTokenDedupeKey } from 'wallet';
 
 import { isSovranProtocolMessage } from '@/features/bitchat/lib/sovranProtocol';
 import { drainNutDropRedeemQueue } from '@/features/nearPay/lib/nutDropAutoRedeem';
+import { readNutDropDm } from '@/features/nearPay/lib/nutDropDm';
 import { cashuP2pkPubkeyFromNostrHex } from '@/shared/lib/protocolIds';
 import { paymentLog, mintUrlLogFields, redactError } from '@/shared/lib/logger';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import { useOfflineStatus } from '@/runtime/connectivity';
-import {
-  fitsNutDropQueue,
-  useNutDropRedeemQueueStore,
-} from '@/shared/stores/profile/nutDropRedeemQueueStore';
-import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
+import { useNutDropRedeemQueueStore } from '@/shared/stores/profile/nutDropRedeemQueueStore';
 
 /**
  * App-wide Nut Drop receive pipeline. Mounted in useBitchatAccountServices (inside
@@ -25,9 +21,9 @@ import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
  * the ACTIVE profile's P2PK key).
  *
  * Every Nut Drop token arrives as a private Noise DM (encrypted to us). Each
- * DM is classified against my key: locked-to-me OR bearer → enqueue for
- * auto-redeem (a DM is addressed to us, so a bearer token in it is ours);
- * locked-to-other → ignore (shouldn't reach us in a DM).
+ * DM is classified against my key (`readNutDropDm`): locked-to-me OR bearer →
+ * enqueue for auto-redeem (a DM is addressed to us, so a bearer token in it is
+ * ours); anything the queue declines is left to the chat thread.
  *
  * Drain triggers: message arrival, app foreground, offline→online, and
  * profile mount (manager init catches entries queued while dead).
@@ -89,58 +85,24 @@ export function useNutDropAutoRedeem(): void {
     const subscription = addBLEPrivateMessageListener((event) => {
       // Capabilities and payments are never a bare token; skip the scan.
       if (event.isOwn || isSovranProtocolMessage(event.content)) return;
-      const token = extractCashuToken(event.content);
-      if (!token || token.trim() !== event.content.trim()) return;
-
-      const classified = classifyMeshToken(token, myPubkey33);
-      // A private DM is addressed to us, so redeem locked-to-me OR bearer; only
-      // ignore a token locked to a different key (shouldn't reach us in a DM).
-      if (classified.classification === 'locked-to-other') {
-        paymentLog.debug('near_pay.redeem.ignored_locked_to_other', {
+      const drop = readNutDropDm(event.content, myPubkey33);
+      if (!drop) return;
+      if (drop.declined) {
+        // Not queued, so the chat listener shows it for the person to redeem by hand.
+        paymentLog.warn(`near_pay.redeem.ignored_${drop.declined}`, {
+          tokenLength: drop.token.length,
           senderPeerID: event.peerID,
         });
         return;
       }
-      if (classified.classification === 'invalid') {
-        // Its amount could not be read, and a bad amount fails the whole stored queue.
-        paymentLog.warn('near_pay.redeem.ignored_invalid', { senderPeerID: event.peerID });
-        return;
-      }
-      if (!classified.mintUrl) {
-        paymentLog.warn('near_pay.redeem.ignored_missing_mint', {
-          classification: classified.classification,
-          senderPeerID: event.peerID,
-        });
-        return;
-      }
-
-      const tokenHash = meshTokenDedupeKey(token);
-      const entry = {
-        token,
-        mintUrl: classified.mintUrl,
-        amount: classified.amount,
-        unit: classified.unit ?? 'sat',
-        senderPeerID: event.peerID,
-      };
-      if (!fitsNutDropQueue(tokenHash, entry)) {
-        // Left for the person to paste by hand, as the message path does: a
-        // nearby peer must not be able to queue an entry an older release's
-        // reader would fail the whole queue on.
-        paymentLog.warn('near_pay.redeem.ignored_over_limit', {
-          tokenHash: tokenHash.slice(0, 12),
-          tokenLength: token.length,
-          mintUrlLength: entry.mintUrl.length,
-          unitLength: entry.unit.length,
-          senderPeerID: event.peerID,
-        });
-        return;
-      }
+      const { tokenHash } = drop;
+      const entry = { ...drop.entry, senderPeerID: event.peerID };
       const enqueued = useNutDropRedeemQueueStore.getState().enqueue(tokenHash, entry);
       paymentLog.info('near_pay.redeem.token_received', {
         tokenHash: tokenHash.slice(0, 12),
-        classification: classified.classification,
-        amount: classified.amount,
-        ...mintUrlLogFields(classified.mintUrl),
+        classification: drop.classification,
+        amount: entry.amount,
+        ...mintUrlLogFields(entry.mintUrl),
         enqueued,
         senderPeerID: event.peerID,
       });
