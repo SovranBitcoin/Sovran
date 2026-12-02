@@ -38,3 +38,6 @@ export function useCenteredTitleMaxWidth(sideActions = 1): number {
   const { width } = useWindowDimensions();
   return centeredTitleMaxWidth(width, sideActions);
 }
+
+/** The height of the native header over the current screen, status bar included. */
+export { useHeaderHeight } from 'expo-router/react-navigation';
