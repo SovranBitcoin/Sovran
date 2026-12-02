@@ -118,9 +118,11 @@ export function createPricelistFeed({
     if (snapshot.isOk()) {
       const { prices, updatedAt, degraded, source } = snapshot.value;
       // A fallback snapshot (Mempool's own `time`) can be older than prices
-      // already cached; keeping the newer cache is still a good poll.
+      // already cached; keeping the newer cache is still a good poll. A cache
+      // stamped after the phone's now was saved before its clock was set
+      // back, so its time proves nothing and the snapshot replaces it.
       const cachedAt = cachedAtSeconds();
-      const older = cachedAt !== null && updatedAt <= cachedAt;
+      const older = cachedAt !== null && cachedAt <= Date.now() / 1000 && updatedAt <= cachedAt;
       if (older) {
         log.info('pricelist.poll.older', { updatedAt, cachedAt, source: source ?? null });
       } else {

@@ -41,7 +41,9 @@ const STORAGE_USAGE_REPORT_DELAY_MS = 60_000;
  */
 export function startPricelistFeed(): () => void {
   const feed = createPricelistFeed({
-    onPrices: (prices) => usePricelistStore.getState().setBtcPrices(prices),
+    // The server time is what the feed's older-snapshot guard and isStale read.
+    onPrices: (prices, serverUpdatedAtSeconds) =>
+      usePricelistStore.getState().setBtcPrices(prices, serverUpdatedAtSeconds),
     onLoading: (loading) => usePricelistStore.getState().setLoading(loading),
     onError: (error) => usePricelistStore.getState().setError(error),
   });
