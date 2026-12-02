@@ -7,6 +7,7 @@ import { Amount, MemoryRepositories } from '@cashu/coco-core';
 import { ExtensionRegistrationError } from '@cashu/coco-core/plugin';
 import { createP2PKImportPlugin } from '@sovranbitcoin/coco-cashu-plugin-p2pk-import';
 import { ExpoSqliteRepositories } from '@cashu/coco-expo-sqlite';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 import { ExpoSqliteOnNode } from './cocoDatabases/expoSqliteOnNode';
 import { getPublicKey } from 'nostr-tools/pure';
@@ -75,7 +76,7 @@ function deferred<T = void>() {
 /** A database handle that records how often it is closed. */
 function database() {
   return {
-    getAllAsync: async () => [],
+    getAllAsync: jest.fn(async (): Promise<unknown[]> => []),
     getFirstAsync: async () => ({ c: 0 }),
     execAsync: async () => undefined,
     runAsync: async () => undefined,
@@ -286,6 +287,60 @@ describe('closing', () => {
     await closing;
     expect(CocoManager.peekInstance()).toBeNull();
     expect(closes()).toBe(1);
+  });
+});
+
+// A close that gave up on a running query would let the next step delete or
+// reopen a database that is still in use, so close waits however long it takes.
+describe('a query still running when the database is closed', () => {
+  afterEach(() => jest.useRealTimers());
+
+  /** Opens the wallet and leaves one of its reads running. */
+  async function openWithRunningRead() {
+    await CocoManager.initialize();
+    const [db] = opened;
+    const read = deferred<unknown[]>();
+    db.getAllAsync.mockReturnValueOnce(read.promise);
+    const sqlite = repositories.mock.calls[0][0] as ExpoSqliteRepositories;
+    const reading = sqlite.proofRepository.getReadyProofs('https://mint.example');
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+    const finish = async () => {
+      read.resolve([]);
+      await reading;
+    };
+    return { db, finish };
+  }
+
+  it('holds delete-all: no wallet file is deleted under it', async () => {
+    jest.mocked(SQLite.deleteDatabaseAsync).mockClear();
+    jest.mocked(FileSystem.deleteAsync).mockClear();
+    const { db, finish } = await openWithRunningRead();
+    const resetting = CocoManager.completeReset([0]).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(60 * 60_000);
+    expect(db.closeAsync).not.toHaveBeenCalled();
+    expect(SQLite.deleteDatabaseAsync).not.toHaveBeenCalled();
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+
+    await finish();
+    await resetting;
+    expect(db.closeAsync.mock.invocationCallOrder[0]).toBeLessThan(
+      jest.mocked(SQLite.deleteDatabaseAsync).mock.invocationCallOrder[0]
+    );
+  });
+
+  it('holds the next open: the database is not opened again under it', async () => {
+    const { db, finish } = await openWithRunningRead();
+    const closing = CocoManager.cleanup();
+    const opening = CocoManager.initialize();
+    await jest.advanceTimersByTimeAsync(60 * 60_000);
+    expect(db.closeAsync).not.toHaveBeenCalled();
+    expect(openDatabase).toHaveBeenCalledTimes(1);
+
+    await finish();
+    await closing;
+    await opening;
+    expect(db.closeAsync).toHaveBeenCalledTimes(1);
+    expect(openDatabase).toHaveBeenCalledTimes(2);
   });
 });
 

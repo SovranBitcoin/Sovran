@@ -145,3 +145,102 @@ it('drains an exclusive transaction before Expo closes its temporary connection 
   await assertion;
   expect(child.native.closeAsync).toHaveBeenCalledTimes(1);
 });
+
+/** A connection that knows whether a transaction is open, as Expo's does. */
+function transactionalFixture() {
+  const calls: string[] = [];
+  let inTransaction = false;
+  const native = {
+    isInTransactionSync: () => {
+      if (native.closeAsync.mock.calls.length > 0) throw new Error('Access to closed resource');
+      return inTransaction;
+    },
+    execAsync: jest.fn(async (sql: string) => {
+      calls.push(sql);
+      if (/^BEGIN/.test(sql)) inTransaction = true;
+      if (sql === 'COMMIT' || sql === 'ROLLBACK') inTransaction = false;
+    }),
+    runAsync: jest.fn(async (sql: string) => {
+      calls.push(sql);
+    }),
+    withTransactionAsync: async (task: () => Promise<void>) => {
+      await native.execAsync('BEGIN');
+      try {
+        await task();
+        await native.execAsync('COMMIT');
+      } catch (error) {
+        await native.execAsync('ROLLBACK');
+        throw error;
+      }
+    },
+    closeAsync: jest.fn(async () => {
+      calls.push('close');
+    }),
+  };
+  return { native, calls, db: drainSqlite(native) };
+}
+
+it('lets a manual transaction begun before close run its remaining statements and commit', async () => {
+  // Coco's `transaction(fn, { mode: 'immediate' })` issues BEGIN, fn's statements and
+  // COMMIT on the root connection (coco-expo-sqlite runManualTransaction).
+  const { db, calls } = transactionalFixture();
+  await db.execAsync('BEGIN IMMEDIATE');
+  const close = db.closeAsync();
+  await db.runAsync('INSERT');
+  await db.execAsync('COMMIT');
+  await close;
+  expect(calls).toEqual(['BEGIN IMMEDIATE', 'INSERT', 'COMMIT', 'close']);
+  await expect(db.runAsync('INSERT')).rejects.toThrow('closing');
+});
+
+it('lets a started non-exclusive transaction complete before close', async () => {
+  const { db, calls } = transactionalFixture();
+  const started = deferred<void>();
+  const proceed = deferred<void>();
+  const transaction = db.withTransactionAsync(async () => {
+    started.resolve();
+    await proceed.promise;
+    await db.runAsync('INSERT');
+  });
+  await started.promise;
+  const close = db.closeAsync();
+  proceed.resolve();
+  await Promise.all([transaction, close]);
+  expect(calls).toEqual(['BEGIN', 'INSERT', 'COMMIT', 'close']);
+});
+
+describe('close has no deadline', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('waits for a query however long it runs, and never closes or gives up under it', async () => {
+    // A close that gave up would let the caller delete or reopen a database still in use.
+    const { db, native, read } = fixture();
+    const result = db.getAllAsync();
+    let settled = false;
+    const close = db.closeAsync().finally(() => {
+      settled = true;
+    });
+    close.catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(60 * 60_000);
+    expect(settled).toBe(false);
+    expect(native.closeAsync).not.toHaveBeenCalled();
+    read.resolve([]);
+    await result;
+    await close;
+    expect(native.closeAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for an open transaction whose next statement comes late', async () => {
+    // Coco awaits its callback between BEGIN and COMMIT: no statement running is not abandoned.
+    const { db, native, calls } = transactionalFixture();
+    await db.execAsync('BEGIN IMMEDIATE');
+    const close = db.closeAsync();
+    await jest.advanceTimersByTimeAsync(60 * 60_000);
+    expect(native.closeAsync).not.toHaveBeenCalled();
+    await db.runAsync('INSERT');
+    await db.execAsync('COMMIT');
+    await close;
+    expect(calls).toEqual(['BEGIN IMMEDIATE', 'INSERT', 'COMMIT', 'close']);
+  });
+});
