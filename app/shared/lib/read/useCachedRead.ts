@@ -76,7 +76,6 @@ type Flight<TData> = {
   /** The entry on screen when the read started; a different object means the read landed. */
   startEntry: QueryCacheEntry<TData> | undefined;
   mode: ReadMode;
-  partial: boolean;
 };
 
 export function useCachedRead<TData>(
@@ -136,22 +135,12 @@ export function useCachedRead<TData>(
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
-      setFlight({ key, controller, startEntry: cachedForViewer, mode, partial: false });
+      setFlight({ key, controller, startEntry: cachedForViewer, mode });
 
       void store
         .run(
           key,
-          (ctx) =>
-            fetcherRef.current({
-              ...ctx,
-              cached: cachedForViewer?.data,
-              mode,
-              partial: (data, cursor) => {
-                if (!ctx.partial(data, cursor) || controller.signal.aborted) return false;
-                setFlight((f) => (f?.controller === controller ? { ...f, partial: true } : f));
-                return true;
-              },
-            }),
+          (ctx) => fetcherRef.current({ ...ctx, cached: cachedForViewer?.data, mode }),
           viewerKey,
           { force, signal: controller.signal }
         )
@@ -190,8 +179,10 @@ export function useCachedRead<TData>(
   // 5. Derive the visible value + status.
   // "In flight" ends the moment this read's result is in the store — the
   // flight state clears one commit later, and that gap must not read as a
-  // revalidating→populated transition. A partial write does not end it.
-  const landed = !!flight && !!entry && !flight.partial && entry !== flight.startEntry;
+  // revalidating→populated transition. A partial write does not end it: the
+  // store marks it, since the run is shared and this mount may not own its fetcher.
+  const partial = store.isPartial(entry);
+  const landed = !!flight && !!entry && !partial && entry !== flight.startEntry;
   const fetching = !!flight && flight.key === key && !landed;
   const failed = !!failure && failure.key === key;
   const stale = !!entry && !store.isFresh(entry);
@@ -213,7 +204,7 @@ export function useCachedRead<TData>(
     data,
     status,
     stale,
-    partial: !!flight?.partial && fetching,
+    partial: partial && fetching,
     isFetching: fetching,
     mode: fetching ? flight!.mode : null,
     error: failed ? failure!.error : null,

@@ -177,6 +177,134 @@ describe('useCachedRead', () => {
     expect(store.getEntry('k')?.data.items).toEqual(['second']);
   });
 
+  it('a revalidate during a cold initial read still writes the result', async () => {
+    const store = makeStore();
+    const first = deferred<{ data: Page }>();
+    const second = deferred<{ data: Page }>();
+    let call = 0;
+    const { result, rerender } = renderHook(
+      ({ focusKey }: { focusKey: number }) =>
+        useCachedRead<Page>({
+          store,
+          key: 'k',
+          viewerKey: 'v',
+          // A new identity per render stands in for a refocus (revalidate).
+          fetcher: () => (++call === 1 ? first.promise : second.promise),
+          focusRevalidate: focusKey >= 0,
+        }),
+      { initialProps: { focusKey: 0 } }
+    );
+    await flush();
+    // Refocus: start('revalidate') aborts the initial read's controller and starts again.
+    rerender({ focusKey: -1 });
+    rerender({ focusKey: 1 });
+    await flush();
+    await act(async () => {
+      first.resolve({ data: { items: ['first'] } });
+      second.resolve({ data: { items: ['second'] } });
+    });
+    expect(store.getEntry('k')).toBeDefined();
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('returning to a key whose read was abandoned starts it again and writes', async () => {
+    const store = makeStore();
+    const pending: Record<string, ReturnType<typeof deferred<{ data: Page }>>[]> = {};
+    const { result, rerender } = renderHook(
+      ({ key }: { key: string }) =>
+        useCachedRead<Page>({
+          store,
+          key,
+          viewerKey: 'v',
+          fetcher: () => {
+            const d = deferred<{ data: Page }>();
+            (pending[key] ??= []).push(d);
+            return d.promise;
+          },
+        }),
+      { initialProps: { key: 'ab' } }
+    );
+    await flush();
+    rerender({ key: 'abc' });
+    await flush();
+    rerender({ key: 'ab' });
+    await flush();
+    await act(async () => {
+      for (const d of pending.ab ?? []) d.resolve({ data: { items: ['ab'] } });
+    });
+    expect(store.getEntry('ab')?.data.items).toEqual(['ab']);
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('a second mount on the same key keeps the shared read when the first unmounts', async () => {
+    const store = makeStore();
+    const fetch = deferred<{ data: Page }>();
+    let partial!: (data: Page) => boolean;
+    const fetcher = jest.fn((ctx: { partial: (data: Page) => boolean }) => {
+      partial = ctx.partial;
+      return fetch.promise;
+    });
+    const useRead = () => useCachedRead<Page>({ store, key: 'k', viewerKey: 'v', fetcher });
+    const first = renderHook(useRead);
+    const second = renderHook(useRead);
+    await flush();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    first.unmount();
+    // The fetcher still belongs to a live read: its early value is accepted.
+    let accepted = false;
+    act(() => {
+      accepted = partial({ items: ['early'] });
+    });
+    expect(accepted).toBe(true);
+    // An early value is not the answer: the mount that joined is still reading.
+    expect(second.result.current).toMatchObject({
+      status: 'revalidating',
+      partial: true,
+      isFetching: true,
+      data: { items: ['early'] },
+    });
+    await act(async () => {
+      fetch.resolve({ data: { items: ['done'] } });
+    });
+    expect(second.result.current).toMatchObject({
+      status: 'ready',
+      partial: false,
+      isFetching: false,
+      data: { items: ['done'] },
+    });
+  });
+
+  it('an empty early value does not read as an empty result for a mount that joined', async () => {
+    const store = makeStore();
+    const fetch = deferred<{ data: Page }>();
+    let partial!: (data: Page) => boolean;
+    const fetcher = (ctx: { partial: (data: Page) => boolean }) => {
+      partial = ctx.partial;
+      return fetch.promise;
+    };
+    const useRead = () =>
+      useCachedRead<Page>({
+        store,
+        key: 'k',
+        viewerKey: 'v',
+        fetcher,
+        classify: (data) => (data.items.length === 0 ? 'empty' : 'ready'),
+      });
+    const first = renderHook(useRead);
+    const second = renderHook(useRead);
+    await flush();
+    act(() => void partial({ items: [] }));
+    for (const mount of [first, second]) {
+      expect(mount.result.current).toMatchObject({ status: 'revalidating', partial: true });
+    }
+    await act(async () => {
+      fetch.resolve({ data: { items: [] } });
+    });
+    for (const mount of [first, second]) {
+      expect(mount.result.current).toMatchObject({ status: 'empty', partial: false });
+    }
+  });
+
   it('a failure with retained data keeps it on screen; without data it is an error', async () => {
     const store = makeStore(0);
     store.setEntry('k', { items: ['kept'] }, { viewerKey: 'v' });

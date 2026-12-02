@@ -64,7 +64,11 @@ interface QueryCacheState<TData> {
 export interface QueryCacheRunOptions {
   /** Start even if a run for this key is in flight; the older run's write is superseded. */
   force?: boolean;
-  /** Caller cancellation: an aborted run never writes and rejects with `SupersededError('abort')`. */
+  /**
+   * Caller cancellation. A run is shared by every caller that joined it and aborts only once
+   * all of them have aborted (a caller without a signal keeps it alive); an aborted run never
+   * writes and rejects with `SupersededError('abort')`.
+   */
   signal?: AbortSignal;
 }
 
@@ -108,6 +112,8 @@ export interface QueryCacheStore<TData> {
   removeEntry: (key: string) => void;
   clear: () => void;
   isFresh: (entry: QueryCacheEntry<TData> | undefined) => boolean;
+  /** The entry is an early `partial()` value, not the result of a finished run. */
+  isPartial: (entry: QueryCacheEntry<TData> | undefined) => boolean;
   /**
    * Run the fetcher, store the result. Concurrent
    * calls for the same key join the in-flight run unless `force` is set
@@ -248,10 +254,21 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
   // clear(). A completion writes only if both still match what it started with.
   const genByKey = new Map<string, number>();
   let scopeGen = 0;
-  const inFlight = new Map<string, { gen: number; promise: Promise<TData> }>();
+  const inFlight = new Map<
+    string,
+    {
+      gen: number;
+      promise: Promise<TData>;
+      signal: AbortSignal;
+      join: (signal?: AbortSignal) => void;
+    }
+  >();
   // The newest run per key, kept after it settles so a superseded older run can
   // still hand its awaiters the result that actually won (cleared on clear()).
   const latestRun = new Map<string, { gen: number; promise: Promise<TData>; viewerKey: string }>();
+  // Entries written by partial(). Kept on the store, not on the caller whose fetcher ran, so
+  // every reader of a shared run sees that more is coming.
+  const partialEntries = new WeakSet<QueryCacheEntry<TData>>();
 
   const getEntry = (key: string): QueryCacheEntry<TData> | undefined => use.getState().byKey[key];
   const isFresh = (entry: QueryCacheEntry<TData> | undefined): boolean =>
@@ -260,13 +277,15 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
 
   const run: QueryCacheStore<TData>['run'] = (key, fetcher, viewerKey, runOpts = {}) => {
     const existing = inFlight.get(key);
-    if (existing && !runOpts.force) {
+    // A run every caller abandoned will never write: start a fresh one instead of joining it.
+    if (existing && !runOpts.force && !existing.signal.aborted) {
       storeLog.debug('query_cache.run.join_inflight', {
         ...logCtx,
         ...keyMeta(key),
         gen: existing.gen,
         viewerKeyLength: viewerKey.length,
       });
+      existing.join(runOpts.signal);
       return existing.promise;
     }
     const gen = generation(key) + 1;
@@ -284,8 +303,31 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
       fresh: isFresh(getEntry(key)),
     });
 
+    // The run's own signal: aborts when the last live caller aborts, not when the first does.
+    const runAbort = new AbortController();
+    let liveCallers = 0;
+    let pinned = false;
+    const join = (signal?: AbortSignal) => {
+      if (!signal) {
+        pinned = true;
+        return;
+      }
+      if (signal.aborted) return;
+      liveCallers += 1;
+      signal.addEventListener(
+        'abort',
+        () => {
+          liveCallers -= 1;
+          if (liveCallers === 0 && !pinned) runAbort.abort();
+        },
+        { once: true }
+      );
+    };
+    join(runOpts.signal);
+    if (liveCallers === 0 && !pinned) runAbort.abort();
+
     const currency = (): 'ok' | QueryCacheSupersededReason => {
-      if (runOpts.signal?.aborted) return 'abort';
+      if (runAbort.signal.aborted) return 'abort';
       if (scopeGen !== myScope) return 'clear';
       if (genByKey.get(key) !== gen) return 'newer-request';
       return 'ok';
@@ -294,11 +336,13 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
     const partial = (data: TData, cursor?: string): boolean => {
       if (currency() !== 'ok') return false;
       use.getState().setEntry(key, data, { viewerKey, cursor });
+      const written = getEntry(key);
+      if (written) partialEntries.add(written);
       storeLog.debug('query_cache.run.partial', { ...logCtx, ...keyMeta(key), gen });
       return currency() === 'ok';
     };
 
-    const promise = fetcher({ signal: runOpts.signal, partial }).then(
+    const promise = fetcher({ signal: runAbort.signal, partial }).then(
       ({ data, cursor }): TData | Promise<TData> => {
         const state = currency();
         if (state !== 'ok') {
@@ -338,7 +382,7 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
         throw error;
       }
     );
-    inFlight.set(key, { gen, promise });
+    inFlight.set(key, { gen, promise, signal: runAbort.signal, join });
     latestRun.set(key, { gen, promise, viewerKey });
     const cleanup = () => {
       if (inFlight.get(key)?.promise === promise) {
@@ -360,6 +404,7 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
     removeEntry: (key) => use.getState().removeEntry(key),
     clear: () => use.getState().clear(),
     isFresh,
+    isPartial: (entry) => !!entry && partialEntries.has(entry),
     run,
     generation,
   };
