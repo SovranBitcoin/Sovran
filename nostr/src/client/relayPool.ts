@@ -110,6 +110,16 @@ function isVerifiedEvent(raw: unknown): raw is VerifiedEvent {
 }
 
 /**
+ * The relay answered `["OK", id, false, reason]`: it read the event and refused
+ * it, as opposed to a timeout or a broken socket. `message` is the relay's
+ * reason, which NIP-01 starts with a machine-readable prefix (`blocked:`,
+ * `rate-limited:`, `invalid:`, ...).
+ */
+export class RelayRefusedError extends Error {
+  override name = 'RelayRefusedError';
+}
+
+/**
  * Pure `nostr-tools` + standard `WebSocket` Nostr client replacing NDK.
  *
  * Owns one persistent socket per relay URL, NIP-01 `EVENT`/`OK` publish acks,
@@ -549,7 +559,7 @@ export class NostrClient {
           clearTimeout(pending.timer);
           relay.pendingPublishes.delete(eventId);
           if (accepted) pending.resolve();
-          else pending.reject(new Error(reason || `Relay rejected event ${eventId}`));
+          else pending.reject(new RelayRefusedError(reason || `Relay rejected event ${eventId}`));
           this.maybeReleaseEphemeral(relay);
         }
         return;
