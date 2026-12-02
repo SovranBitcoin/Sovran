@@ -143,7 +143,9 @@ export function DetectedActionRow({
               displayName: resolvedName,
               picture: metadata?.picture ?? null,
               nip05: metadata?.nip05 ?? null,
-              lud16: metadata?.lud16 ?? (ref?.type === 'lightningAddress' ? ref.value : null),
+              // A pasted address is the destination; the profile its NIP-05
+              // resolves to only dresses the row and never replaces it (ADR 0024).
+              lud16: lightningAddress ?? metadata?.lud16 ?? null,
             });
           } else {
             // Identity not resolved yet — fall back to the generic route.

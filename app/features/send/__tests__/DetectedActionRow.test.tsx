@@ -209,7 +209,7 @@ describe('DetectedActionRow', () => {
     expect(onExecute).not.toHaveBeenCalled();
   });
 
-  it('resolves a lightning address via NIP-05 and falls back lud16 to the address', async () => {
+  it('resolves a lightning address via NIP-05 and pays it when the profile publishes none', async () => {
     mockNip05Result = 'lnhex';
     mockMetadata = { displayName: 'Calle', picture: 'pic', lud16: null, nip05: null };
     const onStartContactSend = jest.fn();
@@ -240,6 +240,52 @@ describe('DetectedActionRow', () => {
     expect(onStartContactSend).toHaveBeenCalledWith(
       expect.objectContaining({ pubkey: 'lnhex', lud16: 'calle@domain.com' })
     );
+  });
+
+  // The pasted address is the destination the person chose. The profile its
+  // NIP-05 resolves to only dresses the row (ADR 0024): an address that
+  // profile publishes, such as one left over from an old wallet, must not be
+  // paid in its place.
+  it('pays the pasted lightning address, not a different one its profile publishes', async () => {
+    mockNip05Result = 'alicehex';
+    mockMetadata = {
+      displayName: 'Alice',
+      picture: 'pic',
+      lud16: 'bob@b.com',
+      nip05: 'alice@a.com',
+    };
+    const onExecute = jest.fn();
+    const onStartContactSend = jest.fn();
+    let renderer: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <DetectedActionRow
+          descriptor={baseDescriptor({
+            kind: 'person',
+            label: 'Pay',
+            icon: 'person',
+            action: 'startContactSend',
+            recipient: { ref: { type: 'lightningAddress', value: 'alice@a.com' }, pending: true },
+          })}
+          onExecute={onExecute}
+          onStartContactSend={onStartContactSend}
+        />
+      );
+    });
+    await flush();
+    expect(findRow(renderer!).props.title).toBe('Pay Alice');
+    expect(findRow(renderer!).props.subtitle).toBe('alice@a.com');
+    await act(async () => {
+      findRow(renderer!).props.onPress();
+    });
+    expect(onStartContactSend).toHaveBeenCalledWith({
+      pubkey: 'alicehex',
+      displayName: 'Alice',
+      picture: 'pic',
+      nip05: 'alice@a.com',
+      lud16: 'alice@a.com',
+    });
+    expect(onExecute).not.toHaveBeenCalled();
   });
 
   it('shows the known identifier without a skeleton while a person is unresolved', async () => {

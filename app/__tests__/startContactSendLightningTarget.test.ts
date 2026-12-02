@@ -76,6 +76,13 @@ describe('startContactSend lightning target', () => {
     expect(startSendEcash.mock.calls[0][0]).toMatchObject({ meltTarget: 'user+tag@domain.com' });
   });
 
+  it('pays the address the row carried when the entity cache holds a different one', async () => {
+    mockProfiles.set(PUBKEY, { lud16: 'cached@example.com' });
+    await startContactSend(machine, target({ lud16: 'pasted@example.com' }));
+    expect(startSendEcash.mock.calls[0][0]).toMatchObject({ meltTarget: 'pasted@example.com' });
+    expect(startSendEcash.mock.calls[0][0]).not.toHaveProperty('meltTargetIsNpcFallback');
+  });
+
   it('finds the address in the entity cache when the row carried none', async () => {
     mockProfiles.set(PUBKEY, { lud16: 'cached@example.com' });
     await startContactSend(machine, target());
