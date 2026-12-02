@@ -527,6 +527,61 @@ describe("executePaymentRequest — Nostr transport", () => {
     expect(failure).toMatchObject({ operationId: "op-1", message: "relay down" });
   });
 
+  // Coco resolves a reclaim without swapping when fees would consume the send
+  // (`skippedForFees`): no proofs are saved and none are marked spent, so the
+  // token a relay may hold is still spendable.
+  it.each([
+    { name: "is not called returned when the take-back resolved without a swap", swapped: false },
+    { name: "is called returned when the mint swapped it back", swapped: true },
+  ])("ecash that failed to deliver $name", async ({ swapped }) => {
+    const listeners = new Map<string, Set<(event: unknown) => void>>();
+    const mockManager = createMockManager() as ReturnType<typeof createMockManager> & {
+      on: (event: string, cb: (event: unknown) => void) => () => void;
+    };
+    mockManager.on = (event, cb) => {
+      const set = listeners.get(event) ?? new Set();
+      listeners.set(event, set.add(cb));
+      return () => set.delete(cb);
+    };
+    const emit = (event: string, payload: unknown) =>
+      listeners.get(event)?.forEach((cb) => cb(payload));
+    mockManager.ops.send.get = vi.fn().mockResolvedValue({
+      id: "op-1",
+      state: "pending",
+      mintUrl: MINT1,
+      needsSwap: false,
+      inputProofSecrets: ["def"],
+    });
+    mockManager.ops.send.reclaim = vi.fn(async () => {
+      if (!swapped) return;
+      emit("proofs:saved", { mintUrl: MINT1, proofs: [{ secret: "reclaimed-1" }] });
+      emit("proofs:state-changed", { mintUrl: MINT1, secrets: ["def"], state: "spent" });
+    });
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      sendNostrDM: vi.fn().mockRejectedValue(new Error("relay down")),
+    });
+
+    const outcome = await ops
+      .executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqABC", amount: 100, unit: "sat" })
+      .catch((e: unknown) => e);
+
+    expect(mockManager.ops.send.reclaim).toHaveBeenCalledWith("op-1");
+    if (swapped) {
+      expect(outcome).toMatchObject({ rolledBack: true, errorMessage: "relay down" });
+    } else {
+      expect(outcome).toBeInstanceOf(PaymentRequestUndeliveredError);
+      expect(outcome).toMatchObject({ operationId: "op-1" });
+    }
+    expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
+  });
+
   it("cancels the prepared send and sends nothing when the token cannot be made", async () => {
     const mockManager = createMockManager();
     mockManager.ops.send.execute = vi
