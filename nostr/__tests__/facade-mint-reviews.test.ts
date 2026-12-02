@@ -12,6 +12,8 @@ import {
 import { answered } from '../src/tiers';
 import { createRelayTier, type RelayConnection, type RawRelayEvent } from '../src/facade/relay';
 import type { NaggError } from '../src/errors';
+import { person, signed } from './signedEvents';
+import { signedByAnotherKey } from './forgedEvents';
 
 const MINT = 'https://mint.example';
 const A = 'a'.repeat(64);
@@ -81,11 +83,25 @@ describe('mint-reviews through the facade', () => {
     return { request: (): Promise<Result<RawRelayEvent[], NaggError>> => Promise.resolve(ok(events)) };
   }
 
+  // A review counts as its reviewer's only when the reviewer signed it.
+  const alice = person(1);
+  const bob = person(2);
+  const AT = 1_700_000_000;
+  const reviewBy = (who: typeof alice, score: string, createdAt = AT, mint = MINT) =>
+    signed(who, 38_000, `Great mint [${score}/5]`, createdAt, [['k', '38172'], ['u', mint], ['d', 'x']]);
+  /** The right id for its fields, and a signature made by someone else's key. */
+  const forgedAs = (pubkey: string, score: string, mint = MINT) =>
+    signedByAnotherKey(pubkey, person(9), 38_000, `Great mint [${score}/5]`, AT, [
+      ['k', '38172'],
+      ['u', mint],
+      ['d', 'x'],
+    ]);
+
   test('relay floor parses reviews', async () => {
     const layer = createNostrDataLayer({
       tiers: [
         createRelayTier({
-          connection: fakeRelay([review('1'.repeat(64), A, '4', 200), review('2'.repeat(64), B, '3', 100)]),
+          connection: fakeRelay([reviewBy(alice, '4', AT + 100), reviewBy(bob, '3')]),
         }),
       ],
     });
@@ -96,6 +112,35 @@ describe('mint-reviews through the facade', () => {
     expect(out.tier).toBe('relay');
     expect(out.reviewCount).toBe(2);
     expect(out.averageScore).toBe(3.5);
+  });
+
+  test('a review its reviewer did not sign is not counted', async () => {
+    const layer = createNostrDataLayer({
+      tiers: [
+        createRelayTier({
+          connection: fakeRelay([
+            reviewBy(alice, '2'),
+            forgedAs(bob.pubkey, '5'),
+            { ...reviewBy(person(3), '5'), sig: '0'.repeat(128) },
+          ]),
+        }),
+      ],
+    });
+
+    const out = (await layer.getMintReviews({ mintUrl: MINT }))._unsafeUnwrap();
+    expect(out.reviews.map((r) => r.reviewerPubkey)).toEqual([alice.pubkey]);
+    expect(out.reviewCount).toBe(1);
+    expect(out.averageScore).toBe(2);
+  });
+
+  test('forged reviews do not promote a mint in discovery', async () => {
+    const forged = Array.from({ length: 5 }, (_, n) => forgedAs(person(20 + n).pubkey, '5', 'https://forged.mint'));
+    const layer = createNostrDataLayer({
+      tiers: [createRelayTier({ connection: fakeRelay([...forged, reviewBy(alice, '4')]) })],
+    });
+
+    const { mints } = (await layer.discoverMints({}))._unsafeUnwrap();
+    expect(mints).toEqual([{ mintUrl: MINT, averageScore: 4, reviewCount: 1, favouriteCount: 0 }]);
   });
 
   test('a later tier adds its reviews to the ones already painted', async () => {

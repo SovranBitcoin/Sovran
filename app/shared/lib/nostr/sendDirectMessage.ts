@@ -37,6 +37,7 @@ import { nostrLog } from '@/shared/lib/logger';
 import { createDmRelayResolver } from '@/shared/lib/nostr/dmRelayDiscovery';
 
 import { DEFAULT_RELAYS } from '@/shared/lib/nostr/outbox/defaults';
+import { normalizeDmRelay } from '@/shared/lib/nostr/outbox/nip17DmRelays';
 import { buildRecipientGiftWrap } from './nip17';
 
 /**
@@ -74,6 +75,10 @@ export class NoDirectMessageRelaysError extends Error {
   }
 }
 
+/** What one publish carries, for the saved envelope and for the hints read into it. */
+const MAX_PUBLISH_RELAYS = 32;
+const MAX_RELAY_URL_LENGTH = 2048;
+
 export const PreparedDirectMessageSchema = z.object({
   event: z.object({
     id: z.string().regex(/^[0-9a-f]{64}$/),
@@ -84,7 +89,7 @@ export const PreparedDirectMessageSchema = z.object({
     tags: z.array(z.array(z.string().max(2048)).max(8)).max(32),
     content: z.string().max(256_000),
   }),
-  relays: z.array(z.string().max(2048)).min(1).max(32),
+  relays: z.array(z.string().max(MAX_RELAY_URL_LENGTH)).min(1).max(MAX_PUBLISH_RELAYS),
 });
 type PreparedDirectMessage = z.infer<typeof PreparedDirectMessageSchema>;
 
@@ -122,7 +127,12 @@ export function createDirectMessageSender(deps: {
 }) {
   async function prepare(params: SendDirectMessageParams): Promise<PreparedDirectMessage> {
     const { pubkey, relays } = recipientOf(params.nprofile);
-    const hinted = [...new Set(relays ?? [])];
+    // The payee wrote the hints, and the pool and the saved envelope each fail
+    // whole on one they cannot take: a hint that is no relay url is left out,
+    // as it is from a kind:10050 list, and so are those past what a publish carries.
+    const hinted = [...new Set(relays ?? [])]
+      .filter((url) => url.length <= MAX_RELAY_URL_LENGTH && normalizeDmRelay(url) !== null)
+      .slice(0, MAX_PUBLISH_RELAYS);
     // No hints: ask the recipient where they read DMs. Never guess — a wrap on
     // the wrong relay is spent ecash the payee will never see.
     const relayUrls = hinted.length > 0 ? hinted : await deps.resolveDmRelays(pubkey);

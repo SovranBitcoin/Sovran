@@ -18,6 +18,7 @@ import {
   sha256Hex,
 } from '@/shared/lib/nostr/media/blossomAuth';
 import type { BlobDescriptor } from '@/shared/lib/nostr/media/types';
+import { isFixedHex } from '@/shared/lib/protocolIds';
 
 export type BlossomError =
   | { type: 'read-failed' }
@@ -34,13 +35,21 @@ const UPLOAD_TIMEOUT_MS = 60_000;
 /** Total attempts (1 initial + retries) for transient network failures. */
 const MAX_ATTEMPTS = 3;
 
+/**
+ * The server's descriptor, or null when it is not one: the hash 64 hex, the
+ * link a web address. The hash kept is the server's, not the one computed
+ * here: a server that strips photo metadata on upload stores other bytes, and
+ * its hash is what the link serves and what a delete on that server names.
+ */
 function parseDescriptor(body: string): BlobDescriptor | null {
   try {
     const raw = JSON.parse(body) as Record<string, unknown>;
-    if (typeof raw.url !== 'string' || typeof raw.sha256 !== 'string') return null;
+    if (typeof raw.url !== 'string' || !isFixedHex(raw.sha256, 32)) return null;
+    const { protocol } = new URL(raw.url);
+    if (protocol !== 'https:' && protocol !== 'http:') return null;
     return {
       url: raw.url,
-      sha256: raw.sha256,
+      sha256: raw.sha256.toLowerCase(),
       size: typeof raw.size === 'number' ? raw.size : 0,
       type: typeof raw.type === 'string' ? raw.type : undefined,
       uploaded: typeof raw.uploaded === 'number' ? raw.uploaded : undefined,
@@ -88,7 +97,7 @@ async function run(opts: UploadOptions): Promise<Result<BlobDescriptor, BlossomE
     return err({ type: 'read-failed' });
   }
 
-  // 2. Hash the bytes (Blossom content address + imeta `x`).
+  // 2. Hash the bytes: the authorization event names what is being sent.
   let sha256: string;
   try {
     const encoded = await FileSystem.readAsStringAsync(opts.fileUri, {
@@ -118,8 +127,9 @@ async function run(opts: UploadOptions): Promise<Result<BlobDescriptor, BlossomE
     if (last.isOk()) return last;
 
     const e = last.error;
-    // Don't retry cancellation, oversize, or client (4xx) responses.
-    if (e.type === 'canceled' || e.type === 'too-large') return last;
+    // Don't retry cancellation, oversize, client (4xx) responses, or a 2xx
+    // answer that is no descriptor: the server took the file.
+    if (e.type === 'canceled' || e.type === 'too-large' || e.type === 'bad-response') return last;
     if (e.type === 'upload-failed' && e.status && e.status >= 400 && e.status < 500) return last;
     if (attempt < MAX_ATTEMPTS) await delay(500 * 2 ** (attempt - 1));
   }

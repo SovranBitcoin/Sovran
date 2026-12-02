@@ -1,8 +1,16 @@
 import { z } from 'zod';
+import { verifyEvent } from 'nostr-tools/pure';
 import type { SignedVertexRequest } from './vertex-request';
 import { AGGREGATE_RULES, type NaggProfilesEnvelope } from '../envelope';
+import { signedFieldsOf } from './verify';
 
 export const VERTEX_RELAY_URL = 'wss://relay.vertexlab.io';
+/**
+ * The key Vertex signs every answer and error with (vertexlab.io/docs/verification).
+ * The request id is public, so anyone can tag it: only this signature makes an
+ * event Vertex's answer.
+ */
+const VERTEX_SERVICE_PUBKEY = 'b0565a0d950477811f35ff76e5981ede67a90469a97feec13dc17f36290debfe';
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface VertexSocketLike {
@@ -48,19 +56,8 @@ export interface SendDirectVertexOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   createWebSocket?: (url: string) => VertexSocketLike;
-  /**
-   * Optional cryptographic verifier (e.g. `verifyEvent` from `nostr-tools/pure`)
-   * invoked on every `6312`/`6315`/`6313` and `7000` event before accepting it.
-   */
-  verifyEvent?: (event: {
-    id: string;
-    pubkey: string;
-    created_at: number;
-    kind: number;
-    tags: string[][];
-    content: string;
-    sig: string;
-  }) => boolean;
+  /** Whose answers count (tests sign with their own key). Defaults to Vertex's. */
+  servicePubkey?: string;
 }
 
 const NumericLikeSchema = z.union([
@@ -127,7 +124,7 @@ export function sendDirectVertexRequest(
     timeoutMs = DEFAULT_TIMEOUT_MS,
     signal,
     createWebSocket = (url) => new WebSocket(url) as unknown as VertexSocketLike,
-    verifyEvent,
+    servicePubkey = VERTEX_SERVICE_PUBKEY,
   } = options;
 
   if (signal?.aborted) {
@@ -219,7 +216,8 @@ export function sendDirectVertexRequest(
       const ev = parsedEvent.data;
       const refsRequest = ev.tags.some((t) => t[0] === 'e' && t[1] === signed.id);
       if (!refsRequest) return;
-      if (verifyEvent && !verifyEvent(ev)) return;
+      // An answer or an error is the service's only when the service signed it.
+      if (ev.pubkey !== servicePubkey || !verifyEvent(signedFieldsOf(ev))) return;
 
       if (ev.kind === 7000) {
         const statusTag = ev.tags.find((t) => t[0] === 'status');

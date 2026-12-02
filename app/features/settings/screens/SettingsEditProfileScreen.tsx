@@ -311,10 +311,11 @@ function ProfileEditor({
     const asset = picked.value.assets[0];
     setUpload({ uri: asset.uri, progress: 0 });
     nostrLog.info('nostr.media.avatar.upload', { phase: 'start' });
+    const server = getMediaServer();
     const result = await uploadMedia({
       client,
       asset: { ...asset, mimeType: asset.mimeType ?? 'image/jpeg' },
-      server: getMediaServer(),
+      server,
       forceImageReencode: true,
       signal: current.signal,
       onProgress: (progress) => {
@@ -330,7 +331,7 @@ function ProfileEditor({
     }
     useOwnedMediaStore
       .getState()
-      .recordBlobs(extractOwnedBlobsFromDescriptors([result.value]), undefined, 'avatar');
+      .recordBlobs(extractOwnedBlobsFromDescriptors([result.value], server), undefined, 'avatar');
     setPicture(result.value.url);
     nostrLog.info('nostr.media.avatar.upload', { phase: 'ok' });
   };

@@ -1,6 +1,5 @@
 import type { NostrClient } from 'nostr/client';
 import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
-import { verifyEvent } from 'nostr-tools/pure';
 import { facade, type NaggProfilesEnvelope } from 'nostr';
 import { activePubkey } from '@/shared/stores/global/profileStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
@@ -68,9 +67,7 @@ export async function refreshVertex(
   if (signed.isErr() || signed.value.pubkey !== owner || !stillCurrent()) return null;
 
   nostrLog.info('nostr.vertex.client_request', { kind: input.kind, reason: 'stale' });
-  const send: DirectVertexSender =
-    input.send ??
-    ((signedEvent, opts) => facade.sendDirectVertexRequest(signedEvent, { ...opts, verifyEvent }));
+  const send: DirectVertexSender = input.send ?? facade.sendDirectVertexRequest;
   const response = await send(signed.value, { signal: input.signal, timeoutMs: 15_000 });
   if (!response.ok) {
     if (response.reason === 'insufficient_credits' && budget.getState().block()) {

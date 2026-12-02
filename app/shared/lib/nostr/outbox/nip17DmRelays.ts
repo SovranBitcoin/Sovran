@@ -27,7 +27,7 @@ import { normalizeURL } from 'nostr-tools/utils';
  * check is ours: a `relay` tag is attacker-supplied, and a gift wrap must never
  * be addressed at a non-websocket url.
  */
-function safeNormalizeRelay(url: string): string | null {
+export function normalizeDmRelay(url: string): string | null {
   try {
     const normalized = normalizeURL(url);
     const { protocol } = new URL(normalized);
@@ -69,7 +69,7 @@ export function readDmRelays(event: DmRelayListEventLike | null | undefined): st
   const urls = new Set<string>();
   for (const tag of normalizeTags(event.tags)) {
     if (tag[0] !== 'relay' || typeof tag[1] !== 'string') continue;
-    const url = safeNormalizeRelay(tag[1]);
+    const url = normalizeDmRelay(tag[1]);
     if (!url) continue;
     urls.add(url);
     if (urls.size >= MAX_DM_RELAYS) break;

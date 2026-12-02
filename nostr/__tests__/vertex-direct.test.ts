@@ -7,6 +7,8 @@ import {
   type VertexSocketLike,
 } from '../src/facade/vertex-direct';
 import type { SignedVertexRequest } from '../src/facade/vertex-request';
+import { person, signed } from './signedEvents';
+import { signedByAnotherKey } from './forgedEvents';
 
 class FakeVertexSocket implements VertexSocketLike {
   readyState = 0;
@@ -43,12 +45,13 @@ class FakeVertexSocket implements VertexSocketLike {
 
 const PUBKEY_A = 'a'.repeat(64);
 const PUBKEY_B = 'b'.repeat(64);
-const FAKE_EVENT_META = {
-  id: '9'.repeat(64),
-  pubkey: '8'.repeat(64),
-  created_at: 1_700_000_001,
-  sig: '7'.repeat(128),
-};
+// An answer counts only when the service asked signed it: the tests name their
+// own service key, and the last ones leave the app's pinned key in place.
+const service = person(1);
+const stranger = person(2);
+const AT = 1_700_000_001;
+const answer = (kind: number, tags: string[][], content: string, who = service) =>
+  signed(who, kind, content, AT, tags);
 
 function makeSigned(kind: 5312 | 5315 = 5315): SignedVertexRequest {
   return {
@@ -77,9 +80,10 @@ describe('sendDirectVertexRequest', () => {
   it('subscribes before publishing and parses a kind 6315 search response', async () => {
     const socket = new FakeVertexSocket();
     let seenUrl = '';
-    const signed = makeSigned(5315);
+    const request = makeSigned(5315);
 
-    const promise = sendDirectVertexRequest(signed, {
+    const promise = sendDirectVertexRequest(request, {
+      servicePubkey: service.pubkey,
       createWebSocket: (url) => {
         seenUrl = url;
         return socket;
@@ -92,26 +96,25 @@ describe('sendDirectVertexRequest', () => {
     const reqFrame = JSON.parse(socket.sent[0]);
     const eventFrame = JSON.parse(socket.sent[1]);
     expect(reqFrame[0]).toBe('REQ');
-    expect(reqFrame[2]).toEqual({ kinds: [6315, 7000], '#e': [signed.id] });
-    expect(eventFrame).toEqual(['EVENT', signed]);
+    expect(reqFrame[2]).toEqual({ kinds: [6315, 7000], '#e': [request.id] });
+    expect(eventFrame).toEqual(['EVENT', request]);
 
     const subId = reqFrame[1];
     socket.emit('message', {
       data: JSON.stringify([
         'EVENT',
         subId,
-        {
-          ...FAKE_EVENT_META,
-          kind: 6315,
-          tags: [
-            ['e', signed.id],
+        answer(
+          6315,
+          [
+            ['e', request.id],
             ['nodes', '500000'],
           ],
-          content: JSON.stringify([
+          JSON.stringify([
             { pubkey: PUBKEY_A, rank: 0.85 },
             { pubkey: PUBKEY_B, rank: '0.42' },
-          ]),
-        },
+          ])
+        ),
       ]),
     });
 
@@ -136,8 +139,11 @@ describe('sendDirectVertexRequest', () => {
 
   it('parses kind 6312 profile reputation with follows and followers', async () => {
     const socket = new FakeVertexSocket();
-    const signed = makeSigned(5312);
-    const promise = sendDirectVertexRequest(signed, { createWebSocket: () => socket });
+    const request = makeSigned(5312);
+    const promise = sendDirectVertexRequest(request, {
+      servicePubkey: service.pubkey,
+      createWebSocket: () => socket,
+    });
 
     socket.emit('open');
     const subId = JSON.parse(socket.sent[0])[1];
@@ -145,15 +151,14 @@ describe('sendDirectVertexRequest', () => {
       data: JSON.stringify([
         'EVENT',
         subId,
-        {
-          ...FAKE_EVENT_META,
-          kind: 6312,
-          tags: [['e', signed.id]],
-          content: JSON.stringify([
+        answer(
+          6312,
+          [['e', request.id]],
+          JSON.stringify([
             { pubkey: PUBKEY_A, rank: 0.91, follows: 120, followers: 4500 },
             { pubkey: PUBKEY_B, rank: 0.5 },
-          ]),
-        },
+          ])
+        ),
       ]),
     });
 
@@ -169,8 +174,11 @@ describe('sendDirectVertexRequest', () => {
 
   it('maps kind 7000 payment-required to insufficient_credits', async () => {
     const socket = new FakeVertexSocket();
-    const signed = makeSigned(5315);
-    const promise = sendDirectVertexRequest(signed, { createWebSocket: () => socket });
+    const request = makeSigned(5315);
+    const promise = sendDirectVertexRequest(request, {
+      servicePubkey: service.pubkey,
+      createWebSocket: () => socket,
+    });
 
     socket.emit('open');
     const subId = JSON.parse(socket.sent[0])[1];
@@ -178,15 +186,14 @@ describe('sendDirectVertexRequest', () => {
       data: JSON.stringify([
         'EVENT',
         subId,
-        {
-          ...FAKE_EVENT_META,
-          kind: 7000,
-          tags: [
-            ['e', signed.id],
+        answer(
+          7000,
+          [
+            ['e', request.id],
             ['status', 'payment-required', 'not enough credits'],
           ],
-          content: '',
-        },
+          ''
+        ),
       ]),
     });
 
@@ -200,12 +207,15 @@ describe('sendDirectVertexRequest', () => {
 
   it('maps OK false rejection to rejected or insufficient_credits', async () => {
     const socket = new FakeVertexSocket();
-    const signed = makeSigned(5315);
-    const promise = sendDirectVertexRequest(signed, { createWebSocket: () => socket });
+    const request = makeSigned(5315);
+    const promise = sendDirectVertexRequest(request, {
+      servicePubkey: service.pubkey,
+      createWebSocket: () => socket,
+    });
 
     socket.emit('open');
     socket.emit('message', {
-      data: JSON.stringify(['OK', signed.id, false, 'insufficient credit balance']),
+      data: JSON.stringify(['OK', request.id, false, 'insufficient credit balance']),
     });
 
     const result = await promise;
@@ -228,5 +238,61 @@ describe('sendDirectVertexRequest', () => {
     const result = await promise;
     expect(result).toEqual({ ok: false, reason: 'timeout', message: 'aborted' });
     expect(socket.closed).toBe(true);
+  });
+
+  const ranking = (who = service) =>
+    answer(6315, [['e', '1'.repeat(64)]], JSON.stringify([{ pubkey: PUBKEY_A, rank: 0.85 }]), who);
+  const frame = (socket: FakeVertexSocket, event: unknown) =>
+    socket.emit('message', { data: JSON.stringify(['EVENT', JSON.parse(socket.sent[0])[1], event]) });
+
+  it('ignores an answer and an error signed by any key but the service asked', async () => {
+    const socket = new FakeVertexSocket();
+    const promise = sendDirectVertexRequest(makeSigned(5315), {
+      servicePubkey: service.pubkey,
+      createWebSocket: () => socket,
+    });
+    socket.emit('open');
+
+    frame(
+      socket,
+      answer(7000, [['e', '1'.repeat(64)], ['status', 'payment-required', 'no credits']], '', stranger)
+    );
+    frame(socket, answer(6315, [['e', '1'.repeat(64)]], JSON.stringify([{ pubkey: PUBKEY_B, rank: 1 }]), stranger));
+    frame(socket, ranking());
+
+    const result = await promise;
+    expect(result.ok && result.entries.map((entry) => entry.pubkey)).toEqual([PUBKEY_A]);
+  });
+
+  it("ignores an answer under the service's key that the service did not sign", async () => {
+    const socket = new FakeVertexSocket();
+    const promise = sendDirectVertexRequest(makeSigned(5315), {
+      servicePubkey: service.pubkey,
+      timeoutMs: 20,
+      createWebSocket: () => socket,
+    });
+    socket.emit('open');
+
+    frame(
+      socket,
+      signedByAnotherKey(service.pubkey, stranger, 6315, JSON.stringify([{ pubkey: PUBKEY_B, rank: 1 }]), AT, [
+        ['e', '1'.repeat(64)],
+      ])
+    );
+
+    expect(await promise).toEqual({ ok: false, reason: 'timeout', message: 'vertex request timed out' });
+  });
+
+  it("takes an answer only from Vertex's own key unless given another", async () => {
+    const socket = new FakeVertexSocket();
+    const promise = sendDirectVertexRequest(makeSigned(5315), {
+      timeoutMs: 20,
+      createWebSocket: () => socket,
+    });
+    socket.emit('open');
+
+    frame(socket, ranking());
+
+    expect(await promise).toEqual({ ok: false, reason: 'timeout', message: 'vertex request timed out' });
   });
 });

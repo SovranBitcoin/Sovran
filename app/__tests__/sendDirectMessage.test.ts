@@ -80,6 +80,56 @@ describe('sendDirectMessageToRelays', () => {
     expect(publishMock.mock.calls[0][0]).toEqual(dmRelays);
   });
 
+  // The payee writes the hints, so they are read like any other outside list.
+  it('leaves out hints that are not relay urls and sends to the rest', async () => {
+    const { send, publishMock, close } = fakePool((urls) => urls.map(() => Promise.resolve('ok')));
+
+    await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({
+        pubkey: recipient,
+        relays: ['wss://', 'wss://a.example', 'ftp://files.example', 'wss://a.example'],
+      }),
+      message: 'hello',
+    });
+
+    expect(publishMock.mock.calls[0][0]).toEqual(['wss://a.example']);
+    expect(close).toHaveBeenCalledWith(['wss://a.example']);
+  });
+
+  it('pays a request that names more relays than one publish carries, on the first of them', async () => {
+    const relays = Array.from({ length: 40 }, (_, n) => `wss://r${n}.example`);
+    const { send, publishMock } = fakePool((urls) => urls.map(() => Promise.resolve('ok')));
+
+    await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({ pubkey: recipient, relays }),
+      message: 'hello',
+    });
+
+    expect(publishMock.mock.calls[0][0]).toEqual(relays.slice(0, 32));
+  });
+
+  it("asks the recipient's kind:10050 when no hint is a relay url", async () => {
+    const dmRelays = ['wss://inbox.example'];
+    const { send, publishMock, resolveDmRelays } = fakePool(
+      (urls) => urls.map(() => Promise.resolve('ok')),
+      dmRelays
+    );
+
+    await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({
+        pubkey: recipient,
+        relays: ['wss://', 'ftp://files.example'],
+      }),
+      message: 'hello',
+    });
+
+    expect(resolveDmRelays).toHaveBeenCalledWith(recipient);
+    expect(publishMock.mock.calls[0][0]).toEqual(dmRelays);
+  });
+
   it('refuses to publish when neither the nprofile nor a kind:10050 declares a relay', async () => {
     const { send, publishMock } = fakePool(
       (urls) => urls.map(() => Promise.resolve('ok')),
