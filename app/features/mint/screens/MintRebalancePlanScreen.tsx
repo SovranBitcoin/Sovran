@@ -14,6 +14,7 @@ import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
+import { Button } from '@/shared/ui/primitives/Button';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { useMints, useBalanceContext, useManager } from '@cashu/coco-react';
 import type { GetInfoResponse } from '@cashu/cashu-ts';
@@ -42,9 +43,42 @@ import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { BlurCardFrame } from '@/shared/ui/composed/BlurCardFrame';
 import { SquircleView } from '@/shared/ui/primitives/SquircleView';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
-import { paymentLog, useLifecycleLogger } from '@/shared/lib/logger';
+import { mintUrlLogFields, paymentLog, redactError, useLifecycleLogger } from '@/shared/lib/logger';
 import { useMintRebalanceOrchestrator } from '@/features/mint/hooks/useMintRebalanceOrchestrator';
 import { LoadingIndicator } from '@/shared/blocks/status';
+
+/**
+ * Whether a mint can be minted to over Lightning with NUT-09 and NUT-20.
+ * `checkFailed`: the mint could not be asked, which says nothing about what it
+ * supports. A mint not yet in the record is still being checked.
+ */
+type DestinationSupport = 'supported' | 'unsupported' | 'checkFailed';
+
+async function checkDestinationSupport(
+  manager: ReturnType<typeof useManager>,
+  mintUrl: string,
+  info: GetInfoResponse | null,
+  unit: string
+): Promise<DestinationSupport> {
+  // Not even saved info to read: nothing is known about this mint.
+  if (!info) return 'checkFailed';
+  if (!info.nuts?.[9]?.supported || !info.nuts[20]?.supported) return 'unsupported';
+  try {
+    const capability = await manager.mint.checkPaymentMethodCapability({
+      mintUrl,
+      operation: 'mint',
+      method: 'bolt11',
+      unit,
+    });
+    return capability.supported && !capability.disabled ? 'supported' : 'unsupported';
+  } catch (error) {
+    paymentLog.warn('mint.rebalance_plan.capability_check_failed', {
+      ...mintUrlLogFields(mintUrl),
+      error: redactError(error),
+    });
+    return 'checkFailed';
+  }
+}
 
 const ParamsSchema = z.object({
   unit: z.string().max(16).optional(),
@@ -116,7 +150,11 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
   const minTransferThreshold = useSettingsStore((state) => state.minTransferThreshold);
   const [mintInfoMap, setMintInfoMap] = useState<Record<string, GetInfoResponse | null>>({});
 
-  const [destinationSupport, setDestinationSupport] = useState<Record<string, boolean>>({});
+  const [destinationSupport, setDestinationSupport] = useState<Record<string, DestinationSupport>>(
+    {}
+  );
+  /** Bumped by "Try again" to run the destination check once more. */
+  const [checkAttempt, setCheckAttempt] = useState(0);
 
   // Narrow the selector to the per-unit slice. Returning the whole `distributions`
   // record made any write to any unit re-render this screen even though only the
@@ -148,22 +186,8 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
       const results = await Promise.allSettled(
         trustedMints.map(async (mint) => {
           const info = await getMintInfo(mint.mintUrl).catch(() => mint.mintInfo ?? null);
-          const capability =
-            info?.nuts?.[9]?.supported && info.nuts[20]?.supported
-              ? await manager.mint
-                  .checkPaymentMethodCapability({
-                    mintUrl: mint.mintUrl,
-                    operation: 'mint',
-                    method: 'bolt11',
-                    unit,
-                  })
-                  .catch(() => null)
-              : null;
-          return [
-            mint.mintUrl,
-            info,
-            capability?.supported === true && !capability.disabled,
-          ] as const;
+          const support = await checkDestinationSupport(manager, mint.mintUrl, info, unit);
+          return [mint.mintUrl, info, support] as const;
         })
       );
       if (cancelled) {
@@ -174,14 +198,16 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
         return;
       }
       const infoMap: Record<string, GetInfoResponse | null> = {};
-      const support: Record<string, boolean> = {};
-      for (const r of results) {
+      const support: Record<string, DestinationSupport> = {};
+      results.forEach((r, index) => {
         if (r.status === 'fulfilled') {
           const [url, info, supported] = r.value;
           support[url] = supported;
           infoMap[url] = info;
+        } else {
+          support[trustedMints[index].mintUrl] = 'checkFailed';
         }
-      }
+      });
       paymentLog.info('mint.rebalance_plan.mint_info.load_done', {
         trustedMintCount: trustedMints.length,
         resultCount: results.length,
@@ -196,7 +222,16 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
     return () => {
       cancelled = true;
     };
-  }, [trustedMints, getMintInfo, manager]);
+  }, [trustedMints, getMintInfo, manager, checkAttempt]);
+
+  const retryDestinationCheck = useCallback(() => {
+    paymentLog.info('mint.rebalance_plan.capability_check_retry_press');
+    // Back to "checking" for the mints that could not be asked.
+    setDestinationSupport((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([, support]) => support !== 'checkFailed'))
+    );
+    setCheckAttempt((attempt) => attempt + 1);
+  }, []);
 
   const computedPlan = useMemo(() => {
     const mintBalances = mintUrls.map((mintUrl) => ({
@@ -229,11 +264,17 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
   });
 
   const blockedDestinations = computedPlan.steps.filter(
-    (step) => destinationSupport[step.toMintUrl] !== true
+    (step) => destinationSupport[step.toMintUrl] !== 'supported'
   );
   const canStart = blockedDestinations.length === 0;
   const checkingDestinations = blockedDestinations.some(
     (step) => destinationSupport[step.toMintUrl] === undefined
+  );
+  const unsupportedDestination = blockedDestinations.some(
+    (step) => destinationSupport[step.toMintUrl] === 'unsupported'
+  );
+  const checkFailedDestination = blockedDestinations.some(
+    (step) => destinationSupport[step.toMintUrl] === 'checkFailed'
   );
 
   const alreadyBalanced = useMemo(() => {
@@ -491,11 +532,28 @@ function SatMintRebalancePlan({ accountUnit }: { accountUnit: string }) {
       </View>
 
       {runStatus === 'idle' && !canStart && (
-        <Text className="text-muted mx-4 my-2">
-          {checkingDestinations
-            ? 'Checking destination mint support…'
-            : 'A destination mint does not support Lightning minting with NUT-09 and NUT-20.'}
-        </Text>
+        <VStack className="mx-4 my-2 items-start gap-3">
+          {(checkingDestinations || unsupportedDestination) && (
+            <Text className="text-muted">
+              {checkingDestinations
+                ? 'Checking destination mint support…'
+                : 'A destination mint does not support Lightning minting with NUT-09 and NUT-20.'}
+            </Text>
+          )}
+          {/* Said beside an unsupported mint as well: that one was never asked. */}
+          {!checkingDestinations && checkFailedDestination && (
+            <>
+              <Text className="text-muted">Couldn’t check a destination mint right now.</Text>
+              <Button
+                testID="rebalance-check-retry"
+                text="Try again"
+                variant="secondary"
+                size="compact"
+                onPress={retryDestinationCheck}
+              />
+            </>
+          )}
+        </VStack>
       )}
 
       {alreadyBalanced && (
