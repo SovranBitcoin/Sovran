@@ -130,6 +130,13 @@ export const useFeedIgnoreStore = create<FeedIgnoreStore>({
           blockOverrides,
           MAX_IGNORED_PUBKEYS
         );
+        if (ignoredPubkeys.length >= MAX_IGNORED_PUBKEYS) {
+          const applied = new Set(ignoredPubkeys);
+          const left = mutedValues(list, 'p').filter(
+            (key) => !applied.has(key) && blockOverrides[key] !== false
+          ).length;
+          if (left > 0) storeLog.info('feed.ignore.mute_list_capped', { left });
+        }
         const previousEvents = new Set(mutedValues(current.muteList, 'e'));
         set({
           muteList: list,

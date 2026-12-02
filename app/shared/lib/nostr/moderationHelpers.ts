@@ -94,6 +94,14 @@ export function reconcileBlockedPeople(
     if (blocked) people.add(key);
     else people.delete(key);
   }
-  if (people.size > max) throw new Error('Mute list exceeds supported size');
-  return Array.from(people);
+  if (people.size <= max) return Array.from(people);
+  // Over the saved limit: keep everyone blocked now and a pending local block,
+  // then fill the room left in list order. A cap never unblocks anyone.
+  const kept = new Set(current.filter((key) => people.has(key)));
+  for (const [key, blocked] of Object.entries(overrides)) if (blocked) kept.add(key);
+  for (const key of people) {
+    if (kept.size >= max) break;
+    kept.add(key);
+  }
+  return Array.from(kept).slice(0, max);
 }
