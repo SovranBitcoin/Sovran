@@ -3,7 +3,7 @@
  * Keeps route files thin while reusing the shared CameraScreen UI.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { z } from 'zod';
@@ -14,7 +14,9 @@ import { ScreenHeaderAction } from '@/shared/ui/composed/ScreenHeaderAction';
 import { withGlassHeaderItems } from '@/navigation/headerItems';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useColadaContext } from 'wallet/react';
-import { holdNfcReader } from '@/shared/lib/nfc';
+import { cancelSessionRequest, holdNfcReader, nfcReader } from '@/shared/lib/nfc';
+import { staticPopup } from '@/shared/lib/popup';
+import { useLatestRef } from '@/shared/hooks/useLatestRef';
 import { Log, log, useLifecycleLogger } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 
@@ -32,22 +34,41 @@ export function StandaloneCameraScreen() {
   const foreground = useThemeColor('foreground');
   const { machine } = useColadaContext();
 
-  const nfcFiredRef = useRef(false);
+  // The machine's identity changes across renders; the scan reads the latest
+  // through a ref so only opening and leaving the screen start and stop it.
+  const machineRef = useLatestRef(machine);
   const shouldAutoStartNfc = action === 'nfc-pay';
 
   useEffect(() => {
-    if (!shouldAutoStartNfc) {
-      nfcFiredRef.current = false;
-      return;
-    }
+    if (!shouldAutoStartNfc) return;
 
-    if (!nfcFiredRef.current) {
-      nfcFiredRef.current = true;
-      log.info('camera.nfc.auto_start');
-      const releaseReader = holdNfcReader('explicit');
-      void Promise.resolve(machine.scan?.(undefined, { source: 'nfc' })).finally(releaseReader);
-    }
-  }, [shouldAutoStartNfc, machine]);
+    log.info('camera.nfc.auto_start');
+    const releaseReader = holdNfcReader('explicit');
+    let scanning = true;
+    void Promise.resolve(machineRef.current.scan?.(undefined, { source: 'nfc' }))
+      .catch((err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        log.error('camera.nfc.auto_start_failed', { error });
+        staticPopup('general-error', { failure: { service: 'app', error } });
+      })
+      .finally(() => {
+        scanning = false;
+        releaseReader();
+      });
+
+    return () => {
+      if (!scanning) return;
+      const reader = nfcReader();
+      // Only this screen's own wait for a tag is cancelled. A flow that took
+      // the reader since has its own wait; and once the tag is read the
+      // session is the payment machine's, which needs it to write the ecash
+      // back and ends it itself.
+      const stillOurs = releaseReader();
+      if (stillOurs && reader.holder !== 'idle' && !reader.read && !reader.writingBack) {
+        void cancelSessionRequest();
+      }
+    };
+  }, [shouldAutoStartNfc, machineRef]);
 
   return (
     <Log name="StandaloneCameraScreen">

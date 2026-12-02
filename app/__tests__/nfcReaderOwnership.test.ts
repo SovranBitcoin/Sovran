@@ -186,12 +186,12 @@ describe('the reader', () => {
     releaseAmbientCycle();
     const releasePress = holdNfcReader('explicit');
 
-    releaseAmbientCycle();
+    expect(releaseAmbientCycle()).toBe(false);
     expect(nfcReader()).toEqual({ holder: 'explicit', read: false, writingBack: false });
     expect(await nfc()).toEqual({ empty: true });
     expect(paramPopup).toHaveBeenCalledTimes(1);
 
-    releasePress();
+    expect(releasePress()).toBe(true);
     expect(nfcReader()).toEqual({ holder: 'idle' });
   });
 });

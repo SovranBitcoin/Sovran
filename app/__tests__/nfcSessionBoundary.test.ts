@@ -17,6 +17,7 @@ import { createPaymentMachine } from 'wallet';
 
 import { createNfcAdapter, writeTokenToNFC } from '@/shared/lib/nfc';
 import { holdNfcReader } from '@/shared/lib/nfc/reader';
+import { cancelSessionRequest } from '@/shared/lib/nfc/session';
 import { buildTextNdef, decodeNdefText } from '@/shared/lib/nfc/ndef';
 
 type Tag = {
@@ -198,6 +199,24 @@ describe('the session', () => {
     await outcome;
     expect(native.cancelTechnologyRequest.mock.calls.length).toBeGreaterThan(cancelsBefore);
     jest.useRealTimers();
+  });
+
+  // The flow stopped waiting before the tag request was made: there is nothing
+  // native to cancel yet, so the acquisition itself must stop.
+  it('a cancel while the checks are still running stops that acquisition, and not the next', async () => {
+    let answerEnabled!: (enabled: boolean) => void;
+    native.isEnabled.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answerEnabled = resolve))
+    );
+    const attempt = writeTokenToNFC(TOKEN);
+    const outcome = expect(attempt).rejects.toMatchObject({ code: 'CANCELLED' });
+    await cancelSessionRequest();
+    answerEnabled(true);
+    await outcome;
+    expect(native.requestTechnology).not.toHaveBeenCalled();
+
+    await writeTokenToNFC(TOKEN);
+    expect(native.requestTechnology).toHaveBeenCalledTimes(1);
   });
 
   it('passes a user cancel through unwrapped', async () => {
