@@ -336,11 +336,11 @@ export function TimelineRow({
               }}>
               {step.displayLabel}
             </Text>
-            {step.timestamp && (
+            {step.timestamp ? (
               <Text size={13} style={{ color: foreground66 }}>
                 {formatDate(step.timestamp, 'to-the-second')}
               </Text>
-            )}
+            ) : null}
             {step.info && !detail && (
               <Text size={12} style={{ color: foreground66, marginTop: 2 }}>
                 {step.info}

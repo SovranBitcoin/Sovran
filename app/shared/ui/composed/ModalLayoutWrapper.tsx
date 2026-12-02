@@ -302,13 +302,13 @@ export function ModalLayoutWrapper({
             fade
           ))}
 
-        {headerBand && (
+        {headerBand ? (
           <View pointerEvents="none" style={[styles.headerBand, { top: stableHeaderBottom }]}>
             {headerBand}
           </View>
-        )}
+        ) : null}
 
-        {stickyContent && (
+        {stickyContent ? (
           <View
             style={[
               styles.stickyContainer,
@@ -325,7 +325,7 @@ export function ModalLayoutWrapper({
             }}>
             {stickyContent}
           </View>
-        )}
+        ) : null}
 
         {bottomContent}
       </View>
