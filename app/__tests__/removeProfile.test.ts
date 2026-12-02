@@ -20,6 +20,8 @@ let mockNeverAnswers = false;
 let mockStalledOpenFails: (() => void) | undefined;
 let mockMissingWallet = false;
 let mockFileFailure = false;
+/** A copy of the wallet database, by the ending of its file name, that is on the phone. */
+let mockBackupSuffix: string | null = null;
 let mockSecureFailure = false;
 const mockDeleted = new Set<string>();
 const mockTables = [
@@ -48,7 +50,10 @@ jest.mock('expo-secure-store', () => ({
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'fixture/',
   getInfoAsync: jest.fn(async (path: string) => ({
-    exists: !mockMissingWallet && path.endsWith('.db') && !mockDeleted.has(path),
+    exists:
+      !mockMissingWallet &&
+      (path.endsWith('.db') || (mockBackupSuffix !== null && path.endsWith(mockBackupSuffix))) &&
+      !mockDeleted.has(path),
   })),
   deleteAsync: jest.fn(async (path: string) => {
     if (mockFileFailure) throw new Error('file locked');
@@ -119,6 +124,7 @@ beforeEach(async () => {
   mockNeverAnswers = false;
   mockMissingWallet = false;
   mockFileFailure = false;
+  mockBackupSuffix = null;
   mockSecureFailure = false;
   target = (++sequence).toString(16).padStart(64, '0');
   await useProfileStore.persist.rehydrate();
@@ -174,9 +180,22 @@ test('registry-driven removal preserves every other profile blob byte for byte a
   expect(await AsyncStorage.getItem('whitenoise:0:history:fixture')).toBe('keep');
   expect(useProfileStore.getState().profiles.map((p) => p.accountIndex)).toEqual([0]);
   expect(mockDeleted.has('fixture/SQLite/coco-1.db')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2.partial')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/nostr-1')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/coco.db')).toBe(false);
 });
+
+// A copy taken before the Coco 2 migration holds proofs nothing here can
+// read, and so does one that was never finished.
+test.each(['.pre-v2', '.pre-v2.partial', '.pre-v2-wal'])(
+  'a wallet with a %s copy of its database refuses before deleting anything',
+  async (suffix) => {
+    mockBackupSuffix = suffix;
+    expect(await remove()).toEqual({ kind: 'refused', reason: 'unreadable' });
+    expect(mockDeleted.size).toBe(0);
+  }
+);
 
 test.each(['balance', 'pending', 'unreadable', 'active', 'last'] as const)(
   'refuses %s before deleting anything',

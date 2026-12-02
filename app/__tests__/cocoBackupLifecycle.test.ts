@@ -71,9 +71,11 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
     expect(deletedPaths).toEqual(
       expect.arrayContaining([
         'file:///docs/SQLite/coco.db.pre-v2',
+        'file:///docs/SQLite/coco.db.pre-v2.partial',
         'file:///docs/SQLite/coco.db.pre-v2-wal',
         'file:///docs/SQLite/coco.db.pre-v2-shm',
         'file:///docs/SQLite/coco-2.db.pre-v2',
+        'file:///docs/SQLite/coco-2.db.pre-v2.partial',
         'file:///docs/SQLite/coco-2.db.pre-v2-wal',
         'file:///docs/SQLite/coco-2.db.pre-v2-shm',
       ])
@@ -94,14 +96,16 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
   it('completeReset deletes every wallet database on the phone, listed or not', async () => {
     directoryExists();
     jest.mocked(SQLite.deleteDatabaseAsync).mockClear();
-    // Account 7 has only a journal left; account 9 only a pre-v2 backup; and
-    // neither is in the account list any more.
+    // Account 7 has only a journal left; account 9 only a pre-v2 backup;
+    // account 11 only a backup that was never finished; and none is in the
+    // account list any more.
     jest
       .mocked(FileSystem.readDirectoryAsync)
       .mockResolvedValueOnce([
         'coco.db',
         'coco-7.db-wal',
         'coco-9.db.pre-v2',
+        'coco-11.db.pre-v2.partial',
         'coco-export.db',
         'cocoa.db',
         'nostr',
@@ -112,9 +116,14 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
 
     expect(FileSystem.readDirectoryAsync).toHaveBeenCalledWith('file:///docs/SQLite/');
     const deleted = jest.mocked(SQLite.deleteDatabaseAsync).mock.calls.map(([name]) => name);
-    expect(deleted.sort()).toEqual(['coco-7.db', 'coco-9.db', 'coco.db']);
+    expect(deleted.sort()).toEqual(['coco-11.db', 'coco-7.db', 'coco-9.db', 'coco.db']);
     const paths = jest.mocked(FileSystem.deleteAsync).mock.calls.map(([path]) => path);
-    expect(paths).toEqual(expect.arrayContaining(['file:///docs/SQLite/coco-9.db.pre-v2']));
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'file:///docs/SQLite/coco-9.db.pre-v2',
+        'file:///docs/SQLite/coco-11.db.pre-v2.partial',
+      ])
+    );
   });
 
   it('completeReset deletes the listed databases and then reports a directory it could not list', async () => {

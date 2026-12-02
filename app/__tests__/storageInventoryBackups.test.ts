@@ -16,6 +16,7 @@ jest.mock('expo-file-system/legacy', () => ({
       'coco.db.pre-v2',
       'coco.db.pre-v2-wal',
       'coco-2.db.pre-v2',
+      'coco-2.db.pre-v2.partial',
       'other.db',
     ]),
 }));
@@ -31,6 +32,8 @@ describe('storage inventory coco backup classification', () => {
     expect(snapshot.cocoDatabases).toEqual(['coco-2.db', 'coco.db', 'coco.db-wal']);
     expect(snapshot.cocoBackups).toEqual([
       'coco-2.db.pre-v2',
+      // A backup that was never finished holds proofs like a whole one.
+      'coco-2.db.pre-v2.partial',
       'coco.db.pre-v2',
       'coco.db.pre-v2-wal',
     ]);

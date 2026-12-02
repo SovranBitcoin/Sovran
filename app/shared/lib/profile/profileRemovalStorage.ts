@@ -120,7 +120,13 @@ async function inspectWallet(
   if (persistRegistry.some((entry) => entry.capturedOwner === profile.pubkey)) return 'unreadable';
   const name = walletName(profile.accountIndex);
   const path = pathFor(name);
-  for (const suffix of ['.pre-v2', '.pre-v2-wal', '.pre-v2-shm', '.pre-v2-journal']) {
+  for (const suffix of [
+    '.pre-v2',
+    '.pre-v2.partial',
+    '.pre-v2-wal',
+    '.pre-v2-shm',
+    '.pre-v2-journal',
+  ]) {
     if ((await FileSystem.getInfoAsync(`${path}${suffix}`)).exists) return 'unreadable';
   }
   if (!(await FileSystem.getInfoAsync(path)).exists) {
@@ -232,6 +238,7 @@ async function deleteFiles(name: string): Promise<void> {
     '-wal',
     '-shm',
     '.pre-v2',
+    '.pre-v2.partial',
     '.pre-v2-wal',
     '.pre-v2-shm',
     '.pre-v2-journal',

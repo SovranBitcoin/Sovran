@@ -57,6 +57,8 @@ jest.mock('expo-file-system/legacy', () => {
     getInfoAsync: async (uri: string) => ({ exists: fs.existsSync(path(uri)) }),
     copyAsync: async ({ from, to }: { from: string; to: string }) =>
       fs.copyFileSync(path(from), path(to)),
+    moveAsync: async ({ from, to }: { from: string; to: string }) =>
+      fs.renameSync(path(from), path(to)),
     deleteAsync: async (uri: string) => fs.rmSync(path(uri), { force: true }),
   };
 });

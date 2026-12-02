@@ -17,10 +17,11 @@ const SECURE_STORE_KEY_PREFIXES = {
 const SECURE_STORE_STATIC_KEYS = ['user_mnemonic', 'migrations_complete'] as const;
 
 const COCO_DB_REGEX = /^coco(?:-\d+)?\.db(?:-(?:wal|shm|journal))?$/;
-// Pre-v2 migration backups written by CocoManager.runPreInitSafetyRails.
+// Pre-v2 migration backups written by CocoManager.runPreInitSafetyRails, and
+// `.partial`, a main file it did not finish copying.
 // Listed separately from live DBs; they hold spendable proofs and are never
 // included in dump/share flows (the AsyncStorage dump never reads SQLite files).
-const COCO_BACKUP_REGEX = /^coco(?:-\d+)?\.db\.pre-v2(?:-(?:wal|shm))?$/;
+const COCO_BACKUP_REGEX = /^coco(?:-\d+)?\.db\.pre-v2(?:\.partial|-(?:wal|shm))?$/;
 
 export interface ZustandInventory {
   existingGlobalStoreKeys: string[];

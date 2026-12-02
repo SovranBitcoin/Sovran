@@ -539,6 +539,8 @@ export class CocoManager {
       dbPath,
       sidecars: [`${dbPath}-wal`, `${dbPath}-shm`] as const,
       backupPath: `${dbPath}.pre-v2`,
+      /** The main file's copy until it is whole; it holds proofs like the backup. */
+      backupStagingPath: `${dbPath}.pre-v2.partial`,
       backupSidecars: [`${dbPath}.pre-v2-wal`, `${dbPath}.pre-v2-shm`] as const,
     };
   }
@@ -583,10 +585,12 @@ export class CocoManager {
    * wallet can be manually restored, and log schema + ready-proof snapshots
    * so the migration outcome is verifiable from log.txt.
    *
-   * Never throws — a failed backup logs and lets init proceed. Returns the
-   * live DB handle (reopened when the backup had to close it), the pre-init
-   * migration count (-1 when unknown), and whether the database held no
-   * tables: the file was missing and SQLite has just created it.
+   * Never throws — a failed backup logs and lets init proceed. A file at the
+   * backup path is how the next open knows the copy was taken, so it is put
+   * there last and whole, and a copy that stopped part-way is removed.
+   * Returns the live DB handle (reopened when the backup had to close it),
+   * the pre-init migration count (-1 when unknown), and whether the database
+   * held no tables: the file was missing and SQLite has just created it.
    */
   private static async runPreInitSafetyRails(
     db: SQLite.SQLiteDatabase,
@@ -597,6 +601,8 @@ export class CocoManager {
     migrationExpected: boolean;
     wasEmpty: boolean;
   }> {
+    /** The backup files this open began to write and has not finished. */
+    let unfinishedCopy: readonly string[] = [];
     try {
       const { tables, migrationCount } = await this.dumpSchemaState(db);
       const isPreV2 = tables.length > 0 && !tables.includes('coco_cashu_canonical_mint_quotes');
@@ -617,7 +623,8 @@ export class CocoManager {
       cashuLog.info('cashu.manager.balance_snapshot.pre_migration', { dbName, balances });
       await this.scanNonCanonicalAmounts(db, dbName, tables).catch(() => undefined);
 
-      const { dbPath, sidecars, backupPath, backupSidecars } = this.getDbPaths(dbName);
+      const { dbPath, sidecars, backupPath, backupStagingPath, backupSidecars } =
+        this.getDbPaths(dbName);
       const existing = await FileSystem.getInfoAsync(backupPath);
       if (existing.exists) {
         cashuLog.info('cashu.manager.db_backup.skipped', { dbName, reason: 'backup_exists' });
@@ -626,15 +633,23 @@ export class CocoManager {
 
       cashuLog.info('cashu.manager.db_backup.start', { dbName });
       // Close first so the WAL checkpoint lands in the main file, then copy
-      // the full file set and reopen for the migration run.
+      // the full file set and reopen for the migration run. The main file is
+      // copied under another name and renamed last, after the journals: an
+      // app killed at any point leaves no file at `backupPath`, and the next
+      // open copies again over what is left.
       await db.closeAsync();
-      await FileSystem.copyAsync({ from: dbPath, to: backupPath });
+      unfinishedCopy = [backupStagingPath, ...backupSidecars];
       for (let i = 0; i < sidecars.length; i++) {
-        const info = await FileSystem.getInfoAsync(sidecars[i]);
-        if (info.exists) {
+        if ((await FileSystem.getInfoAsync(sidecars[i])).exists) {
           await FileSystem.copyAsync({ from: sidecars[i], to: backupSidecars[i] });
+        } else {
+          // One left by a copy that never finished would be replayed over this one.
+          await FileSystem.deleteAsync(backupSidecars[i], { idempotent: true });
         }
       }
+      await FileSystem.copyAsync({ from: dbPath, to: backupStagingPath });
+      await FileSystem.moveAsync({ from: backupStagingPath, to: backupPath });
+      unfinishedCopy = [];
       const backupInfo = await FileSystem.getInfoAsync(backupPath);
       const reopened = await SQLite.openDatabaseAsync(dbName);
       cashuLog.info('cashu.manager.db_backup.done', {
@@ -644,6 +659,13 @@ export class CocoManager {
       return { db: reopened, migrationCount, migrationExpected: true, wasEmpty: false };
     } catch (error) {
       cashuLog.error('cashu.manager.db_backup.failed', { dbName, error });
+      // Only what this open was writing. A backup an earlier open finished is
+      // never in this list, whatever failed here.
+      for (const filePath of unfinishedCopy) {
+        await FileSystem.deleteAsync(filePath, { idempotent: true }).catch((deleteError) => {
+          cashuLog.warn('cashu.manager.db_backup.partial_kept', { dbName, error: deleteError });
+        });
+      }
       // The handle may have been closed mid-backup; make sure init still gets a live one.
       try {
         await db.getFirstAsync('SELECT 1');
@@ -1595,7 +1617,7 @@ export class CocoManager {
    * that reported success over them would clear the keys and leave the money.
    */
   private static async deleteDatabase(dbName: string): Promise<void> {
-    const { dbPath, backupPath, backupSidecars } = this.getDbPaths(dbName);
+    const { dbPath, backupPath, backupStagingPath, backupSidecars } = this.getDbPaths(dbName);
     try {
       await SQLite.deleteDatabaseAsync(dbName);
       cashuLog.info('cashu.manager.db_deleted', { dbName });
@@ -1616,7 +1638,7 @@ export class CocoManager {
     // Pre-v2 migration backups hold spendable proofs — account deletion must
     // remove them along with the live database.
     try {
-      for (const filePath of [backupPath, ...backupSidecars]) {
+      for (const filePath of [backupPath, backupStagingPath, ...backupSidecars]) {
         await FileSystem.deleteAsync(filePath, { idempotent: true });
       }
       cashuLog.debug('cashu.manager.db_backup_deleted', { dbName });
