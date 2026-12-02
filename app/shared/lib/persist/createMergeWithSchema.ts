@@ -24,7 +24,14 @@ export function createMergeWithSchema<TPartial>(
   options: MergeWithSchemaOptions = {}
 ) {
   return <TFull>(persisted: unknown, current: TFull): TFull => {
-    if (!persisted || typeof persisted !== 'object') return current;
+    if (persisted === undefined || persisted === null) return current;
+    // Saved, but not a state: turned down like any other bad blob, so the
+    // guard sets it aside before the next save replaces it.
+    if (typeof persisted !== 'object') {
+      log.warn(`store.${name}.merge_rejected`, { stateType: typeof persisted });
+      options.onRejected?.();
+      return current;
+    }
     const r = schema.safeParse(persisted);
     if (r.success) return withFields(current, r.data);
 

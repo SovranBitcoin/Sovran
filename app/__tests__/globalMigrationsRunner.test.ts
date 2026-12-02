@@ -117,6 +117,37 @@ it('stops and reports when a copy fails halfway, then finishes on a retry', asyn
   expect(mockStorage['routstr-store']).toBeUndefined();
 });
 
+it.each([
+  ['dropped', () => {}],
+  ['damaged', (key: string, value: string) => void (mockStorage[key] = value.slice(0, 5))],
+])(
+  'stops and keeps the source when a copy is %s without an error, then finishes on a retry',
+  async (_how, badWrite) => {
+    mockStorage = indexKeyedInstall();
+    let writes = 0;
+    jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+      writes += 1;
+      if (writes === 2) badWrite(key, value);
+      else mockStorage[key] = value;
+    });
+
+    await expect(runGlobalMigrations()).rejects.toThrow();
+
+    expect(mockStorage[COMPLETED_KEY]).toBeUndefined();
+    expect(mockStorage['routstr-store']).toBe(blob({ balance: 21 }));
+    // The bad copy is taken back, or the retry would take it for the account's data.
+    expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBeUndefined();
+
+    jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+      mockStorage[key] = value;
+    });
+    await expect(runGlobalMigrations()).resolves.toBeUndefined();
+
+    expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBe(blob({ balance: 21 }));
+    expect(mockStorage['routstr-store']).toBeUndefined();
+  }
+);
+
 it('keeps a finished migration marked when a later one fails', async () => {
   mockStorage = { ...currentInstall(), 'settings-store': blob({ theme: 'aurora' }) };
   mockStorage[COMPLETED_KEY] = JSON.stringify(['index-to-pubkey-keys-v2']);

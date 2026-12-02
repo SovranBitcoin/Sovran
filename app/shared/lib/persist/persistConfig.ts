@@ -56,11 +56,12 @@ interface PersistConfigOptions<TFull, TPartial> {
   logKey?: string;
   /**
    * Optional post-rehydration hook. Runs after the default error log;
-   * receives the rehydrated state (`undefined` on error) and the error
-   * (`undefined` on success). Use for side effects like applying mock-mode
-   * or marking `_hasHydrated`.
+   * receives the rehydrated state (`undefined` on error), the error
+   * (`undefined` on success), and whether the saved blob was turned down (the
+   * state is then defaults, not what was saved). Use for side effects like
+   * applying mock-mode or marking `_hasHydrated`.
    */
-  afterHydrate?: (state: TFull | undefined, error: unknown) => void;
+  afterHydrate?: (state: TFull | undefined, error: unknown, turnedDown: boolean) => void;
   /**
    * False in two cases. A store whose storage adapter keeps secrets out of the
    * blob it writes (`routstr-store`): what such an adapter hands back is rebuilt
@@ -356,7 +357,16 @@ export function persistConfig<TFull, TPartial>(
     version,
     partialize: opts.partialize,
     migrate,
-    merge: mergeWithSchema,
+    merge: (persisted, current) => {
+      // Zustand passes no state for a row that holds none ({"state":null},
+      // no state, a bare value), as it does when nothing is saved. A row that
+      // is there is turned down, so its bytes are set aside.
+      if (persisted == null && guard?.foundRow()) {
+        storeLog.warn(`store.${logKey}.merge_rejected`, { stateType: String(persisted) });
+        turnDown();
+      }
+      return mergeWithSchema(persisted, current);
+    },
     onRehydrateStorage: () => {
       loads += 1;
       loadTurnedDown = false;
@@ -372,7 +382,7 @@ export function persistConfig<TFull, TPartial>(
         if (state && !loadTurnedDown) {
           skipping?.loaded({ state: opts.partialize(state), version });
         }
-        opts.afterHydrate?.(state, error);
+        opts.afterHydrate?.(state, error, loadTurnedDown);
         const recovery = opts.recoverUnreadable;
         // Not after a load that was itself turned down: its own blob is the
         // one waiting to be copied aside, and the copy already there is kept.

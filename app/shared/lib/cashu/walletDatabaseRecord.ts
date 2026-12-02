@@ -19,10 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { cashuLog } from '../logger';
 import { onceLoaded } from '@/shared/lib/persist/hydrationOutcome';
-import {
-  PROFILE_STORE_PERSIST_VERSION,
-  useProfileStore,
-} from '@/shared/stores/global/profileStore';
+import { useProfileStore } from '@/shared/stores/global/profileStore';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isRestoreAsked } from '@/shared/stores/global/walletRestorePhase';
 
@@ -93,13 +90,12 @@ export async function forgetWalletDatabases(
     throw new Error('The wallet database record could not be saved');
   }
   useProfileStore.getState().setWalletDatabaseCreated(accountIndexes, false);
-  const { activeAccountIndex, profiles } = useProfileStore.getState();
-  const row = JSON.stringify({
-    state: { activeAccountIndex, profiles },
-    version: PROFILE_STORE_PERSIST_VERSION,
-  });
+  // Saved through the store's own path: it writes the fields the store saves,
+  // and sets aside a saved list the store could not read before replacing it.
+  const { name, storage, partialize, version } = useProfileStore.persist.getOptions();
   const confirmed = (async () => {
-    await AsyncStorage.setItem('profile-store', row);
+    if (!name || !storage || !partialize || version === undefined) return false;
+    await storage.setItem(name, { state: partialize(useProfileStore.getState()), version });
     return savedAsForgotten(accountIndexes);
   })().catch(() => false);
   const saved = await Promise.race([

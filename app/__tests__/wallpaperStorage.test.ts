@@ -190,3 +190,40 @@ it('does not delete a live staging file during orphan cleanup', async () => {
   respond(4096);
   await promise;
 });
+
+it('does not delete a wallpaper published after the store listed what it tracks', async () => {
+  // The store lists its wallpapers, then a download publishes before the
+  // store records it.
+  const tracked = new Set<string>();
+  const { promise } = await start('published');
+  respond(4096);
+  await promise;
+  jest.mocked(FileSystem.readDirectoryAsync).mockResolvedValue(['published.png']);
+
+  await cleanupOrphanedFiles(tracked);
+
+  expect(files.get(getWallpaperUri('published'))).toBe(4096);
+});
+
+it('does not delete a wallpaper while its publication is still finishing', async () => {
+  // A replacement: the new file is moved into place, then the copy of the old
+  // one is deleted. Cleanup runs during that delete.
+  const canonical = getWallpaperUri('replaced');
+  files.set(canonical, 8192);
+  let releaseBackup = () => {};
+  jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri) => {
+    if (uri.endsWith('.backup')) await new Promise<void>((resolve) => (releaseBackup = resolve));
+    files.delete(uri);
+  });
+  const { promise } = await start('replaced');
+  respond(4096);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(files.get(canonical)).toBe(4096);
+  jest.mocked(FileSystem.readDirectoryAsync).mockResolvedValue(['replaced.png']);
+
+  await cleanupOrphanedFiles(new Set());
+
+  expect(files.get(canonical)).toBe(4096);
+  releaseBackup();
+  await expect(promise).resolves.toBe(canonical);
+});

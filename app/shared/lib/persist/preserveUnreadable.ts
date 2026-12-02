@@ -29,6 +29,10 @@ export function unreadableKey(name: string): string {
  *   refused until a read succeeds. Nothing is lost; the store forgets changes
  *   made in the meantime.
  *
+ * Writes are also refused while a read is under way: until it answers, the
+ * blob may be either. Loading lays the saved fields over whatever such a
+ * write held, so it would only have put stale defaults on disk.
+ *
  * A copy that cannot be written and read back also refuses the overwrite, and
  * the next write tries the copy again.
  *
@@ -44,10 +48,11 @@ export function guardUnreadable(
   name: string,
   logKey: string,
   storage: StateStorage
-): { storage: StateStorage; reject: () => void } {
+): { storage: StateStorage; reject: () => void; foundRow: () => boolean } {
   /** What the last read returned. Undefined until a read has succeeded. */
   let raw: string | null | undefined;
   let readFailed = false;
+  let reading = 0;
   let rejected = false;
   let preserving: Promise<boolean> | null = null;
   let refusalLogged = false;
@@ -80,6 +85,8 @@ export function guardUnreadable(
     reject: () => {
       rejected = true;
     },
+    /** Whether the last read found a saved row, however little it held. */
+    foundRow: () => typeof raw === 'string',
     storage: {
       getItem: async (key) => {
         // A fresh read starts a fresh verdict: the store may be reloading
@@ -88,6 +95,7 @@ export function guardUnreadable(
         rejected = false;
         preserving = null;
         refusalLogged = false;
+        reading += 1;
         try {
           const value = await storage.getItem(key);
           raw = value;
@@ -97,9 +105,12 @@ export function guardUnreadable(
           readFailed = true;
           raw = undefined;
           throw error;
+        } finally {
+          reading -= 1;
         }
       },
       setItem: async (key, value) => {
+        if (reading > 0) return refuse('loading');
         if (readFailed) return refuse('read_failed');
         if (rejected && typeof raw === 'string') {
           const startedAt = generation;

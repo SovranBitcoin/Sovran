@@ -345,6 +345,14 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
       // A partially completed upgrade may already have newer profile data.
       if ((await AsyncStorage.getItem(newKey)) === null) {
         await AsyncStorage.setItem(newKey, oldData);
+        // A save can be dropped, or land damaged, without an error. Take back
+        // what this copy left and stop, as a save that throws does: the gate
+        // keeps every store closed, so nothing saves defaults under newKey
+        // before a retry copies the source again.
+        if ((await AsyncStorage.getItem(newKey).catch(() => null)) !== oldData) {
+          await AsyncStorage.removeItem(newKey);
+          throw new Error(`index_to_pubkey copy of ${base} did not read back`);
+        }
       }
       await AsyncStorage.removeItem(oldKey);
       migratedCount++;

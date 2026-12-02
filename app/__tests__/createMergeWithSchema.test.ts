@@ -47,14 +47,34 @@ describe('createMergeWithSchema', () => {
     );
   });
 
-  it.each([null, undefined, 'serialized', 42])(
-    'returns current unchanged for non-object persisted value %p',
+  it.each([null, undefined])(
+    'returns current unchanged when nothing was saved (%p)',
     (persisted) => {
       const current = { count: 0, label: 'current', increment: jest.fn() };
-      const merge = createMergeWithSchema('example', schema);
+      const onRejected = jest.fn();
+      const merge = createMergeWithSchema('example', schema, { onRejected });
 
       expect(merge(persisted, current)).toBe(current);
       expect(mockWarn).not.toHaveBeenCalled();
+      expect(onRejected).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['serialized', 42, false])(
+    'turns down a saved state that is not an object (%p)',
+    (persisted) => {
+      const current = { count: 0, label: 'current', increment: jest.fn() };
+      const onRejected = jest.fn();
+      const merge = createMergeWithSchema('example', schema, {
+        onRejected,
+        independentFields: true,
+      });
+
+      expect(merge(persisted, current)).toBe(current);
+      expect(mockWarn).toHaveBeenCalledWith('store.example.merge_rejected', {
+        stateType: typeof persisted,
+      });
+      expect(onRejected).toHaveBeenCalledTimes(1);
     }
   );
 

@@ -117,6 +117,113 @@ it('copies a blob that is not JSON', async () => {
   expect(JSON.parse(disk.get(NAME)!).state.count).toBe(1);
 });
 
+it.each([
+  ['a string', '"seven"'],
+  ['a number', '7'],
+  ['false', 'false'],
+])('copies a blob whose state is %s before overwriting it', async (_kind, state) => {
+  const original = `{"state":${state},"version":1}`;
+  const disk: Disk = new Map([[NAME, original]]);
+  const store = await mount(memoryStorage(disk));
+
+  store.getState().bump();
+  await settle();
+
+  expect(disk.get(SIDE)).toBe(original);
+  expect(JSON.parse(disk.get(NAME)!).state.count).toBe(1);
+});
+
+// Zustand hands these to merge as "nothing saved", the same as a missing row.
+it.each([
+  ['a null state', '{"state":null,"version":1}'],
+  ['no state', '{"version":1}'],
+  ['null', 'null'],
+  ['not an envelope', '7'],
+  ['a null state at an older version', '{"state":null,"version":0}'],
+])('copies a saved row with %s before overwriting it', async (_kind, original) => {
+  const disk: Disk = new Map([[NAME, original]]);
+  const store = await mount(memoryStorage(disk));
+
+  store.getState().bump();
+  await settle();
+
+  expect(disk.get(SIDE)).toBe(original);
+  expect(JSON.parse(disk.get(NAME)!).state.count).toBe(1);
+});
+
+describe('a write while the first read is still under way', () => {
+  /** Storage whose read of the store's blob waits until `answer` is called. */
+  function slowRead(disk: Disk) {
+    let answer: (read: () => string | null) => void = () => undefined;
+    const storage = memoryStorage(disk, {
+      getItem: (key) =>
+        key === NAME
+          ? new Promise<string | null>((resolve, reject) => {
+              answer = (read) => {
+                try {
+                  resolve(read());
+                } catch (error) {
+                  reject(error);
+                }
+              };
+            })
+          : Promise.resolve(disk.get(key) ?? null),
+    });
+    return { storage, answer: (read: () => string | null) => answer(read) };
+  }
+
+  it('does not replace a blob whose read then fails', async () => {
+    const original = blob({ count: 9 });
+    const disk: Disk = new Map([[NAME, original]]);
+    const { storage, answer } = slowRead(disk);
+    const store = await mount(storage);
+
+    store.getState().bump();
+    await settle();
+    answer(() => {
+      throw new Error('row too big');
+    });
+    await settle();
+
+    expect(disk.get(NAME)).toBe(original);
+  });
+
+  it('does not replace an unreadable blob before it is copied aside', async () => {
+    const original = '{"state":{"count":3';
+    const disk: Disk = new Map([[NAME, original]]);
+    const { storage, answer } = slowRead(disk);
+    const store = await mount(storage);
+
+    store.getState().bump();
+    await settle();
+    answer(() => original);
+    await settle();
+
+    // The app could be closed here: the blob is still on disk.
+    expect(disk.get(NAME)).toBe(original);
+    store.getState().bump();
+    await settle();
+    expect(disk.get(SIDE)).toBe(original);
+  });
+
+  it('saves normally once a good blob has loaded', async () => {
+    const disk: Disk = new Map([[NAME, blob({ count: 4 })]]);
+    const { storage, answer } = slowRead(disk);
+    const store = await mount(storage);
+
+    store.getState().bump();
+    await settle();
+    answer(() => blob({ count: 4 }));
+    await settle();
+    expect(store.getState().count).toBe(4);
+    expect(JSON.parse(disk.get(NAME)!).state.count).toBe(4);
+
+    store.getState().bump();
+    await settle();
+    expect(JSON.parse(disk.get(NAME)!).state.count).toBe(5);
+  });
+});
+
 it('copies the original bytes when migrate throws', async () => {
   const original = blob({ legacy: 12 }, 1);
   const disk: Disk = new Map([[NAME, original]]);

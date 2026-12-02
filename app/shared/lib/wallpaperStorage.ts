@@ -22,6 +22,8 @@ const MIN_WALLPAPER_BYTES = 1024;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 let downloadSequence = 0;
 const activeDownloadFiles = new Set<string>();
+/** Wallpapers published since launch: the store may not have recorded them yet. */
+const publishedFiles = new Set<string>();
 const publishing = new Map<string, Promise<void>>();
 
 async function removeDownloadFile(uri: string): Promise<void> {
@@ -136,6 +138,7 @@ export async function downloadWallpaper(
     }
 
     await publishWallpaper(stagingUri, localUri);
+    publishedFiles.add(localUri);
     activeDownloadFiles.delete(stagingUri);
     log.info('wallpaper.download.complete', { themeName, uri: localUri, status, bytes });
     return localUri;
@@ -206,11 +209,20 @@ export async function cleanupOrphanedFiles(trackedThemeNames: Set<string>): Prom
 
   for (const file of files) {
     // Live staging files belong to native writers; failed restoration backups
-    // must remain available even after a restart.
-    if (activeDownloadFiles.has(`${WALLPAPER_DIR}${file}`) || file.endsWith('.backup')) continue;
+    // must remain available even after a restart; a file being published, or
+    // published since launch, may be one the store has not recorded yet.
+    const uri = `${WALLPAPER_DIR}${file}`;
+    if (
+      activeDownloadFiles.has(uri) ||
+      publishing.has(uri) ||
+      publishedFiles.has(uri) ||
+      file.endsWith('.backup')
+    ) {
+      continue;
+    }
     const themeName = file.replace(/\.[^.]+$/, '');
     if (!trackedThemeNames.has(themeName)) {
-      await FileSystem.deleteAsync(`${WALLPAPER_DIR}${file}`, { idempotent: true });
+      await FileSystem.deleteAsync(uri, { idempotent: true });
       cleaned.push(file);
     }
   }

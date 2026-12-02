@@ -54,6 +54,7 @@
     "app/shared/stores/global/btcMapStore.ts",
     "app/shared/stores/global/legacyEcashStore.ts",
     "app/shared/stores/global/mintMetadataStore.ts",
+    "app/shared/stores/global/wallpaperStore.ts",
     "app/shared/ui/composed/settledHeaderHeight.ts"
   ],
   "databaseNames": [
