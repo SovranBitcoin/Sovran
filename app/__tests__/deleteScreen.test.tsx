@@ -115,20 +115,25 @@ describe('DeleteScreen', () => {
     expect(completeLogged()).toBe(true);
   });
 
-  it('treats a refused deletion as complete and shows nothing new', async () => {
+  it('says a refused deletion did not finish and offers the slider again', async () => {
     mockedDelete.mockResolvedValueOnce(false);
     await mount();
-    const before = JSON.stringify(renderer.toJSON());
+    const sliderBefore = renderer.root.find((n) => n.props.testID === 'settings-delete-slider');
 
     await act(async () => confirmSlide());
 
-    // QUIRK: `false` (another transition held the lock, or nothing was erased) is ignored:
-    // the log says complete and the page shows no message, so the person thinks the account
-    // is gone (settings-onboarding-routes D1). A fix that reports the refusal and re-arms
-    // the slider should change this assertion on purpose.
     expect(mockedDelete).toHaveBeenCalledTimes(1);
+    expect(completeLogged()).toBe(false);
+    expect(log.error).toHaveBeenCalledWith('settings.delete.failed');
+    expect(JSON.stringify(renderer.toJSON())).toContain('Delete could not finish');
+    // A fresh slider: the spent one has no way back to the start.
+    const sliderAfter = renderer.root.find((n) => n.props.testID === 'settings-delete-slider');
+    expect(sliderAfter).not.toBe(sliderBefore);
+
+    mockedDelete.mockResolvedValueOnce(true);
+    await act(async () => confirmSlide());
+    expect(mockedDelete).toHaveBeenCalledTimes(2);
     expect(completeLogged()).toBe(true);
-    expect(JSON.stringify(renderer.toJSON())).toBe(before);
   });
 
   it('lets a failed deletion reject out of the slide handler without logging completion', async () => {

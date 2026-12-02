@@ -1,9 +1,16 @@
 const mockSecure = new Map<string, string>();
 let mockWriteFailure = false;
 let mockReadFailure = false;
+/** When set, the next read of a key ending `_0_0` waits for this before answering. */
+let mockChunkGate: Promise<void> | null = null;
 jest.mock('@/shared/lib/nostr/secureStorage', () => ({
   readSensitiveValue: jest.fn(async (key: string) => {
     if (mockReadFailure) throw new Error('locked');
+    if (mockChunkGate && key.endsWith('_0_0')) {
+      const gate = mockChunkGate;
+      mockChunkGate = null;
+      await gate;
+    }
     return mockSecure.get(key) ?? null;
   }),
   writeSensitiveValue: jest.fn(async (key: string, value: string) => {
@@ -19,6 +26,7 @@ describe('Routstr secure recovery vault', () => {
     mockSecure.clear();
     mockWriteFailure = false;
     mockReadFailure = false;
+    mockChunkGate = null;
   });
 
   it('round trips large tokens without exceeding native item sizes', async () => {
@@ -57,5 +65,19 @@ describe('Routstr secure recovery vault', () => {
     expect(chunkKey).toBeDefined();
     mockSecure.delete(chunkKey!);
     await expect(first.read()).rejects.toThrow();
+  });
+
+  it('reads a whole generation even when later writes reuse its slot', async () => {
+    const vault = createSecureVault('f'.repeat(64), 'sdk');
+    await vault.write('generation zero');
+    let open!: () => void;
+    mockChunkGate = new Promise((resolve) => (open = resolve));
+    const reading = vault.read();
+    // Generation two goes back into the slot the reader is part way through.
+    const writes = Promise.all([vault.write('generation one'), vault.write('generation two')]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    open();
+    await writes;
+    await expect(reading).resolves.toBe('generation zero');
   });
 });

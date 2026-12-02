@@ -1,5 +1,5 @@
 import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 
@@ -19,21 +19,31 @@ import { withAlpha } from '@/shared/lib/color';
 
 export function DeleteScreen() {
   useLifecycleLogger('DeleteScreen');
+  const [failures, setFailures] = useState(0);
   const handleDelete = useCallback(async () => {
     log.warn('settings.delete.confirmed', { reason: 'user_initiated_slide_to_delete' });
-    await deleteAllProfiles();
-    log.info('settings.delete.complete');
+    if (await deleteAllProfiles()) {
+      log.info('settings.delete.complete');
+      return;
+    }
+    log.error('settings.delete.failed');
+    setFailures((count) => count + 1);
   }, []);
-  return <DeleteScreenView onDelete={handleDelete} onCancel={() => router.back()} />;
+  return (
+    <DeleteScreenView onDelete={handleDelete} onCancel={() => router.back()} failures={failures} />
+  );
 }
 
 /** The screen as drawn. `DeleteScreen` supplies the deletion; the design system does not. */
 export function DeleteScreenView({
   onDelete,
   onCancel,
+  failures = 0,
 }: {
   onDelete: () => void | Promise<void>;
   onCancel: () => void;
+  /** Deletions that did not finish; each one offers a fresh slider. */
+  failures?: number;
 }) {
   const foreground = useThemeColor('foreground');
   const [danger, red400] = useThemeColor(['danger', 'red-400'] as const);
@@ -106,7 +116,13 @@ export function DeleteScreenView({
           </VStack>
 
           <VStack gap={12} className="w-full items-center pb-6">
+            {failures > 0 && (
+              <Text size={14} className="text-center" color={red400} accessibilityRole="alert">
+                Delete could not finish. Try again.
+              </Text>
+            )}
             <SlideToConfirm
+              key={failures}
               onConfirm={onDelete}
               iconName="mdi:trash-can-outline"
               label="Swipe to delete →"
