@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, type LayoutChangeEvent } from 'react-native';
-import { Log, log } from '@/shared/lib/logger';
+import { log } from '@/shared/lib/logger';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
@@ -88,7 +88,7 @@ export function UnderlineTabs({
   }, [overflow, selectedTab, selectedInOverflow, handleTabPress, tabs, testIDFor]);
 
   return (
-    <Log name="UnderlineTabs">
+    <>
       {/* Invisible measurement row: labels at intrinsic width (bold, the
           widest weight a tab can render at) so partitioning never squeezes
           the active tab. Same Text primitive → same font scaling. */}
@@ -147,7 +147,7 @@ export function UnderlineTabs({
           </Pressable>
         )}
       </View>
-    </Log>
+    </>
   );
 }
 

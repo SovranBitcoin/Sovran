@@ -46,7 +46,7 @@ Install at the root with Bun and the committed `bun.lock`.
 | root | `bun run type-check` | Every workspace (app for iOS and Android) |
 | root | `bun run test` | Wallet & Nostr (Vitest), app (Jest) |
 | `app/` | `bun run test:upgrade` | All 20 persisted release upgrade epochs (`E01`–`E20`) |
-| `app/` | `bun run lint`, `bun run check:styling`, `bun run check:react-compiler`, `bun run check:glass-headers` | ESLint, styling, React Compiler, and glass header ratchets |
+| `app/` | `bun run lint`, `bun run check:styling`, `bun run check:host-imports`, `bun run check:react-compiler`, `bun run check:glass-headers` | ESLint, styling, host import, React Compiler, and glass header ratchets |
 | `app/` | `bun run e2e:test` | Native page registry and E2E helper tests |
 | root | `bun run knip`, `bun run copy:lint`, `bun run followups check`, `bun run rebuild:metrics` | Unused code, copy claims, follow-ups, and size/dep ratchet |
 

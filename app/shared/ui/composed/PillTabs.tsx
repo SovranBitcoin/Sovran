@@ -16,7 +16,6 @@ import Icon from '@/assets/icons';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { SELECTION_HAPTICS } from '@/shared/ui/primitives/Haptics';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { Log } from '@/shared/lib/logger';
 import { ScrollHapticsBoundary } from '@/shared/ui/primitives/Haptics';
 
 export const PILL_TABS_HEIGHT = 56;
@@ -75,7 +74,7 @@ function PillTabItem<F extends string>({
   });
 
   return (
-    <Log name="PillTabItem">
+    <>
       <Pressable
         testID={testID}
         accessible
@@ -113,7 +112,7 @@ function PillTabItem<F extends string>({
           </Text>
         </Animated.View>
       </Pressable>
-    </Log>
+    </>
   );
 }
 
@@ -150,7 +149,7 @@ export function PillTabs<F extends string>({
   const flatListRef = useRef<FlatList<F>>(null);
 
   return (
-    <Log name="PillTabs">
+    <>
       <View style={styles.container}>
         <ScrollHapticsBoundary>
           <FlatList
@@ -180,7 +179,7 @@ export function PillTabs<F extends string>({
           />
         </ScrollHapticsBoundary>
       </View>
-    </Log>
+    </>
   );
 }
 

@@ -99,6 +99,29 @@ describe('useRouteParams', () => {
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
+  it('follows the params when they change between renders', () => {
+    mockFreshParamsPerCall = true;
+    paramsRef.current = { pubkey: 'a'.repeat(64) };
+    const onResult = jest.fn();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <Probe options={{ where: 'test.route' }} onResult={onResult} />
+      );
+    });
+    paramsRef.current = { pubkey: 'b'.repeat(64) };
+    act(() => {
+      renderer.update(<Probe options={{ where: 'test.route' }} onResult={onResult} />);
+    });
+    expect(onResult).toHaveBeenLastCalledWith({ pubkey: 'b'.repeat(64) });
+    paramsRef.current = { pubkey: 'not-hex' };
+    act(() => {
+      renderer.update(<Probe options={{ where: 'test.route' }} onResult={onResult} />);
+    });
+    expect(onResult).toHaveBeenLastCalledWith(null);
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
   it('returns null and routes back on invalid params with PII-safe log', () => {
     paramsRef.current = { pubkey: 'not-hex' };
     const onResult = jest.fn();

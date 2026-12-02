@@ -1,0 +1,27 @@
+name: Host Imports
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+env:
+  APP_DIR: app
+
+jobs:
+  host-imports:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v6
+
+      # Pure source scan (no dependencies needed). Screens and features reach
+      # React Native and Expo through shared/ui, shared/platform and navigation;
+      # the direct imports that remain are recorded debt in
+      # host-imports-budget.json. This fails when a file outside those gains one.
+      - name: Check host imports
+        working-directory: ${{ env.APP_DIR }}
+        run: node scripts/check-host-imports.mjs

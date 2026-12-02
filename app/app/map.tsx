@@ -1,5 +1,1 @@
-import { MapScreen } from '@/features/map';
-
-export default function MapRoute() {
-  return <MapScreen />;
-}
+export { MapScreen as default } from '@/features/map';

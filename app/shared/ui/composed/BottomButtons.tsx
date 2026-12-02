@@ -10,7 +10,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { easeGradient } from '@/shared/lib/easeGradient';
 import { withAlpha } from '@/shared/lib/color';
-import { Log } from '@/shared/lib/logger';
 import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useCapabilities } from '@/shared/ui/capability';
@@ -99,7 +98,7 @@ export function BottomButtons({
     [resolvedGradientColor]
   );
   return (
-    <Log name="BottomButtons">
+    <>
       <View
         onLayout={handleLayout}
         style={[
@@ -139,7 +138,7 @@ export function BottomButtons({
         )}
         {children}
       </View>
-    </Log>
+    </>
   );
 }
 

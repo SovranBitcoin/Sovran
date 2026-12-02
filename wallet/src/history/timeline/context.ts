@@ -126,6 +126,11 @@ export function onchainPaidStepType(
       : "next-pending";
 }
 
+/** When each invoice stops being payable, by invoice. The list asks about every
+ *  unpaid mint on every filter pass; the answer for one invoice never changes. */
+const invoiceExpiresAt = new Map<string, number>();
+const INVOICE_EXPIRY_CACHE_MAX = 500;
+
 export function mintHistoryEntryExpired(
   historyEntry: Extract<HistoryEntry, { type: "mint" }>,
   currentTimeMs?: number,
@@ -134,17 +139,23 @@ export function mintHistoryEntryExpired(
     return false;
   }
 
-  const decoded = decodeBolt11Invoice(historyEntry.paymentRequest);
-  if (!decoded) {
-    logger.warn("history.timeline.mintExpired.decodeFailed", {
-      paymentRequestLength: historyEntry.paymentRequest.length,
-    });
-    return false;
+  let expiresAt = invoiceExpiresAt.get(historyEntry.paymentRequest);
+  if (expiresAt === undefined) {
+    const decoded = decodeBolt11Invoice(historyEntry.paymentRequest);
+    if (!decoded) {
+      logger.warn("history.timeline.mintExpired.decodeFailed", {
+        paymentRequestLength: historyEntry.paymentRequest.length,
+      });
+      return false;
+    }
+    const expirySec = decoded.expirySec ?? 3600;
+    const timestampSec = decoded.timestampSec ?? 0;
+    expiresAt = (timestampSec + expirySec) * 1000;
+    if (invoiceExpiresAt.size >= INVOICE_EXPIRY_CACHE_MAX) {
+      invoiceExpiresAt.clear();
+    }
+    invoiceExpiresAt.set(historyEntry.paymentRequest, expiresAt);
   }
-
-  const expirySec = decoded.expirySec ?? 3600;
-  const timestampSec = decoded.timestampSec ?? 0;
-  const expiresAt = (timestampSec + expirySec) * 1000;
 
   return (currentTimeMs ?? Date.now()) > expiresAt;
 }

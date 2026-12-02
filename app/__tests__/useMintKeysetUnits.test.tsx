@@ -39,6 +39,7 @@ jest.mock('@/shared/lib/cashu/managerInternals', () => ({
 }));
 jest.mock('@/shared/lib/cashu/recoverySuppression', () => ({
   deferWhileRecovering: () => false,
+  withdrawDeferred: () => false,
 }));
 jest.mock('@/shared/lib/logger', () => ({
   walletLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn() },

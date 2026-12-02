@@ -234,7 +234,7 @@ exports[`Design System component inventory tracks the complete reusable componen
     "shared/ui/primitives/PressableFeedback.tsx",
     "shared/ui/primitives/QrMatrix.tsx",
     "shared/ui/primitives/Slider.tsx",
-    "shared/ui/primitives/View/Stack.tsx",
+    "shared/ui/primitives/View/render.tsx",
   ],
   "total": 230,
 }

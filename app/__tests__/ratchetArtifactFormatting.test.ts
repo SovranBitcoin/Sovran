@@ -32,6 +32,7 @@ const ARTIFACTS: { file: string; writer: string; pathConst: string }[] = [
     pathConst: 'BASELINE_PATH',
   },
   { file: 'styling-budget.json', writer: 'check-styling.mjs', pathConst: 'BUDGET_FILE' },
+  { file: 'host-imports-budget.json', writer: 'check-host-imports.mjs', pathConst: 'BUDGET_FILE' },
 ];
 
 describe('ratcheted artifacts', () => {

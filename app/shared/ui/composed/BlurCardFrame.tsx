@@ -2,7 +2,6 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 import { withAlpha } from '@/shared/lib/color';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Log } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useCapabilities } from '@/shared/ui/capability';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -57,15 +56,15 @@ export function BlurCardFrame({ accentColor, children, variant = 'diagonal' }: B
 
   if (!frostedSurface) {
     return (
-      <Log name="BlurCardFrame">
+      <>
         <View style={[StyleSheet.absoluteFill, { backgroundColor: flatSurface }]} />
         {children}
-      </Log>
+      </>
     );
   }
 
   return (
-    <Log name="BlurCardFrame">
+    <>
       {/* Base blur background */}
       <View blur style={StyleSheet.absoluteFill} />
 
@@ -131,7 +130,7 @@ export function BlurCardFrame({ accentColor, children, variant = 'diagonal' }: B
       )}
 
       {children}
-    </Log>
+    </>
   );
 }
 

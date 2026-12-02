@@ -4,6 +4,7 @@ import { addBLEPrivateMessageListener, beginBLEBackgroundTask } from 'bitchat-mo
 
 import { useNutDropAutoRedeem } from '@/features/nearPay/hooks/useNutDropAutoRedeem';
 import { drainNutDropRedeemQueue } from '@/features/nearPay/lib/nutDropAutoRedeem';
+import { extractCashuToken } from '@/shared/ui/composed/chat/extractCashuToken';
 
 jest.mock('bitchat-module', () => ({
   addBLEPrivateMessageListener: jest.fn(() => ({ remove: jest.fn() })),
@@ -40,7 +41,7 @@ jest.mock('@/shared/stores/profile/nutDropRedeemQueueStore', () => ({
   useNutDropRedeemQueueStore: { getState: () => ({ enqueue: () => true }) },
 }));
 jest.mock('@/shared/ui/composed/chat/extractCashuToken', () => ({
-  extractCashuToken: () => 'cashuBfixture',
+  extractCashuToken: jest.fn(() => 'cashuBfixture'),
 }));
 
 const drain = jest.mocked(drainNutDropRedeemQueue);
@@ -86,5 +87,23 @@ describe('useNutDropAutoRedeem fire-and-forget drains', () => {
     await flush();
     expect(drain).toHaveBeenCalledTimes(1);
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('scans only chat-shaped messages for a token, not Sovran protocol messages', async () => {
+    drain.mockResolvedValue(undefined);
+    jest.spyOn(AppState, 'currentState', 'get').mockReturnValue('active');
+    renderHook(() => useNutDropAutoRedeem());
+    await flush();
+    drain.mockClear();
+    const onMessage = jest.mocked(addBLEPrivateMessageListener).mock.calls[0][0];
+    const event = { id: 'm', peerID: 'peer', sender: 's', timestamp: 0, isOwn: false };
+    jest.mocked(extractCashuToken).mockClear();
+    onMessage({ ...event, content: 'sovran:nearby:1:{"capability":true}' });
+    expect(extractCashuToken).not.toHaveBeenCalled();
+    expect(drain).not.toHaveBeenCalled();
+    onMessage({ ...event, content: 'cashuBfixture' });
+    expect(extractCashuToken).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(drain).toHaveBeenCalledTimes(1);
   });
 });

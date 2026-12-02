@@ -12,7 +12,7 @@ import {
 import { View } from '@/shared/ui/primitives/View/View';
 import { PAYMENT_QR_PADDING, PaymentQRCodePlaceholder } from '@/shared/ui/composed/QRCodeFrame';
 import { copyToClipboard, type CopyTarget } from '@/shared/lib/popup';
-import { Log, paymentLog } from '@/shared/lib/logger';
+import { paymentLog } from '@/shared/lib/logger';
 
 import {
   ANIMATE_THRESHOLD,
@@ -145,7 +145,7 @@ export function PaymentInfo({
     );
 
   return (
-    <Log name="PaymentInfo">
+    <>
       <View>
         {/* Explicit 1×1 accessibility probe carrying the payment value.
             A hidden Text child keeps its label on iOS but can lose its
@@ -205,6 +205,6 @@ export function PaymentInfo({
           </View>
         )}
       </View>
-    </Log>
+    </>
   );
 }

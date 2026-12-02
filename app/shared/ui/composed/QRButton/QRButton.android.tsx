@@ -3,7 +3,6 @@ import { StyleSheet } from 'react-native';
 import { SquircleView } from '@/shared/ui/primitives/SquircleView';
 import Animated from 'react-native-reanimated';
 
-import { Log } from '@/shared/lib/logger';
 import { Pressable } from '@/shared/ui/primitives/Pressable';
 import { DEFAULT_SIZE, useQRButtonAnchor, useQRButtonChrome } from './QRButton.shared';
 import type { QRButtonProps } from './QRButton.shared';
@@ -26,7 +25,7 @@ export function QRButton(props: QRButtonProps): React.ReactElement {
   const publishAnchor = useQRButtonAnchor(animatedRef, borderRadius);
 
   return (
-    <Log name="QRButton">
+    <>
       <Animated.View
         ref={animatedRef}
         onLayout={publishAnchor}
@@ -51,7 +50,7 @@ export function QRButton(props: QRButtonProps): React.ReactElement {
           </Pressable>
         </Animated.View>
       </Animated.View>
-    </Log>
+    </>
   );
 }
 

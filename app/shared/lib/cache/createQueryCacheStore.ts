@@ -184,7 +184,7 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
             afterCount: trimmed.remaining,
           });
         }
-        storeLog.debug('query_cache.entry.set', {
+        storeLog.debug('query_cache.entry.set', () => ({
           ...logCtx,
           ...keyMeta(key),
           beforeCount: Object.keys(state.byKey).length,
@@ -193,19 +193,19 @@ export function createQueryCacheStore<TData>(opts: QueryCacheStoreOptions): Quer
           viewerKeyLength: meta.viewerKey.length,
           hasCursor: !!meta.cursor,
           dataKind: Array.isArray(data) ? 'array' : typeof data,
-        });
+        }));
         return { byKey: next };
       });
     },
     removeEntry: (key) =>
       set((state) => {
         const existed = !!state.byKey[key];
-        storeLog.debug('query_cache.entry.remove', {
+        storeLog.debug('query_cache.entry.remove', () => ({
           ...logCtx,
           ...keyMeta(key),
           existed,
           beforeCount: Object.keys(state.byKey).length,
-        });
+        }));
         if (!state.byKey[key]) return state;
         const next = { ...state.byKey };
         delete next[key];

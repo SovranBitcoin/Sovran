@@ -91,53 +91,54 @@ interface StylePaint {
   readonly track: string;
 }
 
+function paintFor(style: AppStyle, foreground: string, canvas: string): StylePaint {
+  const step = (strength: number) => blend(canvas, foreground, strength);
+
+  // One separation mechanism per style, never two.
+  const outlined = style.surface === 'outline';
+  const bare = style.surface === 'flat';
+  const stroke: ViewStyle = { borderColor: step(STRENGTH.stroke), borderWidth: 1 };
+
+  const card: ViewStyle = {
+    borderCurve: 'continuous',
+    borderRadius: bare ? 0 : style.radius.card,
+    overflow: 'hidden',
+    ...(bare ? null : outlined ? stroke : { backgroundColor: step(STRENGTH.surface) }),
+  };
+
+  const controlFrame: ViewStyle = { borderCurve: 'continuous', overflow: 'hidden' };
+
+  return {
+    style,
+    canvas,
+    text: {
+      primary: foreground,
+      secondary: tone(foreground, TEXT.secondary),
+      tertiary: tone(foreground, TEXT.tertiary),
+    },
+    divider: step(STRENGTH.divider),
+    card,
+    cardIsBare: bare,
+    primary: {
+      // The primary action: the foreground as the fill, the canvas as the ink.
+      container: { ...controlFrame, backgroundColor: foreground },
+      content: canvas,
+    },
+    secondary: {
+      container: outlined
+        ? { ...controlFrame, ...stroke }
+        : { ...controlFrame, backgroundColor: step(STRENGTH.control) },
+      content: foreground,
+    },
+    chipFill: outlined ? 'transparent' : step(STRENGTH.control),
+    track: step(STRENGTH.stroke),
+  };
+}
+
 export function useStylePaint(): StylePaint {
   const style = useAppStyle();
   const [foreground, canvas] = useThemeColor(['foreground', 'surface'] as const);
-
-  return useMemo(() => {
-    const step = (strength: number) => blend(canvas, foreground, strength);
-
-    // One separation mechanism per style, never two.
-    const outlined = style.surface === 'outline';
-    const bare = style.surface === 'flat';
-    const stroke: ViewStyle = { borderColor: step(STRENGTH.stroke), borderWidth: 1 };
-
-    const card: ViewStyle = {
-      borderCurve: 'continuous',
-      borderRadius: bare ? 0 : style.radius.card,
-      overflow: 'hidden',
-      ...(bare ? null : outlined ? stroke : { backgroundColor: step(STRENGTH.surface) }),
-    };
-
-    const controlFrame: ViewStyle = { borderCurve: 'continuous', overflow: 'hidden' };
-
-    return {
-      style,
-      canvas,
-      text: {
-        primary: foreground,
-        secondary: tone(foreground, TEXT.secondary),
-        tertiary: tone(foreground, TEXT.tertiary),
-      },
-      divider: step(STRENGTH.divider),
-      card,
-      cardIsBare: bare,
-      primary: {
-        // The primary action: the foreground as the fill, the canvas as the ink.
-        container: { ...controlFrame, backgroundColor: foreground },
-        content: canvas,
-      },
-      secondary: {
-        container: outlined
-          ? { ...controlFrame, ...stroke }
-          : { ...controlFrame, backgroundColor: step(STRENGTH.control) },
-        content: foreground,
-      },
-      chipFill: outlined ? 'transparent' : step(STRENGTH.control),
-      track: step(STRENGTH.stroke),
-    };
-  }, [style, foreground, canvas]);
+  return useMemo(() => paintFor(style, foreground, canvas), [style, foreground, canvas]);
 }
 
 /**
@@ -151,21 +152,28 @@ export function useStylePaint(): StylePaint {
  * other style gets its single separation mechanism.
  */
 export function useControlChrome(): ViewStyle {
-  const paint = useStylePaint();
-  const [surfaceSecondary, muted] = useThemeColor(['surface-secondary', 'muted'] as const);
+  const style = useAppStyle();
+  // One lookup for both groups: the paint is only built for a style that is not glass.
+  const [surfaceSecondary, muted, foreground, canvas] = useThemeColor([
+    'surface-secondary',
+    'muted',
+    'foreground',
+    'surface',
+  ] as const);
   return useMemo(() => {
-    if (paint.style.surface === 'glass') {
+    if (style.surface === 'glass') {
       return {
         backgroundColor: surfaceSecondary,
         borderColor: withAlpha(muted, 0.3),
         borderWidth: 1,
       };
     }
-    const { backgroundColor, borderColor, borderWidth } = paint.secondary.container;
+    const { backgroundColor, borderColor, borderWidth } = paintFor(style, foreground, canvas)
+      .secondary.container;
     return {
       backgroundColor: backgroundColor ?? 'transparent',
       borderColor: borderColor ?? 'transparent',
       borderWidth: borderWidth ?? 0,
     };
-  }, [paint, surfaceSecondary, muted]);
+  }, [style, surfaceSecondary, muted, foreground, canvas]);
 }

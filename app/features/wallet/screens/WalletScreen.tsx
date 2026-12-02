@@ -16,7 +16,7 @@ import { hasFeature } from '@/shared/config/features';
 import { BitcoinNearYou } from '@/features/wallet/components/BitcoinNearYou';
 import { BootEntrance } from '@/shared/ui/composed/BootEntrance';
 import { setQRButtonFrame } from '@/shared/lib/qrButtonAnchor';
-import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useHeaderHeight } from '@/navigation/headerLayout';
 import { LayoutDebugWrapper } from '@/shared/ui/composed/LayoutDebugWrapper';
 import { HomeTop } from '@/features/wallet/home/HomeLayouts';
 import type { HomeActions } from '@/features/wallet/home/types';

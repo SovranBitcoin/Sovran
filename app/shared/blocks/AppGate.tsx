@@ -12,7 +12,7 @@ import { hasCurrentLegalAcceptance } from '@/shared/lib/legal/legalDocuments';
 import { TermsAndConditionsScreen } from '@/features/onboarding/screens/TermsAndConditionsScreen';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import OnboardingScreen from '@/features/onboarding/components/OnboardingScreen';
-import { log, Log, initLog, useInitMount, useLifecycleLogger } from '@/shared/lib/logger';
+import { log, initLog, useInitMount, useLifecycleLogger } from '@/shared/lib/logger';
 import { retrieveMnemonic } from '@/shared/lib/nostr/secureStorage';
 import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleStore';
 import { isRestoreAsked, needsRestoreDecision } from '@/shared/stores/global/walletRestorePhase';
@@ -150,7 +150,7 @@ const AppGate: React.FC<AppGateProps> = ({ children }) => {
   if (!isTermsAccepted) {
     log.debug('gate.app.blocked', { reason: 'terms_not_accepted' });
     return (
-      <Log name="AppGate">
+      <>
         <InsteadOfWallet>
           <TermsAndConditionsScreen
             onClose={() => {
@@ -159,7 +159,7 @@ const AppGate: React.FC<AppGateProps> = ({ children }) => {
             }}
           />
         </InsteadOfWallet>
-      </Log>
+      </>
     );
   }
 
@@ -179,7 +179,7 @@ const AppGate: React.FC<AppGateProps> = ({ children }) => {
     } else {
       log.debug('gate.app.blocked', { reason: 'onboarding_not_seen' });
       return (
-        <Log name="AppGate">
+        <>
           <InsteadOfWallet>
             <OnboardingScreen
               onComplete={() => {
@@ -188,7 +188,7 @@ const AppGate: React.FC<AppGateProps> = ({ children }) => {
               }}
             />
           </InsteadOfWallet>
-        </Log>
+        </>
       );
     }
   }
@@ -199,9 +199,9 @@ const AppGate: React.FC<AppGateProps> = ({ children }) => {
   }
 
   return (
-    <Log name="AppGate">
+    <>
       <RestoreGate>{children}</RestoreGate>
-    </Log>
+    </>
   );
 };
 

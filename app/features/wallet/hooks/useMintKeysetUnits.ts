@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useManager, useMints } from '@cashu/coco-react';
 
 import { getMintKeysetUnits } from '@/shared/lib/cashu/managerInternals';
-import { deferWhileRecovering } from '@/shared/lib/cashu/recoverySuppression';
+import { deferWhileRecovering, withdrawDeferred } from '@/shared/lib/cashu/recoverySuppression';
 import { walletLog } from '@/shared/lib/logger';
 
 /**
@@ -34,6 +34,10 @@ export function useMintKeysetUnits(): Record<string, string[] | undefined> {
   const manager = useManager();
   const { trustedMints } = useMints();
   const [unitsByMint, setUnitsByMint] = useState<Record<string, string[] | undefined>>({});
+  // One held reload per holder: a shared key would keep only the last holder's.
+  const deferKey = `mint-keyset-units:${useId()}`;
+  // A reload this holder had deferred when its effect last ended.
+  const owedReload = useRef(false);
 
   useEffect(() => {
     if (!manager) return;
@@ -82,22 +86,26 @@ export function useMintKeysetUnits(): Record<string, string[] | undefined> {
     };
 
     void load();
+    // The effect re-ran mid-recovery: the held reload read the old mint list.
+    if (owedReload.current) deferWhileRecovering(deferKey, () => void load());
+    owedReload.current = false;
     // Keyset rows change when coco adds/refreshes a mint — re-read then.
     // During recovery these fire per mint while `trustedMints` is still
     // growing, and each reload re-reads (and JSON-parses) every mint's
     // keysets, so hold them for one pass at the end instead.
     const reload = () => {
-      if (deferWhileRecovering('mint-keyset-units', () => void load())) return;
+      if (deferWhileRecovering(deferKey, () => void load())) return;
       void load();
     };
     const offAdded = manager.on('mint:added', reload);
     const offUpdated = manager.on('mint:updated', reload);
     return () => {
       cancelled = true;
+      owedReload.current = withdrawDeferred(deferKey);
       offAdded();
       offUpdated();
     };
-  }, [manager, trustedMints]);
+  }, [manager, trustedMints, deferKey]);
 
   return unitsByMint;
 }

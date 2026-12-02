@@ -25,10 +25,6 @@
  *      (caps, props) => props.liquid && caps.liquidGlass ? Liquid : Flat);
  *    ```
  *
- * The wrapper auto-attaches `<Log name={name}>` so the logs still show
- * which surface rendered. Variant components MUST NOT include their own
- * `<Log>` (would double-nest).
- *
  * Discipline rule: only use `defineVariants` when the component has ≥2 real
  * visual paths. Single-axis components should call `useCapabilities()` and
  * branch inline (see `shared/ui/primitives/View/View.tsx`).
@@ -56,8 +52,6 @@
  */
 
 import React from 'react';
-
-import { Log } from '@/shared/lib/logger';
 
 import { useCapabilities } from './index';
 import type { Capabilities } from './types';
@@ -88,11 +82,7 @@ export function defineVariants<P extends object>(
       typeof variantsOrPick === 'function'
         ? variantsOrPick(caps, props)
         : pickFromThreeWay(variantsOrPick, caps);
-    return (
-      <Log name={name}>
-        <Picked {...props} />
-      </Log>
-    );
+    return <Picked {...props} />;
   };
   Component.displayName = `Variants(${name})`;
   return Component;

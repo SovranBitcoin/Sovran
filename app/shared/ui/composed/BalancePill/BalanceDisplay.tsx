@@ -4,7 +4,6 @@ import type { SharedValue } from 'react-native-reanimated';
 
 import Icon from '@/assets/icons';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { Log } from '@/shared/lib/logger';
 import { AmountFormatter } from '@/shared/ui/composed/AmountFormatter';
 import { Avatar } from '@/shared/ui/primitives/Avatar';
 import { Text } from '@/shared/ui/primitives/Text';
@@ -107,7 +106,7 @@ const BalanceDisplay: React.FC<BalanceDisplayProps> = ({
   const still = loadingProgress !== undefined;
 
   return (
-    <Log name="BalanceDisplay">
+    <>
       <HStack
         align="center"
         justify="space-between"
@@ -197,7 +196,7 @@ const BalanceDisplay: React.FC<BalanceDisplayProps> = ({
           <Icon name="fluent:chevron-down-12-filled" size={12} color={foreground} />
         </View>
       </HStack>
-    </Log>
+    </>
   );
 };
 

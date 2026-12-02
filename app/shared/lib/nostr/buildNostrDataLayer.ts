@@ -77,9 +77,31 @@ function assembleLayer(config: TierConfig): facade.NostrDataLayer | null {
   return facade.createNostrDataLayer({ tiers });
 }
 
+/** The tiers a layer was built from, copied so a later edit of the source cannot hide a change. */
+function snapshotTiers(config: TierConfig) {
+  return {
+    primalEnabled: config.primal.enabled,
+    primalUrls: [...config.primal.urls],
+    relayEnabled: config.relay.enabled,
+    relays: [...config.relay.relays],
+  };
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
+function sameTiers(held: ReturnType<typeof snapshotTiers>, config: TierConfig): boolean {
+  return (
+    held.primalEnabled === config.primal.enabled &&
+    held.relayEnabled === config.relay.enabled &&
+    sameList(held.primalUrls, config.primal.urls) &&
+    sameList(held.relays, config.relay.relays)
+  );
+}
+
 type LayerMemo = {
   layer: facade.NostrDataLayer;
-  configKey: string;
+  tiers: ReturnType<typeof snapshotTiers>;
   pubkey: string | undefined;
   /**
    * Removes the profile-cache write-behind listener. `write` saves a pending
@@ -281,10 +303,9 @@ function seedOwnProfile(layer: facade.NostrDataLayer): void {
 export function buildNostrDataLayer(): facade.NostrDataLayer | null {
   bridgeNostrLoggerOnce();
   const config = getNostrTierConfig();
-  const configKey = JSON.stringify(config);
   const pubkey = activePubkey();
 
-  if (memo && memo.configKey === configKey && memo.pubkey === pubkey) return memo.layer;
+  if (memo && memo.pubkey === pubkey && sameTiers(memo.tiers, config)) return memo.layer;
 
   // A tier toggle keeps the account, so its pending snapshot is saved. A
   // different pubkey means the mirror now belongs to someone else.
@@ -302,7 +323,7 @@ export function buildNostrDataLayer(): facade.NostrDataLayer | null {
     seedOwnProfile(layer);
     // Seeds from the saved mirror now if it has been read, else when it is.
     const teardownPersistence = startProfilePersistence(layer, pubkey);
-    memo = { layer, configKey, pubkey, teardownPersistence };
+    memo = { layer, tiers: snapshotTiers(config), pubkey, teardownPersistence };
   } else {
     memo = null;
   }

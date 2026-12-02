@@ -1,5 +1,6 @@
 import { accountUnitLabel } from 'wallet';
 import { useState, useMemo, useEffect } from 'react';
+import { useShallow } from 'zustand/shallow';
 import type { ViewToken } from 'react-native';
 import { Platform, TextInput, useWindowDimensions } from 'react-native';
 import { usePreventRemove } from 'expo-router/react-navigation';
@@ -144,6 +145,43 @@ function adaptSearchResult(
     reviewCount: result.review_count,
     ...(result.liveness ? { serverStatus: result.liveness } : {}),
   };
+}
+
+/** The saved fields a discovery row shows (`adaptSearchResult`, `selectMintAudit`). */
+const ROW_PROFILE_FIELDS = [
+  'contactFollowers',
+  'contactReputation',
+  'auditSource',
+  'auditState',
+  'nMints',
+  'nMelts',
+  'nErrors',
+  'avgLatencyMs',
+  'auditData',
+] as const;
+
+/**
+ * The saved metadata the listed rows show, by normalized url. Selected as a flat
+ * list of those fields only, so a write to anything else — a liveness probe, a
+ * review read, an unlisted mint — leaves it, and so every row, as it was.
+ */
+function useRowProfiles(results: readonly MintSearchRow[]): Record<string, MintMetadataEntry> {
+  const keys = results.map((r) => normalizeMintUrlKey(r.url));
+  const values = useMintMetadataStore(
+    useShallow((s) =>
+      keys.flatMap((key) => {
+        const entry = ownEntry(s.byMintUrl, key);
+        return ROW_PROFILE_FIELDS.map((field) => entry?.[field]);
+      })
+    )
+  );
+  const width = ROW_PROFILE_FIELDS.length;
+  return Object.fromEntries(
+    keys.map((key, i) => [
+      key,
+      Object.fromEntries(ROW_PROFILE_FIELDS.map((field, j) => [field, values[i * width + j]])),
+    ])
+  );
 }
 
 // Fallback search header for Android with validation state
@@ -377,7 +415,7 @@ export function MintAddScreen() {
   const { mints: knownMints } = useMintManagement();
 
   // Rows re-project as operator profiles resolved by `useMintProfiles` land here.
-  const metadataByUrl = useMintMetadataStore((s) => s.byMintUrl);
+  const metadataByUrl = useRowProfiles(searchResults);
 
   // Adapt server results to display format, filter out already-known mints.
   // Manual memo: the compute log below should fire once per input change.

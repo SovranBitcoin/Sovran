@@ -49,6 +49,14 @@ export function deferWhileRecovering(key: string, flush: () => void): boolean {
   return true;
 }
 
+/**
+ * Take back a deferred refresh, for a subscriber that is going away or whose
+ * callback has gone stale. Returns whether one was held.
+ */
+export function withdrawDeferred(key: string): boolean {
+  return pending.delete(key);
+}
+
 /** Returns an end callback that can only flush this run's deferred refreshes. */
 export function beginRecoverySuppression(): () => void {
   const token = Symbol();

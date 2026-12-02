@@ -144,9 +144,16 @@ function resolveFontFamily(props: CustomTextProps): string {
   return getOxygenFamily(props);
 }
 
-export function UntranslatedText({ size = 14, italic = false, ...props }: CustomTextProps) {
-  const foreground = useThemeColor('foreground');
-  const { style, children, ...otherProps } = props;
+/**
+ * The one place a text is drawn. `Text` and `UntranslatedText` call it with the
+ * theme colour they read, so either is a single component over the host text.
+ */
+function renderText(
+  foreground: string,
+  { size = 14, italic = false, ...props }: CustomTextProps,
+  children: React.ReactNode
+) {
+  const { style, children: _children, ...otherProps } = props;
 
   const fontFamily = resolveFontFamily(props);
 
@@ -179,6 +186,10 @@ export function UntranslatedText({ size = 14, italic = false, ...props }: Custom
   );
 }
 
+export function UntranslatedText(props: CustomTextProps) {
+  return renderText(useThemeColor('foreground'), props, props.children);
+}
+
 /**
  * Primary text component. Defaults to Oxygen (Light / Regular / Bold).
  * Pass `overpass` for balance / amount / monetary displays.
@@ -192,44 +203,32 @@ export function UntranslatedText({ size = 14, italic = false, ...props }: Custom
  * Pass `placeholder` to size the loading bar when children / fallback are
  * unavailable (e.g. `placeholder="Username"` ≈ name-length bar).
  */
-export function Text({ loading, size = 14, italic = false, ...props }: CustomTextProps) {
-  const { children, placeholder, fallback, ...otherProps } = props;
+export function Text({ loading, placeholder, fallback, ...props }: CustomTextProps) {
   const foreground = useThemeColor('foreground');
-  // Skeleton fill — kept low-opacity so a list of placeholders reads as
-  // ambient "stuff is loading" rather than a row of bold rectangles. The
-  // foreground color (theme-aware) ensures it remains visible on any
-  // background tint.
-  const loadingColor = withAlpha(foreground, 0.07);
+  const { children } = props;
 
   if (loading) {
+    const { size = 14, italic = false, children: _children, ...textProps } = props;
     return (
       <TextLoadingPlaceholder
         size={size}
         italic={italic}
         placeholder={placeholder}
         fallback={fallback}
-        loadingColor={loadingColor}
-        textProps={otherProps}>
+        // Skeleton fill — kept low-opacity so a list of placeholders reads as
+        // ambient "stuff is loading" rather than a row of bold rectangles. The
+        // foreground color (theme-aware) ensures it remains visible on any
+        // background tint.
+        loadingColor={withAlpha(foreground, 0.07)}
+        textProps={textProps}>
         {children}
       </TextLoadingPlaceholder>
     );
   }
 
-  if (children == null && fallback != null) {
-    // Fallback rendered as a child of UntranslatedText so it inherits the
-    // same font family / size / weight / color as content would have.
-    return (
-      <UntranslatedText size={size} italic={italic} {...otherProps}>
-        {fallback}
-      </UntranslatedText>
-    );
-  }
-
-  return (
-    <UntranslatedText size={size} italic={italic} {...otherProps}>
-      {children}
-    </UntranslatedText>
-  );
+  // The fallback is drawn exactly as content would be, so swapping to real
+  // content produces no visual jump.
+  return renderText(foreground, props, children == null && fallback != null ? fallback : children);
 }
 
 type TextLoadingPlaceholderProps = {

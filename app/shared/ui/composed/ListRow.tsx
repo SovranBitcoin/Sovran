@@ -31,7 +31,6 @@ import { Avatar, AvatarState } from '@/shared/ui/primitives/Avatar';
 import { Text } from '@/shared/ui/primitives/Text';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { VStack } from '@/shared/ui/primitives/View/VStack';
-import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useStylePaint } from '@/shared/styles/appStyle';
 import Icon from 'assets/icons';
 
@@ -176,8 +175,8 @@ export function ListRow({
   accessibilityLabel,
   accessibilityHint,
 }: ListRowProps) {
-  const foreground = useThemeColor('foreground');
   const paint = useStylePaint();
+  const foreground = paint.text.primary;
   // The row's inset is the screen gutter, so a row's leading visual sits on
   // the same line as the header control and the heading above it.
   const paddingHorizontal = paddingHorizontalProp ?? paint.style.space.gutter;

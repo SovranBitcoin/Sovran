@@ -61,22 +61,17 @@ function getFormatter(unit: string): Intl.NumberFormat {
 
 /** Exchange rate relative to BTC. Falls back to hardcoded estimates if pricelist is empty. */
 function getRate(unit: string): number {
+  if (unit === 'btc') return 1;
+  if (unit === 'sats') return 100_000_000;
   const pricelist = usePricelistStore.getState().pricelist;
-  const rates: Record<string, number> = {
-    btc: 1,
-    sats: 100_000_000,
-    ...Object.fromEntries(
-      FIAT_UNITS.map((fiat) => [fiat, pricelist?.[fiat]?.btc ?? FALLBACK_BTC_PRICE[fiat]])
-    ),
-  };
-  // Render-hot path (every displayed amount) — log only the anomalous case.
-  // `unit` can be a mint-supplied string: own keys only, so `constructor`
-  // cannot resolve to an inherited function.
-  if (!Object.hasOwn(rates, unit)) {
-    cashuLog.warn('currency.rate.unknown_unit', { unit, hasPricelist: !!pricelist });
-    return 1;
-  }
-  return rates[unit];
+  // Render-hot path (every displayed amount): a lookup, no table built per call.
+  // `unit` can be a mint-supplied string, so it must match a fiat unit exactly:
+  // `constructor` cannot resolve to an inherited function.
+  const fiat = FIAT_UNITS.find((candidate) => candidate === unit);
+  if (fiat) return pricelist?.[fiat]?.btc ?? FALLBACK_BTC_PRICE[fiat];
+  // Log only the anomalous case.
+  cashuLog.warn('currency.rate.unknown_unit', { unit, hasPricelist: !!pricelist });
+  return 1;
 }
 
 export function formatAmount(input: AmountWithUnit, options: FormatAmountOptions = {}): string {

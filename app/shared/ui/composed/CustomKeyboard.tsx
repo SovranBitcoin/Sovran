@@ -2,7 +2,6 @@ import React, { memo } from 'react';
 
 import Icon from 'assets/icons';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
-import { Log } from '@/shared/lib/logger';
 import { useCapabilities } from '@/shared/ui/capability';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -69,7 +68,7 @@ const CustomKeyboard: React.FC<CustomKeyboardProps> = ({
   const Key = useCapabilities().liquidGlass ? KeypadGlassKey : KeypadKey;
 
   return (
-    <Log name="CustomKeyboard">
+    <>
       <View className={loading ? 'flex-row gap-2 opacity-50' : 'flex-row gap-2'}>
         <View className="flex-[3] gap-2">
           {rows.map((row) => (
@@ -118,7 +117,7 @@ const CustomKeyboard: React.FC<CustomKeyboardProps> = ({
           ))}
         </View>
       </View>
-    </Log>
+    </>
   );
 };
 

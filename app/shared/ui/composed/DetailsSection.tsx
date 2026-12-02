@@ -2,7 +2,6 @@ import { useEffect, useId } from 'react';
 import { View } from 'react-native';
 import Icon from 'assets/icons';
 
-import { Log } from '@/shared/lib/logger';
 import { useStylePaint } from '@/shared/styles/appStyle';
 import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 import { useLatestRef } from '@/shared/hooks/useLatestRef';
@@ -94,16 +93,16 @@ export function DetailsSection({
 
   if (initialExpanded) {
     return (
-      <Log name="DetailsSection">
+      <>
         <View style={{ paddingHorizontal: paint.style.space.gutter }}>
           <DetailsTable items={rows} />
         </View>
-      </Log>
+      </>
     );
   }
 
   return (
-    <Log name="DetailsSection">
+    <>
       {trigger === 'inline' ? (
         <Pressable
           onPress={present}
@@ -122,6 +121,6 @@ export function DetailsSection({
           <Icon name="mdi:chevron-right" color={paint.text.tertiary} size={20} />
         </Pressable>
       ) : null}
-    </Log>
+    </>
   );
 }

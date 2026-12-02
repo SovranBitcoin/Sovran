@@ -205,6 +205,28 @@ describe('Add Mint rows', () => {
     expect(shownRows()[0]!.audit).toEqual(expect.objectContaining({ totalOps: 50 }));
   });
 
+  it('keeps the rows it handed the list when a write touches nothing a row shows', async () => {
+    seedMetadata({ contactFollowers: 120 });
+    await render();
+    const before = shownRows();
+
+    // A liveness probe for this mint, and a write for a mint that is not listed.
+    act(() => {
+      useMintMetadataStore.setState((s) => ({
+        byMintUrl: {
+          ...s.byMintUrl,
+          [normalizeMintUrlKey(URL)]: {
+            ...s.byMintUrl[normalizeMintUrlKey(URL)],
+            livenessAt: 1,
+          },
+          'other.example': { contactFollowers: 5 },
+        },
+      }));
+    });
+
+    expect(shownRows()).toBe(before);
+  });
+
   it('names a row by its url domain when discovery gives no name', async () => {
     mockResults = [row({ name: '', info: {} })];
     await render();

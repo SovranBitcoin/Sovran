@@ -111,6 +111,13 @@ type StringTuple<N extends number, A extends string[] = []> = A['length'] extend
 const FALLBACK_VAR = '--color-foreground';
 const FALLBACK_COLOR = '#8E8E93';
 
+/**
+ * The variable list for each request, built once. Uniwind re-runs an effect
+ * whenever it is handed a new list, so a fresh one per render made every themed
+ * component redo that work on every render. Last in each list is the fallback.
+ */
+const VARIABLES = new Map<string, string[]>();
+
 export function useThemeColor(token: ColorToken): string;
 export function useThemeColor<T extends readonly [ColorToken, ...ColorToken[]]>(
   tokens: T
@@ -118,28 +125,33 @@ export function useThemeColor<T extends readonly [ColorToken, ...ColorToken[]]>(
 export function useThemeColor(tokens: ColorToken[]): string[];
 export function useThemeColor(token: ColorToken | ColorToken[]): string | string[] {
   const isArray = Array.isArray(token);
-  const requested = isArray ? token : [token as ColorToken];
-  const vars = requested.map((t) => `--color-${t}`);
+  const key = isArray ? token.join(' ') : token;
+  let vars = VARIABLES.get(key);
+  if (!vars) {
+    vars = [...(isArray ? token : [token]).map((t) => `--color-${t}`), FALLBACK_VAR];
+    VARIABLES.set(key, vars);
+  }
 
-  const resolved = useCSSVariable([...vars, FALLBACK_VAR]);
-  const fallback = resolved[vars.length];
+  const resolved = useCSSVariable(vars);
+  const count = vars.length - 1;
+  const fallback = resolved[count];
   const foreground =
     typeof fallback === 'string' && fallback.length > 0 ? fallback : FALLBACK_COLOR;
 
-  const colors: string[] = vars.map((_, index) => {
+  const colorAt = (index: number): string => {
     const value = resolved[index];
     if (typeof value === 'string' && value.length > 0) return value;
     if (typeof value === 'number') return String(value);
 
     if (__DEV__) {
       themeLog.error('theme.token.unresolved', {
-        token: requested[index],
+        token: isArray ? token[index] : token,
         variable: vars[index],
       });
     }
 
     return foreground;
-  });
+  };
 
-  return isArray ? colors : colors[0]!;
+  return isArray ? Array.from({ length: count }, (_, index) => colorAt(index)) : colorAt(0);
 }
