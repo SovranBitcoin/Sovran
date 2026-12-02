@@ -20,11 +20,15 @@ import { useColorScheme } from '@/shared/hooks/useColorScheme';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { log, Log } from '@/shared/lib/logger';
 
-const DEFAULT_LAT = 51.5074;
-const DEFAULT_LON = -0.1278;
+interface Coords {
+  latitude: number;
+  longitude: number;
+}
 
-const MOCK_LAT = 40.758;
-const MOCK_LON = -73.9855;
+/** Where the map rests while the person's place is unknown; nothing is counted as nearby it. */
+const DEFAULT_COORDS: Coords = { latitude: 51.5074, longitude: -0.1278 };
+/** One object, so a return to the wallet in mock mode is not a new place. */
+const MOCK_COORDS: Coords = { latitude: 40.758, longitude: -73.9855 };
 
 const MAP_ZOOM = 13;
 const MAP_HEIGHT = 'h-[140px]';
@@ -164,16 +168,19 @@ function MapPreview({
 /** A fix this recent is reused on a return to the wallet instead of asking the OS again. */
 const NEARBY_FIX_REUSE_MS = 10 * 60 * 1000;
 let recentNearbyFix: {
-  coords: { latitude: number; longitude: number };
+  coords: Coords;
   at: number;
   /** The permission the fix was taken under; a change of precision retires it. */
   grant: string;
 } | null = null;
 
+type NearbyPermission = 'undetermined' | 'granted' | 'denied';
+
 export async function resolveNearbyCoords(ctx: {
   isCancelled: () => boolean;
-  setPermStatus: (status: 'granted' | 'denied') => void;
-  setCoords: (coords: { latitude: number; longitude: number }) => void;
+  setPermStatus: (status: NearbyPermission) => void;
+  /** `null`: the person's place is not known. */
+  setCoords: (coords: Coords | null) => void;
 }) {
   const { isCancelled, setPermStatus, setCoords } = ctx;
   try {
@@ -184,11 +191,17 @@ export async function resolveNearbyCoords(ctx: {
     // granted there, this card picks the fix up on its next mount.
     const permission = await Location.getForegroundPermissionsAsync();
     const { status, canAskAgain } = permission;
-    // A fix taken under a permission since withdrawn or narrowed is not reused.
-    if (status !== 'granted') recentNearbyFix = null;
-    if (status !== 'granted' && canAskAgain) return;
-    if (!isCancelled()) setPermStatus(status === 'granted' ? 'granted' : 'denied');
-    if (status !== 'granted') return;
+    if (status !== 'granted') {
+      // A fix taken under a permission since withdrawn is neither reused nor
+      // left on screen.
+      recentNearbyFix = null;
+      if (!isCancelled()) {
+        setPermStatus(canAskAgain ? 'undetermined' : 'denied');
+        setCoords(null);
+      }
+      return;
+    }
+    if (!isCancelled()) setPermStatus('granted');
     const grant = JSON.stringify([permission.ios ?? null, permission.android ?? null]);
     if (recentNearbyFix && recentNearbyFix.grant !== grant) recentNearbyFix = null;
 
@@ -245,12 +258,17 @@ const NearYouCard = React.memo(function NearYouCard() {
     useShallow((s) => ({ placesCache: s.placesCache, fetchPlaces: s.fetchPlaces }))
   );
 
+  const [placesLoad, setPlacesLoad] = useState<'loading' | 'loaded' | 'failed'>('loading');
   useEffect(() => {
-    fetchPlaces().catch((err) => {
-      log.warn('bitcoin.nearby.fetch.error', {
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
-    });
+    fetchPlaces().then(
+      () => setPlacesLoad('loaded'),
+      (err: unknown) => {
+        log.warn('bitcoin.nearby.fetch.error', {
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
+        setPlacesLoad('failed');
+      }
+    );
   }, [fetchPlaces]);
 
   // Privacy: TRUE device coordinates never live in component state. The
@@ -259,15 +277,14 @@ const NearYouCard = React.memo(function NearYouCard() {
   // offset coords. Earlier this state held TRUE coords with a separate
   // `offsetCoords` derivation feeding only the camera — the markers were
   // filtered around the user's actual position, leaking it on screen.
-  const [coords, setCoords] = useState({
-    latitude: mockMode ? MOCK_LAT : DEFAULT_LAT,
-    longitude: mockMode ? MOCK_LON : DEFAULT_LON,
-  });
-  // Denial is otherwise silent (the card just keeps the London default), so
+  // Mock mode never writes this state, so leaving it shows the real place (or
+  // none) even when no fix comes back.
+  const [fixCoords, setCoords] = useState<Coords | null>(null);
+  const coords = mockMode ? MOCK_COORDS : fixCoords;
+  const shownCoords = coords ?? DEFAULT_COORDS;
+  // Denial is otherwise silent (the card just rests on the default city), so
   // the outcome of the permission request must be AX-observable for e2e.
-  const [permStatus, setPermStatus] = useState<'undetermined' | 'granted' | 'denied'>(
-    'undetermined'
-  );
+  const [permStatus, setPermStatus] = useState<NearbyPermission>('undetermined');
 
   // Runs on every return to the wallet, not once per mount: this card only
   // CHECKS permission, and the map screen is where it gets granted. The wallet
@@ -275,10 +292,7 @@ const NearYouCard = React.memo(function NearYouCard() {
   // default city on screen after the user had just allowed location.
   useFocusEffect(
     useCallback(() => {
-      if (mockMode) {
-        setCoords({ latitude: MOCK_LAT, longitude: MOCK_LON });
-        return;
-      }
+      if (mockMode) return;
 
       let cancelled = false;
 
@@ -290,7 +304,9 @@ const NearYouCard = React.memo(function NearYouCard() {
         // reference, so a fresh object on every return reset the map.
         setCoords: (next) =>
           setCoords((prev) =>
-            prev.latitude === next.latitude && prev.longitude === next.longitude ? prev : next
+            prev && next && prev.latitude === next.latitude && prev.longitude === next.longitude
+              ? prev
+              : next
           ),
       });
 
@@ -307,7 +323,7 @@ const NearYouCard = React.memo(function NearYouCard() {
     const places = readablePlaces(placesCache?.data);
     if (!places?.length) return [];
 
-    const { latitude, longitude } = coords;
+    const { latitude, longitude } = shownCoords;
     const nearby: NearbyMapMarker[] = [];
 
     for (const place of places) {
@@ -325,16 +341,21 @@ const NearYouCard = React.memo(function NearYouCard() {
     }
 
     return nearby;
-  }, [placesCache?.data, coords]);
+  }, [placesCache?.data, shownCoords]);
 
   const nearbyCount = nearbyMarkers.length;
   const totalCount = readablePlaces(placesCache?.data).length;
+  // "Nearby" only around the person's own place, and no figure before places load.
   const countLabel =
-    nearbyCount > 0
+    coords && nearbyCount > 0
       ? `${nearbyCount} nearby`
       : totalCount > 0
         ? `${totalCount.toLocaleString()} worldwide`
-        : '30,000+ locations';
+        : placesLoad === 'failed'
+          ? 'Places unavailable'
+          : placesLoad === 'loaded'
+            ? 'No places found'
+            : 'Loading places';
 
   const titleColor = withAlpha(foreground, 0.66);
 
@@ -351,8 +372,8 @@ const NearYouCard = React.memo(function NearYouCard() {
         <Surface media>
           <RNView className="z-[1]">
             <MapPreview
-              latitude={coords.latitude}
-              longitude={coords.longitude}
+              latitude={shownCoords.latitude}
+              longitude={shownCoords.longitude}
               markers={nearbyMarkers}
             />
 
