@@ -37,13 +37,12 @@ function hasMatchingMintWithBalance(
       ? ctx.trustedMintUrls
       : mints.filter((m) => ctx.trustedMintUrls.includes(m));
 
-  return candidates.some(
-    (m) =>
-      (ctx.mintBalances[m] ?? 0) >= amount &&
-      (!info?.mintsPreferred ||
-        mints.length === 0 ||
-        (ctx.mintBalances[m] ?? 0) > 0),
-  );
+  // A mint holding nothing can pay nothing: without this a request with no
+  // amount matched every trusted mint.
+  return candidates.some((m) => {
+    const balance = ctx.mintBalances[m] ?? 0;
+    return balance > 0 && balance >= amount;
+  });
 }
 
 function noTrustedMintInRequest(

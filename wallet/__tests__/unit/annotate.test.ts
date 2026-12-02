@@ -341,6 +341,54 @@ describe('payment-request preferred mints', () => {
 });
 
 
+describe('payment request with no amount', () => {
+  const option = makeOption('paymentRequest', 'creq-amountless');
+  const emptyMint = 'https://empty.example';
+  const fundedMint = 'https://funded.example';
+  const annotate = (
+    mintBalances: Record<string, number>,
+    info: { mints?: string[]; amount?: number; mintsPreferred?: boolean } = {},
+  ) =>
+    annotateOptions(
+      [option],
+      { ...WALLETS.default, trustedMintUrls: [emptyMint, fundedMint], mintBalances },
+      {
+        ...defaultDetectors,
+        getPaymentRequestInfo: () => ({ mints: [], unit: 'sat', amount: undefined, ...info }),
+      },
+    )[0];
+
+  it.each([undefined, 0])('is not payable from mints holding nothing (amount %s)', (amount) => {
+    const nothingHeld: Record<string, number>[] = [{ [emptyMint]: 0, [fundedMint]: 0 }, {}];
+    for (const balances of nothingHeld) {
+      expect(annotate(balances, { amount })).toMatchObject({
+        status: 'disabled',
+        reason: { code: 'INSUFFICIENT_BALANCE' },
+      });
+    }
+  });
+
+  it.each([false, undefined])(
+    'is not payable when the only mint the request allows holds nothing (mp=%s)',
+    (mintsPreferred) => {
+      expect(
+        annotate({ [emptyMint]: 0, [fundedMint]: 500 }, { mints: [emptyMint], mintsPreferred }),
+      ).toMatchObject({ status: 'disabled', reason: { code: 'INSUFFICIENT_BALANCE' } });
+    },
+  );
+
+  it('is payable once a mint it allows holds something', () => {
+    expect(annotate({ [emptyMint]: 0, [fundedMint]: 1 })).toMatchObject({
+      status: 'recommended',
+      reason: { code: 'PAYABLE_ECASH' },
+    });
+    expect(
+      annotate({ [emptyMint]: 0, [fundedMint]: 1 }, { mints: [fundedMint] }).status,
+    ).toBe('recommended');
+  });
+});
+
+
 it('ignores mp when no mint list is supplied', () => {
   const option = makeOption('paymentRequest', 'creq-no-list');
   const wallet = { ...WALLETS.default, mintBalances: {} };
