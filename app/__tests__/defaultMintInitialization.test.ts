@@ -62,7 +62,26 @@ describe('ensureTrustedDefaultMint', () => {
         sleep: async () => {},
       })
     ).rejects.toThrow('default mint attempt timed out after 25ms');
-    expect(mint.addMint).toHaveBeenCalledTimes(2);
+    // The retry waits on the add still running instead of starting another:
+    // two adds that both find the mint missing each save it and announce it.
+    expect(mint.addMint).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts an add that finishes while the retry waits on it, without starting another', async () => {
+    const mint = {
+      isTrustedMint: jest.fn(async () => false),
+      addMint: jest.fn(() => new Promise<unknown>((resolve) => setTimeout(() => resolve({}), 40))),
+    };
+
+    await expect(
+      ensureTrustedDefaultMint(mint, MINT, {
+        attempts: 2,
+        attemptTimeoutMs: 25,
+        sleep: async () => {},
+      })
+    ).resolves.toEqual({ status: 'added', attempts: 2 });
+    expect(mint.addMint).toHaveBeenCalledTimes(1);
+    expect(mint.isTrustedMint).toHaveBeenCalledTimes(1);
   });
 
   it('fails after the bounded attempts without trusting by fallback', async () => {
