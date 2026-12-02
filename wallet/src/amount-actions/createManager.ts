@@ -390,20 +390,22 @@ export function createAmountActionManager(
     return next;
   };
 
+  /**
+   * Hard cap: replace (never silently reject) input that exceeds the
+   * envelope max — CustomKeyboard resyncs its internal state only when its
+   * `value` prop changes, so rejection would desync the keypad. Every write
+   * of rawInput goes through here so clampedToCap always describes it.
+   */
+  function writeInput(input: string): void {
+    const cap = currentCap();
+    const clamped = cap != null && rawToMinor(input) > cap;
+    rawInput = clamped ? capToRawInput(cap) : input;
+    clampedToCap = clamped;
+  }
+
   const setInput = (input: string): void => {
     ensureUnitCurrent();
-    // Hard cap: replace (never silently reject) input that exceeds the
-    // envelope max — CustomKeyboard resyncs its internal state only when its
-    // `value` prop changes, so rejection would desync the keypad.
-    const cap = currentCap();
-    let next = input;
-    let clamped = false;
-    if (cap != null && rawToMinor(input) > cap) {
-      next = capToRawInput(cap);
-      clamped = true;
-    }
-    rawInput = next;
-    clampedToCap = clamped;
+    writeInput(input);
     notify();
   };
 
@@ -433,25 +435,24 @@ export function createAmountActionManager(
     const current = inspect();
 
     if (inputMode === 'unit') {
-      // sat → fiat: convert current sats to fiat display value
+      // sat → fiat: convert current sats to fiat display value. The cents
+      // rounding can land above the cap, so writeInput re-checks it.
       inputMode = 'fiat';
-      if (
+      writeInput(
         current.numericValue > 0 &&
-        current.displayFiat != null &&
-        current.displayFiat > 0
-      ) {
-        rawInput = fiatToRawInput(current.displayFiat);
-      } else {
-        rawInput = '';
-      }
+          current.displayFiat != null &&
+          current.displayFiat > 0
+          ? fiatToRawInput(current.displayFiat)
+          : '',
+      );
     } else {
       // fiat → sat: use the effective (possibly auto-optimized) sat amount
       inputMode = 'unit';
-      if (current.effectiveAmount.value > 0) {
-        rawInput = String(current.effectiveAmount.value);
-      } else {
-        rawInput = '';
-      }
+      writeInput(
+        current.effectiveAmount.value > 0
+          ? String(current.effectiveAmount.value)
+          : '',
+      );
     }
     notify();
   };
