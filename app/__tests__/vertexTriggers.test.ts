@@ -95,7 +95,7 @@ it('signs one stale search per normalized query and sends it directly to Vertex'
   });
 });
 
-it.each(['fresh', 'toggle', 'mock', 'budget', 'no-signer', 'cancelled'] as const)(
+it.each(['fresh', 'toggle', 'mock', 'budget', 'no-signer', 'cancelled', 'blank-query'] as const)(
   'does not sign/send when %s gates the request',
   async (gate) => {
     mockEnabled = gate !== 'toggle';
@@ -109,12 +109,14 @@ it.each(['fresh', 'toggle', 'mock', 'budget', 'no-signer', 'cancelled'] as const
     if (gate === 'cancelled') controller.abort();
     await refreshVertex({
       ...query(),
+      ...(gate === 'blank-query' ? { query: '  ' } : {}),
       stale: gate !== 'fresh',
       client: gate === 'no-signer' ? undefined : client,
       signal: controller.signal,
     });
     expect(mockSign).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
+    if (gate === 'blank-query') expect(getVertexBudgetStore(mockOwner).getState().used).toBe(0);
   }
 );
 

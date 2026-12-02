@@ -17,7 +17,7 @@ describe('Vertex request', () => {
         target,
         query: 'alice',
         limit: 7,
-      });
+      })!;
       expect(event.kind).toBe(eventKind);
       expect(event.content).toBe('');
       expect(event.created_at).toBeGreaterThanOrEqual(before);
@@ -33,4 +33,13 @@ describe('Vertex request', () => {
       expect(JSON.stringify(event)).not.toContain('personalized');
     },
   );
+
+  it.each([
+    ['a profile with no target', { kind: 'profile' } as const],
+    ['a profile with a blank target', { kind: 'profile', target: '' } as const],
+    ['a search with no query', { kind: 'search' } as const],
+    ['a search with a blank query', { kind: 'search', query: '   ' } as const],
+  ])('is not built for %s', (_what, input) => {
+    expect(buildVertexRequest(input)).toBeNull();
+  });
 });

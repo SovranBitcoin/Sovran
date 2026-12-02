@@ -213,6 +213,19 @@ export function sendDirectVertexRequest(
         return;
       }
 
+      // NIP-01: the relay refused or ended our subscription, so no answer can come.
+      // A `rate-limited:` refusal is a temporary backoff, never exhausted credits.
+      if (type === 'CLOSED' && frame[1] === subId) {
+        const msg = typeof frame[2] === 'string' && frame[2] ? frame[2] : 'closed by relay';
+        const credits = !msg.startsWith('rate-limited:') && isInsufficientCreditsMessage(msg);
+        finish({
+          ok: false,
+          reason: credits ? 'insufficient_credits' : 'rejected',
+          message: msg,
+        });
+        return;
+      }
+
       if (type !== 'EVENT' || frame[1] !== subId) return;
       const parsedEvent = RelayEventSchema.safeParse(frame[2]);
       if (!parsedEvent.success) return;
@@ -309,15 +322,15 @@ export function directVertexToProfilesEnvelope(
   const normalizedTarget = targetPubkey?.toLowerCase();
   const seen = new Set<string>();
 
-  for (const [index, entry] of response.entries.entries()) {
-    if (!seen.has(entry.pubkey)) {
-      seen.add(entry.pubkey);
-      pubkeys.push(entry.pubkey);
-    }
+  for (const entry of response.entries) {
+    // A pubkey listed twice keeps its first position and figures.
+    if (seen.has(entry.pubkey)) continue;
+    seen.add(entry.pubkey);
+    pubkeys.push(entry.pubkey);
     providers[entry.pubkey] = {
       vertex: {
         score: entry.rank,
-        rank: index + 1,
+        rank: pubkeys.length,
         fetchedAt: response.fetchedAt,
       },
     };

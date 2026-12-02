@@ -226,6 +226,26 @@ describe('sendDirectVertexRequest', () => {
     });
   });
 
+  it.each([
+    ['auth-required: sign in first', 'rejected'],
+    ['restricted: payment required', 'insufficient_credits'],
+    // A temporary limit is not exhausted credits, so it must not block the day's lookups.
+    ['rate-limited: subscription quota exceeded', 'rejected'],
+  ] as const)('finishes at once on a CLOSED %s for its subscription', async (message, reason) => {
+    const socket = new FakeVertexSocket();
+    const promise = sendDirectVertexRequest(makeSigned(5315), {
+      servicePubkey: service.pubkey,
+      createWebSocket: () => socket,
+    });
+    socket.emit('open');
+    socket.emit('message', { data: JSON.stringify(['CLOSED', 'another-sub', 'error: other']) });
+    socket.emit('message', {
+      data: JSON.stringify(['CLOSED', JSON.parse(socket.sent[0])[1], message]),
+    });
+
+    expect(await promise).toEqual({ ok: false, reason, message });
+  });
+
   it('aborts cleanly when signal fires', async () => {
     const socket = new FakeVertexSocket();
     const controller = new AbortController();
@@ -294,5 +314,24 @@ describe('sendDirectVertexRequest', () => {
     frame(socket, ranking());
 
     expect(await promise).toEqual({ ok: false, reason: 'timeout', message: 'vertex request timed out' });
+  });
+});
+
+describe('directVertexToProfilesEnvelope', () => {
+  it('takes a pubkey listed twice from its first position', () => {
+    const envelope = directVertexToProfilesEnvelope({
+      ok: true,
+      kind: 'search',
+      fetchedAt: AT,
+      entries: [
+        { pubkey: PUBKEY_A, rank: 0.9, followers: 10 },
+        { pubkey: PUBKEY_A, rank: 0.1, followers: 99 },
+        { pubkey: PUBKEY_B, rank: 0.5 },
+      ],
+    });
+    expect(envelope.pubkeys).toEqual([PUBKEY_A, PUBKEY_B]);
+    expect(envelope.providers[PUBKEY_A]?.vertex).toEqual({ score: 0.9, rank: 1, fetchedAt: AT });
+    expect(envelope.providers[PUBKEY_B]?.vertex).toEqual({ score: 0.5, rank: 2, fetchedAt: AT });
+    expect(aggregateValue(envelope.aggregates, PUBKEY_A, 'followers')).toBe(10);
   });
 });

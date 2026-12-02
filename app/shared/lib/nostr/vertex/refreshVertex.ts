@@ -60,10 +60,12 @@ export async function refreshVertex(
       : `${input.kind}:${input.target ?? ''}`;
   const seen = attempted.get(scope) ?? new Set<string>();
   if (seen.has(key)) return null;
-  if (!budget.getState().reserve()) return null;
+  // Built before reserving so a request with no subject spends no credit.
+  const request = facade.buildVertexRequest(input);
+  if (!request || !budget.getState().reserve()) return null;
   seen.add(key);
   attempted.set(scope, seen);
-  const signed = await signVertexRequest(facade.buildVertexRequest(input), input.client);
+  const signed = await signVertexRequest(request, input.client);
   if (signed.isErr() || signed.value.pubkey !== owner || !stillCurrent()) return null;
 
   nostrLog.info('nostr.vertex.client_request', { kind: input.kind, reason: 'stale' });

@@ -17,15 +17,22 @@ export type SignedVertexRequest = UnsignedVertexRequest & {
   sig: string;
 };
 
-/** Only the one-credit global ranking is available to app callers. */
+/**
+ * Only the one-credit global ranking is available to app callers. A profile
+ * with no target or a search with no query is not a request: null.
+ */
 export function buildVertexRequest(
   input: VertexRequestInput,
-): UnsignedVertexRequest {
+): UnsignedVertexRequest | null {
   const tags: string[][] = [];
-  if (input.kind === 'profile' && input.target)
+  if (input.kind === 'profile') {
+    if (!input.target?.trim()) return null;
     tags.push(['param', 'target', input.target]);
-  if (input.kind === 'search' && input.query)
+  }
+  if (input.kind === 'search') {
+    if (!input.query?.trim()) return null;
     tags.push(['param', 'search', input.query]);
+  }
   tags.push(['param', 'sort', 'globalPagerank']);
   tags.push(['param', 'limit', String(input.limit ?? 10)]);
   return {
