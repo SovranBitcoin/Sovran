@@ -9,7 +9,8 @@
  *
  * Unlike the relay-fed own-profile path (pinned in
  * useOwnEventsSync.test.tsx), this path carries no event timestamp at all, so
- * there is no equal-timestamp case: every answer is written as it comes.
+ * there is no equal-timestamp case: every answer that names the account is
+ * written as it comes, and one that carries no name and no picture is not.
  */
 import { err, ok } from 'neverthrow';
 
@@ -130,13 +131,24 @@ describe('syncOwnProfiles', () => {
     expect(ownProfileStatsCache.getEntry(A)).toBeUndefined();
   });
 
-  it('replaces the cached name with whatever the app view answers, even an empty profile', async () => {
-    mockFetchNostrProfile.mockResolvedValue(ok({}));
+  it('keeps the saved name and picture when the answer carries neither', async () => {
+    // fetchNostrProfile answers with empty strings when only the stats arrived.
+    mockFetchNostrProfile.mockImplementation(async (pubkey: string) =>
+      pubkey === A
+        ? ok({ name: '', displayName: '', picture: '', followers: 5, follows: 2 })
+        : ok({})
+    );
     await syncOwnProfiles();
-    // QUIRK: with no timestamp to compare, an answer with no name or picture
-    // (a stale or empty app-view record) wipes the cached label and picture.
-    expect(account(A)?.cachedDisplayName).toBeUndefined();
-    expect(account(A)?.cachedPicture).toBeUndefined();
+    expect(account(A)).toMatchObject({ cachedDisplayName: 'old A', cachedPicture: 'https://p/a0' });
+    expect(account(B)).toMatchObject({ cachedDisplayName: 'old B' });
+    expect(ownProfileStatsCache.getEntry(A)?.data).toEqual({ followers: 5, follows: 2 });
+    expect(mockIngestProfileHints).not.toHaveBeenCalled();
+  });
+
+  it('reads an empty display name as absent and falls back to the name', async () => {
+    mockFetchNostrProfile.mockResolvedValue(ok({ name: 'alice', displayName: '', picture: '' }));
+    await syncOwnProfiles();
+    expect(account(A)?.cachedDisplayName).toBe('alice');
   });
 
   it('does nothing without accounts', async () => {
