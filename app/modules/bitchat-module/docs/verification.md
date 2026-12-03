@@ -33,8 +33,12 @@ The [decision](../../../docs/adr/0023-quiet-nearby-payments.md) and
 - **Profile and history races:** stale native/private events are scoped to their
   profile; queue redemption uses its captured Manager, and legacy history lookup
   uses the child receive operation's canonical ID instead of a set difference.
-- **Stock chat framing:** default chunks remain below the `0xFF` extension marker.
-  Wallet control traffic is suppressed from chat history and bubbles.
+- **Stock chat framing:** corrected 2026-12-03. Outgoing chat was never split, so
+  a chat message of 255 bytes or more reaches a stock recipient in the extended
+  form, which stock cannot read; that is still open. Incoming: a stock message of
+  exactly 255 bytes, whose one-byte length equals the `0xFF` marker, was dropped
+  and is now read by both patched decoders (see the wire contract). Wallet
+  control traffic is suppressed from chat history and bubbles.
 
 An independent read-only Codex review found navigation, inbox, storage-barrier,
 encrypted-persistence, original-event replay, type-import and test-fixture defects.
@@ -59,6 +63,7 @@ repositories were read-only research inputs.
 | Metro | Both iOS and Android exports passed. Dependency-export fallback warnings remain. |
 | iOS native | `BitChatModule` compiled for the iOS simulator with signing disabled. |
 | Android native | `:bitchat-module:compileDebugKotlin` passed offline in a temporary Expo-generated project, compiling the owned bridge and patched vendor sources. The generated project reported the installed Expo/template version difference and dependency deprecations; this was module compilation, not a release APK build. |
+| Private-message codec (2026-12-03) | The patched `Packets.swift` (Swift 5.10 on Linux) and `NoiseEncrypted.kt` (Kotlin 2.3 on a JVM, with the two Android names it imports stood in) were each compiled on their own and their real `PrivateMessagePacket` run by `app/__tests__/bitchatPrivateMessageCodec.test.ts`: stock 254 and 255 bytes, multibyte text, extended 255 to 65,535 bytes, cut-short packets, and the bytes each encoder writes. This is the codec alone, not a build of either native module and not a radio. |
 | Pre-commit audit | Independent review findings reproduced and fixed; final focused app run: 12 suites, 77 tests. Wallet ownership/standing/deduplication run: 4 suites, 92 tests. Workspace types and affected ESLint pass. Both platform bundles were rebuilt after the fixes. |
 | Diff and docs | Whitespace checks and the decision/wire-contract link chain checked. |
 

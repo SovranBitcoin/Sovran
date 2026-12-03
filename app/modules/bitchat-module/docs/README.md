@@ -74,9 +74,21 @@ request identity. New outgoing payments never use that path.
 Bitchat's encrypted packets already fragment over BLE. Sovran extends only the
 private content TLV: lengths `0x00` through `0xFE` retain the stock one-byte form;
 `0xFF` is followed by a two-byte big-endian length for larger content. Message IDs
-retain one-byte lengths. Ordinary chat is chunked to at most 254 bytes so stock
-recipients never encounter the extension. Wallet control messages are private,
-capability-gated, and excluded from chat history and notifications.
+retain one-byte lengths. Wallet control messages are private, capability-gated,
+and excluded from chat history and notifications.
+
+Stock bitchat puts content last. After its one-byte length of `0xFF`, exactly
+255 bytes remain. Sovran's extended content field needs at least 257 bytes
+after the marker (two length bytes and at least 255 content bytes). Both
+decoders therefore accept the complete stock field even when its first bytes
+look like a short length. Truncating an extended field to exactly 255 bytes
+could produce the same plaintext. Noise authenticates the packet in transit.
+`app/__tests__/bitchatPrivateMessageCodec.test.ts` runs both patched decoders
+and encoders against these cases with Swift and Kotlin.
+
+Outgoing chat is not split. The app hands the whole text to the native send, so
+a chat message of 255 bytes or more goes to a stock recipient in the extended
+form, which stock cannot read.
 
 See the [review findings and verification record](verification.md) for checks
 and remaining device gaps.
