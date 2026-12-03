@@ -13,6 +13,13 @@
  * while a sheet is closing waits for it to go, then pushes a fresh one. A push
  * the navigator drops, so that the route never mounts, is given up after
  * `OPEN_BOUND_MS`, so it cannot wedge every later open.
+ *
+ * Closing has no such limit, on purpose. The screen goes back on its own
+ * navigation right after a tap is answered, and nothing on these routes blocks
+ * a removal, so no way into a stuck `leaving` exists. A limit would have to
+ * call the sheet closed while it might still be on screen, and the payment
+ * steps that wait for `closed` (submit the send, retry it, open the next
+ * screen) read it as "the sheet has gone" and would act underneath it.
  */
 
 import type { Href } from 'expo-router';
