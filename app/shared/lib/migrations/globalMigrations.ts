@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { deriveNostrKeys, getRootSeed } from '@/shared/lib/nostr/keyDerivation';
 import { phraseDerivesPubkey } from '@/shared/lib/nostr/derivationIntegrity';
 import { retrieveMnemonic } from '@/shared/lib/nostr/secureStorage';
+import { setAsideUnreadable, unreadableKeys } from '@/shared/lib/persist/preserveUnreadable';
 import { PROFILE_PRIMARY_UNIT_ID, isBuiltinColorTheme } from '@/shared/lib/theme/builtinAlbums';
 import { log } from '../logger';
 
@@ -463,6 +464,29 @@ async function migrateLegacyGlobalThemeToProfile(): Promise<void> {
   await writeGlobalStoreRow('settings-store', JSON.stringify(settingsParsed));
 }
 
+/**
+ * A lifecycle record that is not JSON cannot be loaded, and the app does not
+ * start without this store, so it cannot be left as it is. Its bytes are set
+ * aside first, where the store's own guard would put them; a throw here leaves
+ * the record alone and stops on the retry screen. Then a record that claims
+ * nothing takes its place and the restore gate decides afresh: with a phrase in
+ * the keychain and no seed date, it asks for a restore. Whatever the settings
+ * say, "not needed" is not written: the lost record may have been waiting on one.
+ */
+async function replaceUnparseableLifecycle(raw: string): Promise<void> {
+  const outcome = await setAsideUnreadable('wallet-lifecycle', raw, AsyncStorage);
+  if (outcome !== 'kept') throw new Error(`wallet-lifecycle could not be set aside (${outcome})`);
+  const undecided = {
+    state: { seedCreatedAt: null, restoreStatus: 'unknown', lastRestoreAt: null },
+    version: 0,
+  };
+  const replacement = JSON.stringify(undecided);
+  await writeGlobalStoreRow('wallet-lifecycle', replacement);
+  if ((await AsyncStorage.getItem('wallet-lifecycle')) !== replacement)
+    throw new Error('wallet-lifecycle repair did not read back');
+  log.warn('migrations.global.lifecycle_unparseable_set_aside', { bytes: raw.length });
+}
+
 /** The terms as every release up to 0.0.61 saved them once accepted. */
 const PersistedAcceptedTerms = z.looseObject({ termsAccepted: z.literal(true) });
 
@@ -495,22 +519,31 @@ const PersistedAcceptedTerms = z.looseObject({ termsAccepted: z.literal(true) })
  * `seedCreatedAt`, or records any restore decision. New installs (no settings
  * store, or `hasSeenOnboarding` saved as false) are untouched — the lifecycle
  * gate evaluates them normally.
+ *
+ * A record that is not JSON is never stamped: see `replaceUnparseableLifecycle`.
  */
 async function stampSeedCreatedForExistingUsers(): Promise<void> {
   const lifecycleRaw = await AsyncStorage.getItem('wallet-lifecycle');
-  if (lifecycleRaw) {
+  if (lifecycleRaw !== null) {
+    let parsed: { state?: { seedCreatedAt?: unknown; restoreStatus?: unknown } } | null;
     try {
-      const parsed = JSON.parse(lifecycleRaw);
-      if (parsed?.state?.seedCreatedAt != null) return;
-      // A restore that has been asked for or started is a decision, not a
-      // missing stamp. The stamp exists for upgraders who never had this
-      // store; if this migration is ever replayed (its completion marker
-      // could not be read), it must not turn a pending restore into
-      // "not needed" and let the wallet skip it.
-      const restoreStatus: unknown = parsed?.state?.restoreStatus;
-      if (restoreStatus !== undefined && restoreStatus !== 'unknown') return;
+      parsed = JSON.parse(lifecycleRaw);
     } catch {
-      // unparseable — overwrite below
+      await replaceUnparseableLifecycle(lifecycleRaw);
+      return;
+    }
+    if (parsed?.state?.seedCreatedAt != null) return;
+    // A restore that has been asked for or started is a decision, not a
+    // missing stamp. The stamp exists for upgraders who never had this
+    // store; if this migration is ever replayed (its completion marker
+    // could not be read), it must not turn a pending restore into
+    // "not needed" and let the wallet skip it.
+    const restoreStatus = parsed?.state?.restoreStatus;
+    if (restoreStatus !== undefined && restoreStatus !== 'unknown') return;
+    // A repair can land before its completion marker. Its original is still
+    // set aside, so onboarding cannot resolve this wallet's restore decision.
+    for (const side of unreadableKeys('wallet-lifecycle')) {
+      if ((await AsyncStorage.getItem(side)) !== null) return;
     }
   }
 

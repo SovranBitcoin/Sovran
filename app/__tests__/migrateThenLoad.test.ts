@@ -16,13 +16,16 @@
  */
 import { PHRASE } from './releaseFixtures/format';
 
+let mockDroppedKey: string | undefined;
 const mockAsync = new Map<string, string>();
 const mockSecure = new Map<string, string>();
 
 jest.mock('@react-native-async-storage/async-storage', () => {
   const storage = {
     getItem: async (key: string) => mockAsync.get(key) ?? null,
-    setItem: async (key: string, value: string) => void mockAsync.set(key, value),
+    setItem: async (key: string, value: string) => {
+      if (key !== mockDroppedKey) mockAsync.set(key, value);
+    },
     removeItem: async (key: string) => void mockAsync.delete(key),
     getAllKeys: async () => [...mockAsync.keys()],
   };
@@ -68,6 +71,7 @@ const savedLifecycle = () =>
   (JSON.parse(mockAsync.get('wallet-lifecycle')!) as { state: Record<string, unknown> }).state;
 
 beforeEach(() => {
+  mockDroppedKey = undefined;
   mockAsync.clear();
   mockSecure.clear();
   for (const method of ['log', 'info', 'debug', 'warn', 'error'] as const) {
@@ -137,5 +141,49 @@ describe('a reinstall: the keychain survived and storage is empty', () => {
       settings.getState().acceptLegalDocuments();
       await settle();
     }
+  });
+});
+
+describe('an interrupted lifecycle repair on an onboarded install', () => {
+  const key = 'wallet-lifecycle';
+  const marker = 'global-migrations-completed';
+  const stamp = 'wallet-lifecycle-stamp-existing-users-v1';
+  beforeEach(() => {
+    mockAsync.set(
+      'settings-store',
+      JSON.stringify({ state: { hasSeenOnboarding: true }, version: 4 })
+    );
+    mockAsync.set(
+      marker,
+      JSON.stringify(['index-to-pubkey-keys-v2', 'legacy-global-theme-to-profile-v1'])
+    );
+  });
+
+  it.each(['', '{"state":'])(
+    'keeps an undecided restore across replay for damaged bytes %p',
+    async (raw) => {
+      mockAsync.set(key, raw);
+      mockDroppedKey = marker;
+      await coldStart();
+      expect(mockAsync.get(key + ':unreadable')).toBe(raw);
+      expect(savedLifecycle().restoreStatus).toBe('unknown');
+      expect(JSON.parse(mockAsync.get(marker)!)).not.toContain(stamp);
+      mockDroppedKey = undefined;
+      const { lifecycle } = await coldStart();
+      expect(lifecycle.getState()).toMatchObject({ restoreStatus: 'unknown', seedCreatedAt: null });
+      expect(JSON.parse(mockAsync.get(marker)!)).toContain(stamp);
+    }
+  );
+
+  it('retries a dropped replacement before checkpointing', async () => {
+    mockAsync.set(key, '{"state":');
+    mockDroppedKey = key;
+    await expect(coldStart()).rejects.toThrow();
+    expect(JSON.parse(mockAsync.get(marker)!)).not.toContain(stamp);
+    expect(mockAsync.get(key + ':unreadable')).toBe('{"state":');
+    mockDroppedKey = undefined;
+    const { lifecycle } = await coldStart();
+    expect(lifecycle.getState().restoreStatus).toBe('unknown');
+    expect(JSON.parse(mockAsync.get(marker)!)).toContain(stamp);
   });
 });
