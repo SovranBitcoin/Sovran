@@ -115,6 +115,17 @@ afterEach(async () => {
 const closes = () => opened.reduce((n, db) => n + db.closeAsync.mock.calls.length, 0);
 
 describe('opening', () => {
+  it('refuses a stale Nostr payment manager or an account switch before publication', async () => {
+    const first = await CocoManager.initialize();
+    expect(CocoManager.databaseForNostrPayment(first, 0)).toBeDefined();
+    expect(() => CocoManager.databaseForNostrPayment(first, 1)).toThrow('Wallet profile changed');
+    await CocoManager.cleanup();
+    expect(() => CocoManager.databaseForNostrPayment(first, 0)).toThrow('Wallet profile changed');
+    const next = await CocoManager.initialize();
+    expect(CocoManager.databaseForNostrPayment(next, 0)).toBeDefined();
+    expect(() => CocoManager.databaseForNostrPayment(first, 0)).toThrow('Wallet profile changed');
+  });
+
   it('initializes the repository once', async () => {
     const repo = new MemoryRepositories();
     const init = jest.spyOn(repo, 'init');

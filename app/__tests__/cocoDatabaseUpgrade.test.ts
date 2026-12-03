@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ExpoSqliteRepositories } from '@cashu/coco-expo-sqlite';
 import { CocoManager } from '@/shared/lib/cashu/manager';
+import { nostrRequestLink } from '@/shared/platform/nostrRequestLink';
 import { ExpoSqliteOnNode } from './cocoDatabases/expoSqliteOnNode';
 
 // The app's documents folder for the second layer. `mock`-prefixed so the factories may read it.
@@ -388,6 +389,20 @@ describe.each(manifest)('a wallet written by $package $version', (entry) => {
         expect(kept && Buffer.from(kept.secretKey).toString('hex')).toBe(pair.secretKeyHex);
         expect(kept?.derivationIndex).toBe(pair.derivationIndex);
       }
+    });
+
+    it('adds an empty Nostr bill index without changing any historical wallet row', async () => {
+      const before = await contents(database);
+      expect(await nostrRequestLink(database as never, 'synthetic-fingerprint').read()).toBeNull();
+      const after = await contents(database);
+      expect(after.tables).toEqual({ ...before.tables, sovran_nostr_request_sends: [] });
+      expect(
+        after.schema.filter(
+          ({ name }) =>
+            name !== 'sovran_nostr_request_sends' &&
+            name !== 'sqlite_autoindex_sovran_nostr_request_sends_1'
+        )
+      ).toEqual(before.schema);
     });
 
     it('changes nothing when it is opened again', async () => {

@@ -12,8 +12,14 @@
  * per-relay promises may never settle when the socket stalls (no heartbeat),
  * and `Promise.any` only rejects when every relay rejects, so a fully-stalled
  * relay set leaves the caller's await hanging until TCP eventually fails. We
- * bound the publish with `withTimeout` so the caller always gets a definite
- * answer.
+ * bound the publish with `withTimeout` so the caller always gets an answer.
+ *
+ * That answer says whether the message certainly never left. A failure before
+ * the publish, or one where every relay refused the event or was never
+ * connected, is marked with `markNeverSent`: a payment-request send takes its
+ * ecash back on that alone. A timeout, or a relay that was sent the event and
+ * did not answer, is left unmarked: the relay may hold the message, so the send
+ * stays pending for the payee to claim or the person to cancel in history.
  *
  * Where the wrap goes is NIP-17's decision, not ours. The nprofile's own relay
  * hints win: in a NUT-18 request the payee named that target themselves, which
@@ -36,7 +42,7 @@
 import { z } from 'zod';
 import { SimplePool } from 'nostr-tools/pool';
 
-import { parseNostrRecipient, withTimeout } from 'wallet';
+import { markNeverSent, parseNostrRecipient, withTimeout } from 'wallet';
 
 import { nostrLog } from '@/shared/lib/logger';
 import { createDmRelayResolver } from '@/shared/lib/nostr/dmRelayDiscovery';
@@ -69,7 +75,7 @@ export type DirectMessageRelayPool = Pick<SimplePool, 'publish' | 'close'>;
 /**
  * The recipient declared no inbox: no relay hints on their nprofile and no
  * `kind:10050` DM relay list. NIP-17 says not to send, and the caller
- * (`executePaymentRequest`) rolls the prepared proofs back on this throw.
+ * (`executePaymentRequest`) takes the ecash back on this throw.
  */
 export class NoDirectMessageRelaysError extends Error {
   readonly pubkey: string;
@@ -83,6 +89,19 @@ export class NoDirectMessageRelaysError extends Error {
     this.name = 'NoDirectMessageRelaysError';
     this.pubkey = pubkey;
   }
+}
+
+/**
+ * One relay's rejection that proves it does not hold the event. nostr-tools
+ * rejects with a `connection failure:` string when the relay never connected,
+ * and with the relay's own words when it answered `OK false`, which NIP-01
+ * writes as a one-word prefix and a colon. `duplicate:` means the relay has the
+ * event. Anything else (no answer, a socket closed after the send) proves nothing.
+ */
+function relayNeverTookIt(reason: unknown): boolean {
+  if (typeof reason === 'string') return reason.startsWith('connection failure:');
+  const said = reason instanceof Error ? reason.message : '';
+  return /^[a-z][a-z-]*:/.test(said) && !said.startsWith('duplicate:');
 }
 
 /** What one publish carries, for the saved envelope and for the hints read into it. */
@@ -183,13 +202,27 @@ export function createDirectMessageSender(deps: {
         'sendDirectMessage publish'
       );
       nostrLog.info('nostr.sendDirectMessage.published');
+    } catch (error) {
+      // `Promise.any` rejects with every relay's reason once all have failed.
+      // Read by shape: not every engine names that error `AggregateError`.
+      const reasons = error instanceof Error && 'errors' in error ? error.errors : undefined;
+      if (Array.isArray(reasons) && reasons.length > 0 && reasons.every(relayNeverTookIt)) {
+        markNeverSent(error as Error);
+      }
+      throw error;
     } finally {
       pool.close(prepared.relays);
     }
   }
   // Callers needing durable retries persist prepare() before the first publish.
   return Object.assign(
-    async (params: SendDirectMessageParams) => publish(await prepare(params), params.timeoutMs),
+    async (params: SendDirectMessageParams) => {
+      // Nothing has been published while the message is still being prepared.
+      const prepared = await prepare(params).catch((error: unknown) => {
+        throw error instanceof Error ? markNeverSent(error) : error;
+      });
+      return publish(prepared, params.timeoutMs);
+    },
     { prepare, publish }
   );
 }

@@ -9,6 +9,9 @@ import { captureNearbyDelivery } from '@/features/nearPay/lib/nearbyPayments';
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { nostrRequestLink } from '@/shared/platform/nostrRequestLink';
+import { useProfileStore } from '@/shared/stores/global/profileStore';
+import { CocoManager } from '@/shared/lib/cashu/manager';
 import { npcAddressForPubkey } from '@/shared/lib/cashu/npc';
 import { Share } from 'react-native';
 
@@ -17,6 +20,7 @@ import { guardedRouter as router } from '@/shared/hooks/useGuardedRouter';
 
 import { URDecoder } from '@gandlaf21/bc-ur';
 
+import type { Manager } from '@cashu/coco-core';
 import { useManager } from '@cashu/coco-react';
 import type { NostrClient } from 'nostr/client';
 import { useNostrClient } from '@/runtime/nostrClient';
@@ -31,6 +35,7 @@ import {
   ACCOUNT_UNITS,
   FIAT_UNITS,
   isTestnutUnit,
+  markNeverSent,
   toAccountUnit,
   toRealUnit,
   unitMinorDecimals,
@@ -94,6 +99,21 @@ type ColadaIdentity = {
   subscribeP2pkKeyRefreshed: (listener: (newKey: string | null) => void) => () => void;
   notifyP2pkKeyRefreshed: (newKey: string | null) => void;
 };
+
+// The profile can change while Coco prepares the payment. Check again before publishing.
+function paymentSigningKey(manager: Manager, identity: ColadaIdentity): Uint8Array {
+  const profile = useProfileStore.getState().getActiveProfile();
+  try {
+    CocoManager.databaseForNostrPayment(manager, profile?.accountIndex);
+    if (!profile || profile.pubkey !== identity.getPubkey())
+      throw new Error('Wallet profile changed');
+  } catch (error) {
+    throw markNeverSent(error instanceof Error ? error : new Error('Wallet profile changed'));
+  }
+  const key = identity.getPrivateKey();
+  if (!key) throw markNeverSent(new Error('Nostr keys not available'));
+  return key;
+}
 
 /**
  * Stable accessors for the active identity, plus the p2pk-refresh fan-out.
@@ -235,6 +255,14 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
     () =>
       createColada({
         manager,
+        nostrRequestLink: (wallet, fingerprint) =>
+          nostrRequestLink(
+            CocoManager.databaseForNostrPayment(
+              wallet,
+              useProfileStore.getState().activeAccountIndex
+            ),
+            fingerprint
+          ),
         captureSendDelivery: captureNearbyDelivery,
         sendNostrDM: async ({ nprofile, message }) => {
           paymentLog.info('colada.adapter.send_nostr_dm.start', {
@@ -242,8 +270,7 @@ export function SovranColadaProvider({ children }: { children: React.ReactNode }
             nprofileLength: nprofile.length,
             messageLength: message.length,
           });
-          const pk = identity.getPrivateKey();
-          if (!pk) throw new Error('Nostr keys not available');
+          const pk = paymentSigningKey(manager, identity);
           try {
             await sendDirectMessageToRelays({ senderPrivateKey: pk, nprofile, message });
             paymentLog.info('colada.adapter.send_nostr_dm.done', {

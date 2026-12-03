@@ -25,10 +25,13 @@ import type { Manager } from "@cashu/coco-core";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
   failedOperationOf,
+  markNeverSent,
+  PaymentRequestRepeatError,
   PaymentRequestUndeliveredError,
   PaymentSupersededError,
 } from "../../src/errors";
 
+import { decodePaymentRequestInfo } from "../../src/payment-request";
 import { defaultDetectors } from "../../src/detectors";
 
 // Changed 2026-11-29 with the owner's approval: the Nostr recipients these
@@ -505,6 +508,11 @@ describe("executePaymentRequest — Nostr transport", () => {
     expect(typeof result.historyEntry).toBe("string");
   });
 
+  // Changed on 2026-12-03 by the owner's decision: a delivery failure used to
+  // take the ecash back whatever it was. It is now taken back only when the
+  // sender marks the message as never sent, so the three tests below that
+  // exercise the take-back reject with a marked error. Their assertions about
+  // the take-back itself did not change.
   it("names the operation when delivery fails and the ecash cannot be taken back", async () => {
     const mockManager = createMockManager();
     mockManager.ops.send.get = vi.fn().mockResolvedValue({ id: "op-1", state: "pending" });
@@ -517,7 +525,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
-      sendNostrDM: vi.fn().mockRejectedValue(new Error("relay down")),
+      sendNostrDM: vi.fn().mockRejectedValue(markNeverSent(new Error("relay down"))),
     });
 
     const failure = await ops
@@ -565,7 +573,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
-      sendNostrDM: vi.fn().mockRejectedValue(new Error("relay down")),
+      sendNostrDM: vi.fn().mockRejectedValue(markNeverSent(new Error("relay down"))),
     });
 
     const outcome = await ops
@@ -580,6 +588,193 @@ describe("executePaymentRequest — Nostr transport", () => {
       expect(outcome).toMatchObject({ operationId: "op-1" });
     }
     expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
+  });
+
+  describe("a message that may have reached a relay", () => {
+    const TARGET = "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu";
+    const OTHER_TARGET = "nprofile1qqsvvprlj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaeg6hkryv";
+    const pay = (ops: ReturnType<typeof createDefaultOperations>, paymentRequest = "creqABC") =>
+      ops
+        .executePaymentRequest!({ mintUrl: MINT1, paymentRequest, amount: 100, unit: "sat" })
+        .catch((e: unknown) => e);
+    const requestInfo = (requestId: string | undefined, target = TARGET) => ({
+      ...(requestId ? { requestId } : {}),
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target }],
+    });
+    /** A wallet whose first message gets no answer and whose later ones arrive. */
+    function heldSend(state: () => string) {
+      const mockManager = createMockManager();
+      mockManager.ops.send.get = vi.fn(async () => ({ id: "op-1", state: state() }));
+      const sendNostrDM = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("publish timed out"))
+        .mockResolvedValue(undefined);
+      const ops = createDefaultOperations({
+        getManager: () => mockManager as unknown as Manager,
+        sendNostrDM,
+      });
+      return { mockManager, sendNostrDM, ops };
+    }
+
+    it("leaves the send pending instead of taking the ecash back", async () => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { mockManager, ops } = heldSend(() => "pending");
+
+      const outcome = await pay(ops);
+
+      expect(outcome).toBeInstanceOf(PaymentRequestUndeliveredError);
+      expect(outcome).toMatchObject({ operationId: "op-1" });
+      expect(failedOperationOf(outcome)).toEqual({ mintUrl: MINT1, operationId: "op-1" });
+      expect(mockManager.ops.send.reclaim).not.toHaveBeenCalled();
+      expect(mockManager.ops.send.cancel).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: "a request with an id", requestId: "bill-1" },
+      { name: "a request with no id, read again from the same code", requestId: undefined },
+    ])("does not pay $name again while that send is unresolved", async ({ requestId }) => {
+      mockGetPRInfo.mockReturnValue(requestInfo(requestId));
+      const { mockManager, sendNostrDM, ops } = heldSend(() => "pending");
+      await pay(ops);
+
+      const second = await pay(ops);
+
+      expect(second).toBeInstanceOf(PaymentRequestRepeatError);
+      expect((second as Error).message).toContain("still unconfirmed");
+      expect(mockManager.ops.send.prepare).toHaveBeenCalledTimes(1);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks another payment when reclaim fees left the original proofs live", async () => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { mockManager, sendNostrDM, ops } = heldSend(() => "pending");
+      expect(await pay(ops)).toBeInstanceOf(PaymentRequestUndeliveredError);
+      mockManager.ops.send.get = vi.fn().mockResolvedValue({
+        state: "rolled_back",
+        token: { proofs: [{ secret: "synthetic" }] },
+      });
+
+      expect(await pay(ops)).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { reclaimed: ["first"], complete: false },
+      { reclaimed: ["first", "unrelated"], complete: false },
+      { reclaimed: ["first", "first"], complete: false },
+      { reclaimed: ["second", "first"], complete: true },
+    ])("checks the original token against reclaim inputs $reclaimed", async ({ reclaimed, complete }) => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { mockManager, sendNostrDM, ops } = heldSend(() => "pending");
+      expect(await pay(ops)).toBeInstanceOf(PaymentRequestUndeliveredError);
+      mockManager.ops.send.get = vi.fn().mockResolvedValue({
+        state: "rolled_back",
+        token: { proofs: [{ secret: "first" }, { secret: "second" }] },
+        reclaimData: { inputProofSecrets: reclaimed },
+      });
+
+      const result = await pay(ops);
+      if (complete) expect(result).toHaveProperty("historyEntry");
+      else expect(result).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(mockManager.ops.send.prepare).toHaveBeenCalledTimes(complete ? 2 : 1);
+      expect(sendNostrDM).toHaveBeenCalledTimes(complete ? 2 : 1);
+    });
+
+    it("blocks a fresh scan after a relay accepted a single-use bill", async () => {
+      const request = new PaymentRequest(
+        [{ type: PaymentRequestTransportType.NOSTR, target: TARGET }],
+        "Bill-A", 100, "sat", [MINT1], undefined, true,
+      ).toEncodedCreqA();
+      mockGetPRInfo.mockImplementation(decodePaymentRequestInfo);
+      const { ops, sendNostrDM } = heldSend(() => "pending");
+      sendNostrDM.mockReset().mockResolvedValue(undefined);
+      expect(await pay(ops, request)).toMatchObject({ historyEntry: expect.any(String) });
+      expect(await pay(ops, request)).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks the other Bech32m spelling of an unresolved ID-less bill", async () => {
+      const request = new PaymentRequest(
+        [{ type: PaymentRequestTransportType.NOSTR, target: TARGET }],
+        undefined, 100, "sat", [MINT1],
+      ).toEncodedCreqB();
+      mockGetPRInfo.mockImplementation(decodePaymentRequestInfo);
+      const { ops, sendNostrDM } = heldSend(() => "pending");
+      expect(await pay(ops, request.toUpperCase())).toBeInstanceOf(PaymentRequestUndeliveredError);
+      expect(await pay(ops, request.toLowerCase())).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["rolled_back", "finalized"])(
+      "pays the request again once the held send is %s",
+      async (settled) => {
+        mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+        let state = "pending";
+        const { sendNostrDM, ops } = heldSend(() => state);
+        await pay(ops);
+        state = settled;
+
+        const second = await pay(ops);
+
+        expect(second).toMatchObject({ historyEntry: expect.any(String) });
+        expect(sendNostrDM).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("does not pay a single-use request again once the held send was claimed", async () => {
+      const singleUse = new PaymentRequest(
+        [{ type: PaymentRequestTransportType.NOSTR, target: TARGET, tags: [["n", "17"]] }],
+        "bill-1", 100, "sat", [MINT1], undefined, true,
+      ).toEncodedRequest();
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      let state = "pending";
+      const { sendNostrDM, ops } = heldSend(() => state);
+      await pay(ops, singleUse);
+      state = "finalized";
+
+      const second = await pay(ops, singleUse);
+
+      expect(second).toBeInstanceOf(PaymentRequestRepeatError);
+      expect((second as Error).message).toContain("already been paid");
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { name: "another bill of the same payee", next: requestInfo("bill-2") },
+      { name: "a distinct case-sensitive id", next: requestInfo("Bill-1") },
+      { name: "the same id from another payee", next: requestInfo("bill-1", OTHER_TARGET) },
+    ])("still pays $name", async ({ next }) => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { sendNostrDM, ops } = heldSend(() => "pending");
+      await pay(ops);
+      mockGetPRInfo.mockReturnValue(next);
+
+      const second = await pay(ops);
+
+      expect(second).toMatchObject({ historyEntry: expect.any(String) });
+      expect(sendNostrDM).toHaveBeenCalledTimes(2);
+    });
+
+    it("pays again after a message that never left was taken back", async () => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const mockManager = createMockManager();
+      mockManager.ops.send.get = vi.fn().mockResolvedValue({ id: "op-1", state: "prepared" });
+      const sendNostrDM = vi
+        .fn()
+        .mockRejectedValueOnce(markNeverSent(new Error("no relay took it")))
+        .mockResolvedValue(undefined);
+      const ops = createDefaultOperations({
+        getManager: () => mockManager as unknown as Manager,
+        sendNostrDM,
+      });
+
+      expect(await pay(ops)).toMatchObject({ rolledBack: true });
+      expect(await pay(ops)).toMatchObject({ historyEntry: expect.any(String) });
+      expect(sendNostrDM).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("cancels the prepared send and sends nothing when the token cannot be made", async () => {

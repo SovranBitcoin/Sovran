@@ -366,6 +366,7 @@ const BACKGROUND_DRAIN_MS = 3_000;
 
 /** A wallet whose plugins have started, and the database it runs on. */
 interface OpenWallet {
+  accountIndex: number;
   instance: Manager;
   db: SQLite.SQLiteDatabase;
 }
@@ -1076,7 +1077,7 @@ export class CocoManager {
         dbName,
       });
 
-      return { instance: wallet, db };
+      return { instance: wallet, db, accountIndex };
     } catch (error) {
       await closeAcquired();
       cashuLog.error('cashu.manager.init_failed', { error });
@@ -1242,6 +1243,18 @@ export class CocoManager {
     await gate?.dispose();
   }
 
+  static databaseForNostrPayment(manager: Manager, activeIndex: number | undefined) {
+    const wallet = CocoManager.life;
+    if (
+      wallet.phase !== 'ready' ||
+      wallet.instance !== manager ||
+      wallet.accountIndex !== activeIndex
+    ) {
+      throw new Error('Wallet profile changed');
+    }
+    return wallet.db;
+  }
+
   /**
    * Get the initialized Manager instance
    * Throws if not initialized
@@ -1324,7 +1337,10 @@ export class CocoManager {
       complete = await life.closed;
     } else {
       const holding = {
-        wallet: life.phase === 'ready' ? { instance: life.instance, db: life.db } : null,
+        wallet:
+          life.phase === 'ready'
+            ? { instance: life.instance, db: life.db, accountIndex: life.accountIndex }
+            : null,
       };
       const closing: Extract<WalletLife, { phase: 'closing' }> = {
         phase: 'closing',

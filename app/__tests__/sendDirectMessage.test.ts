@@ -6,6 +6,8 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import * as nip19 from 'nostr-tools/nip19';
 import { parseNostrRecipient } from 'wallet';
 
+import { wasNeverSent } from '../../wallet/src/errors';
+
 import {
   createDirectMessageSender,
   NoDirectMessageRelaysError,
@@ -285,6 +287,74 @@ describe('sendDirectMessageToRelays', () => {
       expect(named).toBe(recipient);
       expect(publishMock.mock.calls[0][1].tags).toEqual([['p', recipient]]);
     }
+  });
+
+  // A payment-request send takes its ecash back by itself only after a
+  // failure marked as never sent; any other leaves the send pending.
+  describe('whether the message certainly never left', () => {
+    const relays = ['wss://a.example', 'wss://b.example'];
+    const failure = (
+      publish: DirectMessageRelayPool['publish'],
+      nprofile = nip19.nprofileEncode({ pubkey: recipient, relays }),
+      timeoutMs?: number
+    ) =>
+      fakePool(publish)
+        .send({ senderPrivateKey: generateSecretKey(), nprofile, message: 'hello', timeoutMs })
+        .then(
+          () => {
+            throw new Error('sent');
+          },
+          (error: unknown) => error
+        );
+
+    it.each([
+      // nostr-tools rejects with this string when a relay never connected.
+      ['no relay could be connected', () => Promise.reject('connection failure: websocket closed')],
+      // NIP-01: a refusal is `["OK", id, false, "<prefix>: <text>"]`.
+      [
+        'every relay refused the event',
+        () => Promise.reject(new Error('blocked: not on the list')),
+      ],
+      [
+        'a relay asked for sign-in',
+        () => Promise.reject(new Error('auth-required: sign in first')),
+      ],
+    ])('says so when %s', async (_label, reject) => {
+      expect(wasNeverSent(await failure((urls) => urls.map(reject)))).toBe(true);
+    });
+
+    it.each([
+      // Sent on the socket, and the relay said nothing before nostr-tools gave up.
+      ['a relay took the event and did not answer', new Error('publish timed out')],
+      ['the connection closed after the event was sent', new Error('relay connection closed')],
+      // `OK true` in NIP-01; a relay that says it with `false` still holds the event.
+      ['a relay says it already has the event', new Error('duplicate: already have this event')],
+      ['a relay refused in words the spec does not define', new Error('go away')],
+    ])('does not say so when %s', async (_label, reason) => {
+      const error = await failure((urls) =>
+        urls.map((_url, index) =>
+          Promise.reject(index === 0 ? reason : new Error('blocked: not on the list'))
+        )
+      );
+      expect(wasNeverSent(error)).toBe(false);
+    });
+
+    it('does not say so when no relay answered in time', async () => {
+      const error = await failure(
+        (urls) => urls.map(() => new Promise<string>(() => {})),
+        undefined,
+        5
+      );
+      expect((error as Error).name).toBe('TimeoutError');
+      expect(wasNeverSent(error)).toBe(false);
+    });
+
+    it('says so when nothing was published', async () => {
+      const unreachable = nip19.nprofileEncode({ pubkey: recipient, relays: [] });
+      const error = await failure((urls) => urls.map(() => Promise.resolve('ok')), unreachable);
+      expect(error).toBeInstanceOf(NoDirectMessageRelaysError);
+      expect(wasNeverSent(error)).toBe(true);
+    });
   });
 
   it('rejects a non-recipient input before publishing', async () => {

@@ -170,7 +170,25 @@ export function failedOperationOf(error: unknown): FailedOperation | undefined {
     : undefined;
 }
 
-/** A matching HTTP payment is in progress or already paid. */
+const neverSent = new WeakSet<object>();
+
+/**
+ * Mark `error` as the failure of a payment message that certainly never
+ * reached its recipient: nothing was published, or every relay refused it.
+ * Only such a failure lets a payment-request send take its ecash back by
+ * itself; after any other, a relay may hold the message. Returns `error`.
+ */
+export function markNeverSent<E extends object>(error: E): E {
+  neverSent.add(error);
+  return error;
+}
+
+/** Whether `error` was marked by {@link markNeverSent}. */
+export function wasNeverSent(error: unknown): boolean {
+  return typeof error === "object" && error !== null && neverSent.has(error);
+}
+
+/** A payment of the same request is in progress, unconfirmed or already made. */
 export class PaymentRequestRepeatError extends AuthoredError {
   constructor(message: string) {
     super(message);
