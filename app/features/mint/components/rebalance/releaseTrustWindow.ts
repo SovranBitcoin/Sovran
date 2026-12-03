@@ -1,13 +1,12 @@
+import type { Manager } from '@cashu/coco-core';
+import { runTrustStorage } from '@/shared/lib/cashu/managerInternals';
+import { releaseRecordedMint } from '@/shared/lib/cashu/releaseRunTrust';
+import { mintIssuerKey } from 'wallet';
 import { extractDomain } from '@/shared/lib/url';
 import { amountToNumber, type AmountValue } from 'wallet/amount';
 import { cashuLog, mintUrlLogFields } from '@/shared/lib/logger';
 
 type BalanceMap = Record<string, { total?: AmountValue } | undefined>;
-
-interface ManagerLike {
-  wallet: { balances: { byMint: (filter: { units: string[] }) => Promise<BalanceMap> } };
-  mint: { untrustMint: (url: string) => Promise<void> };
-}
 
 interface StrandedMint {
   url: string;
@@ -17,18 +16,15 @@ interface StrandedMint {
 interface ReleaseTrustWindowResult {
   stranded: StrandedMint[];
   untrustErrors: { url: string; error: unknown }[];
+  /** The mints that were untrusted. The others are still trusted. */
+  released: string[];
 }
 
-/**
- * Release the bounded trust window acquired around a middleman-routed
- * rebalance. Invariant: every URL in `temporarilyTrusted` is run through
- * `untrustMint`, regardless of remaining balance. URLs with non-zero balance
- * are returned as `stranded` so the caller can surface them — the trust
- * window must not outlive the operation, but the user still needs visibility
- * into where their funds ended up so they can re-trust to recover.
- */
+/** A completed run can release a funded mint if the stranded-balance notice
+ * accounts for its proofs. The conditional release checks that amount and
+ * unfinished operations in the same transaction as the trust change. */
 export async function releaseTrustWindow(
-  manager: ManagerLike,
+  manager: Manager,
   temporarilyTrusted: readonly string[],
   sessionSignal?: AbortSignal
 ): Promise<ReleaseTrustWindowResult> {
@@ -39,34 +35,39 @@ export async function releaseTrustWindow(
       strandedCount: 0,
       untrustErrorCount: 0,
     });
-    return { stranded: [], untrustErrors: [] };
+    return { stranded: [], untrustErrors: [], released: [] };
   }
   cashuLog.info('mint.rebalance.trust_window.release.start', {
     temporarilyTrustedCount: temporarilyTrusted.length,
     mintDomains: temporarilyTrusted.map(extractDomain),
   });
-  const balances = await manager.wallet.balances.byMint({ units: ['sat'] }).catch((error) => {
+  let balances: BalanceMap;
+  try {
+    balances = await manager.wallet.balances.byMint({ units: ['sat'] });
+  } catch (error) {
     cashuLog.warn('mint.rebalance.trust_window.balance_failed', {
       temporarilyTrustedCount: temporarilyTrusted.length,
       errorName: error instanceof Error ? error.name : typeof error,
     });
-    return {} as BalanceMap;
-  });
+    return { stranded: [], untrustErrors: [], released: [] };
+  }
   const stranded: StrandedMint[] = [];
   const untrustErrors: { url: string; error: unknown }[] = [];
+  const released: string[] = [];
   for (const url of temporarilyTrusted) {
     if (sessionSignal?.aborted) break;
-    const balance = amountToNumber(balances[url]?.total);
-    if (balance > 0) {
-      cashuLog.warn('mint.rebalance.trust_window.stranded_balance', {
-        ...mintUrlLogFields(url),
-        mintDomain: extractDomain(url),
-        balance,
-      });
-      stranded.push({ url, balance });
-    }
+    const key = mintIssuerKey(url);
+    const balance = amountToNumber(balances[key]?.total);
     try {
-      await manager.mint.untrustMint(url);
+      const releasedMint = await releaseRecordedMint(
+        runTrustStorage(manager),
+        key,
+        () => !sessionSignal?.aborted,
+        balance
+      );
+      if (!releasedMint) continue;
+      if (balance > 0) stranded.push({ url, balance });
+      released.push(url);
       cashuLog.info('mint.rebalance.trust_window.untrust_done', {
         ...mintUrlLogFields(url),
         mintDomain: extractDomain(url),
@@ -88,7 +89,7 @@ export async function releaseTrustWindow(
     strandedTotal: stranded.reduce((sum, item) => sum + item.balance, 0),
     untrustErrorCount: untrustErrors.length,
   });
-  return { stranded, untrustErrors };
+  return { stranded, untrustErrors, released };
 }
 
 export function formatStrandedRoutingDetail(stranded: readonly StrandedMint[]): string {

@@ -7354,6 +7354,14 @@ exports[`persisted schema drift swap-transactions-store schema matches the golde
                 "maxLength": 512,
                 "type": "string",
               },
+              "trustedForRun": {
+                "items": {
+                  "maxLength": 2048,
+                  "type": "string",
+                },
+                "maxItems": 64,
+                "type": "array",
+              },
               "unit": {
                 "maxLength": 16,
                 "type": "string",
@@ -7539,6 +7547,14 @@ exports[`persisted schema drift swap-transactions-store schema matches the golde
               "title": {
                 "maxLength": 512,
                 "type": "string",
+              },
+              "trustedForRun": {
+                "items": {
+                  "maxLength": 2048,
+                  "type": "string",
+                },
+                "maxItems": 64,
+                "type": "array",
               },
               "unit": {
                 "maxLength": 16,

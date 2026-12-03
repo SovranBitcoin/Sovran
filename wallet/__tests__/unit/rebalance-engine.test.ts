@@ -467,7 +467,14 @@ describe('createRebalanceEngine (Coco ops.mintSwap)', () => {
         logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       });
     }
-    const viaMiddleman = [MINT_A, MINT_MID, MINT_B];
+    const viaMiddleman = [MINT_A, MINT_MID + '/', MINT_B];
+
+    it('leaves a previously trusted intermediary alone when the route uses an alias', async () => {
+      const wallet = makeWallet();
+      await engineFor(wallet).withTemporaryTrust([MINT_MID, MINT_A + '/', MINT_B], makeSink(), async () => undefined);
+      expect(wallet.port.trustMint).not.toHaveBeenCalled();
+      expect(wallet.port.releaseTrust).not.toHaveBeenCalled();
+    });
 
     it('untrusts the middleman once nothing is arriving at it', async () => {
       const wallet = makeWallet();
@@ -483,6 +490,38 @@ describe('createRebalanceEngine (Coco ops.mintSwap)', () => {
         mintSwap: {
           listActive: vi.fn(async () => [
             makeSwapOp({ id: 'hop-1', state: 'destination_pending', destinationMintUrl: MINT_MID }),
+          ]),
+        },
+      });
+
+      await engineFor(wallet).withTemporaryTrust(viaMiddleman, makeSink(), async () => undefined);
+
+      expect(wallet.port.releaseTrust).toHaveBeenCalledWith([]);
+    });
+
+    // Coco finishes such a swap later whatever the mint's trust: money may yet land there.
+    it.each(['source_pending', 'needs_attention', 'prepared'] as const)(
+      'keeps the middleman trusted while a swap to it is %s',
+      async (state) => {
+        const wallet = makeWallet({
+          mintSwap: {
+            listActive: vi.fn(async () => [
+              makeSwapOp({ id: 'hop-1', state, destinationMintUrl: MINT_MID }),
+            ]),
+          },
+        });
+
+        await engineFor(wallet).withTemporaryTrust(viaMiddleman, makeSink(), async () => undefined);
+
+        expect(wallet.port.releaseTrust).toHaveBeenCalledWith([]);
+      }
+    );
+
+    it('keeps the middleman trusted while a swap out of it is unfinished: its money may come back', async () => {
+      const wallet = makeWallet({
+        mintSwap: {
+          listActive: vi.fn(async () => [
+            makeSwapOp({ id: 'hop-2', state: 'source_pending', sourceMintUrl: MINT_MID }),
           ]),
         },
       });

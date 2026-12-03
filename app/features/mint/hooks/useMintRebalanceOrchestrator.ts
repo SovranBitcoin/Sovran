@@ -40,6 +40,7 @@ import { findRebalanceRouteCandidates } from '@/features/mint/lib/rebalanceRoute
 import {
   createRebalanceStepSink,
   PAYMENT_PENDING_DETAIL,
+  runTrustRecordOf,
   swapHistoryOf,
   type StartedGroup,
 } from '@/features/mint/lib/rebalanceStepSink';
@@ -211,6 +212,7 @@ export function useMintRebalanceOrchestrator({
 
   const runRef = useRef<OwnedRun | null>(null);
   const swapGroupRef = useRef<StartedGroup | null>(null);
+  const [runTrust] = useState(() => runTrustRecordOf(() => swapGroupRef.current));
   /** What the group's toast was started with, to show it again for a retry. */
   const toastStartRef = useRef<ToastStart | null>(null);
   const swapLegIdByStepIdRef = useRef<Record<string, string>>({});
@@ -320,19 +322,27 @@ export function useMintRebalanceOrchestrator({
   const engine = useMemo(() => {
     const trustedMintUrls = trustedMints.map((mint) => mint.mintUrl);
     return createRebalanceEngine({
-      wallet: createRebalanceWalletPort(manager, unit, sessionSignal),
+      wallet: createRebalanceWalletPort(manager, unit, runTrust, sessionSignal),
       sessionSignal,
-      findRoutes: (fromMintUrl, toMintUrl) =>
-        findRebalanceRouteCandidates({
+      findRoutes: (fromMintUrl, toMintUrl) => {
+        // A mint an earlier run trusted and has not given back yet is trusted
+        // in Coco, but the person never chose it: routing does not count it.
+        const trustedForRuns = new Set(
+          Object.values(useSwapTransactionsStore.getState().groups).flatMap(
+            (group) => group.trustedForRun ?? []
+          )
+        );
+        return findRebalanceRouteCandidates({
           unit,
           fromMintUrl,
           toMintUrl,
           planSteps: planStepsRef.current,
           isInAccount,
-          trustedMintUrls,
+          trustedMintUrls: trustedMintUrls.filter((mintUrl) => !trustedForRuns.has(mintUrl)),
           mintInfoMap,
           middlemanRouting,
-        }),
+        });
+      },
       trustedMintUrls: new Set(trustedMintUrls),
       minTransferThreshold,
       minFeeReserve: MIN_FEE_RESERVE,
@@ -349,6 +359,7 @@ export function useMintRebalanceOrchestrator({
     minTransferThreshold,
     lock,
     sessionSignal,
+    runTrust,
   ]);
 
   const sinkFor = useCallback(

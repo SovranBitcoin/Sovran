@@ -209,8 +209,14 @@ function endInterruptedGroup(groupId: string): void {
  * changed asks for one more as well, once, so the leg as it is now is read
  * without waiting for the next event. Once stopped it writes nothing,
  * including from a pass that was reading when it stopped.
+ *
+ * `afterLegs` runs at the end of each pass, once the legs say what they can:
+ * the wallet gives it `releaseRunTrust`.
  */
-export function createSwapLegReconciler(manager: SwapLegOperations) {
+export function createSwapLegReconciler(
+  manager: SwapLegOperations,
+  afterLegs: (isCurrent: () => boolean) => Promise<void> = async () => {}
+) {
   let active = true;
   let running = false;
   let again = false;
@@ -225,6 +231,7 @@ export function createSwapLegReconciler(manager: SwapLegOperations) {
           rereadChangedLeg = false;
           again = true;
         }
+        if (!again && active) await afterLegs(() => active);
       } while (again && active);
     } catch (error) {
       cashuLog.warn('swap.reconcile.failed', { error: redactError(error) });

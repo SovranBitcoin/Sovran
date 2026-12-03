@@ -51,8 +51,12 @@ export interface RebalanceWalletPort {
   worstCaseInputFee(mintUrl: string): Promise<number>;
   /** Coco's native single-hop mint-to-mint swap API. */
   mintSwap: RebalanceMintSwapApi;
+  /** Rejects when the mint was not trusted. */
   trustMint(mintUrl: string): Promise<void>;
-  /** Untrust every URL; report those still holding a balance. */
+  /**
+   * Untrust the URLs and report those still holding a balance. A mint whose
+   * balance could not be read is left trusted.
+   */
   releaseTrust(mintUrls: readonly string[]): Promise<{
     stranded: StrandedMintBalance[];
     untrustErrors: { url: string; error: unknown }[];

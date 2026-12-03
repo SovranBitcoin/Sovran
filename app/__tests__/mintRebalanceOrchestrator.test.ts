@@ -54,11 +54,14 @@ const SOURCE = 'https://source.example';
 const DESTINATION = 'https://destination.example';
 const VIA = 'https://via.example';
 
-const mockReleaseTrust = jest.fn().mockResolvedValue({ stranded: [], untrustErrors: [] });
+const mockReleaseTrust = jest
+  .fn()
+  .mockResolvedValue({ stranded: [], untrustErrors: [], released: [] });
 let mockLocalCandidates: string[] = [];
 
+const noGroups: Record<string, { trustedForRun?: string[] }> = {};
 const mockTransactions = {
-  groups: {},
+  groups: noGroups,
   startGroup: jest.fn(() => 'group-1'),
   addLeg: jest.fn(() => 'leg-1'),
   setLegStatus: jest.fn(),
@@ -67,6 +70,8 @@ const mockTransactions = {
   tagMelt: jest.fn(),
   finalizeGroup: jest.fn(),
   reopenGroup: jest.fn(),
+  recordRunTrust: jest.fn(async (_groupId: string, _mintUrl: string) => {}),
+  forgetRunTrust: jest.fn(),
 };
 
 const mockStatus = {
@@ -151,12 +156,12 @@ const plan: RebalancePlan = {
 };
 
 let mounted: { current: ReturnType<typeof useMintRebalanceOrchestrator> }[] = [];
-function mount() {
+function mount(trusted = [SOURCE, DESTINATION]) {
   const hook = renderHook(() =>
     useMintRebalanceOrchestrator({
       unit: 'sat',
       computedPlan: plan,
-      trustedMints: [{ mintUrl: SOURCE }, { mintUrl: DESTINATION }],
+      trustedMints: trusted.map((mintUrl) => ({ mintUrl })),
       mintInfoMap: {},
       middlemanRouting: {
         maxHops: 2,
@@ -177,6 +182,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockStatus.active = null;
   mockLocalCandidates = [];
+  mockTransactions.groups = {};
   mockManager = createManager();
 });
 
@@ -283,6 +289,77 @@ test('routes through a middleman mint on source_payment_rejected and releases te
   expect(mockReleaseTrust).toHaveBeenCalledWith(mockManager, [VIA], expect.any(AbortSignal));
   expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(3);
   expect(result.current.runStatus).toBe('finished');
+});
+
+/** Fail the direct swap for want of a route, so the run routes through `VIA`. */
+function routeThroughVia() {
+  mockLocalCandidates = [VIA];
+  mockManager.ops.mintSwap.execute.mockImplementationOnce(async (id: string) =>
+    makeSwapOp(id, 'failed', { failure: { code: 'source_payment_rejected' } })
+  );
+}
+
+test('saves on the swap that the run trusts a middleman before trusting it, and forgets it once untrusted', async () => {
+  routeThroughVia();
+  mockReleaseTrust.mockResolvedValueOnce({ stranded: [], untrustErrors: [], released: [VIA] });
+
+  const { result } = mount();
+  await act(async () => result.current.handleStart());
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(2000);
+  });
+
+  expect(mockTransactions.recordRunTrust).toHaveBeenCalledWith('group-1', VIA);
+  expect(mockTransactions.recordRunTrust.mock.invocationCallOrder[0]).toBeLessThan(
+    mockManager.mint.addMint.mock.invocationCallOrder[0]
+  );
+  expect(mockTransactions.forgetRunTrust).toHaveBeenCalledWith([VIA]);
+});
+
+test('keeps the record of a middleman the run left trusted', async () => {
+  routeThroughVia();
+  // Its balance could not be read, so it was not untrusted.
+  mockReleaseTrust.mockResolvedValueOnce({ stranded: [], untrustErrors: [], released: [] });
+
+  const { result } = mount();
+  await act(async () => result.current.handleStart());
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(2000);
+  });
+
+  expect(mockManager.mint.addMint).toHaveBeenCalledWith(VIA, { trusted: true });
+  expect(mockTransactions.forgetRunTrust).not.toHaveBeenCalled();
+});
+
+test('does not trust a middleman when the swap cannot record it', async () => {
+  routeThroughVia();
+  mockTransactions.recordRunTrust.mockRejectedValueOnce(new Error('storage is full'));
+
+  const { result } = mount();
+  await act(async () => result.current.handleStart());
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(2000);
+  });
+
+  expect(mockManager.mint.addMint).not.toHaveBeenCalled();
+});
+
+test('does not count a mint an earlier run left trusted as one the person chose, when it looks for a route', async () => {
+  const { pickIntermediaryPath } = jest.requireMock('@/features/mint/components/rebalance');
+  mockTransactions.groups = { earlier: { trustedForRun: [VIA] } };
+  mockManager.ops.mintSwap.execute.mockImplementationOnce(async (id: string) =>
+    makeSwapOp(id, 'failed', { failure: { code: 'source_payment_rejected' } })
+  );
+
+  // Coco still lists it as trusted: the earlier run was cut short.
+  const { result } = mount([SOURCE, DESTINATION, VIA]);
+  await act(async () => result.current.handleStart());
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(2000);
+  });
+
+  expect(pickIntermediaryPath).toHaveBeenCalledTimes(1);
+  expect([...pickIntermediaryPath.mock.calls[0][0].trustedMintUrls]).toEqual([SOURCE, DESTINATION]);
 });
 
 test('cancelling before execute calls ops.mintSwap.cancel and aborts cleanly', async () => {

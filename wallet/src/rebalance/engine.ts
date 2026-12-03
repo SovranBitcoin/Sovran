@@ -14,6 +14,7 @@
 
 import type { MintSwapOperation } from '@cashu/coco-core';
 
+import { mintIssuerKey } from '../core/mintIssuerKey';
 import { amountToNumber } from '../amount';
 import { logger as packageLogger, mintUrlFields, errField } from '../logger';
 import {
@@ -84,8 +85,9 @@ export interface RebalanceEngine {
   ): Promise<RebalanceRunResult>;
   /**
    * Trust the untrusted intermediaries of `chainPath` for the duration of
-   * `run`, then untrust them whatever happens. Balances left on them are
-   * reported on `warnLegId`.
+   * `run`, then untrust them however it ended, except one a swap is still
+   * unfinished at and all of them once the session has closed. Balances left
+   * on them are reported on `warnLegId`.
    */
   withTemporaryTrust<T>(
     chainPath: readonly string[],
@@ -127,13 +129,19 @@ function sourceMayHavePaid(op: MintSwapOperation): boolean {
 
 function isArrivingAtMint(op: MintSwapOperation, mintUrl: string): boolean {
   return (
-    op.destinationMintUrl === mintUrl &&
+    op.destinationMintUrl === mintIssuerKey(mintUrl) &&
     (op.state === 'destination_funded' || op.state === 'destination_pending')
   );
 }
 
+/** Whether the swap goes to or from the mint: unfinished, it may yet put money there. */
+function touchesMint(op: MintSwapOperation, mintUrl: string): boolean {
+  return op.destinationMintUrl === mintUrl || op.sourceMintUrl === mintUrl;
+}
+
 export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceEngine {
   const { wallet, lock, minTransferThreshold, minFeeReserve, sessionSignal } = config;
+  const trustedMintUrls = new Set(Array.from(config.trustedMintUrls, mintIssuerKey));
   const clock = config.clock ?? defaultRebalanceClock;
   const log = config.logger ?? packageLogger;
   const debug = (entry: Record<string, unknown>) => log.debug('mint.rebalance.step', entry);
@@ -189,9 +197,9 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
 
   async function trustIntermediaries(chainPath: readonly string[]): Promise<string[]> {
     const temporarilyTrusted: string[] = [];
-    for (const url of chainPath.slice(1, -1)) {
+    for (const url of new Set(chainPath.slice(1, -1).map(mintIssuerKey))) {
       if (sessionSignal?.aborted) break;
-      if (config.trustedMintUrls.has(url)) continue;
+      if (trustedMintUrls.has(url)) continue;
       try {
         await wallet.trustMint(url);
         temporarilyTrusted.push(url);
@@ -207,8 +215,9 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     report: { sink: Pick<RebalanceEventSink, 'legUpdated'>; warnLegId?: string }
   ): Promise<void> {
     if (temporarilyTrusted.length === 0 || sessionSignal?.aborted) return;
-    // Keep any intermediary trusted while a funded Coco mintSwap is still arriving at it,
-    // and all of them when the swaps cannot be listed: one may be arriving.
+    // Keep any intermediary trusted while a Coco mintSwap to or from it is unfinished
+    // (Coco finishes it later whatever the trust, and its money may land there), and
+    // all of them when the swaps cannot be listed. The wallet releases those later.
     let activeSwaps: MintSwapOperation[];
     try {
       activeSwaps = await wallet.mintSwap.listActive();
@@ -221,7 +230,7 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     }
     if (sessionSignal?.aborted) return;
     const releasable = temporarilyTrusted.filter(
-      (url) => !activeSwaps.some((op) => isArrivingAtMint(op, url))
+      (url) => !activeSwaps.some((op) => touchesMint(op, url))
     );
     const { stranded, untrustErrors } = await wallet.releaseTrust(releasable);
     for (const { url, error } of untrustErrors) {
@@ -283,7 +292,7 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
 
     const balances = await wallet.balancesByMint();
     if (sessionSignal?.aborted) return { kind: 'aborted' };
-    const sourceBalance = toWholeSats(balances[fromMintUrl] ?? 0) ?? 0;
+    const sourceBalance = toWholeSats(balances[mintIssuerKey(fromMintUrl)] ?? 0) ?? 0;
     const worstCaseInputFee = await readWorstCaseInputFee(fromMintUrl);
     const feeHeadroom =
       worstCaseInputFee !== null

@@ -57,7 +57,9 @@ jest.mock('@/features/mint/components/rebalance', () => ({
 
 const SOURCE = 'https://source.example';
 const DESTINATION = 'https://destination.example';
-const mockReleaseTrust = jest.fn().mockResolvedValue({ stranded: [], untrustErrors: [] });
+const mockReleaseTrust = jest
+  .fn()
+  .mockResolvedValue({ stranded: [], untrustErrors: [], released: [] });
 const mockPickPath = jest.fn((..._args: unknown[]) => ({ path: null, reason: '' }));
 let mockLocalCandidates: string[] = [];
 const mockTransactions = {
@@ -70,6 +72,8 @@ const mockTransactions = {
   tagMelt: jest.fn(),
   finalizeGroup: jest.fn(),
   reopenGroup: jest.fn(),
+  recordRunTrust: jest.fn(async (_groupId: string, _mintUrl: string) => {}),
+  forgetRunTrust: jest.fn(),
 };
 const mockStatus = {
   active: null as { state: string; meta: { groupId?: string } } | null,

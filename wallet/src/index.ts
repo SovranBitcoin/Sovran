@@ -142,6 +142,8 @@ export type {
   ColadaSubscriptionEvent,
 } from "./subscriptions";
 
+export { mintIssuerKey } from "./core/mintIssuerKey";
+
 // Mint rebalance engine (Coco ops.mintSwap hops, middleman routing,
 // bounded re-preparation, error classification)
 export {

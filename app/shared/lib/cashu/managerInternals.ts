@@ -31,6 +31,7 @@ import {
   Manager,
   type CocoConfig,
   type CoreProof,
+  type CoreEvents,
   type MintOperation,
 } from '@cashu/coco-core';
 import { getSecretsFromSerializedOutputData } from '@cashu/coco-core/adapter';
@@ -45,6 +46,7 @@ interface BackgroundOwner {
 }
 
 interface ManagerInternals {
+  eventBus: { emit<E extends keyof CoreEvents>(event: E, payload: CoreEvents[E]): Promise<void> };
   initPlugins(): Promise<void>;
   mintOperationWatcher?: BackgroundOwner;
   proofStateWatcher?: BackgroundOwner;
@@ -88,6 +90,22 @@ function internals(manager: Manager): ManagerInternals {
   return manager as unknown as ManagerInternals;
 }
 
+// Automatic trust release must inspect proofs and update trust on the same SQLite handle.
+const sessionRepositories = new WeakMap<Manager, CocoConfig['repo']>();
+
+export function runTrustStorage(manager: Manager) {
+  const repo = sessionRepositories.get(manager);
+  if (!repo) throw new Error('Wallet repositories unavailable for trust cleanup');
+  return {
+    repo,
+    async notifyUntrusted(metadata: CoreEvents['mint:updated']) {
+      const { eventBus } = internals(manager);
+      await eventBus.emit('mint:untrusted', { mintUrl: metadata.mint.mintUrl });
+      await eventBus.emit('mint:updated', metadata);
+    },
+  };
+}
+
 /**
  * Coco 540cb2f has one factory for local setup and network recovery. Its
  * owner selection is fixed at construction, and disabling owners still runs
@@ -101,6 +119,7 @@ export async function openLocalCocoManager(config: CocoConfig): Promise<Manager>
   const manager = new LocalManager(config);
   try {
     await internals(manager).initPlugins();
+    sessionRepositories.set(manager, config.repo);
     return manager;
   } catch (error) {
     try {

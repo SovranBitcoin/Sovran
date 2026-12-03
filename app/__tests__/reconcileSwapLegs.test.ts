@@ -535,6 +535,43 @@ it('runs one pass at a time, and one more for requests that land during it', asy
   expect(coco.ops.mint.get).toHaveBeenCalledTimes(2);
 });
 
+it('ends each pass with the step it was given, once the legs have been read', async () => {
+  savedLeg('settling');
+  const coco = manager({ mint: { state: 'finalized' } });
+  const order: string[] = [];
+  coco.ops.mint.get.mockImplementation(async () => {
+    order.push('legs');
+    return { state: 'finalized' };
+  });
+  const reconciler = createSwapLegReconciler(coco, async (isCurrent) => {
+    order.push(isCurrent() ? 'after' : 'after, stopped');
+  });
+
+  reconciler.run();
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+
+  expect(order).toEqual(['legs', 'after']);
+});
+
+it('does not run that step once stopped', async () => {
+  savedLeg('settling');
+  let finishRead: (operation: Operation) => void = () => {};
+  const coco = manager({});
+  coco.ops.mint.get.mockImplementation(
+    () => new Promise<Operation>((resolve) => (finishRead = resolve))
+  );
+  const after = jest.fn(async () => {});
+  const reconciler = createSwapLegReconciler(coco, after);
+
+  reconciler.run();
+  await new Promise((resolve) => setImmediate(resolve));
+  reconciler.stop();
+  finishRead({ state: 'finalized' });
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+
+  expect(after).not.toHaveBeenCalled();
+});
+
 describe('a pass whose write was refused because the leg changed while it was read', () => {
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
