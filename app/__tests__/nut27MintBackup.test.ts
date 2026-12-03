@@ -201,9 +201,16 @@ describe('NUT-27 event codec', () => {
       }
     );
 
-    it('keeps the first 200 mints of a longer list', () => {
-      const mints = Array.from({ length: 250 }, (_, i) => `https://m${i}.example`);
-      expect(decodeMintBackupEvent(k, backup({ mints }))?.mints).toEqual(mints.slice(0, 200));
+    it('keeps the first 200 distinct usable addresses after junk and aliases', () => {
+      const valid = Array.from({ length: 201 }, (_, i) => `https://m${i}.example`);
+      const junk = Array(220).fill('http://local.invalid');
+      const mints = [...junk, valid[0], valid[0] + '/', ...valid];
+      expect(decodeMintBackupEvent(k, backup({ mints }))?.mints).toEqual(valid.slice(0, 200));
+    });
+
+    it('still refuses to write a list of more than 200 mints', () => {
+      const mints = Array.from({ length: 201 }, (_, i) => `https://m${i}.example`);
+      expect(() => encodeMintBackupEvent(k, { mints }, { createdAtSec: 7 })).toThrow();
     });
 
     it('falls back to an older backup when the newest lists nothing readable', () => {

@@ -18,13 +18,14 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import * as nip44 from 'nostr-tools/nip44';
 import { finalizeEvent, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure';
 import { z } from 'zod';
+import { admitRecoveryMints } from './recoveryMintUrls';
 
 export const MINT_BACKUP_KIND = 30078;
 const MINT_BACKUP_D_TAG = 'mint-list';
 const DOMAIN_SEPARATOR = new TextEncoder().encode('cashu-mint-backup');
 /** BIP-39 `mnemonicToSeed` output length. */
 const SEED_BYTES = 64;
-/** A backup is a short list; a longer one is read up to here. */
+/** Maximum distinct usable mints admitted from a backup, and maximum entries written. */
 const MAX_BACKUP_MINTS = 200;
 const MAX_MINT_URL_LENGTH = 2048;
 /** NIP-44 v2 caps plaintext at 64 KiB; its base64 payload stays under this. */
@@ -53,21 +54,15 @@ type MintBackupPayload = z.infer<typeof MintBackupPayload>;
 /** A decoded backup. `createdAtSec` is the event's `created_at`: seconds, not ms. */
 type MintBackup = MintBackupPayload & { createdAtSec: number };
 
-/**
- * Another wallet's content, read entry by entry. A mint that is empty, too
- * long or not text costs that entry, and a list past the cap is cut to it:
- * one strict parse cost the whole backup, and recovery then found no mints.
- * `timestamp` is not used here, so one that is not whole seconds is dropped.
- * Null when there is no list, or a list with entries and none readable: that
- * is not a backup, and an older event may be.
- */
-function readBackupPayload(json: unknown): MintBackupPayload | null {
+/** Preserve an intentional empty backup and let recovery fall back past an unreadable list. */
+function readBackupPayload(json: unknown, knownUrls: readonly string[]): MintBackupPayload | null {
   const listed = z.object({ mints: z.array(z.unknown()) }).safeParse(json);
   if (!listed.success) return null;
-  const mints = listed.data.mints
-    .filter((mint): mint is string => BackupMintUrl.safeParse(mint).success)
-    .slice(0, MAX_BACKUP_MINTS);
-  if (mints.length === 0 && listed.data.mints.length > 0) return null;
+  const candidates = listed.data.mints.map((mint) =>
+    typeof mint === 'string' && mint.length <= MAX_MINT_URL_LENGTH ? mint : null
+  );
+  const mints = admitRecoveryMints(candidates, knownUrls, MAX_BACKUP_MINTS);
+  if (!mints) return null;
   const timestamp = BackupTimestamp.safeParse((json as { timestamp?: unknown }).timestamp);
   return timestamp.success && timestamp.data !== undefined
     ? { mints, timestamp: timestamp.data }
@@ -142,7 +137,11 @@ export function encodeMintBackupEvent(
  * backup: wrong kind or `d` tag, another author, a bad signature, content that
  * does not decrypt, or plaintext with no readable mint list.
  */
-export function decodeMintBackupEvent(keys: MintBackupKeys, raw: unknown): MintBackup | null {
+export function decodeMintBackupEvent(
+  keys: MintBackupKeys,
+  raw: unknown,
+  knownUrls: readonly string[] = []
+): MintBackup | null {
   const event = MintBackupEventShape.safeParse(raw);
   if (!event.success) return null;
   const { data } = event;
@@ -161,25 +160,25 @@ export function decodeMintBackupEvent(keys: MintBackupKeys, raw: unknown): MintB
   } catch {
     return null;
   }
-  const payload = readBackupPayload(json);
+  const payload = readBackupPayload(json, knownUrls);
   return payload && { ...payload, createdAtSec: data.created_at };
 }
 
 /**
  * The newest valid backup among relay events (addressable: the latest wins).
  * Equal `created_at` goes to the lowest event id (NIP-01), so the answer does
- * not depend on which relay answered first. A list `usable` turns down is
- * passed over like an unreadable one, so it cannot hide an older backup.
+ * not depend on which relay answered first. A list containing only unusable addresses is
+ * passed over so it cannot hide an older backup.
  */
 export function latestMintBackup(
   keys: MintBackupKeys,
   events: readonly unknown[],
-  usable: (mints: readonly string[]) => boolean = () => true
+  knownUrls: readonly string[] = []
 ): MintBackup | null {
   let latest: { backup: MintBackup; id: string } | null = null;
   for (const raw of events) {
-    const backup = decodeMintBackupEvent(keys, raw);
-    if (!backup || !usable(backup.mints)) continue;
+    const backup = decodeMintBackupEvent(keys, raw, knownUrls);
+    if (!backup) continue;
     // A decoded event passed `verifyEvent`, so its id is its hash.
     const id = (raw as { id: string }).id;
     if (

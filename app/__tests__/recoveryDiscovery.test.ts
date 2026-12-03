@@ -1,9 +1,9 @@
+import { isAllowedMintHost } from '@/shared/lib/cashu/recoveryMintUrls';
 /** @jest-environment node */
 import { ok, err } from 'neverthrow';
 import type { DiscoverMint, discoverMints } from '@/shared/lib/apiClient';
 import {
   fetchDiscoveredMintUrls,
-  isAllowedMintHost,
   MAX_DISCOVERED_MINTS,
 } from '@/features/settings/lib/recoveryDiscovery';
 
