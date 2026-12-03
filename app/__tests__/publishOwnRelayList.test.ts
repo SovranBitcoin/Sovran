@@ -123,6 +123,12 @@ const remote = (tags: string[][], id = 'b', created_at = 200): RelayEvent => ({
   tags,
 });
 const mine = { url: MINE, read: true, write: true };
+/** The saved list as an older release left it after an edit: changed in place, waiting to be published. */
+const saveProposal = (url: string) =>
+  useRelayListStore.setState((state) => ({
+    entries: [...state.entries, { url, read: true, write: true }],
+    source: 'local',
+  }));
 
 const sent = () => mockPublish.mock.calls[0][0];
 
@@ -159,7 +165,7 @@ it('refuses an unreviewed saved proposal that would overwrite remote additions a
       ['r', 'wss://remote-only.example/'],
     ]),
   ]);
-  store().addRelay('wss://local-addition.example/', { read: true, write: true });
+  saveProposal('wss://local-addition.example/');
   const editor = await edit();
   expect(editor.base).toEqual([
     { url: MINE, read: true, write: false },
@@ -390,7 +396,7 @@ it.each(['read', 'sign', 'post-sign', 'publish'] as const)(
 
 it('rejects saved changes during signing and keeps them pending', async () => {
   const editor = await edit();
-  mockAfterSign.mockImplementation(() => store().addRelay(OLD, { read: true, write: true }));
+  mockAfterSign.mockImplementation(() => saveProposal(OLD));
   expect((await editor.review([mine]).publish()).isErr()).toBe(true);
   expect(mockPublish).not.toHaveBeenCalled();
   expect(store().entries.map((entry) => entry.url)).toEqual([MINE, OLD]);
@@ -442,7 +448,7 @@ it('keeps old learned destinations after an external removal requires a new revi
 it('invalidates an invocation when saved entries change while the edit opens', async () => {
   const client = relayFake();
   const pending = beginRelayListEdit(client, OWN);
-  store().addRelay(OLD, { read: true, write: true });
+  saveProposal(OLD);
   expect((await pending).isErr()).toBe(true);
   expect(mockPublish).not.toHaveBeenCalled();
   expect(store().entries.map((entry) => entry.url)).toEqual([MINE, OLD]);
@@ -463,7 +469,7 @@ it('serializes separate sessions for the same account', async () => {
 it('keeps a later saved proposal pending even if the earlier event was accepted', async () => {
   const editor = await edit();
   mockPublish.mockImplementation(({ relays }: { relays: string[] }) => {
-    store().addRelay(OLD, { read: true, write: true });
+    saveProposal(OLD);
     return okAsync({ accepted: relays.map((url) => ({ url })) });
   });
   expect((await editor.review([mine]).publish()).isErr()).toBe(true);

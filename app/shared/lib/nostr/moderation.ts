@@ -153,11 +153,7 @@ export function setPersonBlocked(
     // `fetched` is empty only after every relay read answered;
     // a timeout or unreadable list must never create a replacement.
     if (fetched) useFeedIgnoreStore.getState().receiveMuteList(fetched);
-    let next = base;
-    for (const key of useFeedIgnoreStore.getState().ignoredPubkeys)
-      next = changeMute(next, key, true);
-    const overrides = useFeedIgnoreStore.getState().blockOverrides;
-    for (const [key, value] of Object.entries(overrides)) next = changeMute(next, key, value);
+    const next = changeMute(base, pubkey, blocked);
     const content = signer.encrypt(ownPubkey, JSON.stringify(next.privateTags), 'nip44');
     scope.check();
     const event = await signReplacement(client, signer, scope, {
@@ -172,13 +168,15 @@ export function setPersonBlocked(
     const published = await publishToRelaysRead(client, event, read.relays);
     scope.check();
     if (published.isErr()) throw new Error('No relay accepted the mute list');
+    // As for the profile and the relay list: a signer replaced during the send records nothing.
+    if (client.signer !== signer) throw new Error('Account signer changed');
     const accepted = {
       id: event.id,
       createdAt: event.created_at,
       tags: event.tags,
       privateTags: next.privateTags,
     };
-    useFeedIgnoreStore.getState().receiveMuteList(accepted, overrides);
+    useFeedIgnoreStore.getState().receiveMuteList(accepted, { [pubkey]: blocked });
   };
   const work = (queues.get(client) ?? Promise.resolve())
     .catch(() => undefined)

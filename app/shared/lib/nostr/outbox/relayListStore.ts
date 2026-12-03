@@ -14,10 +14,14 @@ import { z } from 'zod';
 import { createProfileScopedStorage } from '@/shared/lib/cashu/profileScopedStorage';
 import { storeLog } from '@/shared/lib/logger';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
-import { DEFAULT_RELAYS, safeNormalizeRelay } from '@/shared/lib/nostr/outbox/defaults';
+import { DEFAULT_RELAYS } from '@/shared/lib/nostr/outbox/defaults';
 import type { RelayListEntry } from '@/shared/lib/nostr/outbox/nip65';
 
-/** Where the in-memory entries came from. `local` = edited, needs publishing. */
+/**
+ * Where the entries came from. `local` is a proposal an older release saved
+ * when its settings edited this list in place: nothing writes it now, and it
+ * is kept until the person reviews it in Network settings.
+ */
 type RelayListSource = 'default' | 'relay' | 'local';
 
 interface RelayListState {
@@ -38,10 +42,6 @@ interface RelayListState {
 interface RelayListActions {
   /** Ingest a relay list parsed from a relay event (last-writer-wins). */
   setFromRelay: (entries: RelayListEntry[], createdAtSec: number) => void;
-  /** Add or update a relay. False, and nothing changed, when it is a new one and the list is full. */
-  addRelay: (url: string, marker: { read: boolean; write: boolean }) => boolean;
-  removeRelay: (url: string) => void;
-  setMarker: (url: string, marker: { read: boolean; write: boolean }) => void;
   /** A list dated `createdAtSec` holding `entries` was accepted by a relay: it is the saved list. */
   markPublished: (createdAtSec: number, entries: RelayListEntry[]) => void;
   /** This session's sync has the relays' answer about `pubkey`'s relay list. */
@@ -57,8 +57,8 @@ const entrySchema = z.object({
 });
 
 /**
- * A new relay is refused once the list holds this many. Held by `addRelay`
- * and `setMarker` only: 0.1.3 appended with no cap, so a saved list may be
+ * Network settings refuses a new relay once its draft holds this many. Not a
+ * limit on what is read: 0.1.3 appended with no cap, so a saved list may be
  * longer, and the reader takes it whole (a limit there would discard the
  * whole configuration). A list from a relay is taken whole too.
  */
@@ -79,36 +79,6 @@ export function defaultEntries(): RelayListEntry[] {
   return DEFAULT_RELAYS.map((url) => ({ url, read: true, write: true }));
 }
 
-/**
- * The list an edit starts from. An empty list the person did not empty
- * themselves is the defaults, which is what this app writes to
- * (`getOwnWriteRelays`): adding one relay to it keeps them.
- */
-function editable(state: RelayListState): RelayListEntry[] {
-  return state.entries.length === 0 && state.source !== 'local' ? defaultEntries() : state.entries;
-}
-
-/** Whether writing `url` would add a new relay to a list already holding `MAX_RELAYS`. */
-function wouldOverfill(entries: readonly RelayListEntry[], url: string): boolean {
-  if (entries.length < MAX_RELAYS) return false;
-  const normalized = safeNormalizeRelay(url);
-  return normalized !== null && !entries.some((e) => e.url === normalized);
-}
-
-function upsert(
-  entries: readonly RelayListEntry[],
-  url: string,
-  marker: { read: boolean; write: boolean }
-): RelayListEntry[] {
-  const normalized = safeNormalizeRelay(url);
-  if (!normalized) return [...entries];
-  const next = entries.filter((e) => e.url !== normalized);
-  if (marker.read || marker.write) {
-    next.push({ url: normalized, read: marker.read, write: marker.write });
-  }
-  return next;
-}
-
 export const useRelayListStore = create<RelayListStore>({
   name: 'nostr-relay-list-store',
   scope: 'profile',
@@ -126,25 +96,6 @@ export const useRelayListStore = create<RelayListStore>({
         if (createdAtSec <= get().updatedAt && get().source === 'relay') return;
         storeLog.info('nostr.relays.ingested', { count: entries.length, createdAtSec });
         set({ entries, updatedAt: createdAtSec, source: 'relay', hasPublished: true });
-      },
-
-      addRelay: (url, marker) => {
-        if (wouldOverfill(editable(get()), url)) {
-          storeLog.warn('nostr.relays.add_at_capacity', { max: MAX_RELAYS });
-          return false;
-        }
-        set({ entries: upsert(editable(get()), url, marker), source: 'local' });
-        return true;
-      },
-
-      removeRelay: (url) => {
-        const normalized = safeNormalizeRelay(url) ?? url;
-        set({ entries: editable(get()).filter((e) => e.url !== normalized), source: 'local' });
-      },
-
-      setMarker: (url, marker) => {
-        if (wouldOverfill(editable(get()), url)) return;
-        set({ entries: upsert(editable(get()), url, marker), source: 'local' });
       },
 
       markPublished: (createdAtSec, entries) => {
