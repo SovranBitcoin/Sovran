@@ -209,84 +209,64 @@ describe('DetectedActionRow', () => {
     expect(onExecute).not.toHaveBeenCalled();
   });
 
-  it('resolves a lightning address via NIP-05 and pays it when the profile publishes none', async () => {
-    mockNip05Result = 'lnhex';
-    mockMetadata = { displayName: 'Calle', picture: 'pic', lud16: null, nip05: null };
-    const onStartContactSend = jest.fn();
-    let renderer: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        <DetectedActionRow
-          descriptor={baseDescriptor({
-            kind: 'person',
-            label: 'Pay',
-            icon: 'person',
-            action: 'startContactSend',
-            recipient: {
-              ref: { type: 'lightningAddress', value: 'calle@domain.com' },
-              pending: true,
-            },
-          })}
-          onExecute={jest.fn()}
-          onStartContactSend={onStartContactSend}
-        />
-      );
-    });
-    await flush();
-    expect(findRow(renderer!).props.title).toBe('Pay Calle');
-    await act(async () => {
-      findRow(renderer!).props.onPress();
-    });
-    expect(onStartContactSend).toHaveBeenCalledWith(
-      expect.objectContaining({ pubkey: 'lnhex', lud16: 'calle@domain.com' })
-    );
-  });
-
-  // The pasted address is the destination the person chose. The profile its
-  // NIP-05 resolves to only dresses the row (ADR 0024): an address that
-  // profile publishes, such as one left over from an old wallet, must not be
-  // paid in its place.
-  it('pays the pasted lightning address, not a different one its profile publishes', async () => {
-    mockNip05Result = 'alicehex';
-    mockMetadata = {
-      displayName: 'Alice',
-      picture: 'pic',
-      lud16: 'bob@b.com',
-      nip05: 'alice@a.com',
-    };
-    const onExecute = jest.fn();
-    const onStartContactSend = jest.fn();
-    let renderer: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        <DetectedActionRow
-          descriptor={baseDescriptor({
-            kind: 'person',
-            label: 'Pay',
-            icon: 'person',
-            action: 'startContactSend',
-            recipient: { ref: { type: 'lightningAddress', value: 'alice@a.com' }, pending: true },
-          })}
-          onExecute={onExecute}
-          onStartContactSend={onStartContactSend}
-        />
-      );
-    });
-    await flush();
-    expect(findRow(renderer!).props.title).toBe('Pay Alice');
-    expect(findRow(renderer!).props.subtitle).toBe('alice@a.com');
-    await act(async () => {
-      findRow(renderer!).props.onPress();
-    });
-    expect(onStartContactSend).toHaveBeenCalledWith({
-      pubkey: 'alicehex',
-      displayName: 'Alice',
-      picture: 'pic',
-      nip05: 'alice@a.com',
-      lud16: 'alice@a.com',
-    });
-    expect(onExecute).not.toHaveBeenCalled();
-  });
+  // A pasted Lightning address pays by Lightning only. The key its domain's
+  // NIP-05 names dresses the row with a name and a picture and is never handed
+  // to the contact send, which would offer that key ecash by message: a domain
+  // lookup must not choose where ecash goes (ADR 0024).
+  it.each([
+    {
+      name: 'publishes no address',
+      profile: { displayName: 'Calle', picture: 'pic', lud16: null, nip05: null },
+    },
+    {
+      name: 'publishes a different address',
+      profile: { displayName: 'Calle', picture: 'pic', lud16: 'bob@b.com', nip05: 'bob@b.com' },
+    },
+    {
+      name: 'publishes the same address',
+      profile: {
+        displayName: 'Calle',
+        picture: 'pic',
+        lud16: 'calle@domain.com',
+        nip05: 'calle@domain.com',
+      },
+    },
+  ])(
+    'pays a pasted lightning address by Lightning only when its NIP-05 key $name',
+    async ({ profile }) => {
+      mockNip05Result = 'lnhex';
+      mockMetadata = profile;
+      const onExecute = jest.fn();
+      const onStartContactSend = jest.fn();
+      let renderer: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <DetectedActionRow
+            descriptor={baseDescriptor({
+              kind: 'person',
+              label: 'Pay',
+              icon: 'person',
+              action: 'startContactSend',
+              recipient: {
+                ref: { type: 'lightningAddress', value: 'calle@domain.com' },
+                pending: true,
+              },
+            })}
+            onExecute={onExecute}
+            onStartContactSend={onStartContactSend}
+          />
+        );
+      });
+      await flush();
+      expect(findRow(renderer!).props.title).toBe('Pay Calle');
+      expect(findRow(renderer!).props.subtitle).toBe('calle@domain.com');
+      await act(async () => {
+        findRow(renderer!).props.onPress();
+      });
+      expect(onExecute).toHaveBeenCalledTimes(1);
+      expect(onStartContactSend).not.toHaveBeenCalled();
+    }
+  );
 
   it('shows the known identifier without a skeleton while a person is unresolved', async () => {
     mockMetadata = undefined;
@@ -432,12 +412,13 @@ describe('DetectedActionRow', () => {
     await act(async () => finishBob('bob-key'));
     expect(mockProfileKeys.at(-1)).toBeUndefined();
     await act(async () => finishAlice('new-alice-key'));
+    // The key now only dresses the row: the newest lookup's, never the old one's.
+    expect(mockProfileKeys.at(-1)).toBe('new-alice-key');
     await act(async () => {
       findRow(renderer).props.onPress();
     });
-    expect(onStartContactSend).toHaveBeenCalledWith(
-      expect.objectContaining({ pubkey: 'new-alice-key' })
-    );
+    expect(onStartContactSend).not.toHaveBeenCalled();
+    expect(onExecute).toHaveBeenCalledTimes(2);
     act(() => renderer.unmount());
   });
 

@@ -81,10 +81,13 @@ describe('describeDestination', () => {
     expect(d.label).toBe('Pay');
   });
 
-  it('lightning address → payable person (startContactSend)', () => {
+  // Changed on 2026-12-03 by the owner's decision: a pasted lightning address
+  // was a contact send (`startContactSend`). It is still shown as a person and
+  // is now paid over Lightning only.
+  it('lightning address → shown as a person, paid over Lightning', () => {
     const d = describeInput('lightningAddress');
     expect(d.kind).toBe('person');
-    expect(d.action).toBe('startContactSend');
+    expect(d.action).toBe('meltLnurl');
     expect(d.amount).toBeNull();
     expect(d.label).toBe('Pay');
     expect(d.recipient).toEqual({

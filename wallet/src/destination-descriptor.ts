@@ -10,9 +10,10 @@
 // It composes the existing `resolveIntent` (the single source of truth for
 // classification) and decorates the result — it never re-classifies and never
 // does I/O. Two deliberate overrides of `resolveIntent`'s semantics for the Send
-// context: a typed lightning address and an npub are treated as a payable
-// *person* (`startContactSend`) rather than a melt / profile-view, because the
-// app resolves the identity (NIP-05 / profile metadata) that colada won't.
+// context: a typed lightning address and an npub are shown as a *person*
+// rather than a melt / profile-view, because the app resolves the identity
+// (NIP-05 / profile metadata) that colada won't. Only the npub is paid as a
+// contact (`startContactSend`); the address is paid over Lightning.
 // ---------------------------------------------------------------------------
 
 import { createPaymentCopyResolver } from "./copy";
@@ -152,14 +153,16 @@ function describePaymentOption(
     }
 
     case "lightningAddress":
-      // A typed lightning address is treated as a payable person (mirrors
-      // selecting a contact); the app resolves NIP-05 → profile.
+      // A typed lightning address is shown as a person (the app resolves
+      // NIP-05 → profile for the name and picture) and paid over Lightning.
+      // It is not a contact send: the key a domain names must not be offered
+      // ecash by message (ADR 0024).
       return {
         kind: "person",
         label: copy.text("send.destination.pay"),
         amount: null,
         icon: "person",
-        action: "startContactSend",
+        action: "meltLnurl",
         hasAlternatives: false,
         recipient: {
           ref: { type: "lightningAddress", value: option.value },

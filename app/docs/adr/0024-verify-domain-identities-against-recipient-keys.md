@@ -8,6 +8,11 @@ A nearby device proves control of its transport and payment keys through the
 claimed NIP-05 address remain self-assertions. A payment always retains its
 selected key; a domain lookup must never replace the destination.
 
+A pasted Lightning address is paid over Lightning only (decided 2026-12-03). The
+key its domain names may dress the row with a name and a picture, and is never
+handed to the contact send, which would offer that key ecash by message. Ecash
+by message is offered only for a contact picked by their Nostr key.
+
 [NIP-05](https://github.com/nostr-protocol/nips/blob/master/05.md) supplies an
 independent domain-to-key check. The shared wallet resolver rejects redirects,
 malformed responses and conflicting case variants. It bounds the request and
