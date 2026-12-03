@@ -1,4 +1,5 @@
 import { NEARBY_PAYMENT_JOURNAL_KEY } from '@/features/nearPay/lib/nearbyPaymentStorage';
+import { legacyMigrationVaultNames } from '@/shared/lib/migrations/legacyStoreKeys';
 import { persistedStoreKeys } from '@/shared/lib/account/accountRegistry';
 import { sdkRecoveryVaultNames } from '@/shared/lib/routstr/sdk/driver';
 
@@ -8,5 +9,10 @@ import { sdkRecoveryVaultNames } from '@/shared/lib/routstr/sdk/driver';
  * keys is too damaged to name them.
  */
 export function profileVaultNames(): string[] {
-  return [...persistedStoreKeys('profile'), ...sdkRecoveryVaultNames(), NEARBY_PAYMENT_JOURNAL_KEY];
+  return [
+    ...persistedStoreKeys('profile'),
+    ...sdkRecoveryVaultNames(),
+    ...legacyMigrationVaultNames(),
+    NEARBY_PAYMENT_JOURNAL_KEY,
+  ];
 }

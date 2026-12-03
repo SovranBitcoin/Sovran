@@ -963,8 +963,14 @@ export async function prepareProfileSecureRemoval(
       )
         throw new Error('Corrupt account recovery record');
       // Retained alternate generations may also contain bearer proofs. Never guess spentness.
-      if (value !== '' && !empty(JSON.parse(value)))
+      if (value !== '') {
+        try {
+          if (empty(JSON.parse(value))) continue;
+        } catch {
+          // A damaged migration archive may contain credentials. Suppress parser excerpts.
+        }
         throw new Error('Account recovery requires review');
+      }
     }
     keys.add(key);
   }

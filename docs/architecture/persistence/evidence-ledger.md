@@ -1,5 +1,13 @@
 # Evidence ledger
 
+**Legacy index-to-pubkey repair, 2026-12-03, task 6 on `audit-fixes`.** The E15 key migration introduced at `19388f0e3` can encounter an interrupted copy on a later launch. The pending migration now archives malformed destination JSON under the owner's secure vault name `index-to-pubkey-damaged:<store>`. A nonempty source in the E07–E14 version-zero envelope and unique account mapping are required. Bare-key repair also checks the root phrase against account zero. The migration compares both the archive and the replacement with the exact input strings. A different existing archive blocks replacement.
+
+| Evidence | Result |
+| --- | --- |
+| Migration and deletion | Five suites (`globalMigrationsRunner`, `preProfileUpgrade`, `globalMigrationGate`, `themeMigration`, `routstrSecureVault`) passed 82 tests. Synthetic records exercised interrupted archive and live writes, failed readbacks, failed source deletion, replay, ambiguous owners and contents, and vault discovery during profile removal and confirmed Delete All. |
+| Release fixtures | `bun run --cwd app test:upgrade` passed all 13 suites across E01–E20, with 1,576 passing tests and two opt-in fixture writers skipped. |
+| Limits | Device SecureStore durability, native process death and in-place upgrades remain unverified (F334). The tests exercise the pending migration with simulated storage. A damaged destination that changes again after archiving can require manual reconciliation. |
+
 **Decision audit, 2026-12-03. Candidate `fe4540c7d` passed the automated upgrade checks. An in-place phone upgrade remains outstanding.**
 
 | Evidence | Result |
