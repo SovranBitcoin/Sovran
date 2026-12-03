@@ -4,7 +4,8 @@ import {
 } from '@/shared/lib/routstr/securePersistence';
 import { createSdkStorageDriver } from '@/shared/lib/routstr/sdk/driver';
 import { createSecureVault } from '@/shared/lib/persist/secureVault';
-import { clearAllSecureData } from '@/shared/lib/nostr/secureStorage';
+import { secureVaultManifestKey } from '@/shared/lib/persist/secureVaultManifest';
+import { clearAllSecureData, prepareSecureDataReset } from '@/shared/lib/nostr/secureStorage';
 import * as SecureStore from 'expo-secure-store';
 
 const mockPlain = new Map<string, string>();
@@ -12,6 +13,7 @@ const mockSecure = new Map<string, string>();
 let mockOwner = 'a'.repeat(64);
 let mockFailWrite = false;
 let mockFailRead = false;
+let mockFailDelete: (key: string) => boolean = () => false;
 jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
   captureProfileStorageOwner: async () => mockOwner,
   createProfileScopedStorage: (owner: string) => ({
@@ -34,6 +36,7 @@ jest.mock('expo-secure-store', () => ({
     mockSecure.set(key, value);
   }),
   deleteItemAsync: jest.fn(async (key: string) => {
+    if (mockFailDelete(key)) throw new Error('busy');
     mockSecure.delete(key);
   }),
 }));
@@ -67,6 +70,7 @@ describe('Routstr secure migration', () => {
     mockSecure.clear();
     mockFailRead = false;
     mockFailWrite = false;
+    mockFailDelete = () => false;
     jest.clearAllMocks();
   });
 
@@ -415,5 +419,140 @@ describe('copies that disagree', () => {
     const again = JSON.parse((await createRoutstrPersistence().getItem('routstr-store'))!);
     expect(again.state).toMatchObject({ apiKey: 'sk-plain', sessions: [{ id: 'new-chat' }] });
     expect(issuers(again.state, 'sk-vault')).toEqual(['unknown']);
+  });
+});
+
+/**
+ * Delete All when a record it reads before deleting anything is damaged: the
+ * list of saved keys, or a vault's manifest. It refuses first. Asked again
+ * with the person's second confirmation, it deletes everything it can name.
+ */
+describe('Delete All past a damaged record', () => {
+  const VAULTS = ['routstr-store', 'nearby-journal'];
+  const again = { vaultNames: VAULTS };
+
+  beforeEach(() => {
+    mockOwner = 'a'.repeat(64);
+    mockPlain.clear();
+    mockSecure.clear();
+    mockFailRead = false;
+    mockFailWrite = false;
+    mockFailDelete = () => false;
+    jest.clearAllMocks();
+  });
+
+  /** A wallet with a phrase, an account's caches and one vault of several chunks. */
+  async function install() {
+    mockSecure.set('user_mnemonic', 'fixture phrase');
+    mockSecure.set('derived_keys_0', 'fixture keys');
+    await createSecureVault(mockOwner, 'routstr-store').write('😀'.repeat(1500));
+    return secureVaultManifestKey(mockOwner, 'routstr-store');
+  }
+
+  it('refuses at a damaged key list, and deletes nothing', async () => {
+    await install();
+    mockSecure.set('secure_key_index', '{corrupt');
+    const before = new Map(mockSecure);
+
+    await expect(prepareSecureDataReset([0], [], [mockOwner])).resolves.toBe('damaged');
+
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
+    expect(mockSecure).toEqual(before);
+  });
+
+  it('requires fresh confirmation for a zero-length index before deleting the known account vault', async () => {
+    await install();
+    mockSecure.set('secure_key_index', '');
+    mockSecure.set('unindexed_orphan', 'unknown to the app');
+    const before = new Map(mockSecure);
+    await expect(prepareSecureDataReset([0], [], [mockOwner])).resolves.toBe('damaged');
+    expect(mockSecure).toEqual(before);
+
+    const clear = await prepareSecureDataReset([0], [], [mockOwner], again);
+    if (clear === 'damaged') throw new Error('refused again');
+    await expect(clear()).resolves.toBe(true);
+    expect([...mockSecure.entries()]).toEqual([['unindexed_orphan', 'unknown to the app']]);
+  });
+
+  it('preserves a zero-length key index and existing vault on a write', async () => {
+    await install();
+    mockSecure.set('secure_key_index', '');
+    const before = new Map(mockSecure);
+    await expect(
+      createSecureVault(mockOwner, 'routstr-store').write('new contents')
+    ).rejects.toThrow('Secure key index is unreadable');
+    expect(mockSecure).toEqual(before);
+  });
+
+  it('refuses at a damaged vault manifest, and deletes nothing', async () => {
+    const manifest = await install();
+    mockSecure.set(manifest, '{corrupt');
+
+    await expect(prepareSecureDataReset([0], [], [mockOwner])).resolves.toBe('damaged');
+
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it('asked again at a damaged key list, deletes the phrase, the caches, every known vault and the list', async () => {
+    await install();
+    // A key only the list names, still legible in what is left of it.
+    mockSecure.set('imported_nsec_orphan', 'fixture key');
+    mockSecure.set('secure_key_index', '["imported_nsec_orphan","derived_ke');
+
+    const clear = await prepareSecureDataReset([0], [], [mockOwner], again);
+    if (clear === 'damaged') throw new Error('refused again');
+
+    await expect(clear()).resolves.toBe(true);
+    expect([...mockSecure.keys()]).toEqual([]);
+  });
+
+  it('asked again at a damaged manifest, deletes the chunks of both slots and the manifest', async () => {
+    const manifest = await install();
+    // A second write fills the other slot.
+    await createSecureVault(mockOwner, 'routstr-store').write('😀'.repeat(700));
+    const chunks = [...mockSecure.keys()].filter((key) => /_[01]_\d+$/.test(key));
+    expect(new Set(chunks.map((key) => key.at(-3)))).toEqual(new Set(['0', '1']));
+    mockSecure.set(manifest, '{corrupt');
+
+    const clear = await prepareSecureDataReset([0], [], [mockOwner], again);
+    if (clear === 'damaged') throw new Error('refused again');
+
+    await expect(clear()).resolves.toBe(true);
+    expect([...mockSecure.keys()]).toEqual([]);
+  });
+
+  it('is never offered when the keychain does not answer: that is temporary', async () => {
+    await install();
+    mockFailRead = true;
+
+    await expect(prepareSecureDataReset([0], [], [mockOwner])).rejects.toThrow('locked');
+    await expect(prepareSecureDataReset([0], [], [mockOwner], again)).rejects.toThrow('locked');
+
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it('leaves the chunks it could not delete findable by the next try', async () => {
+    const manifest = await install();
+    mockSecure.set(manifest, '{corrupt');
+    const chunk = (index: number) => `${manifest.slice(0, -'_manifest'.length)}_0_${index}`;
+    expect(mockSecure.has(chunk(2))).toBe(true);
+    mockFailDelete = (key) => key === chunk(1);
+
+    const first = await prepareSecureDataReset([0], [], [mockOwner], again);
+    if (first === 'damaged') throw new Error('refused again');
+    await expect(first()).resolves.toBe(false);
+    // Deleted from the end: what is left is an unbroken run from the start,
+    // and the manifest and the phrase are still there to try again from.
+    expect(mockSecure.has(chunk(0))).toBe(true);
+    expect(mockSecure.has(chunk(1))).toBe(true);
+    expect(mockSecure.has(chunk(2))).toBe(false);
+    expect(mockSecure.has(manifest)).toBe(true);
+    expect(mockSecure.has('user_mnemonic')).toBe(true);
+
+    mockFailDelete = () => false;
+    const second = await prepareSecureDataReset([0], [], [mockOwner], again);
+    if (second === 'damaged') throw new Error('refused again');
+    await expect(second()).resolves.toBe(true);
+    expect([...mockSecure.keys()]).toEqual([]);
   });
 });

@@ -5,8 +5,7 @@ import { z } from 'zod';
 import { persistRegistry } from '@/shared/lib/persist/persistConfig';
 import { unreadableKeys } from '@/shared/lib/persist/preserveUnreadable';
 import { withSkippedPersistWrites } from '@/shared/lib/persist/profileWriteBarrier';
-import { sdkRecoveryVaultNames } from '@/shared/lib/routstr/sdk/driver';
-import { NEARBY_PAYMENT_JOURNAL_KEY } from '@/features/nearPay/lib/nearbyPaymentStorage';
+import { profileVaultNames } from '@/shared/lib/profile/profileVaultNames';
 import { assertRoutstrStorageEmptyForRemoval } from '@/shared/lib/routstr/securePersistence';
 import { prepareProfileSecureRemoval } from '@/shared/lib/nostr/secureStorage';
 import { clearLegacyBunkerSecrets } from '@/shared/lib/profile/legacyNip46Cleanup';
@@ -223,11 +222,7 @@ async function inspectWallet(
   if (!securePlans.has(profile.pubkey))
     securePlans.set(
       profile.pubkey,
-      await prepareProfileSecureRemoval(profile.accountIndex, profile.pubkey, [
-        ...persistedStoreKeys('profile'),
-        ...sdkRecoveryVaultNames(),
-        NEARBY_PAYMENT_JOURNAL_KEY,
-      ])
+      await prepareProfileSecureRemoval(profile.accountIndex, profile.pubkey, profileVaultNames())
     );
   return 'empty';
 }

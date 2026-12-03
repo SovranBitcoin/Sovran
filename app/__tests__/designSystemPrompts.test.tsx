@@ -66,7 +66,7 @@ jest.mock('expo-router', () => ({
 
 // ── Everything a preview must never reach ───────────────────────
 jest.mock('@/shared/lib/profile/profileSessionOrchestrator', () => ({
-  deleteAllProfiles: jest.fn(async () => true),
+  deleteAllProfiles: jest.fn(async () => 'deleted'),
   recoverMnemonicSession: jest.fn(async () => true),
   switchToExistingProfile: jest.fn(async () => true),
 }));

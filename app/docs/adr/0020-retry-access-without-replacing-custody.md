@@ -19,6 +19,18 @@ not a transaction across SQLite and Keychain: a later native deletion failure ca
 still leave a partial reset. Do not discard an unreadable index and claim a full
 wipe, because it may be the only record of orphaned recovery tokens.
 
+Amended by the owner on 2026-12-03. Refusing for good left every secret on the
+phone, and on iOS the keychain outlives an uninstall. When the index or a manifest
+reads but does not parse, the first attempt still aborts, deletes nothing, and says
+that Sovran cannot check everything. A second confirmation, on a screen that says
+keys or payment data only the damaged record listed may stay in the phone's secure
+storage, then deletes everything that can still be named: the profiles' keys, the
+key names still legible in the damaged index, every vault name an account can have,
+and a damaged vault's chunks from 0 up to the first one missing. This is offered
+only for a record that reads but does not parse; a keychain that does not answer
+still gets Retry. The second attempt never claims a full wipe. A vault write over a
+damaged record still refuses: nobody asked for that record to be destroyed.
+
 An exact bearer send uses Coco's existing `offline: true` path immediately, even
 when the device is online. It does not wait for a mint refresh or depend on a
 particular timeout classification. Locked sends still require an online swap.

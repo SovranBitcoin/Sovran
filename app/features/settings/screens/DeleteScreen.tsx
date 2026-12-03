@@ -1,3 +1,4 @@
+import { deleteAllDamagedCopy as damagedCopy } from 'copy/prompts';
 import { ScreenScrollView } from '@/shared/ui/composed/ScreenScrollView';
 import { useCallback, useState } from 'react';
 
@@ -20,17 +21,27 @@ import { withAlpha } from '@/shared/lib/color';
 export function DeleteScreen() {
   useLifecycleLogger('DeleteScreen');
   const [failures, setFailures] = useState(0);
+  // Once a damaged record has refused a deletion, every later slide is the
+  // person's confirmation to delete past it.
+  const [damaged, setDamaged] = useState(false);
   const handleDelete = useCallback(async () => {
     log.warn('settings.delete.confirmed', { reason: 'user_initiated_slide_to_delete' });
-    if (await deleteAllProfiles()) {
+    const result = await deleteAllProfiles(damaged ? { pastDamagedRecords: true } : undefined);
+    if (result === 'deleted') {
       log.info('settings.delete.complete');
       return;
     }
     log.error('settings.delete.failed');
+    if (result === 'damaged') setDamaged(true);
     setFailures((count) => count + 1);
-  }, []);
+  }, [damaged]);
   return (
-    <DeleteScreenView onDelete={handleDelete} onCancel={() => router.back()} failures={failures} />
+    <DeleteScreenView
+      onDelete={handleDelete}
+      onCancel={() => router.back()}
+      failures={failures}
+      damaged={damaged}
+    />
   );
 }
 
@@ -39,11 +50,14 @@ export function DeleteScreenView({
   onDelete,
   onCancel,
   failures = 0,
+  damaged = false,
 }: {
   onDelete: () => void | Promise<void>;
   onCancel: () => void;
   /** Deletions that did not finish; each one offers a fresh slider. */
   failures?: number;
+  /** A damaged record refused a deletion: the next slide deletes what can still be named. */
+  damaged?: boolean;
 }) {
   const foreground = useThemeColor('foreground');
   const [danger, red400] = useThemeColor(['danger', 'red-400'] as const);
@@ -118,14 +132,16 @@ export function DeleteScreenView({
           <VStack gap={12} className="w-full items-center pb-6">
             {failures > 0 && (
               <Text size={14} className="text-center" color={red400} accessibilityRole="alert">
-                Delete could not finish. Try again.
+                {damaged
+                  ? `${damagedCopy.refused}\n\n${damagedCopy.again}`
+                  : 'Delete could not finish. Try again.'}
               </Text>
             )}
             <SlideToConfirm
               key={failures}
               onConfirm={onDelete}
               iconName="mdi:trash-can-outline"
-              label="Swipe to delete →"
+              label={damaged ? damagedCopy.slide : 'Swipe to delete →'}
               trackColor={danger}
               thumbColor={foreground}
               textColor={foreground}
