@@ -199,14 +199,68 @@ describe('a copy the app was killed in the middle of', () => {
     expect(walletFiles().filter((file) => file.includes('.pre-v2'))).toEqual(['coco.db.pre-v2']);
   });
 
+  const STALE = 'journal of the copy that never finished';
+  const aside = `${backup}-wal.unfinished`;
+
   it('is replaced when the app was killed with the whole set written and not yet renamed', async () => {
     writeFileSync(staged, original);
     // A journal copy from that launch. This open's database has no journal
     // once closed, and SQLite would replay a stale one over the new copy.
-    writeFileSync(`${backup}-wal`, 'journal of the copy that never finished');
+    writeFileSync(`${backup}-wal`, STALE);
     await CocoManager.initialize();
     expect(readFileSync(backup).equals(original)).toBe(true);
-    expect(walletFiles().filter((file) => file.includes('.pre-v2'))).toEqual(['coco.db.pre-v2']);
+    // The stale journal copy is not beside the new copy, and it is not gone:
+    // it is kept under a name of its own.
+    expect(walletFiles().filter((file) => file.includes('.pre-v2'))).toEqual([
+      'coco.db.pre-v2',
+      'coco.db.pre-v2-wal.unfinished',
+    ]);
+    expect(readFileSync(aside, 'utf8')).toBe(STALE);
+  });
+
+  it('keeps the stale journal copy aside when this open has a journal of its own to copy', async () => {
+    writeFileSync(`${backup}-wal`, STALE);
+    mockJournalOutlivesClose = true;
+    await CocoManager.initialize();
+    mockJournalOutlivesClose = false;
+
+    expect(readFileSync(aside, 'utf8')).toBe(STALE);
+    expect(readFileSync(`${backup}-wal`, 'utf8')).toBe('journal');
+    expect(readFileSync(backup).equals(original)).toBe(true);
+  });
+
+  it('takes a whole pre-migration copy and keeps every journal across repeated interruptions', async () => {
+    for (const type of ['wal', 'shm']) {
+      writeFileSync(`${backup}-${type}.unfinished`, 'first ' + type);
+      writeFileSync(`${backup}-${type}.unfinished.1`, 'second ' + type);
+      writeFileSync(`${backup}-${type}`, 'third ' + type);
+    }
+    await CocoManager.initialize();
+
+    expect(readFileSync(backup).equals(original)).toBe(true);
+    for (const type of ['wal', 'shm']) {
+      expect(readFileSync(`${backup}-${type}.unfinished`, 'utf8')).toBe('first ' + type);
+      expect(readFileSync(`${backup}-${type}.unfinished.1`, 'utf8')).toBe('second ' + type);
+      expect(readFileSync(`${backup}-${type}.unfinished.2`, 'utf8')).toBe('third ' + type);
+      expect(existsSync(`${backup}-${type}`)).toBe(false);
+    }
+    const unrelated = `${backup}-wal.unfinished.notes`;
+    writeFileSync(unrelated, 'keep');
+    await CocoManager.completeReset([0]);
+    expect(walletFiles()).toEqual(['coco.db.pre-v2-wal.unfinished.notes']);
+  });
+
+  it('removes a journal copy set aside with the wallet, on Delete All', async () => {
+    writeFileSync(`${backup}-wal`, STALE);
+    writeFileSync(`${backup}-shm`, STALE);
+    await CocoManager.initialize();
+    expect(walletFiles()).toEqual(
+      expect.arrayContaining(['coco.db.pre-v2-wal.unfinished', 'coco.db.pre-v2-shm.unfinished'])
+    );
+
+    await CocoManager.completeReset([0]);
+
+    expect(walletFiles()).toEqual([]);
   });
 
   it('is deleted with the wallet by Delete All, whatever account it belonged to', async () => {

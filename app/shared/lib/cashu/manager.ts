@@ -11,6 +11,7 @@ import {
   disposeReusableQuoteFlights,
   resetMeltTarget,
 } from 'wallet';
+import { sqliteFiles, numberedJournalSuffixes } from '@/shared/platform/walletDatabaseFiles';
 import { CocoCoreLogger } from './cocoLogger';
 import {
   ExpoSqliteRepositories,
@@ -514,25 +515,6 @@ export class CocoManager {
     return accountIndex === 0 ? 'coco.db' : `coco-${accountIndex}.db`;
   }
 
-  /**
-   * The wallet databases that have any file in the SQLite directory: the
-   * database itself, a journal beside it, or a pre-v2 backup of it.
-   */
-  private static async walletDatabasesOnDisk(): Promise<string[]> {
-    const directory = `${FileSystem.documentDirectory}SQLite/`;
-    // No directory yet means no databases. A directory that is there and
-    // cannot be listed is different: what it holds is unknown, and a wipe that
-    // went on would report success over databases it never saw.
-    if (!(await FileSystem.getInfoAsync(directory)).exists) return [];
-    const files = await FileSystem.readDirectoryAsync(directory);
-    const names = new Set<string>();
-    for (const file of files) {
-      const name = /^(coco(?:-\d+)?\.db)(?:$|[-.])/.exec(file)?.[1];
-      if (name) names.add(name);
-    }
-    return [...names];
-  }
-
   /** File-system paths for a coco database and its pre-v2 backup set. */
   private static getDbPaths(dbName: string) {
     const dbPath = `${FileSystem.documentDirectory}SQLite/${dbName}`;
@@ -543,6 +525,11 @@ export class CocoManager {
       /** The main file's copy until it is whole; it holds proofs like the backup. */
       backupStagingPath: `${dbPath}.pre-v2.partial`,
       backupSidecars: [`${dbPath}.pre-v2-wal`, `${dbPath}.pre-v2-shm`] as const,
+      /** Where a journal copy left by a backup that never finished is kept. */
+      unfinishedBackupSidecars: [
+        `${dbPath}.pre-v2-wal.unfinished`,
+        `${dbPath}.pre-v2-shm.unfinished`,
+      ] as const,
     };
   }
 
@@ -588,7 +575,9 @@ export class CocoManager {
    *
    * Never throws — a failed backup logs and lets init proceed. A file at the
    * backup path is how the next open knows the copy was taken, so it is put
-   * there last and whole, and a copy that stopped part-way is removed.
+   * there last and whole, and what this open wrote of a copy that stopped
+   * part-way is removed. A journal copy an earlier, unfinished backup left is
+   * never deleted: it is moved aside under a name of its own.
    * Returns the live DB handle (reopened when the backup had to close it),
    * the pre-init migration count (-1 when unknown), and whether the database
    * held no tables: the file was missing and SQLite has just created it.
@@ -624,8 +613,14 @@ export class CocoManager {
       cashuLog.info('cashu.manager.balance_snapshot.pre_migration', { dbName, balances });
       await this.scanNonCanonicalAmounts(db, dbName, tables).catch(() => undefined);
 
-      const { dbPath, sidecars, backupPath, backupStagingPath, backupSidecars } =
-        this.getDbPaths(dbName);
+      const {
+        dbPath,
+        sidecars,
+        backupPath,
+        backupStagingPath,
+        backupSidecars,
+        unfinishedBackupSidecars,
+      } = this.getDbPaths(dbName);
       // Taken as it is, whole or not. 0.1.2 and 0.1.3 copied straight to this
       // name, so one killed mid-copy left half a file here; it may still be
       // the only v1 copy, and it is never replaced.
@@ -642,13 +637,24 @@ export class CocoManager {
       // app killed at any point leaves no file at `backupPath`, and the next
       // open copies again over what is left.
       await db.closeAsync();
+      // A journal copy already here was left by a backup that never finished
+      // (a finished one returned above). SQLite would replay it over the new
+      // copy, so it cannot stay beside it; it is moved aside under its own
+      // name, not deleted. Keep every generation when several backups were interrupted.
+      for (let i = 0; i < backupSidecars.length; i++) {
+        if (!(await FileSystem.getInfoAsync(backupSidecars[i])).exists) continue;
+        const base = unfinishedBackupSidecars[i];
+        let archive: string = base;
+        for (let generation = 1; (await FileSystem.getInfoAsync(archive)).exists; generation++) {
+          archive = `${base}.${generation}`;
+        }
+        await FileSystem.moveAsync({ from: backupSidecars[i], to: archive });
+      }
+      // From here the backup names hold only what this open writes.
       unfinishedCopy = [backupStagingPath, ...backupSidecars];
       for (let i = 0; i < sidecars.length; i++) {
         if ((await FileSystem.getInfoAsync(sidecars[i])).exists) {
           await FileSystem.copyAsync({ from: sidecars[i], to: backupSidecars[i] });
-        } else {
-          // One left by a copy that never finished would be replayed over this one.
-          await FileSystem.deleteAsync(backupSidecars[i], { idempotent: true });
         }
       }
       await FileSystem.copyAsync({ from: dbPath, to: backupStagingPath });
@@ -1620,8 +1626,9 @@ export class CocoManager {
    * backups could not be removed: both hold spendable proofs, and a delete-all
    * that reported success over them would clear the keys and leave the money.
    */
-  private static async deleteDatabase(dbName: string): Promise<void> {
-    const { dbPath, backupPath, backupStagingPath, backupSidecars } = this.getDbPaths(dbName);
+  private static async deleteDatabase(dbName: string, files?: string[]): Promise<void> {
+    const { dbPath, backupPath, backupStagingPath, backupSidecars, unfinishedBackupSidecars } =
+      this.getDbPaths(dbName);
     try {
       await SQLite.deleteDatabaseAsync(dbName);
       cashuLog.info('cashu.manager.db_deleted', { dbName });
@@ -1642,7 +1649,15 @@ export class CocoManager {
     // Pre-v2 migration backups hold spendable proofs — account deletion must
     // remove them along with the live database.
     try {
-      for (const filePath of [backupPath, backupStagingPath, ...backupSidecars]) {
+      for (const filePath of [
+        backupPath,
+        backupStagingPath,
+        ...backupSidecars,
+        ...unfinishedBackupSidecars,
+        ...numberedJournalSuffixes(files ?? (await sqliteFiles()), dbName).map(
+          (suffix) => dbPath + suffix
+        ),
+      ]) {
         await FileSystem.deleteAsync(filePath, { idempotent: true });
       }
       cashuLog.debug('cashu.manager.db_backup_deleted', { dbName });
@@ -1704,17 +1719,20 @@ export class CocoManager {
       // that lost an entry), so the directory is read as well as the list.
       // The listed ones are deleted whatever happens to the listing; a listing
       // that fails is thrown after them, so the wipe is reported incomplete.
-      let unlisted: string[] = [];
+      let files: string[] = [];
       let listingError: unknown = null;
       try {
-        unlisted = await this.walletDatabasesOnDisk();
+        files = await sqliteFiles();
       } catch (error) {
         listingError = error;
         cashuLog.error('cashu.manager.db_directory_unreadable', { error: redactError(error) });
       }
-      for (const dbName of unlisted) dbNames.add(dbName);
+      for (const file of files) {
+        const dbName = /^(coco(?:-\d+)?\.db)(?:$|[-.])/.exec(file)?.[1];
+        if (dbName) dbNames.add(dbName);
+      }
       for (const dbName of dbNames) {
-        await this.deleteDatabase(dbName);
+        await this.deleteDatabase(dbName, files);
       }
       // Database exports hold spendable proofs too: older builds left theirs
       // in the documents folder, an app killed while sharing leaves one in the

@@ -74,10 +74,14 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
         'file:///docs/SQLite/coco.db.pre-v2.partial',
         'file:///docs/SQLite/coco.db.pre-v2-wal',
         'file:///docs/SQLite/coco.db.pre-v2-shm',
+        'file:///docs/SQLite/coco.db.pre-v2-wal.unfinished',
+        'file:///docs/SQLite/coco.db.pre-v2-shm.unfinished',
         'file:///docs/SQLite/coco-2.db.pre-v2',
         'file:///docs/SQLite/coco-2.db.pre-v2.partial',
         'file:///docs/SQLite/coco-2.db.pre-v2-wal',
         'file:///docs/SQLite/coco-2.db.pre-v2-shm',
+        'file:///docs/SQLite/coco-2.db.pre-v2-wal.unfinished',
+        'file:///docs/SQLite/coco-2.db.pre-v2-shm.unfinished',
       ])
     );
   });

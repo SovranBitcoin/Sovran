@@ -49,10 +49,15 @@ jest.mock('expo-secure-store', () => ({
 }));
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'fixture/',
+  readDirectoryAsync: jest.fn(async () =>
+    mockBackupSuffix ? ['coco-1.db' + mockBackupSuffix] : []
+  ),
   getInfoAsync: jest.fn(async (path: string) => ({
     exists:
       !mockMissingWallet &&
-      (path.endsWith('.db') || (mockBackupSuffix !== null && path.endsWith(mockBackupSuffix))) &&
+      (path.endsWith('SQLite/') ||
+        path.endsWith('.db') ||
+        (mockBackupSuffix !== null && path.endsWith(mockBackupSuffix))) &&
       !mockDeleted.has(path),
   })),
   deleteAsync: jest.fn(async (path: string) => {
@@ -191,20 +196,25 @@ test('registry-driven removal preserves every other profile blob byte for byte a
   expect(mockDeleted.has('fixture/SQLite/coco-1.db')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2.partial')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2-wal.unfinished')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2-shm.unfinished')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/nostr-1')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/coco.db')).toBe(false);
 });
 
 // A copy taken before the Coco 2 migration holds proofs nothing here can
 // read, and so does one that was never finished.
-test.each(['.pre-v2', '.pre-v2.partial', '.pre-v2-wal'])(
-  'a wallet with a %s copy of its database refuses before deleting anything',
-  async (suffix) => {
-    mockBackupSuffix = suffix;
-    expect(await remove()).toEqual({ kind: 'refused', reason: 'unreadable' });
-    expect(mockDeleted.size).toBe(0);
-  }
-);
+test.each([
+  '.pre-v2',
+  '.pre-v2.partial',
+  '.pre-v2-wal',
+  '.pre-v2-wal.unfinished',
+  '.pre-v2-shm.unfinished.7',
+])('a wallet with a %s copy of its database refuses before deleting anything', async (suffix) => {
+  mockBackupSuffix = suffix;
+  expect(await remove()).toEqual({ kind: 'refused', reason: 'unreadable' });
+  expect(mockDeleted.size).toBe(0);
+});
 
 test.each(['balance', 'pending', 'unreadable', 'active', 'last'] as const)(
   'refuses %s before deleting anything',
