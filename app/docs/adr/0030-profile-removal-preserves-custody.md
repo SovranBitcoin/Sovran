@@ -74,7 +74,15 @@ plan and acknowledged wallet deletion so a list-write failure can be retried
 without recreating a database. These plans hold key names only, never key values.
 They are discarded on success.
 
-No new persistence receipt, schema or key is introduced. A process death after
+Decided by the owner on 2026-12-03, for when removal returns: an account number is
+never handed out twice. `profile-store` gains one saved number, the lowest derived
+account number that may still be given to a new profile. Removal raises it past the
+removed profile before it deletes anything, and Generate never goes below it; absent,
+it reads as the highest number in use plus one, as today. A removed derived profile is
+therefore not added back on that install, and the confirmation must not say it can
+be. Nothing of this is built while removal is not offered.
+
+Apart from that number, no new persistence receipt, schema or key is introduced. A process death after
 partial secure-vault deletion or wallet deletion loses the runtime receipt;
 subsequent removal conservatively refuses unreadable/missing state. It does not
 invent an empty wallet. Recovery of that interrupted case requires resolving the
