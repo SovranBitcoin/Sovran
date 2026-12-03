@@ -441,6 +441,9 @@ export async function requestInvoiceFromLnurl(
   const invoice = parsed.value.pr;
   // An invoice with no amount, and one that does not decode, both read as
   // `null`: LUD-06 wants the requested amount, so a null is a mismatch.
+  // Its expiry is not checked against this phone's clock, here or for a pasted
+  // invoice: the mint pays, and refuses an expired one by its own clock before
+  // any ecash moves. A phone whose clock is wrong would refuse good invoices.
   const decodedMsats = decodeBolt11Invoice(invoice)?.amountMsat ?? null;
   if (decodedMsats !== amountMsats) {
     logger.warn("lnurl.invoice.amountMismatch", {

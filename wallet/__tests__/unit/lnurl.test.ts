@@ -24,6 +24,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decodeBolt11Invoice } from '../../src/bolt11';
 import { defaultDetectors } from '../../src/detectors';
 import { LnurlError, decodeUrlOrAddress, requestInvoiceFromLnurl } from '../../src/lnurl';
 
@@ -113,6 +114,31 @@ describe('requestInvoiceFromLnurl — happy path', () => {
 
     const invoice = await requestInvoiceFromLnurl('alice@example.com', 21);
     expect(invoice).toBe(BOLT11_21_SATS);
+  });
+
+  // The owner's decision: the mint pays the invoice, so the mint's clock
+  // decides whether it has expired. A phone whose clock is wrong would
+  // otherwise refuse invoices that pay fine.
+  it('returns an invoice this clock says has expired, for the mint to judge', async () => {
+    const { timestampSec, expirySec } = decodeBolt11Invoice(BOLT11_21_SATS)!;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime((timestampSec! + (expirySec ?? 3600) + 86_400) * 1000);
+    try {
+      installFetch({
+        payParams: {
+          callback: 'https://example.com/lnurl-pay/cb',
+          minSendable: 1000,
+          maxSendable: 1_000_000_000,
+          metadata: '[]',
+          tag: 'payRequest',
+        },
+        invoiceResponse: { pr: BOLT11_21_SATS },
+      });
+
+      expect(await requestInvoiceFromLnurl('alice@example.com', 21)).toBe(BOLT11_21_SATS);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses URL.searchParams to merge amount with a pre-existing query string', async () => {
