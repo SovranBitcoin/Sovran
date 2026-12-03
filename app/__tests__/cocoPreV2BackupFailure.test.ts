@@ -155,6 +155,19 @@ it('copies the journal a closed database still has, beside the whole copy', asyn
   expect(existsSync(staged)).toBe(false);
 });
 
+// 0.1.2 and 0.1.3 copied straight to the backup path, so one killed mid-copy
+// left half a file there. It may be the only v1 copy: it is never replaced.
+it('leaves a half copy an older build left at the backup path exactly as it is', async () => {
+  await freshPreV2();
+  const half = original.subarray(0, original.length / 2);
+  writeFileSync(backup, half);
+
+  await CocoManager.initialize();
+
+  expect(readFileSync(backup).equals(half)).toBe(true);
+  expect(walletFiles().filter((file) => file.includes('pre-v2'))).toEqual(['coco.db.pre-v2']);
+});
+
 describe('a copy the app was killed in the middle of', () => {
   beforeEach(freshPreV2);
   afterEach(() => {

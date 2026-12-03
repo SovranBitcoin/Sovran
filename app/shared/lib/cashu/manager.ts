@@ -626,6 +626,9 @@ export class CocoManager {
 
       const { dbPath, sidecars, backupPath, backupStagingPath, backupSidecars } =
         this.getDbPaths(dbName);
+      // Taken as it is, whole or not. 0.1.2 and 0.1.3 copied straight to this
+      // name, so one killed mid-copy left half a file here; it may still be
+      // the only v1 copy, and it is never replaced.
       const existing = await FileSystem.getInfoAsync(backupPath);
       if (existing.exists) {
         cashuLog.info('cashu.manager.db_backup.skipped', { dbName, reason: 'backup_exists' });
