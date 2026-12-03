@@ -1,6 +1,6 @@
 import { createCredentialStaging } from '@/shared/lib/cashu/credentialStaging';
 import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import type { Manager, WebSocketFactory, WebSocketLike } from '@cashu/coco-core';
 import type { Plugin } from '@cashu/coco-core/plugin';
 import {
@@ -51,6 +51,7 @@ import { checkStagedCredentials } from '@/shared/lib/nostr/accountIntegrity';
 import { AccountIntegrityError } from '@/shared/lib/nostr/derivationIntegrity';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core';
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
 import * as Sharing from 'expo-sharing';
 import { cashuLog, initLog, initPhase, redactError } from '../logger';
 import { withCallTiming } from '../loggerCallTiming';
@@ -1713,10 +1714,11 @@ export class CocoManager {
         await this.deleteDatabase(dbName);
       }
       // Database exports hold spendable proofs too: older builds left theirs
-      // in the documents folder, and an app killed while sharing leaves one in
-      // the cache. A copy that stays makes the wipe incomplete.
+      // in the documents folder, an app killed while sharing leaves one in the
+      // cache, and on Android a shared one stays there until the next export.
+      // A copy that stays makes the wipe incomplete.
       for (const directory of [FileSystem.documentDirectory, FileSystem.cacheDirectory]) {
-        await this.removeExportCopy(directory);
+        await this.removeExportCopies(directory);
       }
       if (listingError) throw new Error('Wallet databases could not be listed');
 
@@ -1732,21 +1734,31 @@ export class CocoManager {
    * Remove a database export, and the -wal builds before the export was one
    * self-contained file left beside it, from one folder.
    */
-  private static async removeExportCopy(directory: string | null): Promise<void> {
+  private static async removeExportCopies(directory: string | null): Promise<void> {
     if (!directory) return;
     const path = `${directory}coco-export.db`;
     for (const file of [path, `${path}-wal`]) {
       await FileSystem.deleteAsync(file, { idempotent: true });
     }
+    if (Platform.OS === 'android' && directory === FileSystem.cacheDirectory) {
+      for (const name of await FileSystem.readDirectoryAsync(directory)) {
+        if (/^coco-export-[0-9a-f]{32}\.db$/.test(name)) {
+          await FileSystem.deleteAsync(directory + name, { idempotent: true });
+        }
+      }
+    }
   }
 
-  /** The export under way; a second tap joins it, as both would use one path. */
+  /** A second tap joins the export under way. */
   private static exportInFlight: Promise<void> | null = null;
 
   /**
    * Share a copy of the wallet database. The copy holds spendable proofs, so
-   * it goes to the cache (not backed up, purgeable) and is removed once the
-   * share sheet closes.
+   * it goes to the cache (not backed up, purgeable). On iOS it is removed once
+   * sharing has finished. On Android it stays until the next export or Delete
+   * All: the share call returns when the chooser closes, before the chosen app
+   * has read the file, and nothing says when it has. It holds nothing the
+   * wallet database beside it does not.
    */
   static exportDatabase(): Promise<void> {
     this.exportInFlight ??= this.shareDatabaseCopy().finally(() => {
@@ -1756,11 +1768,18 @@ export class CocoManager {
   }
 
   private static async shareDatabaseCopy(): Promise<void> {
-    const exportPath = `${FileSystem.cacheDirectory}coco-export.db`;
+    if (!FileSystem.cacheDirectory) throw new Error('Wallet export cache unavailable');
+    // Android read grants follow the path, even after the original file is removed.
+    const exportPath =
+      Platform.OS === 'android'
+        ? `${FileSystem.cacheDirectory}coco-export-${bytesToHex(randomBytes(16))}.db`
+        : `${FileSystem.cacheDirectory}coco-export.db`;
+    const dbName = this.getDbName();
+    // Set once an Android app has been handed the file and may still be reading it.
+    let stillBeingRead = false;
     try {
       // VACUUM INTO refuses a target that already exists.
-      await this.removeExportCopy(FileSystem.cacheDirectory);
-      const dbName = this.getDbName();
+      await this.removeExportCopies(FileSystem.cacheDirectory);
       // Opening a database that is not there would create an empty one.
       if (!(await FileSystem.getInfoAsync(this.getDbPaths(dbName).dbPath)).exists) {
         throw new Error('There is no wallet database to export');
@@ -1786,14 +1805,17 @@ export class CocoManager {
           mimeType: 'application/x-sqlite3',
           dialogTitle: 'Export Coco Database',
         });
+        stillBeingRead = Platform.OS === 'android';
       }
     } catch (error) {
       cashuLog.error('cashu.manager.db_export_failed', { error });
       throw error;
     } finally {
-      await this.removeExportCopy(FileSystem.cacheDirectory).catch((error: unknown) =>
-        cashuLog.warn('cashu.manager.db_export_cleanup_failed', { error })
-      );
+      if (!stillBeingRead) {
+        await FileSystem.deleteAsync(exportPath, { idempotent: true }).catch((error: unknown) =>
+          cashuLog.warn('cashu.manager.db_export_cleanup_failed', { error })
+        );
+      }
     }
   }
 }

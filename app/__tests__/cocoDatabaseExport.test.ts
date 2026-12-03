@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 import * as Sharing from 'expo-sharing';
+import { Platform } from 'react-native';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 
 jest.mock('expo-sqlite', () => ({
@@ -91,7 +92,10 @@ describe('CocoManager.exportDatabase', () => {
     jest.clearAllMocks();
     jest.mocked(FileSystem.getInfoAsync).mockResolvedValue(walletFile);
     Reflect.set(CocoManager, 'life', { phase: 'closed' });
+    // iOS answers once sharing has finished, so the copy can go then.
+    jest.replaceProperty(Platform, 'OS', 'ios');
   });
+  afterEach(() => jest.restoreAllMocks());
   afterAll(() => Reflect.set(CocoManager, 'life', { phase: 'closed' }));
 
   it.each(['ready', 'closed'] as const)(
@@ -139,7 +143,7 @@ describe('CocoManager.exportDatabase', () => {
 
     closeSheet();
     await exported;
-    expect(deleted()).toEqual([...pre, ...pre]);
+    expect(deleted()).toEqual([...pre, EXPORT]);
     for (const call of jest.mocked(FileSystem.deleteAsync).mock.calls) {
       expect(call[1]).toEqual({ idempotent: true });
     }
@@ -159,7 +163,7 @@ describe('CocoManager.exportDatabase', () => {
 
     closeSheet();
     await Promise.all([first, second]);
-    expect(deleted()).toEqual([...pre, ...pre]);
+    expect(deleted()).toEqual([...pre, EXPORT]);
 
     // A later tap starts a new export.
     await CocoManager.exportDatabase();
@@ -172,6 +176,88 @@ describe('CocoManager.exportDatabase', () => {
 
     await expect(CocoManager.exportDatabase()).rejects.toThrow('share failed');
 
-    expect(deleted().slice(-2)).toEqual(pre);
+    expect(deleted()).toEqual([...pre, EXPORT]);
+  });
+
+  // Android answers when the chooser closes, which is before the chosen app
+  // has read the file: nothing says when it has finished.
+  describe('on Android', () => {
+    beforeEach(() => jest.replaceProperty(Platform, 'OS', 'android'));
+
+    it.each([0, 7])(
+      'retires the prior share URI before exporting account %i',
+      async (nextAccount) => {
+        const cache = FileSystem.cacheDirectory!;
+        const files = new Map([
+          [EXPORT, 'legacy export'],
+          [EXPORT + '-wal', 'legacy WAL'],
+        ]);
+        jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri) => {
+          files.delete(uri);
+        });
+        jest
+          .mocked(FileSystem.readDirectoryAsync)
+          .mockImplementation(async (directory) =>
+            [...files.keys()]
+              .filter((uri) => uri.startsWith(directory))
+              .map((uri) => uri.slice(directory.length))
+          );
+        const connection = ownConnection();
+        let contents = 'first snapshot';
+        connection.execAsync.mockImplementation(async (sql: string) => {
+          const path = sql.match(/^VACUUM INTO '(.+)'$/)![1];
+          files.set('file://' + encodeURI(path), contents);
+        });
+        try {
+          await CocoManager.exportDatabase();
+          const first = jest.mocked(Sharing.shareAsync).mock.calls[0][0];
+          expect(files.get(first)).toBe(contents);
+          expect(first).toMatch(/coco-export-[0-9a-f]{32}\.db$/);
+          expect(files.has(EXPORT + '-wal')).toBe(false);
+
+          CocoManager.setAccountIndex(nextAccount);
+          contents = 'second snapshot';
+          await CocoManager.exportDatabase();
+          const second = jest.mocked(Sharing.shareAsync).mock.calls[1][0];
+          expect(second).not.toBe(first);
+          expect(files.has(first)).toBe(false);
+          expect(files.get(second)).toBe(contents);
+          expect(SQLite.openDatabaseAsync).toHaveBeenLastCalledWith(
+            nextAccount ? 'coco-7.db' : 'coco.db',
+            { useNewConnection: true }
+          );
+
+          files.set(cache + 'coco-export-personal.db', 'unrelated');
+          await CocoManager.completeReset([0, nextAccount]);
+          expect([...files.values()]).toEqual(['unrelated']);
+        } finally {
+          CocoManager.setAccountIndex(0);
+          jest.mocked(FileSystem.readDirectoryAsync).mockResolvedValue([]);
+          jest.mocked(FileSystem.deleteAsync).mockResolvedValue(undefined);
+        }
+      }
+    );
+
+    it.each([
+      [
+        'the snapshot fails',
+        () => ownConnection().execAsync.mockRejectedValueOnce(new Error('disk full')),
+      ],
+      [
+        'sharing fails',
+        () => jest.mocked(Sharing.shareAsync).mockRejectedValueOnce(new Error('no app')),
+      ],
+      [
+        'sharing is not available',
+        () => jest.mocked(Sharing.isAvailableAsync).mockResolvedValueOnce(false),
+      ],
+    ])('removes the copy when %s: no app was handed it', async (_what, arrange) => {
+      ownConnection();
+      arrange();
+
+      await CocoManager.exportDatabase().catch(() => undefined);
+
+      expect(deleted()).toEqual([...pre, expect.stringMatching(/coco-export-[0-9a-f]{32}\.db$/)]);
+    });
   });
 });
