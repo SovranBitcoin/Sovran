@@ -98,6 +98,9 @@ export async function publishGiftWrappedDM(params: {
   // pending while the sender's own record of the token is still going out.
   const selfCopy = await publishEvent({ client, event: senderWrap, resolveOn: 'first-ok' });
   if (selfCopy.isErr()) {
+    // Best-effort by decision: it is logged, not thrown, and not sent again.
+    // Wallet history already holds the send, its token and the contact, and
+    // is where a send is taken back; only the chat thread lacks the bubble.
     nostrLog.warn('nostr.giftWrapDM.self_copy_failed', { error: selfCopy.error.type });
   }
 
