@@ -23,6 +23,11 @@
  * and this payload carries live proofs, so guessing a relay set spends the
  * sender's ecash into a mailbox the payee never opens.
  *
+ * A new payment goes only to `wss://` relays, hints and `kind:10050` alike. The
+ * wrap is encrypted on any of them, but over a plain `ws://` connection anyone
+ * on the path sees who is being paid, and from which address. An envelope
+ * saved before this rule keeps the relays it was prepared with.
+ *
  * The relay pool and the DM-relay lookup are injected through
  * `createDirectMessageSender`, so tests can supply fakes;
  * `sendDirectMessageToRelays` is the app's `SimplePool` wiring.
@@ -68,8 +73,13 @@ export type DirectMessageRelayPool = Pick<SimplePool, 'publish' | 'close'>;
  */
 export class NoDirectMessageRelaysError extends Error {
   readonly pubkey: string;
-  constructor(pubkey: string) {
-    super("This contact hasn't published where to reach them, so the payment wasn't sent.");
+  /** `plainOnly`: they did declare relays, but none over `wss://`. */
+  constructor(pubkey: string, plainOnly = false) {
+    super(
+      plainOnly
+        ? "This contact can only be reached over a connection that isn't secure, so the payment wasn't sent."
+        : "This contact hasn't published where to reach them, so the payment wasn't sent."
+    );
     this.name = 'NoDirectMessageRelaysError';
     this.pubkey = pubkey;
   }
@@ -78,6 +88,9 @@ export class NoDirectMessageRelaysError extends Error {
 /** What one publish carries, for the saved envelope and for the hints read into it. */
 const MAX_PUBLISH_RELAYS = 32;
 const MAX_RELAY_URL_LENGTH = 2048;
+
+/** A relay url a new payment may be sent to: one the pool can take, over `wss://`. */
+const isSecureRelay = (url: string) => normalizeDmRelay(url)?.startsWith('wss://') ?? false;
 
 export const PreparedDirectMessageSchema = z.object({
   event: z.object({
@@ -130,13 +143,14 @@ export function createDirectMessageSender(deps: {
     // The payee wrote the hints, and the pool and the saved envelope each fail
     // whole on one they cannot take: a hint that is no relay url is left out,
     // as it is from a kind:10050 list, and so are those past what a publish carries.
-    const hinted = [...new Set(relays ?? [])]
-      .filter((url) => url.length <= MAX_RELAY_URL_LENGTH && normalizeDmRelay(url) !== null)
-      .slice(0, MAX_PUBLISH_RELAYS);
+    const named = [...new Set(relays ?? [])].filter(
+      (url) => url.length <= MAX_RELAY_URL_LENGTH && normalizeDmRelay(url) !== null
+    );
+    const hinted = named.filter(isSecureRelay).slice(0, MAX_PUBLISH_RELAYS);
     // No hints: ask the recipient where they read DMs. Never guess — a wrap on
     // the wrong relay is spent ecash the payee will never see.
-    const relayUrls = hinted.length > 0 ? hinted : await deps.resolveDmRelays(pubkey);
-    const uniqueRelays = [...new Set(relayUrls)];
+    const listed = hinted.length > 0 ? [] : await deps.resolveDmRelays(pubkey);
+    const uniqueRelays = [...new Set(hinted.length > 0 ? hinted : listed.filter(isSecureRelay))];
 
     nostrLog.info('nostr.sendDirectMessage.publish', {
       pubkeyPreview: pubkey.slice(0, 12) + '…',
@@ -148,7 +162,7 @@ export function createDirectMessageSender(deps: {
       nostrLog.warn('nostr.sendDirectMessage.noDeclaredRelays', {
         pubkeyPreview: pubkey.slice(0, 12) + '…',
       });
-      throw new NoDirectMessageRelaysError(pubkey);
+      throw new NoDirectMessageRelaysError(pubkey, named.length + listed.length > 0);
     }
 
     const { recipientWrap } = buildRecipientGiftWrap({

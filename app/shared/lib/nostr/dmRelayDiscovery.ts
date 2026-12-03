@@ -46,7 +46,7 @@ export function createDmRelayResolver(deps: {
         { kinds: [DM_RELAY_LIST_KIND], authors: [pubkey] },
         { maxWait: deps.timeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS }
       );
-      const relays = readDmRelays(event);
+      const relays = readDmRelays(event, 'payment');
       nostrLog.info('nostr.dmRelays.resolved', {
         pubkeyPreview: pubkey.slice(0, 12) + '…',
         found: !!event,

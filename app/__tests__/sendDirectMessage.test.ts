@@ -9,6 +9,7 @@ import { parseNostrRecipient } from 'wallet';
 import {
   createDirectMessageSender,
   NoDirectMessageRelaysError,
+  PreparedDirectMessageSchema,
   type DirectMessageRelayPool,
 } from '@/shared/lib/nostr/sendDirectMessage';
 
@@ -128,6 +129,91 @@ describe('sendDirectMessageToRelays', () => {
 
     expect(resolveDmRelays).toHaveBeenCalledWith(recipient);
     expect(publishMock.mock.calls[0][0]).toEqual(dmRelays);
+  });
+
+  // The wrap is encrypted either way; a plain connection shows who is paid from where.
+  it('sends a new payment only to the wss:// hints, leaving out ws:// ones', async () => {
+    const { send, publishMock, resolveDmRelays } = fakePool((urls) =>
+      urls.map(() => Promise.resolve('ok'))
+    );
+
+    await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({
+        pubkey: recipient,
+        relays: ['ws://plain.example', 'wss://a.example', 'http://web.example', 'wss://b.example'],
+      }),
+      message: 'hello',
+    });
+
+    expect(publishMock.mock.calls[0][0]).toEqual(['wss://a.example', 'wss://b.example']);
+    expect(resolveDmRelays).not.toHaveBeenCalled();
+  });
+
+  it('keeps 32 wss:// hints when ws:// ones come first', async () => {
+    const secure = Array.from({ length: 40 }, (_, n) => `wss://r${n}.example`);
+    const plain = Array.from({ length: 40 }, (_, n) => `ws://p${n}.example`);
+    const { send, publishMock } = fakePool((urls) => urls.map(() => Promise.resolve('ok')));
+
+    await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({ pubkey: recipient, relays: [...plain, ...secure] }),
+      message: 'hello',
+    });
+
+    expect(publishMock.mock.calls[0][0]).toEqual(secure.slice(0, 32));
+  });
+
+  it("asks the recipient's kind:10050 when every hint is ws://, and uses only its wss:// relays", async () => {
+    const { send, publishMock, resolveDmRelays } = fakePool(
+      (urls) => urls.map(() => Promise.resolve('ok')),
+      ['ws://plain-inbox.example', 'wss://inbox.example']
+    );
+
+    await send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({ pubkey: recipient, relays: ['ws://plain.example'] }),
+      message: 'hello',
+    });
+
+    expect(resolveDmRelays).toHaveBeenCalledWith(recipient);
+    expect(publishMock.mock.calls[0][0]).toEqual(['wss://inbox.example']);
+  });
+
+  it('refuses, saying why, when the payee can only be reached over ws://', async () => {
+    const { send, publishMock } = fakePool(
+      (urls) => urls.map(() => Promise.resolve('ok')),
+      ['ws://plain-inbox.example']
+    );
+
+    const sent = send({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({ pubkey: recipient, relays: ['ws://plain.example'] }),
+      message: 'hello',
+    });
+    await expect(sent).rejects.toBeInstanceOf(NoDirectMessageRelaysError);
+    await expect(sent).rejects.toThrow(
+      "This contact can only be reached over a connection that isn't secure, so the payment wasn't sent."
+    );
+    expect(publishMock).not.toHaveBeenCalled();
+  });
+
+  it('publishes an envelope saved earlier to the relays it was prepared with, ws:// included', async () => {
+    const { send, publishMock } = fakePool((urls) => urls.map(() => Promise.resolve('ok')));
+    const prepared = await send.prepare({
+      senderPrivateKey: generateSecretKey(),
+      nprofile: nip19.nprofileEncode({ pubkey: recipient, relays: ['wss://a.example'] }),
+      message: 'hello',
+    });
+    // As an older release saved it: the schema that reads it back is unchanged.
+    const saved = PreparedDirectMessageSchema.parse({
+      ...prepared,
+      relays: ['ws://plain.example', 'wss://a.example'],
+    });
+
+    await send.publish(saved);
+
+    expect(publishMock.mock.calls[0][0]).toEqual(['ws://plain.example', 'wss://a.example']);
   });
 
   it('refuses to publish when neither the nprofile nor a kind:10050 declares a relay', async () => {

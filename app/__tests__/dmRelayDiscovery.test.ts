@@ -56,6 +56,20 @@ describe('createDmRelayResolver', () => {
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('counts only secure payment inboxes toward the four-relay limit', async () => {
+    const plain = Array.from({ length: 4 }, (_, i) => ['relay', `ws://plain${i}.example`]);
+    const secure = Array.from({ length: 5 }, (_, i) => ['relay', `wss://secure${i}.example`]);
+    const { resolve } = resolverOver(async () => dmRelayListEvent([...plain, ...secure]));
+    await expect(resolve(pubkey)).resolves.toEqual(secure.slice(0, 4).map(([, url]) => url + '/'));
+  });
+
+  it('keeps evidence of a plain-only inbox so the sender can explain the refusal', async () => {
+    const { resolve } = resolverOver(async () =>
+      dmRelayListEvent([['relay', 'ws://plain.example']])
+    );
+    await expect(resolve(pubkey)).resolves.toEqual(['ws://plain.example/']);
+  });
+
   it('returns [] when the recipient has published no list', async () => {
     const { resolve, destroy } = resolverOver(async () => null);
     await expect(resolve(pubkey)).resolves.toEqual([]);
