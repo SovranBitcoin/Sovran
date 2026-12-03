@@ -27,6 +27,7 @@ import { useWalletLifecycleStore } from '@/shared/stores/global/walletLifecycleS
 import { initializeDefaultMints } from '@/shared/lib/cashu/initializeDefaultMints';
 import { useDefaultMintSetupStore } from '@/shared/stores/runtime/defaultMintSetupStore';
 import { awaitRestoreReady } from './awaitRestoreReady';
+import { isPhoneOffline } from './connectivity';
 import { useInitializationStage } from './initializationStages';
 
 /**
@@ -208,7 +209,7 @@ async function runCocoPhase2({
     if (!isLive()) return;
     // Ecash that releases before 0.0.45 stored themselves. Not awaited: it
     // waits on mints that may be gone, and nothing after it depends on it.
-    void startLegacyEcashClaim(chainManager, isLive);
+    void startLegacyEcashClaim(chainManager, isLive, isPhoneOffline);
     bgStage.complete();
     initLog('Coco-bg', 'Phase 2 complete');
     log.info('coco.phase2.done');

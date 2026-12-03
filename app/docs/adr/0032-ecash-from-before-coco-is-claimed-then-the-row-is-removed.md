@@ -70,6 +70,11 @@ still under way, the group stays open and no attempt is counted, because its val
 may already be in the wallet. A record that cannot be saved ends the pass, and is
 not an attempt either: it says nothing about the mint.
 
+The five attempts are tries at a mint. A pass does not start while the phone itself has
+no network, so a launch without one asks no mint and counts nothing (the owner's decision
+of 2026-12-03). On an attached network that reports no internet, the claim waits for a
+reachability probe before starting. A mint that does not answer an online phone still counts.
+
 Lightning receives the old app never recorded as paid are looked up at the mint. Both
 stored shapes are read: `quote` on the transaction up to 0.0.12, `mintQuote.quote` after.
 Only a positive answer counts as nothing to claim: the quote is issued, it is unpaid and

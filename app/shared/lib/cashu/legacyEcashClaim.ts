@@ -35,7 +35,8 @@ import { useProfileStore } from '@/shared/stores/global/profileStore';
  * row once nothing in it is owed to the person any more. See ADR 0032.
  *
  * Runs after the wallet's own recovery sweeps, in the background. A launch
- * with no row makes no request and touches nothing.
+ * with no row makes no request and touches nothing, and so does a launch on a
+ * phone that has no network.
  */
 
 type ReadRow = Extract<LegacyEcashRead, { kind: 'read' }>;
@@ -243,12 +244,22 @@ async function removeRowIfSpent(raw: string, read: ReadRow, isLive: () => boolea
   cashuLog.info('cashu.legacy_ecash.row_removed', { groups: read.groups.length });
 }
 
-async function claimOnce(manager: Manager, isLive: () => boolean): Promise<void> {
+async function claimOnce(
+  manager: Manager,
+  isLive: () => boolean,
+  isPhoneOffline: IsPhoneOffline
+): Promise<void> {
   const raw = await AsyncStorage.getItem(REDUX_ERA_ROW);
   if (raw === null) return;
   const read = readLegacyEcash(raw);
   if (read.kind !== 'read') {
     cashuLog.warn('cashu.legacy_ecash.row_unreadable');
+    return;
+  }
+  // The five attempts are tries at a mint. A phone with no network has tried
+  // none, so the pass waits for a launch that has one (ADR 0032).
+  if (await isPhoneOffline()) {
+    cashuLog.info('cashu.legacy_ecash.pass_skipped_offline');
     return;
   }
 
@@ -299,6 +310,9 @@ async function claimOnce(manager: Manager, isLive: () => boolean): Promise<void>
   await removeRowIfSpent(raw, read, isLive);
 }
 
+/** Whether the phone itself has no network, as `runtime/connectivity` reports it. */
+type IsPhoneOffline = () => Promise<boolean>;
+
 interface Session {
   running: Promise<void> | null;
   /** A mint was trusted while a pass was running; one more pass follows it. */
@@ -310,7 +324,11 @@ const sessions = new WeakMap<Manager, Session>();
  * One pass for the open wallet. Calls made while a pass is running share it,
  * so no two passes ever talk to a mint at once. Never rejects.
  */
-export function claimLegacyEcash(manager: Manager, isLive: () => boolean): Promise<void> {
+export function claimLegacyEcash(
+  manager: Manager,
+  isLive: () => boolean,
+  isPhoneOffline: IsPhoneOffline
+): Promise<void> {
   let session = sessions.get(manager);
   if (!session) {
     session = { running: null, again: false };
@@ -325,7 +343,7 @@ export function claimLegacyEcash(manager: Manager, isLive: () => boolean): Promi
     try {
       do {
         current.again = false;
-        await claimOnce(manager, isLive);
+        await claimOnce(manager, isLive, isPhoneOffline);
       } while (current.again && isLive());
     } catch (error) {
       cashuLog.error('cashu.legacy_ecash.pass_failed', { error });
@@ -343,9 +361,10 @@ export function claimLegacyEcash(manager: Manager, isLive: () => boolean): Promi
  */
 export async function startLegacyEcashClaim(
   manager: Manager,
-  isLive: () => boolean
+  isLive: () => boolean,
+  isPhoneOffline: IsPhoneOffline
 ): Promise<void> {
-  await claimLegacyEcash(manager, isLive);
+  await claimLegacyEcash(manager, isLive, isPhoneOffline);
   try {
     if (!isLive() || (await AsyncStorage.getItem(REDUX_ERA_ROW)) === null) return;
   } catch (error) {
@@ -358,7 +377,7 @@ export async function startLegacyEcashClaim(
       for (const stop of listeners.splice(0)) stop();
       return;
     }
-    void claimLegacyEcash(manager, isLive);
+    void claimLegacyEcash(manager, isLive, isPhoneOffline);
   };
   listeners.push(
     manager.on('mint:added', onTrustChanged),

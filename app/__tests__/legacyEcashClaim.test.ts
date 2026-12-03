@@ -8,6 +8,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { hashToCurve, MintOperationError } from '@cashu/cashu-ts';
 import { UnknownMintError, type Manager } from '@cashu/coco-core';
 import { readLegacyEcash } from 'wallet';
+import * as Network from 'expo-network';
+import { AppState } from 'react-native';
+
+import { isPhoneOffline as runtimeIsPhoneOffline, startConnectivity } from '@/runtime/connectivity';
 
 import { claimLegacyEcash, startLegacyEcashClaim } from '@/shared/lib/cashu/legacyEcashClaim';
 import { legacyEcashMint } from '@/shared/lib/cashu/legacyEcashMint';
@@ -15,6 +19,10 @@ import { retrieveMnemonic } from '@/shared/lib/nostr/secureStorage';
 import { legacyClaimPrompt, useLegacyEcashStore } from '@/shared/stores/global/legacyEcashStore';
 import { useProfileStore } from '@/shared/stores/global/profileStore';
 
+jest.mock('expo-network', () => ({
+  getNetworkStateAsync: jest.fn(),
+  addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
 jest.mock('@react-native-async-storage/async-storage', () => {
   const disk = new Map<string, string>();
   return {
@@ -313,10 +321,13 @@ async function coldStart(): Promise<void> {
   jest.mocked(AsyncStorage.setItem).mockClear();
   await useLegacyEcashStore.persist.rehydrate();
 }
+/** False while the phone itself has no network. */
+let phoneOnline = true;
+const isPhoneOffline = async () => !phoneOnline;
 async function launch(coco: ReturnType<typeof fakeCoco>, isLive = () => true): Promise<Manager> {
   await coldStart();
   const manager = coco.manager();
-  await claimLegacyEcash(manager, isLive);
+  await claimLegacyEcash(manager, isLive, isPhoneOffline);
   return manager;
 }
 const group = (id = GROUP_ID) => useLegacyEcashStore.getState().groups[id];
@@ -343,6 +354,7 @@ beforeEach(async () => {
   });
   for (const set of [mint.spent, mint.pending, mint.invalid, mint.signed, mint.quotes]) set.clear();
   now = START;
+  phoneOnline = true;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   mintRequest.mockClear();
   // cashu-ts calls the global fetch; this is the mint's side of the wire.
@@ -668,6 +680,94 @@ describe('claiming', () => {
     expect(mockDisk.get(ROW)).toBe(row);
   });
 
+  it('charges a due retry only after an attached network can reach the internet', async () => {
+    mockDisk.set(ROW, oldRow([oldProfile({ [MINT]: PROOFS })]));
+    const coco = fakeCoco();
+    mint.reachable = false;
+    await launch(coco);
+    expect(group()).toMatchObject({ attempts: 1 });
+    now += HOUR_MS;
+    const writes = storeWrites();
+    const requests = mintRequest.mock.calls.length;
+    jest.mocked(Network.getNetworkStateAsync).mockResolvedValue({
+      isConnected: true,
+      isInternetReachable: false,
+    });
+    let internet = false;
+    Object.assign(globalThis, {
+      fetch: async (input: unknown, init?: { body?: string }) => {
+        if (String(input).startsWith(MINT + '/')) return mintRequest(input, init);
+        if (!internet) throw new TypeError('no internet');
+        return response(200, {});
+      },
+    });
+    jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
+    const stop = startConnectivity();
+    const manager = coco.manager();
+    const pass = () => claimLegacyEcash(manager, () => true, runtimeIsPhoneOffline);
+    try {
+      await settle();
+      // A startup pass and a retry overlap before the banner confirms offline.
+      await Promise.all([pass(), pass()]);
+      expect(group()).toMatchObject({ attempts: 1 });
+      expect(storeWrites()).toBe(writes);
+      expect(mintRequest.mock.calls).toHaveLength(requests);
+      // Native Wi-Fi still reports no internet but a probe now succeeds.
+      internet = true;
+      await Promise.all([pass(), pass()]);
+      expect(group()).toMatchObject({ attempts: 2 });
+      expect(mintRequest.mock.calls.length).toBeGreaterThan(requests);
+    } finally {
+      stop();
+    }
+  });
+
+  it('does not count a launch with no network as an attempt, and asks no mint', async () => {
+    const row = oldRow([oldProfile({ [MINT]: PROOFS }, [invoice('q1')])]);
+    mockDisk.set(ROW, row);
+    mint.quotes.set('q1', { state: 'ISSUED', expiry: 1 });
+    // No network: nothing the phone asked would be answered.
+    phoneOnline = false;
+    mint.reachable = false;
+    const coco = fakeCoco();
+
+    // More due launches than the five attempts that end a claim.
+    for (const waitHours of [0, 1, 24, 72, 168, 168, 168]) {
+      now += waitHours * HOUR_MS;
+      await launch(coco);
+    }
+    expect(mintRequest).not.toHaveBeenCalled();
+    expect(useLegacyEcashStore.getState()).toMatchObject({ groups: {}, quotes: {} });
+    expect(storeWrites()).toBe(0);
+    expect(mockDisk.get(ROW)).toBe(row);
+
+    // Back online: the first attempt is still to come, and it claims.
+    phoneOnline = true;
+    mint.reachable = true;
+    await launch(coco);
+    expect(group()).toMatchObject({ status: 'settled', claimed: 96, attempts: 0 });
+    expect(coco.saved).toEqual([96]);
+    expect(mockDisk.has(ROW)).toBe(false);
+  });
+
+  it('waits for the network when the mint is trusted while the phone is offline', async () => {
+    mockDisk.set(ROW, oldRow([oldProfile({ [MINT]: PROOFS })]));
+    const coco = fakeCoco();
+    coco.trusted.clear();
+    await coldStart();
+    const manager = coco.manager();
+    await startLegacyEcashClaim(manager, () => true, isPhoneOffline);
+    expect(group()).toMatchObject({ status: 'awaiting-trust', attempts: 0 });
+
+    phoneOnline = false;
+    coco.trusted.add(MINT);
+    coco.listeners.find(({ event }) => event === 'mint:trusted')!.listener();
+    await claimLegacyEcash(manager, () => true, isPhoneOffline);
+
+    expect(coco.saved).toEqual([]);
+    expect(group()).toMatchObject({ status: 'awaiting-trust', attempts: 0 });
+  });
+
   it('gives each request for proof states its own deadline, and answers in proof order', async () => {
     const many = Array.from({ length: 2500 }, (_, index) => proof(`many-${index}`, 1));
     const isSpent = (index: number) => index % 3 === 0;
@@ -723,7 +823,7 @@ describe('claiming', () => {
       mockDisk.set(key, value);
     });
 
-    await claimLegacyEcash(coco.manager(), () => true);
+    await claimLegacyEcash(coco.manager(), () => true, isPhoneOffline);
     expect(coco.saved).toEqual([]);
     expect(mintRequest).not.toHaveBeenCalled();
 
@@ -939,7 +1039,7 @@ describe('a claim interrupted between the mint’s swap and the record', () => {
       mint.reachable = false;
       return prepared;
     };
-    await claimLegacyEcash(manager, () => true);
+    await claimLegacyEcash(manager, () => true, isPhoneOffline);
 
     for (const waitHours of [1, 24, 72, 168, 168]) {
       now += waitHours * HOUR_MS;
@@ -1377,7 +1477,7 @@ describe('a wallet that closes while the claim is running', () => {
     };
     await coldStart();
 
-    await claimLegacyEcash(manager, () => live);
+    await claimLegacyEcash(manager, () => live, isPhoneOffline);
 
     expect(coco.operations.get('op-1')).toMatchObject({ state: 'prepared' });
     expect(mint.spent.size).toBe(0);
@@ -1414,12 +1514,12 @@ describe('a mint the wallet does not trust', () => {
     coco.trusted.clear();
     await coldStart();
     const manager = coco.manager();
-    await startLegacyEcashClaim(manager, () => true);
+    await startLegacyEcashClaim(manager, () => true, isPhoneOffline);
     expect(prompt()).not.toBeNull();
 
     coco.trusted.add(MINT);
     coco.listeners.find(({ event }) => event === 'mint:trusted')!.listener();
-    await claimLegacyEcash(manager, () => true);
+    await claimLegacyEcash(manager, () => true, isPhoneOffline);
 
     expect(coco.saved).toEqual([96]);
     expect(prompt()).toBeNull();

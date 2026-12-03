@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import * as Network from 'expo-network';
 
 import React, { useEffect } from 'react';
-import { startConnectivity, useOfflineStatus } from '@/runtime/connectivity';
+import { isPhoneOffline, startConnectivity, useOfflineStatus } from '@/runtime/connectivity';
 
 /** Runs the connectivity engine while mounted, as the app root does. */
 function OfflineStatusProvider({ children }: { children: React.ReactNode }) {
@@ -24,8 +24,10 @@ jest.mock('@/shared/lib/logger', () => ({
   log: { debug: jest.fn(), info: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/shared/stores/global/settingsStore', () => ({
-  useSettingsStore: (select: (state: { mockOffline: boolean }) => unknown) =>
-    select({ mockOffline: false }),
+  useSettingsStore: Object.assign(
+    (select: (state: { mockOffline: boolean }) => unknown) => select({ mockOffline: false }),
+    { getState: () => ({ mockOffline: false }) }
+  ),
 }));
 
 const reachable = { isOffline: false, reason: 'probe-reachable', probes: [] } as const;
@@ -45,6 +47,7 @@ beforeEach(() => {
     return { remove: jest.fn() };
   });
   jest.mocked(resolveOfflineReachability).mockResolvedValue({ ...reachable, probes: [] });
+  jest.mocked(Network.getNetworkStateAsync).mockResolvedValue({ isConnected: true });
 });
 
 afterEach(() => {
@@ -143,6 +146,46 @@ it('still requires consecutive foreground failures before reporting offline', as
     await jest.advanceTimersByTimeAsync(3000);
   });
   expect(result.current.isOffline).toBe(false);
+});
+
+describe('whether background work may start: is the phone offline right now', () => {
+  it('says so at once when the phone reports no connection, before the verdict is confirmed', async () => {
+    // A cold start with no network: the engine needs five seconds to confirm.
+    jest.mocked(Network.getNetworkStateAsync).mockResolvedValue({ isConnected: false });
+    jest.mocked(resolveOfflineReachability).mockResolvedValue({
+      isOffline: true,
+      reason: 'network-disconnected',
+      probes: [],
+    });
+    const { result } = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
+    await flush();
+    expect(result.current.isOffline).toBe(false);
+
+    await expect(isPhoneOffline()).resolves.toBe(true);
+  });
+
+  it('follows the confirmed verdict when the phone says it is connected', async () => {
+    jest.mocked(resolveOfflineReachability).mockResolvedValue({
+      isOffline: true,
+      reason: 'probe-unreachable',
+      probes: [],
+    });
+    const { result } = renderHook(useOfflineStatus, { wrapper: OfflineStatusProvider });
+    await flush();
+    await expect(isPhoneOffline()).resolves.toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(6000);
+    });
+    expect(result.current.isOffline).toBe(true);
+
+    await expect(isPhoneOffline()).resolves.toBe(true);
+  });
+
+  it('counts a phone that cannot say as online', async () => {
+    jest.mocked(Network.getNetworkStateAsync).mockRejectedValue(new Error('no native module'));
+
+    await expect(isPhoneOffline()).resolves.toBe(false);
+  });
 });
 
 it('logs each change with the reason and the target that decided it', async () => {

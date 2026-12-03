@@ -63,6 +63,7 @@ jest.mock('@/shared/lib/logger', () => {
   };
 });
 jest.mock('@/shared/lib/cashu/legacyEcashClaim', () => ({ startLegacyEcashClaim: jest.fn() }));
+jest.mock('@/runtime/connectivity', () => ({ isPhoneOffline: jest.fn() }));
 jest.mock('@/shared/lib/routstr/reclaim', () => ({
   reclaimRoutstrBalances: jest.fn(),
   recoverPendingPayments: jest.fn(),

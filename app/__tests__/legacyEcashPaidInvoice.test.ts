@@ -111,6 +111,13 @@ async function openWallet(): Promise<Manager> {
   });
   return manager;
 }
+/** One pass of the claim, on a phone that is online. */
+const claim = () =>
+  claimLegacyEcash(
+    manager,
+    () => true,
+    async () => false
+  );
 const balance = async () =>
   Number(String((await manager.wallet.balances.byMint())[MINT]?.total ?? 0));
 const quoteRecords = () => Object.values(useLegacyEcashStore.getState().quotes);
@@ -145,7 +152,7 @@ afterEach(async () => {
 it('mints the invoice into the wallet once, then removes the row when the mint says it has issued', async () => {
   await manager.mint.addMint(MINT, { trusted: true });
 
-  await claimLegacyEcash(manager, () => true);
+  await claim();
   await until(minted);
   await until(async () => (await balance()) === AMOUNT);
 
@@ -157,7 +164,7 @@ it('mints the invoice into the wallet once, then removes the row when the mint s
   expect(mockDisk.has(ROW)).toBe(true);
 
   skewMs = HOUR_MS;
-  await claimLegacyEcash(manager, () => true);
+  await claim();
 
   expect(quoteRecords()).toMatchObject([{ status: 'nothing-to-claim' }]);
   expect(mockDisk.has(ROW)).toBe(false);
@@ -168,7 +175,7 @@ it('mints the invoice into the wallet once, then removes the row when the mint s
 it('mints nothing at a mint the wallet does not trust, and mints once the person trusts it', async () => {
   await manager.mint.addMint(MINT, { trusted: false });
 
-  await claimLegacyEcash(manager, () => true);
+  await claim();
   await pause(200);
 
   expect(mint.issueRequests).toBe(0);
@@ -176,7 +183,7 @@ it('mints nothing at a mint the wallet does not trust, and mints once the person
   expect(quoteRecords()).toMatchObject([{ status: 'paid-unclaimed', attempts: 0 }]);
 
   await manager.mint.trustMint(MINT);
-  await claimLegacyEcash(manager, () => true);
+  await claim();
   await until(async () => (await balance()) === AMOUNT);
   expect(mint.issueRequests).toBe(1);
 });
@@ -194,7 +201,7 @@ it('mints once when the app is killed between the hand-over and the mint', async
       : mint.fetch(input, init as { body?: unknown })
   );
 
-  await claimLegacyEcash(manager, () => true);
+  await claim();
   expect(handedOver).toHaveBeenCalledTimes(1);
   await manager.dispose();
   expect(mint.issueRequests).toBe(0);
@@ -207,7 +214,7 @@ it('mints once when the app is killed between the hand-over and the mint', async
   expect(mint.issueRequests).toBe(1);
 
   skewMs = HOUR_MS;
-  await claimLegacyEcash(manager, () => true);
+  await claim();
   expect(quoteRecords()).toMatchObject([{ status: 'nothing-to-claim' }]);
   expect(mockDisk.has(ROW)).toBe(false);
   expect(await balance()).toBe(AMOUNT);
@@ -217,7 +224,7 @@ it('mints nothing for an invoice someone has already minted', async () => {
   await manager.mint.addMint(MINT, { trusted: true });
   mint.quotes.set('q1', { amount: AMOUNT, paid: true, issued: true });
 
-  await claimLegacyEcash(manager, () => true);
+  await claim();
   await pause(200);
 
   expect(mint.issueRequests).toBe(0);

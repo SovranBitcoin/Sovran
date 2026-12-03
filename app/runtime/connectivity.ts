@@ -300,6 +300,30 @@ export function getOfflineStatus(): OfflineStatus {
   return resolveStatus(network, useSettingsStore.getState().mockOffline);
 }
 
+/**
+ * Whether the phone has no network right now, for background work that must
+ * not start without one. The verdict above takes five seconds to confirm,
+ * which work started at launch can outrun, so the phone is asked as well. A
+ * negative internet signal on an attached network gets a bounded probe because
+ * transport handoffs can briefly report it even while requests succeed.
+ */
+export async function isPhoneOffline(): Promise<boolean> {
+  if (getOfflineStatus().isOffline) return true;
+  try {
+    const state = await Network.getNetworkStateAsync();
+    if (state.isConnected === false) return true;
+    if (
+      state.isInternetReachable === false &&
+      (await resolveOfflineReachability(state)).isOffline
+    ) {
+      return true;
+    }
+  } catch {
+    // Without a native reading, use the engine's latest verdict.
+  }
+  return getOfflineStatus().isOffline;
+}
+
 /** Calls `listener` whenever the network verdict or the mock-offline setting changes. */
 export function subscribeOfflineStatus(listener: () => void): () => void {
   listeners.add(listener);
