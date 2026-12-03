@@ -235,6 +235,55 @@ it.each(['[]', '{}', blob({ balance: 34 }, 1)])(
   }
 );
 
+it('finishes an ordinary migration when two old account indexes share a public key', async () => {
+  const first = blob({ balance: 21 });
+  const second = blob({ balance: 34 });
+  const liveKey = `routstr-store:profile:${pubkey1}`;
+  mockStorage = {
+    'profile-store': blob({
+      profiles: [
+        { accountIndex: 1, pubkey: pubkey1 },
+        { accountIndex: 2, pubkey: pubkey1 },
+      ],
+    }),
+    'routstr-store:profile:1': first,
+    'routstr-store:profile:2': second,
+  };
+
+  await runGlobalMigrations();
+
+  expect(mockStorage[liveKey]).toBe(first);
+  expect(mockStorage['routstr-store:profile:1']).toBeUndefined();
+  expect(mockStorage['routstr-store:profile:2']).toBe(second);
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).toContain('index-to-pubkey-keys-v2');
+});
+
+it('leaves an old index row in place when two public keys claim it', async () => {
+  const source = blob({ balance: 21 });
+  mockStorage = {
+    'profile-store': blob({
+      profiles: [
+        { accountIndex: 1, pubkey: pubkey0 },
+        { accountIndex: 1, pubkey: pubkey1 },
+      ],
+    }),
+    'routstr-store:profile:1': source,
+  };
+
+  await runGlobalMigrations();
+
+  expect(mockStorage['routstr-store:profile:1']).toBe(source);
+  expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBeUndefined();
+  expect(mockStorage[`routstr-store:profile:${pubkey1}`]).toBeUndefined();
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).not.toContain('index-to-pubkey-keys-v2');
+
+  mockStorage['profile-store'] = blob({ profiles: [{ accountIndex: 1, pubkey: pubkey1 }] });
+  await runGlobalMigrations();
+  expect(mockStorage[`routstr-store:profile:${pubkey1}`]).toBe(source);
+  expect(mockStorage['routstr-store:profile:1']).toBeUndefined();
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).toContain('index-to-pubkey-keys-v2');
+});
+
 describe('recovering a damaged legacy destination', () => {
   const oldKey = 'routstr-store:profile:1';
   const newKey = `routstr-store:profile:${pubkey1}`;

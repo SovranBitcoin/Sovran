@@ -4,7 +4,7 @@
 
 | Evidence | Result |
 | --- | --- |
-| Migration and deletion | Five suites (`globalMigrationsRunner`, `preProfileUpgrade`, `globalMigrationGate`, `themeMigration`, `routstrSecureVault`) passed 82 tests. Synthetic records exercised interrupted archive and live writes, failed readbacks, failed source deletion, replay, ambiguous owners and contents, and vault discovery during profile removal and confirmed Delete All. |
+| Migration and deletion | Five suites (`globalMigrationsRunner`, `preProfileUpgrade`, `globalMigrationGate`, `themeMigration`, `routstrSecureVault`) passed 84 tests. Ordinary index rows sharing a public key can finish migration. An index claimed by different public keys retains its source for a later retry. Synthetic records exercised interrupted archive and live writes, failed readbacks, failed source deletion, replay, ambiguous owners and contents, and vault discovery during profile removal and confirmed Delete All. |
 | Release fixtures | `bun run --cwd app test:upgrade` passed all 13 suites across E01–E20, with 1,576 passing tests and two opt-in fixture writers skipped. |
 | Limits | Device SecureStore durability, native process death and in-place upgrades remain unverified (F334). The tests exercise the pending migration with simulated storage. A damaged destination that changes again after archiving can require manual reconciliation. |
 

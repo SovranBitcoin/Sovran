@@ -259,8 +259,12 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
   if (profiles.length === 0) return;
 
   let migratedCount = 0;
+  let needsOwner = false;
 
   for (const profile of profiles) {
+    const sharedIndex = profiles.some(
+      (other) => other.accountIndex === profile.accountIndex && other.pubkey !== profile.pubkey
+    );
     for (const base of INDEX_TO_PUBKEY_STORE_KEYS) {
       const oldKey = profile.accountIndex === 0 ? base : `${base}:profile:${profile.accountIndex}`;
       const newKey = `${base}:profile:${profile.pubkey}`;
@@ -271,13 +275,6 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
       const oldData = await AsyncStorage.getItem(oldKey);
       if (!oldData) continue;
 
-      const ambiguousOwner = profiles.some(
-        (other) =>
-          other !== profile &&
-          (other.accountIndex === profile.accountIndex ||
-            other.pubkey.toLowerCase() === profile.pubkey.toLowerCase())
-      );
-      if (ambiguousOwner) throw new Error(`index_to_pubkey has conflicting owners for ${base}`);
       const existing = await AsyncStorage.getItem(newKey);
       if (existing !== null && existing !== oldData) {
         const row = parseStoreRow(existing);
@@ -285,6 +282,11 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
         if (row !== null && typeof row === 'object') continue;
         if (
           row !== invalidJson ||
+          sharedIndex ||
+          profiles.some(
+            (other) =>
+              other !== profile && other.pubkey.toLowerCase() === profile.pubkey.toLowerCase()
+          ) ||
           skippedCount ||
           !isNostrPubkeyHex(profile.pubkey) ||
           profile.accountIndex < 0 ||
@@ -295,6 +297,11 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
           throw new Error(`index_to_pubkey found an unreadable conflicting copy of ${base}`);
         }
         await archiveDamagedRow(profile.pubkey, base, existing);
+      }
+      if (sharedIndex) {
+        // Keep the source until the index identifies one destination. Other accounts can still open.
+        needsOwner = true;
+        continue;
       }
       if (existing !== oldData) {
         await AsyncStorage.setItem(newKey, oldData).catch((error: unknown) => {
@@ -314,6 +321,7 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
   }
 
   log.info('migrations.global.index_to_pubkey', { migratedCount, profileCount: profiles.length });
+  if (needsOwner) return RUN_AGAIN;
 }
 
 /**
