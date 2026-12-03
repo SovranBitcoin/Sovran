@@ -114,12 +114,18 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
 
   // Routstr AI money still outside the wallet: the store's unfinished payments
   // and archived credentials, and the records the removed SDK left behind.
-  const { card: aiCard, collect: collectAiLeftovers } = useRoutstrRecoveryCard(
-    !gateMode && !preview
-  );
+  const {
+    card: aiCard,
+    collect: collectAiLeftovers,
+    fix: fixAiCredentials,
+  } = useRoutstrRecoveryCard(!gateMode && !preview);
   const handleReclaimAiLeftovers = async () => {
     if (locked) return;
     await collectAiLeftovers();
+  };
+  const handleFixAiCredentials = async () => {
+    if (locked) return;
+    await fixAiCredentials();
   };
 
   useEffect(() => {
@@ -345,23 +351,33 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
           <VStack className="bg-surface-secondary w-full gap-2 rounded-2xl px-4 py-3">
             <VStack className="gap-0.5">
               <Text size={14} bold className="text-foreground">
-                Collect AI leftovers
+                {aiCard.kind === 'conflict' ? 'AI credentials need a fix' : 'Collect AI leftovers'}
               </Text>
               <Text testID="recovery-reclaim-ai-note" size={12} className="text-muted">
-                {aiCard.kind === 'unresolved'
+                {aiCard.kind === 'unresolved' || aiCard.kind === 'conflict'
                   ? aiCard.message
                   : aiCard.kind === 'loading'
                     ? 'Checking this account for leftover AI ecash…'
                     : 'Reclaim any unspent ecash left on previous Routstr AI nodes.'}
               </Text>
             </VStack>
-            <Button
-              testID="recovery-reclaim-ai"
-              variant="secondary"
-              text={aiCard.kind === 'collecting' ? 'Checking AI nodes…' : 'Collect AI leftovers'}
-              disabled={aiCard.kind === 'collecting' || locked}
-              onPress={handleReclaimAiLeftovers}
-            />
+            {aiCard.kind === 'conflict' ? (
+              <Button
+                testID="recovery-fix-ai"
+                variant="secondary"
+                text={aiCard.fixing ? 'Fixing…' : 'Fix'}
+                disabled={aiCard.fixing || locked}
+                onPress={handleFixAiCredentials}
+              />
+            ) : (
+              <Button
+                testID="recovery-reclaim-ai"
+                variant="secondary"
+                text={aiCard.kind === 'collecting' ? 'Checking AI nodes…' : 'Collect AI leftovers'}
+                disabled={aiCard.kind === 'collecting' || locked}
+                onPress={handleReclaimAiLeftovers}
+              />
+            )}
           </VStack>
         )}
 

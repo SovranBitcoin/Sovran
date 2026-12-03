@@ -546,6 +546,37 @@ describe('SettingsRecoveryScreen AI leftovers', () => {
     await act(async () => renderer!.unmount());
   });
 
+  it('offers Fix in place of Collect while the two saved copies of the credentials differ', async () => {
+    useRoutstrStore.setState({ pendingPayments: pendingRow, credentialCopiesDisagree: true });
+    let renderer: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<SettingsRecoveryScreen />);
+    });
+    expect(renderer!.root.findByProps({ testID: 'recovery-fix-ai' }).props).toMatchObject({
+      text: 'Fix',
+      disabled: false,
+    });
+    expect(renderer!.root.findAllByProps({ testID: 'recovery-reclaim-ai' })).toHaveLength(0);
+    expect(textsOf(renderer!)).toEqual(
+      expect.arrayContaining([
+        'AI credentials need a fix',
+        "This account's AI credentials are saved in two copies that don't match. Fix keeps everything from both.",
+      ])
+    );
+    await act(async () => renderer!.unmount());
+  });
+
+  it('shows no Fix while the copies agree', async () => {
+    useRoutstrStore.setState({ pendingPayments: pendingRow });
+    let renderer: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<SettingsRecoveryScreen />);
+    });
+    expect(renderer!.root.findAllByProps({ testID: 'recovery-fix-ai' })).toHaveLength(0);
+    expect(renderer!.root.findAllByProps({ testID: 'recovery-reclaim-ai' })).toHaveLength(1);
+    await act(async () => renderer!.unmount());
+  });
+
   it('keeps the action beside a spent replay or an unknown node', async () => {
     useRoutstrStore.setState({ pendingPayments: pendingRow });
     mockReclaimRoutstrBalances.mockResolvedValueOnce({

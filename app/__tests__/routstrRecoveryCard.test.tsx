@@ -32,11 +32,14 @@ jest.mock('@/shared/lib/routstr/sdk/driver', () => ({
     flush: async () => undefined,
   }),
 }));
+const mockKeepBothCopies = jest.fn(async (_name: string) => undefined);
 jest.mock('@/shared/lib/routstr/securePersistence', () => ({
+  RoutstrCredentialConflictError: class extends Error {},
   createRoutstrPersistence: () => ({
     getItem: async () => null,
     setItem: async () => undefined,
     removeItem: async () => undefined,
+    keepBothCopies: (name: string) => mockKeepBothCopies(name),
   }),
 }));
 jest.mock('@/shared/lib/logger', () => {
@@ -119,4 +122,73 @@ it('ignores a second press while a pass runs, and reports what that pass did', a
   });
   expect(useRoutstrStore.getState().legacyAccounts[NODE].reclaimedAt).toEqual(expect.any(Number));
   expect(transport).toHaveBeenCalledTimes(1);
+});
+
+describe('credentials saved in two copies that differ', () => {
+  const NOTE =
+    "This account's AI credentials are saved in two copies that don't match. Fix keeps everything from both.";
+  beforeEach(() => {
+    mockKeepBothCopies.mockReset();
+    mockKeepBothCopies.mockResolvedValue(undefined);
+    useRoutstrStore.setState({ legacyAccounts: {}, credentialCopiesDisagree: false });
+  });
+
+  it('shows nothing about it while the copies agree', async () => {
+    const { result } = renderHook(() => useRoutstrRecoveryCard(true));
+    await waitFor(() => expect(result.current.card.kind).toBe('hidden'));
+    expect(mockKeepBothCopies).not.toHaveBeenCalled();
+  });
+
+  it('offers the fix when they differ, joins them on one press, and then steps aside', async () => {
+    // The store did not load, so it has no rows to count.
+    useRoutstrStore.setState({ credentialCopiesDisagree: true });
+    let finish: () => void = () => {};
+    mockKeepBothCopies.mockImplementation(
+      () => new Promise<undefined>((resolve) => (finish = () => resolve(undefined)))
+    );
+
+    const { result } = renderHook(() => useRoutstrRecoveryCard(true));
+    expect(result.current.card).toEqual({ kind: 'conflict', message: NOTE, fixing: false });
+    expect(mockKeepBothCopies).not.toHaveBeenCalled();
+
+    const press = result.current.fix;
+    let fixes: Promise<void>[] = [];
+    act(() => {
+      fixes = [press(), press()];
+    });
+    await waitFor(() =>
+      expect(result.current.card).toEqual({ kind: 'conflict', message: NOTE, fixing: true })
+    );
+    await act(async () => {
+      finish();
+      await Promise.all(fixes);
+    });
+
+    expect(mockKeepBothCopies).toHaveBeenCalledTimes(1);
+    expect(mockKeepBothCopies).toHaveBeenCalledWith('routstr-store');
+    // The store loaded again and no longer reports a difference.
+    expect(result.current.card.kind).toBe('hidden');
+  });
+
+  it('says so and offers the fix again when the keychain cannot be written', async () => {
+    useRoutstrStore.setState({ credentialCopiesDisagree: true });
+    mockKeepBothCopies.mockRejectedValue(new Error('full'));
+
+    const { result } = renderHook(() => useRoutstrRecoveryCard(true));
+    await act(async () => {
+      await result.current.fix();
+    });
+
+    expect(result.current.card).toEqual({
+      kind: 'conflict',
+      message: "Couldn't fix the AI credentials. Both copies are kept — try again later.",
+      fixing: false,
+    });
+  });
+
+  it('is not offered on a screen where the card is off', () => {
+    useRoutstrStore.setState({ credentialCopiesDisagree: true });
+    const { result } = renderHook(() => useRoutstrRecoveryCard(false));
+    expect(result.current.card.kind).toBe('hidden');
+  });
 });

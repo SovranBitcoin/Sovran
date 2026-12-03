@@ -1,4 +1,7 @@
-import { createRoutstrPersistence } from '@/shared/lib/routstr/securePersistence';
+import {
+  RoutstrCredentialConflictError,
+  createRoutstrPersistence,
+} from '@/shared/lib/routstr/securePersistence';
 import { createSdkStorageDriver } from '@/shared/lib/routstr/sdk/driver';
 import { createSecureVault } from '@/shared/lib/persist/secureVault';
 import { clearAllSecureData } from '@/shared/lib/nostr/secureStorage';
@@ -195,5 +198,222 @@ describe('Routstr secure migration', () => {
     await expect(clearAllSecureData([])).rejects.toThrow();
     expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
     expect(mockSecure.has('secure_key_index')).toBe(true);
+  });
+});
+
+/**
+ * The plain copy and the keychain copy hold different keys: a release from
+ * before the vault ran again and saved its own. A load refuses, and only
+ * `keepBothCopies`, which the Fix on the recovery screen calls, joins them.
+ */
+describe('copies that disagree', () => {
+  const NODE_A = 'https://a.example';
+  const NODE_B = 'https://b.example';
+  type Row = Record<string, unknown>;
+  interface Copy {
+    apiKey?: string | null;
+    legacyAccounts?: Record<string, Row>;
+    pendingPayments?: Record<string, Row>;
+  }
+  const full = (copy: Copy) => ({ apiKey: null, legacyAccounts: {}, pendingPayments: {}, ...copy });
+  const vault = () => createSecureVault(mockOwner, 'routstr-store');
+  const vaultCopy = async () => JSON.parse((await vault().read())!) as Required<Copy>;
+  const issuers = (copy: Required<Copy>, apiKey: string) =>
+    Object.entries(copy.legacyAccounts)
+      .filter(([, row]) => row.apiKey === apiKey)
+      .map(([key, row]) => row.nodeBaseUrl ?? key);
+
+  /** The two copies as an older release leaves them after running again. */
+  async function disagreeing(inVault: Copy, inPlain: Copy, envelope: Row = {}) {
+    await vault().write(JSON.stringify(full(inVault)));
+    const plain = JSON.stringify({ version: 1, state: { sessions: [], ...envelope, ...inPlain } });
+    mockPlain.set(plainKey(), plain);
+    return plain;
+  }
+
+  beforeEach(() => {
+    mockOwner = 'a'.repeat(64);
+    mockPlain.clear();
+    mockSecure.clear();
+    mockFailRead = false;
+    mockFailWrite = false;
+  });
+
+  it('refuses the load with its own error and changes neither copy', async () => {
+    const plain = await disagreeing({ apiKey: 'sk-vault' }, { apiKey: 'sk-plain' });
+    const secure = new Map(mockSecure);
+    const storage = createRoutstrPersistence();
+
+    await expect(storage.getItem('routstr-store')).rejects.toBeInstanceOf(
+      RoutstrCredentialConflictError
+    );
+    await expect(
+      storage.setItem('routstr-store', JSON.stringify({ version: 3, state: {} }))
+    ).rejects.toThrow();
+    expect(mockPlain.get(plainKey())).toBe(plain);
+    expect(new Map(mockSecure)).toEqual(secure);
+  });
+
+  it('keeps both live keys: the plain one live beside its own node, the vault one under no node', async () => {
+    await disagreeing({ apiKey: 'sk-vault' }, { apiKey: 'sk-plain' }, { nodeBaseUrl: NODE_B });
+    const storage = createRoutstrPersistence();
+    await storage.keepBothCopies('routstr-store');
+
+    const loaded = JSON.parse((await storage.getItem('routstr-store'))!);
+    expect(loaded.state).toMatchObject({ apiKey: 'sk-plain', nodeBaseUrl: NODE_B });
+    // Which node issued the vault's key was never in the vault. It is not guessed.
+    expect(issuers(loaded.state, 'sk-vault')).toEqual(['unknown']);
+    expect(mockPlain.get(plainKey())).not.toContain('sk-plain');
+  });
+
+  it('leaves the vault key under the node its own row names', async () => {
+    await disagreeing(
+      { apiKey: 'sk-vault', legacyAccounts: { [NODE_A]: { apiKey: 'sk-vault', archivedAt: 1 } } },
+      { apiKey: 'sk-plain' },
+      { nodeBaseUrl: NODE_B }
+    );
+    const storage = createRoutstrPersistence();
+    await storage.keepBothCopies('routstr-store');
+
+    expect(issuers(await vaultCopy(), 'sk-vault')).toEqual([NODE_A]);
+  });
+
+  it('does not make the vault key live beside the plain copy’s node when the plain copy has no live key', async () => {
+    await disagreeing(
+      { apiKey: 'sk-vault' },
+      { legacyAccounts: { [NODE_B]: { apiKey: 'sk-old', archivedAt: 1 } } },
+      { nodeBaseUrl: NODE_B }
+    );
+    const storage = createRoutstrPersistence();
+    await storage.keepBothCopies('routstr-store');
+
+    const merged = await vaultCopy();
+    expect(merged.apiKey).toBeNull();
+    expect(issuers(merged, 'sk-vault')).toEqual(['unknown']);
+    expect(issuers(merged, 'sk-old')).toEqual([NODE_B]);
+  });
+
+  it.each([
+    ['the vault', { reclaimedAt: 5, lastKnownBalanceMsats: 0 }, { reclaimedAt: null }],
+    ['the plain copy', { reclaimedAt: null }, { reclaimedAt: 5, lastKnownBalanceMsats: 0 }],
+  ])(
+    'keeps a key to be asked again when only %s marks it collected',
+    async (_, inVault, inPlain) => {
+      await disagreeing(
+        { legacyAccounts: { [NODE_A]: { apiKey: 'sk-old', archivedAt: 1, ...inVault } } },
+        { legacyAccounts: { [NODE_A]: { apiKey: 'sk-old', archivedAt: 1, ...inPlain } } }
+      );
+      const storage = createRoutstrPersistence();
+      await storage.keepBothCopies('routstr-store');
+
+      const rows = Object.entries((await vaultCopy()).legacyAccounts);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]![1]).toMatchObject({ apiKey: 'sk-old', reclaimedAt: null });
+      expect(issuers(await vaultCopy(), 'sk-old')).toEqual([NODE_A]);
+    }
+  );
+
+  it('keeps two different keys filed under one node, each still under that node', async () => {
+    await disagreeing(
+      { legacyAccounts: { [NODE_A]: { apiKey: 'sk-one', archivedAt: 1 } } },
+      { legacyAccounts: { [NODE_A]: { apiKey: 'sk-two', archivedAt: 2 } } }
+    );
+    const storage = createRoutstrPersistence();
+    await storage.keepBothCopies('routstr-store');
+
+    const merged = await vaultCopy();
+    expect(Object.keys(merged.legacyAccounts)).toHaveLength(2);
+    expect(issuers(merged, 'sk-one')).toEqual([NODE_A]);
+    expect(issuers(merged, 'sk-two')).toEqual([NODE_A]);
+  });
+
+  it('keeps two different unfinished payments saved under one id, and one of a pair that match', async () => {
+    const payment = (encoded: string, operationId: string) => ({
+      encoded,
+      operationId,
+      nodeBaseUrl: NODE_A,
+      startedAt: 1,
+    });
+    await disagreeing(
+      {
+        pendingPayments: {
+          one: payment('cashuB-one', 'op-1'),
+          same: payment('cashuB-same', 'op-s'),
+        },
+      },
+      {
+        pendingPayments: {
+          one: payment('cashuB-other', 'op-2'),
+          same: payment('cashuB-same', 'op-s'),
+          again: payment('cashuB-one', 'op-9'),
+        },
+      }
+    );
+    const storage = createRoutstrPersistence();
+    await storage.keepBothCopies('routstr-store');
+
+    const kept = Object.values((await vaultCopy()).pendingPayments).map(
+      (row) => `${String(row.encoded)} ${String(row.operationId)}`
+    );
+    expect(kept.sort()).toEqual([
+      'cashuB-one op-1',
+      'cashuB-one op-9',
+      'cashuB-other op-2',
+      'cashuB-same op-s',
+    ]);
+  });
+
+  it('adds nothing when it runs again after stopping between the two writes', async () => {
+    const plain = await disagreeing(
+      { apiKey: 'sk-vault', legacyAccounts: { [NODE_A]: { apiKey: 'sk-one', reclaimedAt: 5 } } },
+      {
+        apiKey: 'sk-plain',
+        legacyAccounts: { [NODE_A]: { apiKey: 'sk-two' }, [NODE_B]: { apiKey: 'sk-one' } },
+        pendingPayments: {
+          one: { encoded: 'cashuB-one', operationId: 'op-1', nodeBaseUrl: NODE_A },
+        },
+      }
+    );
+    await createRoutstrPersistence().keepBothCopies('routstr-store');
+    const once = await vaultCopy();
+    // The vault was written and the app stopped before the plain copy was cleared.
+    mockPlain.set(plainKey(), plain);
+
+    const storage = createRoutstrPersistence();
+    await expect(storage.getItem('routstr-store')).rejects.toBeInstanceOf(
+      RoutstrCredentialConflictError
+    );
+    await storage.keepBothCopies('routstr-store');
+
+    expect(await vaultCopy()).toEqual(once);
+  });
+
+  it('leaves both copies as they were when the vault cannot be written', async () => {
+    const plain = await disagreeing({ apiKey: 'sk-vault' }, { apiKey: 'sk-plain' });
+    const before = await vaultCopy();
+    mockFailWrite = true;
+    const storage = createRoutstrPersistence();
+
+    await expect(storage.keepBothCopies('routstr-store')).rejects.toThrow();
+    mockFailWrite = false;
+
+    expect(mockPlain.get(plainKey())).toBe(plain);
+    expect(await vaultCopy()).toEqual(before);
+    await expect(storage.getItem('routstr-store')).rejects.toBeInstanceOf(
+      RoutstrCredentialConflictError
+    );
+  });
+
+  it('loads and saves as usual afterwards', async () => {
+    await disagreeing({ apiKey: 'sk-vault' }, { apiKey: 'sk-plain' });
+    const storage = createRoutstrPersistence();
+    await storage.keepBothCopies('routstr-store');
+
+    const loaded = JSON.parse((await storage.getItem('routstr-store'))!);
+    loaded.state.sessions = [{ id: 'new-chat' }];
+    await storage.setItem('routstr-store', JSON.stringify(loaded));
+    const again = JSON.parse((await createRoutstrPersistence().getItem('routstr-store'))!);
+    expect(again.state).toMatchObject({ apiKey: 'sk-plain', sessions: [{ id: 'new-chat' }] });
+    expect(issuers(again.state, 'sk-vault')).toEqual(['unknown']);
   });
 });
