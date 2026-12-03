@@ -247,7 +247,11 @@ describe('re-sending a prepared payment-request DM', () => {
     expect(mockBle).toHaveBeenCalledTimes(3);
   });
 
-  it('re-sends over Bluetooth even after both transports accepted while the send stays pending', async () => {
+  // The wire contract (the module README, which ADR 0023 points to): "Bluetooth
+  // retries until the send settles because a native ACK can precede JS
+  // persistence." The recipient can still refuse the payment after the
+  // acknowledgement, and a later copy is then the only recovery over Bluetooth.
+  it('keeps re-sending over Bluetooth after both transports accepted, until the send settles', async () => {
     relaysAccept = true;
     bleAcks = true;
     await bindSend();
@@ -256,11 +260,19 @@ describe('re-sending a prepared payment-request DM', () => {
     clock += 31_000;
     await drain();
 
-    // QUIRK: bleAccepted is recorded but never read, so a pending send's
-    // payload goes out over Bluetooth again on every pass after 30 seconds.
+    // `bleAccepted` records progress and stops nothing: the same payload goes
+    // out again, under a new transport message ID, on every pass after 30 seconds.
     expect(mockBle).toHaveBeenCalledTimes(2);
     expect(published()).toHaveLength(1);
     expect(mockBle.mock.calls[1][0].content).toBe(mockBle.mock.calls[0][0].content);
+    expect(mockBle.mock.calls[1][0].messageID).not.toBe(mockBle.mock.calls[0][0].messageID);
+
+    // It ends when Coco settles the send.
+    sendState = 'finalized';
+    clock += 31_000;
+    await drain();
+    expect(mockBle).toHaveBeenCalledTimes(2);
+    expect(journal().outbound).toEqual({});
   });
 
   it.each(['finalized', 'rolled_back'])(
