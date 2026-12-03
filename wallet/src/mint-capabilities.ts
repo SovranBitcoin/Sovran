@@ -95,20 +95,33 @@ function readCapability(
     };
   }
 
-  // Read as the melt offers read them, so a zero maximum is a limit that
-  // refuses every amount. Unlike them, a limit that cannot be read or is past
-  // every payable amount still counts as none stated here, and a zero minimum
-  // floors nothing.
-  const minAmount = finiteLimit(
-    readStatedLimit(match.min_amount ?? match.minAmount),
-  );
-  const maxAmount = finiteLimit(
-    readStatedLimit(match.max_amount ?? match.maxAmount),
-  );
+  // Read as the melt offers read them: a zero maximum is a limit that refuses
+  // every amount, and a limit that is stated but cannot be read is not "no
+  // limit". The method is then not supported, so nothing is received or paid
+  // on a guess: an onchain deposit below the real minimum may never be credited.
+  const statedMin = readStatedLimit(match.min_amount ?? match.minAmount);
+  const statedMax = readStatedLimit(match.max_amount ?? match.maxAmount);
+  if (statedMin === undefined || statedMax === undefined) {
+    return {
+      ...base,
+      supported: false,
+      reason: `NUT-${nut} method ${method} states an amount limit that cannot be read`,
+    };
+  }
+  // A minimum past every payable amount admits nothing.
+  if (statedMin === Number.POSITIVE_INFINITY) {
+    return {
+      ...base,
+      supported: false,
+      reason: `NUT-${nut} method ${method} states a minimum above every payable amount`,
+    };
+  }
+  // A maximum past every payable amount limits nothing, and a zero minimum floors nothing.
+  const maxAmount = finiteLimit(statedMax);
   return {
     ...base,
     supported: true,
-    ...(minAmount ? { minAmount } : {}),
+    ...(statedMin ? { minAmount: statedMin } : {}),
     ...(maxAmount != null ? { maxAmount } : {}),
   };
 }

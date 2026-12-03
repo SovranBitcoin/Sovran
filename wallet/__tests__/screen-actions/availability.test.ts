@@ -912,18 +912,15 @@ describe("amountEntryAvailability — next gate (sat-rounded fiat input)", () =>
     }
   });
 
-  it("ignores an onchain bound that is not a safe positive integer of minor units", () => {
+  it("does not offer onchain when its bound is not a whole number of minor units, and keeps Lightning", () => {
     // NUT-04 bounds are untrusted mint input. `Number` alone reads "0x3e8" as
-    // 1000 and "1000.5" as a fractional sat; neither is a count of minor units,
-    // so each must read as "no bound advertised" rather than gate the rail on a
-    // number the mint did not mean.
-    for (const min_amount of [
-      "0x3e8",
-      "1000.5",
-      " 1e3",
-      "1,000",
-      Number.MAX_SAFE_INTEGER + 2,
-    ]) {
+    // 1000 and "1000.5" as a fractional sat; neither is a count of minor units.
+    // A bound the wallet cannot read is not "no bound": a deposit below the
+    // mint's real minimum may never be credited, so the rail is not offered,
+    // as paying out already does: it is left off the rail menu, like a method
+    // the mint does not list. A minimum past every payable amount admits
+    // nothing either.
+    const onchainFor = (bound: Record<string, unknown>) => {
       const actions = getAvailableActions("amountEntry", {
         destination: "mintQuote",
         effectiveAmount: { value: 100, unit: "sat" },
@@ -940,7 +937,7 @@ describe("amountEntryAvailability — next gate (sat-rounded fiat input)", () =>
                     "4": {
                       methods: [
                         { method: "bolt11", unit: "sat" },
-                        { method: "onchain", unit: "sat", min_amount },
+                        { method: "onchain", unit: "sat", ...bound },
                       ],
                     },
                   },
@@ -950,10 +947,28 @@ describe("amountEntryAvailability — next gate (sat-rounded fiat input)", () =>
           ),
         },
       });
+      expect(actions.next.available).toBe(true);
       expect(
-        actions.next.variants?.find((variant) => variant.id === "onchain"),
+        actions.next.variants?.find((variant) => variant.id === "lightning"),
       ).toMatchObject({ available: true });
+      return actions.next.variants?.find((variant) => variant.id === "onchain");
+    };
+
+    for (const limit of [
+      "0x3e8",
+      "1000.5",
+      " 1e3",
+      "1,000",
+      Number.MAX_SAFE_INTEGER + 2,
+    ]) {
+      expect(onchainFor({ min_amount: limit })).toBeUndefined();
     }
+    for (const limit of ["0x3e8", "1000.5", " 1e3", "1,000"]) {
+      expect(onchainFor({ max_amount: limit })).toBeUndefined();
+    }
+    // A maximum that large limits nothing, and a readable bound still gates by amount.
+    expect(onchainFor({ max_amount: Number.MAX_SAFE_INTEGER + 2 })).toMatchObject({ available: true });
+    expect(onchainFor({})).toMatchObject({ available: true });
   });
 
   it("does not answer a sat question with a usd capability", () => {
