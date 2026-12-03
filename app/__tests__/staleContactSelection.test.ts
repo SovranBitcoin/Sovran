@@ -117,6 +117,9 @@ jest.mock('@/shared/stores/global/settingsStore', () => ({
 jest.mock('@/shared/stores/profile/scanHistoryStore', () => ({
   useScanHistoryStore: { getState: jest.fn(() => ({ addScan: jest.fn() })) },
   isSensitiveScanInput: () => false,
+  // The store's own rule, restated: a token, or a scan offering one.
+  isTokenScan: (scan: { type?: string; optionKinds?: string[] }) =>
+    scan.type === 'ecash' || !!scan.optionKinds?.includes('ecashToken'),
 }));
 jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
   setTransactionAnnotation: jest.fn(),

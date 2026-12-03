@@ -167,6 +167,9 @@ const mockAddScan = jest.fn();
 jest.mock('@/shared/stores/profile/scanHistoryStore', () => ({
   useScanHistoryStore: { getState: jest.fn(() => ({ addScan: mockAddScan })) },
   isSensitiveScanInput: () => false,
+  // The store's own rule, restated: a token, or a scan offering one.
+  isTokenScan: (scan: { type?: string; optionKinds?: string[] }) =>
+    scan.type === 'ecash' || !!scan.optionKinds?.includes('ecashToken'),
 }));
 jest.mock('@/shared/stores/profile/sendReachabilityStore', () => ({
   useSendReachabilityStore: {

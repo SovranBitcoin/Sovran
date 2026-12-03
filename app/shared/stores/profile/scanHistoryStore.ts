@@ -137,16 +137,33 @@ const PersistedScanHistoryStore = z.object({
  */
 const SENSITIVE_SCAN_RE = /(?:^|[^a-z0-9])(?:(?:nostrconnect|bunker):\/\/|nsec1[02-9ac-hj-np-z]+)/i;
 
-export function isSensitiveScanInput(raw: string): boolean {
+/**
+ * True when `raw` is known to hold a private key or a pairing link, read as
+ * written or percent-decoded as far as the decoder follows. What decides
+ * whether text an older release saved is blanked: text that only might hide a
+ * key is not erased on a guess.
+ */
+export function holdsPrivateKeyText(raw: string): boolean {
   if (!raw) return false;
   if (SENSITIVE_SCAN_RE.test(raw)) return true;
-  if (raw.includes('%')) {
-    const { decoded, settled } = percentDecodeFully(raw);
-    // Encoded deeper than the decoder follows: kept out of history unread.
-    if (!settled) return true;
-    if (decoded !== raw && SENSITIVE_SCAN_RE.test(decoded)) return true;
-  }
-  return false;
+  if (!raw.includes('%')) return false;
+  const { decoded } = percentDecodeFully(raw);
+  return decoded !== raw && SENSITIVE_SCAN_RE.test(decoded);
+}
+
+/** What is kept out of history: key text, and anything that might hide it. */
+export function isSensitiveScanInput(raw: string): boolean {
+  if (holdsPrivateKeyText(raw)) return true;
+  // Encoded deeper than the decoder follows: kept out of history unread.
+  return raw.includes('%') && !percentDecodeFully(raw).settled;
+}
+
+/** A scanned token: spendable by whoever reads its text, until it is claimed. */
+export function isTokenScan(scan: { type?: unknown; optionKinds?: unknown }): boolean {
+  return (
+    scan.type === 'ecash' ||
+    (Array.isArray(scan.optionKinds) && scan.optionKinds.includes('ecashToken'))
+  );
 }
 
 export const useScanHistoryStore = create<ScanHistoryStore>({

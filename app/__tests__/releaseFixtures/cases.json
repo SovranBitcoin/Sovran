@@ -49,5 +49,276 @@
       "lastRestoreAt": null,
       "lastRestoreError": "Could not reach https://mint.example/Bitcoin"
     }
+  },
+  {
+    "id": "scanned-key-text-in-history",
+    "epoch": "E19",
+    "store": "scan-history-store",
+    "source": {
+      "commit": "d9ad12c4b",
+      "path": "app/shared/stores/profile/scanHistoryStore.ts:134-164",
+      "reason": "0.1.3's addScan saved the text of every scan with no filter, so a scanned private key, a pairing link and an ecash token all sit in the list as plain text."
+    },
+    "rows": [
+      {
+        "storage": "asyncStorage",
+        "key": "scan-history-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "edits": [
+          {
+            "kind": "set",
+            "path": ["state", "entries", 2],
+            "value": {
+              "id": "scan-1788000000000-11",
+              "raw": "nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "type": "unknown",
+              "source": "qr",
+              "scannedAt": 1788000000000
+            }
+          },
+          {
+            "kind": "set",
+            "path": ["state", "entries", 3],
+            "value": {
+              "id": "scan-1788000000001-12",
+              "raw": "bunker://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?relay=wss%3A%2F%2Frelay.example&secret=fixture",
+              "type": "unknown",
+              "source": "paste",
+              "inputType": "bunker",
+              "scannedAt": 1788000000001
+            }
+          },
+          {
+            "kind": "set",
+            "path": ["state", "entries", 4],
+            "value": {
+              "id": "scan-1788000000002-13",
+              "raw": "cashuBfixtureunclaimedexampletoken",
+              "type": "ecash",
+              "source": "nfc",
+              "optionKinds": ["ecashToken"],
+              "scannedAt": 1788000000002
+            }
+          }
+        ]
+      }
+    ],
+    "replaces": [],
+    "facts": [
+      {
+        "what": "the entry of a scanned private key, its text blank",
+        "store": "scan-history-store",
+        "accountIndex": 0,
+        "path": ["entries", 2],
+        "equals": {
+          "id": "scan-1788000000000-11",
+          "raw": "",
+          "type": "unknown",
+          "source": "qr",
+          "scannedAt": 1788000000000
+        }
+      },
+      {
+        "what": "the entry of a scanned pairing link, its text blank",
+        "store": "scan-history-store",
+        "accountIndex": 0,
+        "path": ["entries", 3],
+        "equals": {
+          "id": "scan-1788000000001-12",
+          "raw": "",
+          "type": "unknown",
+          "source": "paste",
+          "inputType": "bunker",
+          "scannedAt": 1788000000001
+        }
+      },
+      {
+        "what": "the text of a scanned ecash token",
+        "store": "scan-history-store",
+        "accountIndex": 0,
+        "path": ["entries", 4, "raw"],
+        "equals": "cashuBfixtureunclaimedexampletoken"
+      }
+    ],
+    "diskFacts": [
+      {
+        "storage": "asyncStorage",
+        "key": "scan-history-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": ["state", "entries", 2, "raw"],
+        "equals": ""
+      },
+      {
+        "storage": "asyncStorage",
+        "key": "scan-history-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": ["state", "entries", 3, "raw"],
+        "equals": ""
+      },
+      {
+        "storage": "asyncStorage",
+        "key": "scan-history-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": ["state", "entries", 4, "raw"],
+        "equals": "cashuBfixtureunclaimedexampletoken"
+      }
+    ]
+  },
+  {
+    "id": "scanned-key-text-in-annotations",
+    "epoch": "E19",
+    "store": "transaction-annotation-store",
+    "source": {
+      "commit": "d9ad12c4b",
+      "path": "app/features/send/lib/sovranPaymentConfig.ts:945-948",
+      "reason": "0.1.3's onScanResolved wrote the scanned text as scanRaw under a raw:<sha256> key for every scan, a private key, a pairing link or an ecash token included."
+    },
+    "rows": [
+      {
+        "storage": "asyncStorage",
+        "key": "transaction-annotation-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "edits": [
+          {
+            "kind": "set",
+            "path": [
+              "state",
+              "annotations",
+              "raw:c130e13556d1478acbb58321d626c4b123a8eaf2ba2acb849b9a4bc0b8cddec3"
+            ],
+            "value": {
+              "scanMethod": "qr",
+              "scanRaw": "nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "scanInputType": "nsec"
+            }
+          },
+          {
+            "kind": "set",
+            "path": [
+              "state",
+              "annotations",
+              "raw:408b2898d32e213f00c087d79e942a55ea957233e8544965d799ed8e4617dd50"
+            ],
+            "value": {
+              "scanMethod": "paste",
+              "scanRaw": "bunker://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?relay=wss%3A%2F%2Frelay.example&secret=fixture"
+            }
+          },
+          {
+            "kind": "set",
+            "path": [
+              "state",
+              "annotations",
+              "raw:59fd5a96970348d65754c3178e1d7bd1ae5fa6624c4fa2bdf495fb8186255840"
+            ],
+            "value": {
+              "scanMethod": "nfc",
+              "scanRaw": "cashuBfixtureunclaimedexampletoken",
+              "scanOptionKinds": "[\"ecashToken\"]"
+            }
+          },
+          {
+            "kind": "set",
+            "path": [
+              "state",
+              "annotations",
+              "raw:cashuBfixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixture"
+            ],
+            "value": {
+              "scanMethod": "qr",
+              "scanRaw": "cashuBfixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixture"
+            }
+          }
+        ]
+      }
+    ],
+    "replaces": [],
+    "facts": [
+      {
+        "what": "the note of a scanned private key, without its text",
+        "store": "transaction-annotation-store",
+        "accountIndex": 0,
+        "path": [
+          "annotations",
+          "raw:c130e13556d1478acbb58321d626c4b123a8eaf2ba2acb849b9a4bc0b8cddec3"
+        ],
+        "equals": {
+          "scanMethod": "qr",
+          "scanInputType": "nsec"
+        }
+      },
+      {
+        "what": "the note of a scanned pairing link, without its text",
+        "store": "transaction-annotation-store",
+        "accountIndex": 0,
+        "path": [
+          "annotations",
+          "raw:408b2898d32e213f00c087d79e942a55ea957233e8544965d799ed8e4617dd50"
+        ],
+        "equals": {
+          "scanMethod": "paste"
+        }
+      },
+      {
+        "what": "the note of a scanned ecash token, with its text",
+        "store": "transaction-annotation-store",
+        "accountIndex": 0,
+        "path": [
+          "annotations",
+          "raw:59fd5a96970348d65754c3178e1d7bd1ae5fa6624c4fa2bdf495fb8186255840"
+        ],
+        "equals": {
+          "scanMethod": "nfc",
+          "scanRaw": "cashuBfixtureunclaimedexampletoken",
+          "scanOptionKinds": "[\"ecashToken\"]"
+        }
+      }
+    ],
+    "diskFacts": [
+      {
+        "storage": "asyncStorage",
+        "key": "transaction-annotation-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": [
+          "state",
+          "annotations",
+          "raw:c130e13556d1478acbb58321d626c4b123a8eaf2ba2acb849b9a4bc0b8cddec3"
+        ],
+        "equals": {
+          "scanMethod": "qr",
+          "scanInputType": "nsec"
+        }
+      },
+      {
+        "storage": "asyncStorage",
+        "key": "transaction-annotation-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": [
+          "state",
+          "annotations",
+          "raw:408b2898d32e213f00c087d79e942a55ea957233e8544965d799ed8e4617dd50"
+        ],
+        "equals": {
+          "scanMethod": "paste"
+        }
+      },
+      {
+        "storage": "asyncStorage",
+        "key": "transaction-annotation-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": [
+          "state",
+          "annotations",
+          "raw:59fd5a96970348d65754c3178e1d7bd1ae5fa6624c4fa2bdf495fb8186255840",
+          "scanRaw"
+        ],
+        "equals": "cashuBfixtureunclaimedexampletoken"
+      },
+      {
+        "storage": "asyncStorage",
+        "key": "transaction-annotation-store:profile:17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+        "path": [
+          "state",
+          "annotations",
+          "raw:cashuBfixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixture"
+        ],
+        "equals": {
+          "scanMethod": "qr",
+          "scanRaw": "cashuBfixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixturefixture"
+        }
+      }
+    ]
   }
 ]

@@ -106,6 +106,7 @@ import {
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import {
   isSensitiveScanInput,
+  isTokenScan,
   useScanHistoryStore,
 } from '@/shared/stores/profile/scanHistoryStore';
 import {
@@ -569,7 +570,7 @@ export function createSovranNotifications(
       // A token is spendable by whoever reads it until it is claimed, and a
       // scan backed out of is never claimed: only how it arrived is kept. A
       // scan offering a token among other options holds it too.
-      const isToken = scanType === 'ecash' || !!optionKinds?.includes('ecashToken');
+      const isToken = isTokenScan({ type: scanType, optionKinds });
       if (!isToken) {
         useScanHistoryStore.getState().addScan({
           raw: rawInput,

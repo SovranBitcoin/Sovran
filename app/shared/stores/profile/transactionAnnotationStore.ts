@@ -31,18 +31,23 @@ interface TransactionAnnotationState {
   annotations: Record<string, AnnotationRecord>;
 }
 
-/** Longest value the read schema keeps. */
+/** Limit for new writes and ordinary saved values. */
 const MAX_ANNOTATION_VALUE_LENGTH = 16_384;
+
+const LEGACY_TOKEN_KEY = /^raw:cashu[AB]/;
+const TOKEN_TEXT = /^cashu[AB]/;
 
 const AnnotationRecordSchema = z.record(
   z.string().max(64),
-  z.string().max(MAX_ANNOTATION_VALUE_LENGTH)
+  z.union([z.string().max(MAX_ANNOTATION_VALUE_LENGTH), z.string().regex(TOKEN_TEXT)])
 );
 
 const PersistedTransactionAnnotationStore = z.object({
-  // Contain malformed entries (including historical raw-token keys >256 chars)
-  // without discarding valid annotations from the same profile.
-  annotations: tolerantRecord(z.string().max(256), AnnotationRecordSchema),
+  // Before hashed keys, the key itself could be the only copy of a bearer token.
+  annotations: tolerantRecord(
+    z.union([z.string().max(256), z.string().regex(LEGACY_TOKEN_KEY)]),
+    AnnotationRecordSchema
+  ),
 });
 
 // Exported only for the dev-gated e2e state mirror; app code goes through the
@@ -125,7 +130,11 @@ export function linkTransactionAnnotation(fromKey: string, toKey: string): void 
   // Releases up to 0.1.3 saved a scanned token's text under its raw key, and a
   // token is spendable until claimed: that text is not copied onto the
   // transaction. `scanRaw` is a stored key and is never renamed.
-  if (decodeAnnotation(record).scan?.optionKinds?.includes('ecashToken')) {
+  if (
+    LEGACY_TOKEN_KEY.test(fromKey) ||
+    TOKEN_TEXT.test(record.scanRaw ?? '') ||
+    decodeAnnotation(record).scan?.optionKinds?.includes('ecashToken')
+  ) {
     const { scanRaw: _tokenText, ...rest } = record;
     applyPatch(toKey, rest);
   } else applyPatch(toKey, record);

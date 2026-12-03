@@ -58,6 +58,21 @@ describe('transactionAnnotationStore persistence', () => {
     });
   });
 
+  it.each(['cashuA', 'cashuB'])(
+    'retains a released %s key and value longer than current limits without copying its text',
+    (prefix) => {
+      const token = prefix + 'a'.repeat(20_000);
+      const key = 'raw:' + token;
+      const saved = { annotations: { [key]: { scanMethod: 'qr', scanRaw: token } } };
+      expect(annotationSchema().parse(saved)).toEqual(saved);
+      useTransactionAnnotationStore.setState(saved);
+      linkTransactionAnnotation(key, 'id:linked');
+      expect(useTransactionAnnotationStore.getState().annotations['id:linked']).toEqual({
+        scanMethod: 'qr',
+      });
+    }
+  );
+
   it('drops an entry whose record is malformed without rejecting its siblings', () => {
     const parsed = annotationSchema().parse({
       annotations: {
