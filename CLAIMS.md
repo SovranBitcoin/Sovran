@@ -121,9 +121,9 @@ them. Separate wallet/identity derivation does not remove that message risk.
 NIP-17 gift-wrap routing exposes a recipient tag; do not confuse the outer random
 signing key or randomized timestamp with verified real-sender identity or send time.
 
-**Follow-up:** the memory-only/encrypted-cache target (follow-up F02 in
-[docs/follow-ups/](docs/follow-ups/README.md)) remains
-implementation work. Audit each transport and deployment separately; this review
+**Follow-up:** the owner decided on 2026-12-03 to keep the local decrypted caches as
+they are; [the ADR](app/docs/adr/2026-12-03-message-text-is-saved-unencrypted.md)
+says why. Audit each transport and deployment separately; this review
 did not inspect running Nagg services, device databases, or remote retention.
 
 ## 5. Nostr Access And Delivery
