@@ -15,7 +15,7 @@ import { countIdleWork } from '@/shared/lib/loggerIdleCounters';
 import type { LiveStore } from '@/shared/lib/account/accountRegistry';
 import { createMergeWithSchema } from '@/shared/lib/persist/createMergeWithSchema';
 import { declaredStores } from '@/shared/lib/account/accountRegistry';
-import { guardUnreadable, unreadableKey } from '@/shared/lib/persist/preserveUnreadable';
+import { guardUnreadable, unreadableKeys } from '@/shared/lib/persist/preserveUnreadable';
 import {
   markHydrationFailed,
   markHydrationLoaded,
@@ -77,8 +77,8 @@ interface PersistConfigOptions<TFull, TPartial> {
    */
   independentFields?: boolean;
   /**
-   * Read back the copy this store set aside at `<name>:unreadable` once this
-   * release's schema can parse it. Only for a store whose copies hold what a
+   * Read back the copies this store set aside (`unreadableKeys`) once this
+   * release's schema can parse them. Only for a store whose copies hold what a
    * person cannot get back any other way. See `recoverUnreadable`.
    */
   recoverUnreadable?: UnreadableRecovery<TFull, TPartial>;
@@ -191,15 +191,17 @@ function readBlob<TPartial>(
 }
 
 /**
- * Fold the copy a store set aside at `<name>:unreadable` back into it, once
- * its schema can read the copy. Runs after a load that succeeded, for the
- * owner that load was for.
+ * Fold the copies a store set aside (`unreadableKeys`) back into it, once its
+ * schema can read them. Runs after a load that succeeded, for the owner that
+ * load was for.
  *
- * The copy is removed only after the merged state has been saved and read
- * back under the main key, so a failed or dropped save, or a kill at any
- * point, leaves the copy, the merged state, or both; never neither. The merge
- * keeps what the store already has, so running it again adds nothing. A copy
- * that still does not parse is left where it is.
+ * One copy at a time, the first before the second: the store records one
+ * merged copy, so the next is not started until the one before it is gone.
+ * A copy is removed only after the merged state has been saved and read back
+ * under the main key, so a failed or dropped save, or a kill at any point,
+ * leaves the copy, the merged state, or both; never neither. The merge keeps
+ * what the store already has, so running it again adds nothing. A copy that
+ * still does not parse is left where it is, and does not hold up the other.
  */
 async function recoverUnreadable<TFull, TPartial>(run: {
   name: string;
@@ -220,44 +222,55 @@ async function recoverUnreadable<TFull, TPartial>(run: {
   // callback, which zustand would call again with the error.
   const owner = run.recovery.owner();
   const current = () => run.stillLoaded() && run.recovery.owner() === owner;
-  const side = unreadableKey(run.name);
-  const raw = await run.storage.getItem(side);
-  if (raw === null || !current()) return;
-  const recovered = readBlob(raw, run.version, run.migrate, run.schema);
-  if (!recovered) {
-    storeLog.warn(`store.${run.logKey}.unreadable_kept`, { bytes: raw.length });
-    return;
+  for (const side of unreadableKeys(run.name)) {
+    const raw = await run.storage.getItem(side);
+    if (!current()) return;
+    if (raw === null) continue;
+    /** A removal can be dropped without an error (the profile write barrier). */
+    const removed = async () => {
+      await run.storage.removeItem(side);
+      return (await run.storage.getItem(side)) === null;
+    };
+    const recovered = readBlob(raw, run.version, run.migrate, run.schema);
+    if (!recovered) {
+      storeLog.warn(`store.${run.logKey}.unreadable_kept`, { bytes: raw.length });
+      continue;
+    }
+    // Which copy this is, so a merge that was saved but whose copy could not be
+    // removed is not laid in a second time: entries finished and dropped since
+    // would come back.
+    const copyId = bytesToHex(sha256(new TextEncoder().encode(raw)));
+    const before = await run.storage.getItem(run.name);
+    if (!current()) return;
+    const onDisk = before === null ? null : readBlob(before, run.version, run.migrate, run.schema);
+    if (onDisk && run.recovery.merged(onDisk, copyId)) {
+      if (!(await removed())) return;
+      storeLog.info(`store.${run.logKey}.unreadable_recovered`, {
+        bytes: raw.length,
+        repeat: true,
+      });
+      continue;
+    }
+    // Saved before the live store changes: a save that fails leaves the store
+    // as it was, and the failure is this promise's, not an unawaited one.
+    const value = {
+      state: run.partialize(run.recovery.merge(recovered, copyId)),
+      version: run.version,
+    };
+    await run.save(value);
+    if (!current()) return;
+    run.recovery.apply(recovered, copyId);
+    const savedRaw = await run.storage.getItem(run.name);
+    if (!current()) return;
+    const saved =
+      savedRaw === null ? null : readBlob(savedRaw, run.version, run.migrate, run.schema);
+    if (!saved || !run.recovery.holds(saved, recovered, copyId)) {
+      storeLog.warn(`store.${run.logKey}.unreadable_recovery_not_saved`);
+      return;
+    }
+    if (!(await removed())) return;
+    storeLog.info(`store.${run.logKey}.unreadable_recovered`, { bytes: raw.length });
   }
-  // Which copy this is, so a merge that was saved but whose copy could not be
-  // removed is not laid in a second time: entries finished and dropped since
-  // would come back.
-  const copyId = bytesToHex(sha256(new TextEncoder().encode(raw)));
-  const before = await run.storage.getItem(run.name);
-  if (!current()) return;
-  const onDisk = before === null ? null : readBlob(before, run.version, run.migrate, run.schema);
-  if (onDisk && run.recovery.merged(onDisk, copyId)) {
-    await run.storage.removeItem(side);
-    storeLog.info(`store.${run.logKey}.unreadable_recovered`, { bytes: raw.length, repeat: true });
-    return;
-  }
-  // Saved before the live store changes: a save that fails leaves the store
-  // as it was, and the failure is this promise's, not an unawaited one.
-  const value = {
-    state: run.partialize(run.recovery.merge(recovered, copyId)),
-    version: run.version,
-  };
-  await run.save(value);
-  if (!current()) return;
-  run.recovery.apply(recovered, copyId);
-  const savedRaw = await run.storage.getItem(run.name);
-  if (!current()) return;
-  const saved = savedRaw === null ? null : readBlob(savedRaw, run.version, run.migrate, run.schema);
-  if (!saved || !run.recovery.holds(saved, recovered, copyId)) {
-    storeLog.warn(`store.${run.logKey}.unreadable_recovery_not_saved`);
-    return;
-  }
-  await run.storage.removeItem(side);
-  storeLog.info(`store.${run.logKey}.unreadable_recovered`, { bytes: raw.length });
 }
 
 /** Derive a snake_case log slug from the kebab-case `<name>-store` storage key. */
@@ -324,16 +337,9 @@ export function persistConfig<TFull, TPartial>(
   const profileScoped = declaredStores.some(
     (entry) => entry.name === opts.name && entry.scope === 'profile'
   );
-  const storage: StateStorage = profileScoped
-    ? {
-        getItem: (name) => opts.storage.getItem(name),
-        setItem: (name, value) => profilePersistWrite(() => opts.storage.setItem(name, value)),
-        removeItem: (name) => profilePersistWrite(() => opts.storage.removeItem(name)),
-      }
-    : opts.storage;
   // Zustand does not look at the result of a save. One that fails (on Android,
   // most often because AsyncStorage is full) would otherwise leave no trace.
-  const reported = reportFailedSaves(logKey, storage);
+  const reported = reportFailedSaves(logKey, opts.storage);
   const guard =
     opts.preserveUnreadable === false ? null : guardUnreadable(opts.name, logKey, reported);
   /** Counts loads, so recovery can tell the store has reloaded under it. */
@@ -349,7 +355,17 @@ export function persistConfig<TFull, TPartial>(
     independentFields: opts.independentFields,
     onRejected: turnDown,
   });
-  const jsonStorage = createJSONStorage<TPartial>(() => guard?.storage ?? reported);
+  // Drain the entire side-copy and save before a switch can change the owner.
+  const guarded = guard?.storage ?? reported;
+  const gateWrites = (storage: StateStorage): StateStorage =>
+    profileScoped
+      ? {
+          getItem: (name) => storage.getItem(name),
+          setItem: (name, value) => profilePersistWrite(() => storage.setItem(name, value)),
+          removeItem: (name) => profilePersistWrite(() => storage.removeItem(name)),
+        }
+      : storage;
+  const jsonStorage = createJSONStorage<TPartial>(() => gateWrites(guarded));
   const skipping = opts.skipUnchangedSaves && jsonStorage ? skipUnchangedSaves(jsonStorage) : null;
   return {
     name: opts.name,
@@ -385,7 +401,7 @@ export function persistConfig<TFull, TPartial>(
         opts.afterHydrate?.(state, error, loadTurnedDown);
         const recovery = opts.recoverUnreadable;
         // Not after a load that was itself turned down: its own blob is the
-        // one waiting to be copied aside, and the copy already there is kept.
+        // one waiting to be copied aside, and the copies already there are kept.
         if (!recovery || !guard || !jsonStorage || loadTurnedDown) return;
         const load = loads;
         recoverUnreadable({
@@ -396,7 +412,7 @@ export function persistConfig<TFull, TPartial>(
           schema: opts.schema,
           partialize: opts.partialize,
           recovery,
-          storage: reported,
+          storage: gateWrites(reported),
           save: (value) => jsonStorage.setItem(opts.name, value),
           stillLoaded: () => load === loads,
         }).catch((recoveryError: unknown) => {

@@ -66,6 +66,7 @@ const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
 const queueKey = (pubkey = A) => `nut-drop-redeem-queue:profile:${pubkey}`;
 const sideKey = (pubkey = A) => `nut-drop-redeem-queue:unreadable:profile:${pubkey}`;
+const secondSideKey = (pubkey = A) => `nut-drop-redeem-queue:unreadable:2:profile:${pubkey}`;
 
 /** A queued entry as a release saved it. */
 function entry(token: string, fields: Record<string, unknown> = {}): Entry {
@@ -298,6 +299,80 @@ describe('Nut Drop redeem queue recovering a copy set aside as unreadable', () =
     expect(store.getState().byTokenHash).toEqual({});
     expect(disk.get(sideKey(A))).toBe(blob(COPY));
     expect(disk.has(queueKey(B))).toBe(false);
+  });
+
+  describe('with a second copy, set aside while the first was still there', () => {
+    const FIVE = entry('cashuBsecondcopyfive', { amount: 5 });
+    const SIX = entry('cashuBsecondcopysix', { amount: 6 });
+    const SECOND = [FIVE, SIX];
+
+    it('merges the tokens of both copies and removes both', async () => {
+      const FOUR = entry('cashuBnewsincecopy', { amount: 4 });
+      disk.set(queueKey(), blob([FOUR]));
+      disk.set(sideKey(), blob(COPY));
+      disk.set(secondSideKey(), blob(SECOND));
+
+      const store = await launch();
+
+      const expected = byHash([...COPY, ...SECOND, FOUR]);
+      expect(store.getState().byTokenHash).toEqual(expected);
+      expect(savedQueue()).toEqual(expected);
+      expect(disk.has(sideKey())).toBe(false);
+      expect(disk.has(secondSideKey())).toBe(false);
+    });
+
+    it('removes each copy only once the queue on disk holds its tokens', async () => {
+      disk.set(sideKey(), blob(COPY));
+      disk.set(secondSideKey(), blob(SECOND));
+      const onDiskAtRemoval: Record<string, Record<string, Entry>> = {};
+      faults.beforeRemove = (key) => {
+        onDiskAtRemoval[key] = savedQueue();
+      };
+
+      await launch();
+
+      expect(onDiskAtRemoval).toEqual({
+        [sideKey()]: byHash(COPY),
+        [secondSideKey()]: byHash([...COPY, ...SECOND]),
+      });
+    });
+
+    it('does not start on the second while the first cannot be removed, then finishes both', async () => {
+      disk.set(sideKey(), blob(COPY));
+      disk.set(secondSideKey(), blob(SECOND));
+      faults.beforeRemove = (key) => {
+        if (key === sideKey()) throw new Error('killed');
+      };
+
+      await launch();
+
+      expect(savedQueue()).toEqual(byHash(COPY));
+      expect(disk.get(sideKey())).toBe(blob(COPY));
+      expect(disk.get(secondSideKey())).toBe(blob(SECOND));
+
+      faults.beforeRemove = () => undefined;
+      const store = await launch();
+      expect(store.getState().byTokenHash).toEqual(byHash([...COPY, ...SECOND]));
+      expect(savedQueue()).toEqual(byHash([...COPY, ...SECOND]));
+      expect(disk.has(sideKey())).toBe(false);
+      expect(disk.has(secondSideKey())).toBe(false);
+    });
+
+    it('merges the second when the first is one this release cannot read', async () => {
+      const unreadable = JSON.stringify({
+        state: { byTokenHash: { ['c'.repeat(64)]: { ...ONE, token: '' } } },
+        version: 1,
+      });
+      disk.set(sideKey(), unreadable);
+      disk.set(secondSideKey(), blob(SECOND));
+
+      const store = await launch();
+
+      expect(store.getState().byTokenHash).toEqual(byHash(SECOND));
+      expect(savedQueue()).toEqual(byHash(SECOND));
+      expect(disk.get(sideKey())).toBe(unreadable);
+      expect(disk.has(secondSideKey())).toBe(false);
+    });
   });
 
   it('ends three launches in a row in the same state', async () => {

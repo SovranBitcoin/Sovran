@@ -153,7 +153,7 @@ const clipError = (error: string) => error.slice(0, NUT_DROP_QUEUE_LIMITS.lastEr
  * There is deliberately no per-entry tolerance that drops an entry. An entry
  * with no usable token or mint address, or with a broken amount, attempt count
  * or time (only this store's own code writes those), still fails the whole
- * blob, which is then kept whole at `<name>:unreadable` until a release that
+ * blob, which is then kept whole at a side key (`unreadableKeys`) until a release that
  * can read it folds it back in (`recoverUnreadable` below). Dropping it
  * instead would lose, without trace, whatever it still held.
  */

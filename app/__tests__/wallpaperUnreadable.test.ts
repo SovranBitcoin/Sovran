@@ -91,6 +91,13 @@ it('deletes no file when the saved list is turned down, then or on later launche
   expect(cleanupOrphanedFiles).not.toHaveBeenCalled();
 });
 
+it('deletes no file while only the second copy set aside is there', async () => {
+  await AsyncStorage.setItem('wallpaper-store:unreadable:2', saved(downloaded));
+  await launch();
+
+  expect(cleanupOrphanedFiles).not.toHaveBeenCalled();
+});
+
 it.each([
   ['a null state', '{"version":1,"state":null}'],
   ['no state', '{"version":1}'],

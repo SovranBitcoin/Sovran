@@ -158,6 +158,16 @@ test('registry-driven removal preserves every other profile blob byte for byte a
     kept.set(key, value);
     await AsyncStorage.setItem(key, value);
     await AsyncStorage.setItem(`${name}:profile:${target}`, '{"state":{},"owner":"removed"}');
+    // Both copies a store may have set aside belong to the account too. A
+    // query cache is replaced, never set aside.
+    const sides = persistedStoreKeys('profile').includes(name)
+      ? [`${name}:unreadable`, `${name}:unreadable:2`]
+      : [];
+    for (const side of sides) {
+      kept.set(`${side}:profile:${other}`, value);
+      await AsyncStorage.setItem(`${side}:profile:${other}`, value);
+      await AsyncStorage.setItem(`${side}:profile:${target}`, 'set aside');
+    }
   }
   mockSecure.set('user_mnemonic', 'fixture-root');
   mockSecure.set('derived_keys_0', 'fixture-other');
@@ -168,8 +178,7 @@ test('registry-driven removal preserves every other profile blob byte for byte a
   await AsyncStorage.setItem('whitenoise:0:history:fixture', 'keep');
   const result = await remove();
   expect(result.kind).toBe('removed');
-  for (const name of names)
-    expect(await AsyncStorage.getItem(`${name}:profile:${target}`)).toBeNull();
+  expect((await AsyncStorage.getAllKeys()).filter((key) => key.endsWith(target))).toEqual([]);
   for (const [key, value] of kept) expect(await AsyncStorage.getItem(key)).toBe(value);
   expect(mockSecure.get('user_mnemonic')).toBe('fixture-root');
   expect(mockSecure.get('derived_keys_0')).toBe('fixture-other');

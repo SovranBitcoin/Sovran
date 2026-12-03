@@ -11,7 +11,7 @@ import { persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
 import { redactError, storeLog } from '@/shared/lib/logger';
-import { unreadableKey } from '@/shared/lib/persist/preserveUnreadable';
+import { unreadableKeys } from '@/shared/lib/persist/preserveUnreadable';
 import {
   canRegisterDownloadedTheme,
   registerDownloadedTheme,
@@ -292,8 +292,10 @@ export const useWallpaperStore = create<WallpaperState>({
         }
 
         // A list that was turned down is set aside, and only that copy names
-        // the files it held: none of them is an orphan while it is there.
-        if ((await AsyncStorage.getItem(unreadableKey('wallpaper-store'))) !== null) return;
+        // the files it held: none of them is an orphan while one is there.
+        for (const side of unreadableKeys('wallpaper-store')) {
+          if ((await AsyncStorage.getItem(side)) !== null) return;
+        }
         // Clean up files not tracked in store
         const trackedNames = new Set(Object.keys(get().downloaded));
         await cleanupOrphanedFiles(trackedNames);

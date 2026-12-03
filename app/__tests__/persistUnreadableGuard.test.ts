@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { create } from 'zustand';
 import { persist, type StateStorage } from 'zustand/middleware';
 
+import {
+  blockProfilePersistWrites,
+  unblockProfilePersistWrites,
+} from '@/shared/lib/persist/profileWriteBarrier';
 import { storeLog } from '@/shared/lib/logger';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 
@@ -16,11 +20,13 @@ jest.mock('@/shared/lib/logger', () => ({
  * A store that cannot load its blob runs on defaults, and its next write used
  * to replace the blob. These hold the two rules that stop that: a blob that
  * was read is copied aside before it is overwritten, and a blob that could not
- * be read is never overwritten.
+ * be read is never overwritten. There are two places for a copy, neither ever
+ * replaced; a third different blob is not overwritten at all.
  */
 type Disk = Map<string, string>;
 const NAME = 'guard-test-store';
 const SIDE = `${NAME}:unreadable`;
+const SIDE_2 = `${NAME}:unreadable:2`;
 
 function memoryStorage(disk: Disk, overrides: Partial<StateStorage> = {}): StateStorage {
   return {
@@ -41,6 +47,7 @@ let serial = 0;
 async function mount(
   storage: StateStorage,
   options: {
+    name?: string;
     version?: number;
     migrate?: (state: unknown, version: number) => { count: number };
     preserveUnreadable?: boolean;
@@ -254,18 +261,87 @@ it('copies the original bytes, not the migrated ones, when the migrated blob is 
   expect(JSON.parse(disk.get(NAME)!).state.count).toBe(0);
 });
 
-it('keeps the first copy when the store fails to load again', async () => {
-  const disk: Disk = new Map([
-    [NAME, blob({ count: 'second failure' })],
-    [SIDE, 'the first unreadable blob'],
-  ]);
-  const store = await mount(memoryStorage(disk));
+describe('a blob rejected while an earlier copy is still set aside', () => {
+  const FIRST = 'the first unreadable blob';
 
-  store.getState().bump();
-  await settle();
+  it('keeps both: the first copy untouched, the new blob at the second key', async () => {
+    const second = blob({ count: 'second failure' });
+    const disk: Disk = new Map([
+      [NAME, second],
+      [SIDE, FIRST],
+    ]);
+    const store = await mount(memoryStorage(disk));
 
-  expect(disk.get(SIDE)).toBe('the first unreadable blob');
-  expect(JSON.parse(disk.get(NAME)!).state.count).toBe(1);
+    store.getState().bump();
+    await settle();
+
+    expect(disk.get(SIDE)).toBe(FIRST);
+    expect(disk.get(SIDE_2)).toBe(second);
+    expect(JSON.parse(disk.get(NAME)!).state.count).toBe(1);
+  });
+
+  it('refuses the save when both copies hold other bytes', async () => {
+    const third = blob({ count: 'third failure' });
+    const disk: Disk = new Map([
+      [NAME, third],
+      [SIDE, FIRST],
+      [SIDE_2, 'the second unreadable blob'],
+    ]);
+    const store = await mount(memoryStorage(disk));
+    jest.mocked(storeLog.warn).mockClear();
+
+    store.getState().bump();
+    store.getState().bump();
+    await settle();
+
+    // Nothing on disk moved: three blobs, none of them written over.
+    expect(disk.get(NAME)).toBe(third);
+    expect(disk.get(SIDE)).toBe(FIRST);
+    expect(disk.get(SIDE_2)).toBe('the second unreadable blob');
+    const refusals = jest
+      .mocked(storeLog.warn)
+      .mock.calls.filter(([event]) => String(event).endsWith('.write_refused'));
+    expect(refusals).toEqual([[expect.any(String), { reason: 'copies_taken' }]]);
+  });
+
+  it.each([
+    ['the first copy', SIDE],
+    ['the second copy', SIDE_2],
+  ])('saves, and uses no other key, when %s already holds these bytes', async (_which, key) => {
+    const rejected = blob({ count: 'seen before' });
+    const disk: Disk = new Map([
+      [NAME, rejected],
+      [key, rejected],
+    ]);
+    const store = await mount(memoryStorage(disk));
+
+    store.getState().bump();
+    await settle();
+
+    expect(JSON.parse(disk.get(NAME)!).state.count).toBe(1);
+    expect([...disk.keys()].sort()).toEqual([NAME, key].sort());
+  });
+
+  it('refuses the overwrite when the second copy is dropped without an error', async () => {
+    const second = blob({ count: 'second failure' });
+    const disk: Disk = new Map([
+      [NAME, second],
+      [SIDE, FIRST],
+    ]);
+    const store = await mount(
+      memoryStorage(disk, {
+        setItem: async (key, value) => {
+          if (key !== SIDE_2) disk.set(key, value);
+        },
+      })
+    );
+
+    store.getState().bump();
+    await settle();
+
+    expect(disk.get(NAME)).toBe(second);
+    expect(disk.get(SIDE)).toBe(FIRST);
+  });
 });
 
 it('never overwrites a blob it could not read', async () => {
@@ -450,4 +526,53 @@ it('keeps the fields that parse and still copies the original aside', async () =
 
   expect(disk.get(SIDE)).toBe(original);
   expect(JSON.parse(disk.get(NAME)!).state).toEqual({ count: 1, label: 'kept' });
+});
+
+it('drains a delayed side-copy read before the active owner changes', async () => {
+  const name = 'nut-drop-redeem-queue';
+  const side = name + ':unreadable';
+  const old = blob({ count: 'rejected' });
+  const next = blob({ count: 42 });
+  const disk = new Map([
+    [name + ':A', old],
+    [side + ':A', 'occupied'],
+    [name + ':B', next],
+  ]);
+  let owner = 'A';
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const store = await mount(
+    memoryStorage(disk, {
+      getItem: async (key) => {
+        const value = disk.get(key + ':' + owner) ?? null;
+        if (key === side && owner === 'A') await paused;
+        return value;
+      },
+      setItem: async (key, value) => void disk.set(key + ':' + owner, value),
+    }),
+    { name }
+  );
+  store.getState().bump();
+  await settle();
+  const switching = blockProfilePersistWrites().then(async () => {
+    owner = 'B';
+    unblockProfilePersistWrites();
+    await store.persist.rehydrate();
+  });
+  try {
+    await settle();
+    expect(owner).toBe('A');
+  } finally {
+    resume();
+    await switching;
+    await settle();
+  }
+  expect(Object.fromEntries(disk)).toEqual({
+    [name + ':A']: blob({ count: 1 }),
+    [side + ':A']: 'occupied',
+    [side + ':2:A']: old,
+    [name + ':B']: next,
+  });
 });

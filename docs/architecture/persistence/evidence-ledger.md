@@ -311,5 +311,8 @@ save, a failed removal and repeat launches). The queue gains one optional field,
 released blob, so a copy whose removal failed is not merged twice. Candidate: branch `surgery/pass-1-queue`. Real
 upgrade NOT RUN (7 GB free on this Mac, too little to build both apps); INCONCLUSIVE.
 
-Still open in the same family: a second rejected blob is overwritten when an older set-aside copy exists (F208);
-wallpaper and location limits (F192).
+A blob rejected while an older set-aside copy is still there goes to a second key, `<store>:unreadable:2`, written
+once like the first; when both hold other bytes the store's save is refused, so no rejected blob is written over
+(`persistUnreadableGuard.test.ts`, `nutDropRedeemQueueRecovery.test.ts`; decided by the owner on 2026-12-03).
+
+Still open in the same family: wallpaper and location limits (F192).
