@@ -609,6 +609,7 @@ describe('the end of a run', () => {
     await swipe(renderer);
 
     expect(texts(renderer)).toContain('Recovery Complete');
+    expect(cashuLog.info).toHaveBeenCalledWith('recovery.cleanup.kept_pending_ops', { count: 2 });
     expect(cashuLog.info).toHaveBeenCalledWith('recovery.cleanup.dropped_stuck_pending_ops', {
       count: 1,
       operationIds: ['op-dropped'],

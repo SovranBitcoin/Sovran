@@ -9,12 +9,15 @@ import type { WebSocketLike } from '@cashu/coco-core';
 /**
  * A mint that signs, faked at the HTTP boundary, for tests that run the real
  * Coco over its in-memory storage. It holds Lightning quotes the test marks
- * paid (NUT-04) and issues each one once.
+ * paid (NUT-04), issues each one once, never signs the same output twice, and
+ * gives back what it signed to a wallet that restores (NUT-09).
  */
 export function signingMint() {
   const keys = createNewMintKeys(10, new Uint8Array(32).fill(7), { unit: 'sat' });
   const keyset = { id: keys.keysetId, unit: 'sat', active: true, input_fee_ppk: 0 };
   const quotes = new Map<string, { amount: number; paid: boolean; issued: boolean }>();
+  /** Every output the mint has signed, by its blinded message. */
+  const signed = new Map<string, { id: string; amount: number; C_: string }>();
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 
   const mint = {
@@ -24,6 +27,10 @@ export function signingMint() {
     historicalBolt11: false,
     /** False: the mint answers nothing, as when it is down or the phone is offline. */
     reachable: true,
+    /** How the mint refuses an output it signed before. Nutshell's answer; cdk words it otherwise. */
+    alreadySigned: { detail: 'outputs have already been signed before.', code: 10002 },
+    /** True: every proof the mint is asked about has been spent. */
+    everythingSpent: false,
     /** The quote as the mint answers a lookup (NUT-04, NUT-23). */
     quote(id: string) {
       const quote = quotes.get(id);
@@ -53,12 +60,20 @@ export function signingMint() {
           nuts: {
             4: { methods: [{ method: 'bolt11', unit: 'sat' }], disabled: false },
             5: { methods: [], disabled: false },
+            7: { supported: true },
+            9: { supported: true },
           },
         });
       }
       if (path === '/v1/keysets') return json({ keysets: [keyset] });
       if (path.startsWith('/v1/keys')) {
         return json({ keysets: [{ ...keyset, keys: serializeMintKeys(keys.pubKeys) }] });
+      }
+      if (path === '/v1/mint/quote/bolt11') {
+        const { amount } = JSON.parse(String(init?.body)) as { amount: number };
+        const id = `q${quotes.size + 1}`;
+        quotes.set(id, { amount, paid: false, issued: false });
+        return json(mint.quote(id));
       }
       if (path.startsWith('/v1/mint/quote/bolt11/')) {
         const quote = mint.quote(path.slice('/v1/mint/quote/bolt11/'.length));
@@ -78,6 +93,7 @@ export function signingMint() {
         const quote = quotes.get(body.quote);
         if (!quote?.paid) return json({ detail: 'quote not paid', code: 20001 }, 400);
         if (quote.issued) return json({ detail: 'quote already issued', code: 20002 }, 400);
+        if (body.outputs.some(({ B_ }) => signed.has(B_))) return json(mint.alreadySigned, 400);
         quote.issued = true;
         return json({
           signatures: body.outputs.map(({ amount, B_ }) => {
@@ -86,9 +102,21 @@ export function signingMint() {
               keys.privKeys[String(amount)],
               keys.keysetId
             );
-            return { id: keys.keysetId, amount, C_: C_.toHex(true) };
+            const signature = { id: keys.keysetId, amount, C_: C_.toHex(true) };
+            signed.set(B_, signature);
+            return signature;
           }),
         });
+      }
+      if (path === '/v1/restore') {
+        const { outputs } = JSON.parse(String(init?.body)) as { outputs: { B_: string }[] };
+        const known = outputs.filter(({ B_ }) => signed.has(B_));
+        return json({ outputs: known, signatures: known.map(({ B_ }) => signed.get(B_)) });
+      }
+      if (path === '/v1/checkstate') {
+        const { Ys } = JSON.parse(String(init?.body)) as { Ys: string[] };
+        const state = mint.everythingSpent ? 'SPENT' : 'UNSPENT';
+        return json({ states: Ys.map((Y) => ({ Y, state, witness: null })) });
       }
       return json({ detail: `unhandled ${path}` }, 404);
     },

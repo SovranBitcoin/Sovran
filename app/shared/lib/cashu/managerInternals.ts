@@ -31,7 +31,9 @@ import {
   Manager,
   type CocoConfig,
   type CoreProof,
+  type MintOperation,
 } from '@cashu/coco-core';
+import { getSecretsFromSerializedOutputData } from '@cashu/coco-core/adapter';
 import type { Wallet } from '@cashu/cashu-ts';
 import { getKeysetUnits, getMintKeysets } from 'wallet';
 import { cashuLog, initPhase, mintUrlLogFields } from '@/shared/lib/logger';
@@ -65,8 +67,17 @@ interface ManagerInternals {
     run<T>(
       work: (tx: {
         mintOperations: {
-          getById(id: string): Promise<{ state: string } | null>;
+          getById(id: string): Promise<MintOperation | null>;
           delete(id: string): Promise<void>;
+        };
+        proofs: { getProofsBySecrets(mintUrl: string, secrets: string[]): Promise<CoreProof[]> };
+        /** The rebalance swap a mint operation or its quote belongs to, finished ones included. */
+        mintSwapOperations: {
+          getByChild(kind: 'mint', operationId: string): Promise<object | null>;
+          getByQuote(
+            kind: 'mint',
+            quote: { mintUrl: string; method: string; quoteId: string }
+          ): Promise<object | null>;
         };
       }) => Promise<T>
     ): Promise<T>;
@@ -207,30 +218,53 @@ export async function getWallet(manager: Manager, mintUrl: string, unit: string)
 }
 
 /**
- * Drop one pending mint operation, in one of Coco's own transactions.
+ * Drop one pending mint operation that can never mint, in one of Coco's own
+ * transactions. Returns whether it was dropped.
  *
- * Used by recovery flows to abandon mint ops whose deterministic outputs were
- * generated against a stale counter (NPC-sync race) and would loop forever.
- * Coco does not yet expose a public abandon API; revisit when it does.
+ * Recovery calls this after a restore. A wallet restored from its phrase
+ * counts its outputs from zero, so a receive prepared before the restore has
+ * caught up is built on outputs the mint signed long ago, and the mint
+ * refuses them. Left alone, Coco finds those outputs among the restored
+ * proofs, marks the operation finished and never mints the invoice it was
+ * for. Dropped, the invoice is minted by a new operation on fresh outputs
+ * (`restoredPendingMint.test.ts` pins both). Coco has no public way to abandon
+ * an operation; revisit when it does.
  *
- * The caller picked the operation from a list read earlier, and Coco's
- * processor may have started issuing it since. It is dropped only while still
- * pending: deleting one that is executing would lose the record of outputs
- * the mint is signing. The look and the delete share one transaction of the
- * runner Coco moves an operation to executing through, and those run one at a
- * time, so Coco cannot start issuing in between. Returns whether it was
- * dropped.
+ * An operation leads to money, so it is dropped only on evidence:
+ *
+ * - One of its outputs is already stored as a proof. A pending operation has
+ *   never sent its outputs, and a restore stores every signature the mint
+ *   gives back, so a stored output is one the mint signed for something else.
+ * - It is still pending. The caller picked it from a list read earlier, and
+ *   Coco may have started issuing it since; deleting it then would lose the
+ *   record of outputs the mint is signing.
+ * - It is not the receiving side of a rebalance swap, which only the swap may
+ *   touch (Coco's own writes refuse to, `assertOrdinaryChildWork`).
+ *
+ * All of it is read in the transaction that deletes, on the runner Coco moves
+ * an operation to executing through. Those run one at a time, so nothing
+ * changes in between.
  */
 export async function deleteMintOperation(manager: Manager, id: string): Promise<boolean> {
   cashuLog.info('cashu.manager_internals.mint_operation_delete.start', { id });
   try {
-    const state = await internals(manager).transactionRunner.run(async (tx) => {
+    const kept = await internals(manager).transactionRunner.run(async (tx) => {
       const operation = await tx.mintOperations.getById(id);
-      if (operation?.state === 'pending') await tx.mintOperations.delete(id);
-      return operation?.state ?? 'missing';
+      if (!operation) return 'missing';
+      if (operation.state !== 'pending') return operation.state;
+      const { mintUrl, method, quoteId } = operation;
+      const swap =
+        (await tx.mintSwapOperations.getByChild('mint', id)) ??
+        (await tx.mintSwapOperations.getByQuote('mint', { mintUrl, method, quoteId }));
+      if (swap) return 'swap-child';
+      const { keepSecrets, sendSecrets } = getSecretsFromSerializedOutputData(operation.outputData);
+      const stored = await tx.proofs.getProofsBySecrets(mintUrl, [...keepSecrets, ...sendSecrets]);
+      if (stored.length === 0) return 'no-stored-output';
+      await tx.mintOperations.delete(id);
+      return null;
     });
-    if (state !== 'pending') {
-      cashuLog.info('cashu.manager_internals.mint_operation_delete.kept', { id, state });
+    if (kept !== null) {
+      cashuLog.info('cashu.manager_internals.mint_operation_delete.kept', { id, why: kept });
       return false;
     }
     cashuLog.info('cashu.manager_internals.mint_operation_delete.done', { id });
