@@ -55,17 +55,25 @@ jest.mock('@/shared/hooks/useHeaderSearch', () => ({
 }));
 const mockRowsEverShown: { url: string }[] = [];
 jest.mock('@/shared/ui/composed/List', () => ({
-  List: (props: { data: { url: string }[] }) => {
+  List: (props: {
+    data: { url: string }[];
+    renderItem: (args: { item: { url: string } }) => React.ReactElement;
+  }) => {
     const R = jest.requireActual<typeof import('react')>('react');
     mockRowsEverShown.push(...props.data);
-    return R.createElement('ListProbe', props);
+    return R.createElement(
+      'ListProbe',
+      props,
+      ...props.data.map((item) => R.cloneElement(props.renderItem({ item }), { key: item.url }))
+    );
   },
 }));
 
+let mockDiscoveryResults: { url: string; name: string }[] = [];
 let mockDiscoveryLoading = false;
 jest.mock('@/features/mint/hooks/useMintSearch', () => ({
   useMintSearch: () => ({
-    results: [],
+    results: mockDiscoveryResults,
     loading: mockDiscoveryLoading,
     status: 'success',
     refresh: jest.fn(),
@@ -73,13 +81,15 @@ jest.mock('@/features/mint/hooks/useMintSearch', () => ({
     matchCountByUnit: {},
   }),
 }));
+let mockKnownMints: { mintUrl: string }[] = [];
 jest.mock('@/features/mint/hooks/useMintManagement', () => ({
-  useMintManagement: () => ({ mints: [] }),
+  useMintManagement: () => ({ mints: mockKnownMints }),
 }));
 jest.mock('@/features/mint/hooks/useMintProfiles', () => ({ useMintProfiles: jest.fn() }));
 jest.mock('@/features/mint/hooks/useMintPresence', () => ({ useMintPresence: () => ({}) }));
+const mockStartImport = jest.fn();
 jest.mock('@/features/mint/hooks/useMintImport', () => ({
-  useMintImport: () => ({ state: null, start: jest.fn() }),
+  useMintImport: () => ({ state: null, start: mockStartImport }),
 }));
 jest.mock('@/features/mint/hooks/useStickyCurrencyTabs', () => ({
   useStickyCurrencyTabs: () => ({
@@ -170,6 +180,8 @@ beforeEach(() => {
   mockCalls.length = 0;
   mockRowsEverShown.length = 0;
   mockDiscoveryLoading = false;
+  mockKnownMints = [];
+  mockDiscoveryResults = [];
 });
 afterEach(() => {
   act(() => renderer?.unmount());
@@ -215,6 +227,54 @@ describe('a typed mint address', () => {
 
     expect(shownRows()).toEqual([]);
     expect(emptyState().title).toBe('This is not a mint address');
+  });
+});
+
+describe('a mint address typed with www', () => {
+  it('is asked, and listed, at the address as typed', async () => {
+    await render();
+    type('www.mint.a.com');
+    wait(800);
+    await settle(0, ok(infoA));
+
+    expect(mockCalls.map((c) => c.url)).toEqual(['https://www.mint.a.com']);
+    expect(shownRows()).toEqual([
+      {
+        url: 'https://www.mint.a.com',
+        isPseudoMint: true,
+        mintInfo: infoA,
+        name: 'www.mint.a.com',
+      },
+    ]);
+  });
+
+  it('is selectable when the wallet already has the bare host', async () => {
+    mockKnownMints = [{ mintUrl: 'https://mint.a.com' }];
+    await render();
+    type('www.mint.a.com');
+    wait(800);
+    await settle(0, ok(infoA));
+
+    expect(shownRows().map((row) => row.url)).toEqual(['https://www.mint.a.com']);
+  });
+
+  it('lists the validated issuer above a bare discovery row named for the www host', async () => {
+    mockDiscoveryResults = [{ url: 'https://mint.a.com', name: 'www.mint.a.com' }];
+    await render();
+    type('www.mint.a.com');
+    wait(800);
+    await settle(0, ok(infoA));
+    expect(shownRows().map((row) => row.url)).toEqual([
+      'https://www.mint.a.com',
+      'https://mint.a.com',
+    ]);
+    const row = renderer.root
+      .findAllByType('ContactRow' as never)
+      .find((node) => node.props.testID === 'contact-row:mint:https://www.mint.a.com')!;
+    await act(() => row.props.onToggle());
+    const footer = renderer.root.findByType('Screen' as never).props.footer;
+    await act(async () => footer.props.children.props.buttons[0].onPress());
+    expect(mockStartImport).toHaveBeenCalledWith(new Set(['https://www.mint.a.com']));
   });
 });
 

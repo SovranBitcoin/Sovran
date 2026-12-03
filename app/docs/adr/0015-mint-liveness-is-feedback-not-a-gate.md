@@ -37,3 +37,7 @@ a reason to block a flow.
   it on the mint icon exactly as on the provider face.
 - The discovery list probes only visible rows; a 200-row list never sweeps.
 - A mint that is offline to nagg but online to this phone shows online.
+- The metadata entry is keyed without `www.`, so a mint at `www.host` and one at
+  `host` share one dot. Kept on 2026-12-03: the dot gates nothing, and a dot per
+  exact host would need a new saved field. The address itself is not folded: a
+  mint typed or imported with `www.` is checked and added at that address.

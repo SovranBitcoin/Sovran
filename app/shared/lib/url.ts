@@ -165,7 +165,9 @@ export function extractDomain(url: string): string {
 
 /**
  * Normalizes a raw mint URL for API calls by ensuring https:// prefix,
- * lowercasing the domain, stripping `www.`, and preserving path casing.
+ * lowercasing the domain, and preserving path casing. `www.` is kept: it is
+ * part of the address the mint answers at, as Coco and the other wallets read
+ * it, so a mint typed or imported with it is asked and added there.
  *
  * Use this before hitting any HTTP endpoint that expects a full URL.
  * For cache-key comparisons use `normalizeMintUrlKey` instead.
@@ -177,7 +179,7 @@ export function normalizeUrlForApi(rawUrl: string): string {
   const withoutProtocol = trimmed.replace(/^https?:\/\//i, '');
   const slashIndex = withoutProtocol.indexOf('/');
   if (slashIndex === -1) {
-    const domain = withoutProtocol.toLowerCase().replace(/^www\./, '');
+    const domain = withoutProtocol.toLowerCase();
     const result = `https://${domain}`;
     cashuLog.debug('url.api.normalize', {
       inputLength: rawUrl.length,
@@ -187,10 +189,7 @@ export function normalizeUrlForApi(rawUrl: string): string {
     });
     return result;
   }
-  const domain = withoutProtocol
-    .slice(0, slashIndex)
-    .toLowerCase()
-    .replace(/^www\./, '');
+  const domain = withoutProtocol.slice(0, slashIndex).toLowerCase();
   const path = withoutProtocol.slice(slashIndex);
   const result = `https://${domain}${path}`;
   cashuLog.debug('url.api.normalize', {

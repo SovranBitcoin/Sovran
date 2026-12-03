@@ -101,6 +101,16 @@ test('deduplicates normalized URLs without overlapping mint operations', async (
   expect(mockManager.mint.addMint).toHaveBeenCalledWith('https://mint.example', { trusted: true });
 });
 
+test('adds a mint given with www at that address', async () => {
+  const { result } = renderHook(useMintImport);
+  await act(async () => {
+    await result.current.start(['www.mint.example']);
+  });
+  expect(mockManager.mint.addMint.mock.calls).toEqual([
+    ['https://www.mint.example', { trusted: true }],
+  ]);
+});
+
 test('does not start restoration or the next mint after a profile switch', async () => {
   const add = deferred();
   mockManager.mint.addMint.mockReturnValue(add.promise);

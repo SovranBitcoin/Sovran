@@ -1,4 +1,4 @@
-import { accountUnitLabel } from 'wallet';
+import { accountUnitLabel, mintIssuerKey } from 'wallet';
 import { useState, useMemo, useEffect } from 'react';
 import { useShallow } from 'zustand/shallow';
 import type { ViewToken } from 'react-native';
@@ -429,17 +429,17 @@ export function MintAddScreen() {
   // ast-grep-ignore: no-manual-memo-tsx
   const displayMints = useMemo((): SearchableMint[] => {
     const t0 = performance.now();
-    const knownMintUrls = new Set(knownMints.map((mint) => normalizeMintUrlKey(mint.mintUrl)));
-    const filteredOut = searchResults.filter((r) => knownMintUrls.has(normalizeMintUrlKey(r.url)));
+    const knownMintUrls = new Set(knownMints.map((mint) => mintIssuerKey(mint.mintUrl)));
+    const filteredOut = searchResults.filter((r) => knownMintUrls.has(mintIssuerKey(r.url)));
     const adapted = searchResults
-      .filter((r) => !knownMintUrls.has(normalizeMintUrlKey(r.url)))
+      .filter((r) => !knownMintUrls.has(mintIssuerKey(r.url)))
       .map((r) => adaptSearchResult(r, ownEntry(metadataByUrl, normalizeMintUrlKey(r.url))));
 
     // If searching with a URL-like query that validated as a mint, prepend it
     let pseudoMint: PseudoMint | null = null;
     if (typedMint?.status === 'valid') {
-      const normalizedInput = normalizeMintUrlKey(typedMint.url);
-      const alreadyInResults = adapted.some((m) => normalizeMintUrlKey(m.url) === normalizedInput);
+      const normalizedInput = mintIssuerKey(typedMint.url);
+      const alreadyInResults = adapted.some((m) => mintIssuerKey(m.url) === normalizedInput);
       if (!alreadyInResults && !knownMintUrls.has(normalizedInput)) {
         pseudoMint = {
           url: typedMint.url,
