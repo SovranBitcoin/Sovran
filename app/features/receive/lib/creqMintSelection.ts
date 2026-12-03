@@ -46,8 +46,9 @@ export interface CreqMintSelection {
    *  may the encoding carry the nut10 lock (never lock over incapable-only
    *  mints). */
   p2pkLockEffective: boolean;
-  /** True when persisted exclusions turned off every P2PK-capable mint while
-   *  the lock is on — the UI should reset those exclusions. */
+  /** True when persisted exclusions turned off every mint that can be
+   *  advertised (with the lock on, every P2PK-capable one) — the UI should
+   *  reset those exclusions. */
   needsExclusionReset: boolean;
   advertisedCount: number;
   totalCount: number;
@@ -79,10 +80,12 @@ export function deriveCreqMintSelection(params: {
   // never allow it, but an exclusion outlives the removal of the other mint):
   // advertise the candidates anyway. An empty list would mean "any mint", the
   // one thing the lock filter must never produce, and with the lock off the
-  // standing request refuses to encode it ("No accepted mints"). Under the
-  // lock the caller is also flagged to reset the stale exclusions.
+  // standing request refuses to encode it ("No accepted mints"). The caller
+  // is also flagged to reset the stale exclusions, lock or no lock: every
+  // switch shows on, and one that is still saved as excluded would ignore
+  // being switched off.
   const noneEnabled = candidates.length > 0 && enabledCandidates.length === 0;
-  const needsExclusionReset = p2pkLockEffective && noneEnabled;
+  const needsExclusionReset = noneEnabled;
   const effective = noneEnabled ? candidates : enabledCandidates;
   const displayMints = effective.slice(0, maxAdvertised).map((m) => m.mintUrl);
   const advertised = new Set(displayMints);

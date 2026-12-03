@@ -84,7 +84,28 @@ describe('deriveCreqMintSelection', () => {
       switchDisabled: true,
       reason: REASON_LAST_MINT,
     });
-    // Saved exclusions are only cleared under the lock.
+    // The saved exclusions no longer say what is shown: they are cleared.
+    expect(s.needsExclusionReset).toBe(true);
+  });
+
+  it('asks for the stale exclusions to be cleared when they cover every mint, with the lock off', () => {
+    const s = deriveCreqMintSelection({
+      ...base,
+      mints: [A, B, C],
+      excluded: { [A.mintUrl]: true, [B.mintUrl]: true, [C.mintUrl]: true },
+    });
+    // Every switch shows on, so a saved exclusion would make one a dead switch.
+    expect(s.options.map((o) => o.enabled)).toEqual([true, true, true]);
+    expect(s.displayMints).toEqual([A.mintUrl, B.mintUrl, C.mintUrl]);
+    expect(s.needsExclusionReset).toBe(true);
+  });
+
+  it('leaves exclusions alone while a mint is still on', () => {
+    const s = deriveCreqMintSelection({
+      ...base,
+      mints: [A, B, C],
+      excluded: { [A.mintUrl]: true, [B.mintUrl]: true },
+    });
     expect(s.needsExclusionReset).toBe(false);
   });
 

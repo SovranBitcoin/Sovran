@@ -72,10 +72,11 @@ export const CreqCustomizationCard = memo(function CreqCustomizationCard({
   // Requests are always strict (NUT-18 `mp` absent): Coco 2.0.0 cannot claim a
   // payment from a mint the wallet has not added, so "Preferred" is not offered.
 
-  // Contradictory persisted state: the lock is on but every NUT-11-capable mint
-  // was toggled off earlier (while the lock was off). The selection already
-  // advertises the capable set (never an empty "any mint" list); clear the
-  // stale exclusions so the switches match what's advertised.
+  // Contradictory persisted state: every mint that can be advertised is saved
+  // as excluded (the lock went on over mints toggled off earlier, or the one
+  // mint left on was removed). The selection already advertises them (never
+  // an empty "any mint" list); clear the stale exclusions so the switches
+  // match what's advertised and work.
   useEffect(() => {
     if (!mintSelection.needsExclusionReset) return;
     const advertise = mintSelection.options.filter((o) => o.enabled).map((o) => o.mintUrl);
