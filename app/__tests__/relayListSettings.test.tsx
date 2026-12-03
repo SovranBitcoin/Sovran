@@ -393,6 +393,25 @@ it('keeps a failed publication draft in memory, then rereads and requires review
   expect(mockPublish).toHaveBeenCalledTimes(1);
 });
 
+it('says a list the relays took was published when it could not be recorded here', async () => {
+  mockHeld.set(MINE, [remote([['r', MINE]])]);
+  mount();
+  await start();
+  fireEvent.press(screen.getByRole('button', { name: 'Review changes' }));
+  mockPublish.mockImplementationOnce(({ relays }: { relays: string[] }) => {
+    // The saved list changes during the send, as when a sync brings in a list.
+    useRelayListStore.setState({ entries: [mine, { url: OLD, read: true, write: true }] });
+    return okAsync({ accepted: relays.map((url) => ({ url, ok: true })) });
+  });
+  fireEvent.press(screen.getByRole('button', { name: 'Publish relay list' }));
+  expect(
+    await screen.findByText('Published, but your list changed meanwhile. Review again.')
+  ).toBeOnTheScreen();
+  expect(screen.queryByText(/^Could not publish/)).not.toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Read latest list' })).toBeOnTheScreen();
+  expect(store().updatedAt).toBe(100);
+});
+
 it('cancels without saving, then reads the new base on re-entry', async () => {
   mockHeld.set(MINE, [
     remote([

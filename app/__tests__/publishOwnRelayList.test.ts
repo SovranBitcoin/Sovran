@@ -471,6 +471,27 @@ it('keeps a later saved proposal pending even if the earlier event was accepted'
   expect(store().entries.map((entry) => entry.url)).toEqual([MINE, OLD]);
 });
 
+it.each([
+  ['accept it', true, 'unrecorded'],
+  ['refuse it', false, 'failed'],
+] as const)(
+  'says so when the saved list changes while the relays %s',
+  async (_name, accepted, type) => {
+    const editor = await edit();
+    const newer = [mine, { url: OLD, read: true, write: true }];
+    mockPublish.mockImplementation(({ relays }: { relays: string[] }) => {
+      useRelayListStore.setState({ entries: newer });
+      return accepted
+        ? okAsync({ accepted: relays.map((url) => ({ url })) })
+        : errAsync({ type: 'all-failed', relayResults: [] });
+    });
+    const result = await editor.review([mine]).publish();
+    // Published is never said of a list no relay took, nor failed of one they hold.
+    expect(result.isErr() && result.error.type).toBe(type);
+    expect(store()).toMatchObject({ source: 'local', updatedAt: 100, entries: newer });
+  }
+);
+
 it('does not publish first-run defaults if another list appears during signing', async () => {
   useRelayListStore.setState({ hasPublished: false, source: 'default' });
   mockAfterSign.mockImplementation(() => mockHeld.set(MINE, [remote([])]));

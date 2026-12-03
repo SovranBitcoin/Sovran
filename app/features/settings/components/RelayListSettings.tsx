@@ -151,7 +151,11 @@ export function RelayListSettings({
     } else {
       state.editor.dispose();
       active.current = null;
-      setState({ kind: 'waiting', entries: state.review.entries, message: copy.failed });
+      setState({
+        kind: 'waiting',
+        entries: state.review.entries,
+        message: result.error.type === 'unrecorded' ? copy.unrecorded : copy.failed,
+      });
     }
   };
   const editing = state.kind === 'editing';

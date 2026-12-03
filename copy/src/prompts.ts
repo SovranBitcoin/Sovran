@@ -47,6 +47,7 @@ export const relayEditCopy = {
   publish: "Publish relay list",
   publishing: "Publishing…",
   failed: "Could not publish. Read your latest list and review again.",
+  unrecorded: "Published, but your list changed meanwhile. Review again.",
   noWrite: "Add a relay to write to, or restore defaults.",
   success: (count: number) =>
     count === 1 ? "Published to 1 relay." : `Published to ${count} relays.`,
