@@ -183,7 +183,8 @@ function mount(unit = 'sat', computedPlan = plan) {
         maxFee: 5,
         minSuccessRate: 0.9,
         requireLastOk: true,
-        trustMode: 'trusted_only',
+        // The routes here pass through a mint the person has not added.
+        trustMode: 'allow_untrusted',
       },
       minTransferThreshold: 5,
     })

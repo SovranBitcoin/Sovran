@@ -156,7 +156,10 @@ const plan: RebalancePlan = {
 };
 
 let mounted: { current: ReturnType<typeof useMintRebalanceOrchestrator> }[] = [];
-function mount(trusted = [SOURCE, DESTINATION]) {
+function mount(
+  trusted = [SOURCE, DESTINATION],
+  trustMode: 'trusted_only' | 'allow_untrusted' = 'allow_untrusted'
+) {
   const hook = renderHook(() =>
     useMintRebalanceOrchestrator({
       unit: 'sat',
@@ -168,7 +171,7 @@ function mount(trusted = [SOURCE, DESTINATION]) {
         maxFee: 5,
         minSuccessRate: 0.9,
         requireLastOk: true,
-        trustMode: 'trusted_only',
+        trustMode,
       },
       minTransferThreshold: 5,
     })
@@ -344,20 +347,33 @@ test('does not trust a middleman when the swap cannot record it', async () => {
   expect(mockManager.mint.addMint).not.toHaveBeenCalled();
 });
 
-test('does not count a mint an earlier run left trusted as one the person chose, when it looks for a route', async () => {
-  const { pickIntermediaryPath } = jest.requireMock('@/features/mint/components/rebalance');
-  mockTransactions.groups = { earlier: { trustedForRun: [VIA] } };
-  mockManager.ops.mintSwap.execute.mockImplementationOnce(async (id: string) =>
-    makeSwapOp(id, 'failed', { failure: { code: 'source_payment_rejected' } })
-  );
+test('under "Trusted only", does not route through a mint the person swapped through once and has since removed', async () => {
+  routeThroughVia();
 
-  // Coco still lists it as trusted: the earlier run was cut short.
-  const { result } = mount([SOURCE, DESTINATION, VIA]);
+  const { result } = mount([SOURCE, DESTINATION], 'trusted_only');
   await act(async () => result.current.handleStart());
   await act(async () => {
     await jest.advanceTimersByTimeAsync(2000);
   });
 
+  expect(mockManager.mint.addMint).not.toHaveBeenCalled();
+  expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(1);
+  expect(result.current.stepStates['step-1']).toMatchObject({ status: 'failed' });
+});
+
+test('does not count a mint an earlier run left trusted as one the person chose, when it looks for a route', async () => {
+  const { pickIntermediaryPath } = jest.requireMock('@/features/mint/components/rebalance');
+  mockTransactions.groups = { earlier: { trustedForRun: [VIA + '/'] } };
+  routeThroughVia();
+
+  // Coco still lists it as trusted: the earlier run was cut short.
+  const { result } = mount([SOURCE, DESTINATION, VIA], 'trusted_only');
+  await act(async () => result.current.handleStart());
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(2000);
+  });
+
+  expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(1);
   expect(pickIntermediaryPath).toHaveBeenCalledTimes(1);
   expect([...pickIntermediaryPath.mock.calls[0][0].trustedMintUrls]).toEqual([SOURCE, DESTINATION]);
 });

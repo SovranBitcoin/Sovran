@@ -1,3 +1,4 @@
+import { mintIssuerKey } from 'wallet';
 import type { LegacyMintAudit } from '@/shared/stores/global/mintMetadataTypes';
 import type { MiddlemanRoutingSettings } from '@/shared/stores/global/settingsStore';
 import type { SwapGroup } from '@/shared/stores/profile/swapTransactionsStore';
@@ -53,8 +54,8 @@ function isSuccessfulSwap(swap: LegacyMintAudit['swaps'][number]): boolean {
 function addEdge(
   graph: SwapGraph,
   {
-    from,
-    to,
+    from: fromUrl,
+    to: toUrl,
     measured,
     ts,
     ok,
@@ -67,7 +68,9 @@ function addEdge(
     ok: boolean;
   }
 ) {
-  if (!from || !to) return;
+  if (!fromUrl || !toUrl) return;
+  const from = mintIssuerKey(fromUrl);
+  const to = mintIssuerKey(toUrl);
   if (from === to) return;
   const out = graph.get(from) ?? new Map<string, EdgeStats>();
   const prev = out.get(to);
@@ -218,7 +221,7 @@ export function pickIntermediaryPath({
 }): RoutingResult {
   const cfg = settings ?? DEFAULT_SETTINGS;
   const maxDepth = cfg.maxHops + 1; // maxHops intermediaries = maxHops+1 edges
-  const trusted = trustedMintUrls ?? new Set<string>();
+  const trusted = new Set(Array.from(trustedMintUrls ?? [], mintIssuerKey));
 
   const aOut = graph.get(from);
   if (!aOut) {
@@ -371,12 +374,12 @@ export function getLocalCandidatesForDestination(
   for (const group of groups) {
     for (const leg of group.legs) {
       if (leg.localStatus !== 'done') continue;
-      if (leg.toMintUrl !== destination) continue;
-      if (leg.fromMintUrl === excludeSource) continue;
-      if (leg.fromMintUrl === destination) continue;
+      if (mintIssuerKey(leg.toMintUrl) !== destination) continue;
+      const via = mintIssuerKey(leg.fromMintUrl);
+      if (via === excludeSource || via === destination) continue;
 
-      const existing = candidateMap.get(leg.fromMintUrl) ?? 0;
-      candidateMap.set(leg.fromMintUrl, Math.max(existing, group.createdAt));
+      const existing = candidateMap.get(via) ?? 0;
+      candidateMap.set(via, Math.max(existing, group.createdAt));
     }
   }
 

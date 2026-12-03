@@ -4,6 +4,7 @@ import type { GetInfoResponse } from '@cashu/cashu-ts';
 import { useManager } from '@cashu/coco-react';
 import {
   createRebalanceEngine,
+  mintIssuerKey,
   createRebalanceLock,
   insertStepsAfter,
   type RebalanceEngine,
@@ -320,7 +321,7 @@ export function useMintRebalanceOrchestrator({
   );
 
   const engine = useMemo(() => {
-    const trustedMintUrls = trustedMints.map((mint) => mint.mintUrl);
+    const trustedMintUrls = trustedMints.map((mint) => mintIssuerKey(mint.mintUrl));
     return createRebalanceEngine({
       wallet: createRebalanceWalletPort(manager, unit, runTrust, sessionSignal),
       sessionSignal,
@@ -329,7 +330,7 @@ export function useMintRebalanceOrchestrator({
         // in Coco, but the person never chose it: routing does not count it.
         const trustedForRuns = new Set(
           Object.values(useSwapTransactionsStore.getState().groups).flatMap(
-            (group) => group.trustedForRun ?? []
+            (group) => group.trustedForRun?.map(mintIssuerKey) ?? []
           )
         );
         return findRebalanceRouteCandidates({

@@ -957,9 +957,53 @@ describe('createRebalanceEngine (Coco ops.mintSwap)', () => {
     });
   });
 
-  it('gives a middleman hop the transfer it stands in for, without its limits for the whole route', () => {
+  it('fails a hop of a hand-picked route that Lightning cannot route, and looks for no other route', async () => {
+    const wallet = makeWallet({
+      mintSwap: {
+        execute: vi.fn(async (id) =>
+          makeSwapOp({
+            id,
+            state: 'failed',
+            failure: { code: 'source_payment_rejected' },
+          } as never)
+        ),
+      },
+    });
+    const { sink, updates } = makeSink();
+    // The person picked A → Mid → B. A route of the engine's own choosing could
+    // pass through mints they did not pick, past the hop and fee limits.
+    const findRoutes = vi.fn(async () => []);
+    const engine = createRebalanceEngine({
+      wallet: wallet.port,
+      findRoutes,
+      trustedMintUrls: new Set([MINT_A, MINT_B]),
+      minTransferThreshold: 10,
+      minFeeReserve: 2,
+      lock: createRebalanceLock(),
+      clock: makeClock(),
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    const result = await engine.routeThrough(step(), [MINT_A, MINT_MID, MINT_B], [step()], {
+      isActive: () => true,
+      isSettled: (stepId) => stepId === 'step-1',
+      sinkFor: () => sink,
+      makeId: (label) => label,
+      onRerouted: () => undefined,
+    });
+
+    expect(findRoutes).not.toHaveBeenCalled();
+    expect(result).toEqual({ status: 'finished', anyFailed: true, anyPending: false });
+    expect(updates.some(({ update }) => update.status === 'routing')).toBe(false);
+    expect(updates).toContainEqual({
+      legId: 'reroute-step-1-0',
+      update: expect.objectContaining({ status: 'failed' }),
+    });
+  });
+
+  it('gives a middleman hop the transfer it stands in for, direct only, without its limits for the whole route', () => {
     const hops = createChainSteps({
-      baseStep: step({ sourceDebitCap: 105, exactAmount: true, directOnly: true }),
+      baseStep: step({ sourceDebitCap: 105, exactAmount: true }),
       chainPath: [MINT_A, MINT_MID, MINT_B],
       chainId: 'chain-1',
       idPrefix: 'reroute-step-1',

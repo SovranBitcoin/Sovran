@@ -107,7 +107,9 @@ export function SettingsRoutingScreen() {
                   accessibilityLabel="Max fee"
                 />
                 <Card.Description>
-                  Maximum total fee (in sats) allowed across all hops of an intermediary route.
+                  Skips a route when the fees measured for its hops add up to more than this. A hop
+                  with no measured fee counts as 0 sat, and this does not cap what a swap ends up
+                  paying.
                 </Card.Description>
               </Card.Body>
             </Card>

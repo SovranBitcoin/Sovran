@@ -108,6 +108,15 @@ test('offers the auditor graph route first, then the mints local history saw rea
   ]);
 });
 
+test('accepts issuer URL aliases for the graph and local-history routes a person trusts', async () => {
+  savedSwap('sat', LOCAL, B);
+  const routes = await find({ trustedMintUrls: [A, B, MID + '/', LOCAL + '/'] });
+  expect(routes.map(({ path }) => path)).toEqual([
+    [A, MID, B],
+    [A, LOCAL, B],
+  ]);
+});
+
 test('offers nothing for a transfer whose ends are outside the account', async () => {
   savedSwap('sat', LOCAL, B);
 
@@ -146,10 +155,38 @@ test('does not fall back to a route the auditor measured over the fee limit', as
   // The auditor saw A → LOCAL cost 8 sat, over the 5 sat limit, so the graph
   // refuses the route; the person's own history saw LOCAL reach B.
   audits = { [A]: [{ from: A, to: LOCAL, fee: 8 }] };
-  savedSwap('sat', LOCAL, B);
+  savedSwap('sat', LOCAL + '/', B);
 
   expect(await find()).toEqual([]);
   expect(await find({ middlemanRouting: { ...middlemanRouting, maxFee: 8 } })).toHaveLength(1);
+});
+
+describe('a mint the person swapped through once and no longer trusts', () => {
+  beforeEach(() => {
+    audits = {};
+    savedSwap('sat', LOCAL, B);
+  });
+  const untrusted = { trustedMintUrls: [A, B] };
+
+  test('is not offered as a fallback under "Trusted only"', async () => {
+    expect(await find(untrusted)).toEqual([]);
+    // Nor for a suggestion made before a run starts, which searches no graph.
+    expect(await find({ ...untrusted, planSteps: null })).toEqual([]);
+  });
+
+  test('is offered once it is trusted again', async () => {
+    expect((await find()).map((route) => route.path)).toEqual([[A, LOCAL, B]]);
+  });
+
+  test('is still offered under "Allow untrusted"', async () => {
+    const allowUntrusted = {
+      ...untrusted,
+      middlemanRouting: { ...middlemanRouting, trustMode: 'allow_untrusted' as const },
+    };
+
+    expect((await find(allowUntrusted)).map((route) => route.path)).toEqual([[A, LOCAL, B]]);
+    expect(await find({ ...allowUntrusted, planSteps: null })).toHaveLength(1);
+  });
 });
 
 test('a swap that worked in another unit proves nothing for this one', async () => {

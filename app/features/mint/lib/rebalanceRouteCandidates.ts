@@ -1,5 +1,5 @@
 import type { GetInfoResponse } from '@cashu/cashu-ts';
-import type { RebalanceRoute } from 'wallet';
+import { mintIssuerKey, type RebalanceRoute } from 'wallet';
 
 import {
   addLocalHistoryEdges,
@@ -39,12 +39,13 @@ async function fetchAudit(mintUrl: string): Promise<LegacyMintAudit | null> {
 /**
  * Candidate middleman routes for a transfer Lightning could not route, best
  * first: the scored auditor + local-history graph path, then every mint our
- * own history has seen reach the destination.
+ * own history has seen reach the destination. Under "Trusted only" both kinds
+ * pass through trusted mints only.
  */
 export async function findRebalanceRouteCandidates({
   unit,
-  fromMintUrl,
-  toMintUrl,
+  fromMintUrl: from,
+  toMintUrl: to,
   planSteps,
   isInAccount = () => true,
   trustedMintUrls,
@@ -62,12 +63,20 @@ export async function findRebalanceRouteCandidates({
   mintInfoMap: Record<string, GetInfoResponse | null>;
   middlemanRouting: MiddlemanRoutingSettings;
 }): Promise<RebalanceRoute[]> {
+  const fromMintUrl = mintIssuerKey(from);
+  const toMintUrl = mintIssuerKey(to);
   if (!isInAccount(fromMintUrl) || !isInAccount(toMintUrl)) return [];
 
   const swapGroups = Object.values(useSwapTransactionsStore.getState().groups).filter(
     (group) => group.unit === unit
   );
   let localFallbacks = getLocalCandidatesForDestination(swapGroups, toMintUrl, fromMintUrl);
+  const trusted = new Set(trustedMintUrls.map(mintIssuerKey));
+  if (middlemanRouting.trustMode === 'trusted_only') {
+    // The engine trusts every middle mint of a route it is given, so a mint
+    // the person has since removed must not be offered here.
+    localFallbacks = localFallbacks.filter((via) => trusted.has(via));
+  }
 
   let suggestion: { path: string[]; pathNames: string[] } | null = null;
   if (planSteps) {
@@ -77,8 +86,11 @@ export async function findRebalanceRouteCandidates({
       new Set([
         fromMintUrl,
         toMintUrl,
-        ...planSteps.flatMap((step) => [step.fromMintUrl, step.toMintUrl]),
-        ...trustedMintUrls,
+        ...planSteps.flatMap((step) => [
+          mintIssuerKey(step.fromMintUrl),
+          mintIssuerKey(step.toMintUrl),
+        ]),
+        ...trusted,
         ...localFallbacks,
       ])
     )
@@ -92,7 +104,7 @@ export async function findRebalanceRouteCandidates({
       to: toMintUrl,
       graph,
       settings: middlemanRouting,
-      trustedMintUrls: new Set(trustedMintUrls),
+      trustedMintUrls: trusted,
       // Decided in the search: a best path through a mint outside the account
       // would be dropped below with no other path considered.
       mayRouteThrough: isInAccount,

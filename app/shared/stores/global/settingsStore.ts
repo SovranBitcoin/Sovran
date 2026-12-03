@@ -22,7 +22,11 @@ type MiddlemanTrustMode = 'trusted_only' | 'allow_untrusted';
 export interface MiddlemanRoutingSettings {
   /** Maximum number of intermediary mints in a route (1 = A→via→B, 2 = A→via1→via2→B). */
   maxHops: number;
-  /** Maximum total fee (in sats) allowed across all hops of an intermediary route. */
+  /**
+   * Most the hops of an intermediary route may cost in total, in sats, going
+   * by fees measured in earlier swaps. A hop with no measured fee counts as 0,
+   * and the fee a swap pays is not held to it.
+   */
   maxFee: number;
   /** Minimum success rate (0–1) required for each edge in the route (e.g. 0.9 = 90%). */
   minSuccessRate: number;
