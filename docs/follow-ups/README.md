@@ -33,7 +33,7 @@ reports) keep their evidence, and link here for anything still open.
 
 | Id | Priority | Needs | What |
 | --- | --- | --- | --- |
-| [F02](F02.md) | high | decision | Private message plaintext is stored unencrypted at three sites; stop it and erase old data |
+| [F02](F02.md) | low | decision | A token an earlier release saved in a message cache stays on disk until that cache is next saved |
 | [F04](F04.md) | high | decision | Raw exception text reaches user-facing surfaces across the app |
 | [F07](F07.md) | medium | decision | Add app-wide translation: one locale service with Lingui catalogs |
 | [F09](F09.md) | medium | upstream | apiClient loosens the shared profile schemas locally; reconcile with the schemas package |
@@ -91,7 +91,7 @@ reports) keep their evidence, and link here for anything still open.
 | [F92](F92.md) | medium | decision | Profile removal and delete-all keep no durable record of the step they reached |
 | [F93](F93.md) | medium | decision | Decide how ecash leaves a mismatched account; run the identity check on devices |
 | [F96](F96.md) | low | device | No native scenario for AccountMismatchScreen; the harness cannot plant a mismatched row |
-| [F97](F97.md) | medium | decision | A paid but unminted Lightning receive from 0.0.1 to 0.0.40 is recorded but never minted |
+| [F97](F97.md) | medium | device | A paid old-wallet invoice is now minted automatically; watch it once on a phone |
 | [F98](F98.md) | low | device | Claim redux-era ecash on a device against a real mint; add a prompt scenario and retry |
 | [F99](F99.md) | low | device | The first-launch Routstr load is fixed in tests but has not been seen on a device |
 | [F100](F100.md) | medium | device | An install left unstamped by 0.0.63 to 0.1.3 is still asked to restore, and the upgrade fix is unseen on a device |
@@ -117,7 +117,7 @@ reports) keep their evidence, and link here for anything still open.
 | [F137](F137.md) | low | test | Tests planned in the testing roadmap that do not exist |
 | [F138](F138.md) | low | device | Roadmap items and persistence rows that need a device and have no entry |
 | [F139](F139.md) | medium | device | A held swap step cannot be resumed from the screen, and swap history shows an unfinished chain as complete |
-| [F140](F140.md) | medium | decision | Removing one profile is not offered: its account number can be handed out again, and the wording does not say what goes |
+| [F140](F140.md) | medium | fix | Removing one profile is not offered: its account number can be handed out again, and the wording does not say what goes |
 | [F141](F141.md) | medium | investigation | Create Ecash takes 1.0 s online and 2.5 s offline from Next to the token; a second of it is screens recomputing |
 | [F142](F142.md) | high | fix | Each app start adds two nearby standing payment requests and none is ever closed |
 | [F143](F143.md) | medium | device | On a first launch the splash covers the Terms page for nine seconds |
@@ -169,12 +169,9 @@ reports) keep their evidence, and link here for anything still open.
 | [F199](F199.md) | low | decision | Things to say or keep while 0.1.3 is still installed |
 | [F200](F200.md) | high | decision | A paid melt whose reply is lost is reported as failed |
 | [F201](F201.md) | medium | decision | Cancel is offered on a pending melt, and Redeem depends on an id prefix |
-| [F202](F202.md) | medium | decision | A nearby payment keeps being re-sent over Bluetooth after it was acknowledged |
 | [F203](F203.md) | medium | decision | Own-account sync can overwrite newer local state with older or empty answers |
 | [F205](F205.md) | medium | decision | Swaps disappear from filtered transaction lists |
 | [F207](F207.md) | low | investigation | Smaller state leftovers found while pinning |
-| [F208](F208.md) | high | decision | A second rejected blob is overwritten when an older set-aside copy already exists |
-| [F213](F213.md) | medium | decision | A Nut Drop the app was killed in the middle of redeeming is later shown as already redeemed |
 | [F216](F216.md) | medium | device | A relay edit made while the list is publishing is marked published and never sent |
 | [F218](F218.md) | medium | fix | A failed Nostr start is never tried again until the app restarts |
 | [F220](F220.md) | low | fix | A mint's operator profile can spin for ever, and Split evenly can stay on with uneven weights |
@@ -193,7 +190,7 @@ reports) keep their evidence, and link here for anything still open.
 | [F234](F234.md) | low | fix | Payment toast and restore-status leftovers after pass 2 |
 | [F238](F238.md) | high | fix | Payment, NFC and swap gaps the reviews of the pass 2 repairs left open |
 | [F239](F239.md) | medium | decision | Follow, AI, recovery and toast gaps the reviews of the pass 2 repairs left open |
-| [F240](F240.md) | high | decision | Relay-list discovery and pending own-list edits retain unresolved edge cases |
+| [F240](F240.md) | medium | device | Check on a phone: an imported account publishes no relay list by itself, and Try again sends a block that did not sync |
 | [F241](F241.md) | low | decision | Smaller defects and missing pieces the pass 3 survey found |
 | [F242](F242.md) | medium | decision | Cuts pass 3 stopped on, and the defects behind two of them |
 | [F243](F243.md) | high | decision | Sweep 1: money and saved-data findings left for the owner |
@@ -225,19 +222,8 @@ reports) keep their evidence, and link here for anything still open.
 | [F306](F306.md) | medium | decision | A deposit minted in a Coco batch does not rotate the standing on-chain address |
 | [F309](F309.md) | high | upstream | Match unresolved HTTP payment requests after wallet restart |
 | [F310](F310.md) | medium | upstream | Back off repeated failed mint polls while preserving settlement |
-| [F311](F311.md) | medium | decision | After a Nostr payment message gets no relay answer in 15 seconds, the ecash is taken back at once |
-| [F312](F312.md) | medium | decision | A wallet-lifecycle record that will not parse is written over by the stamp migration |
-| [F313](F313.md) | medium | decision | Delete All and vault writes refuse for good at a corrupt key index, manifest or vault record |
-| [F314](F314.md) | low | decision | On Android the shared wallet export is deleted as soon as the share sheet closes |
-| [F315](F315.md) | medium | decision | An nsec scanned in 0.1.0 to 0.1.3 is still saved in scan history and transaction annotations |
-| [F316](F316.md) | low | decision | With the lock off and every mint excluded, the Cashu request's mint switches do nothing |
-| [F317](F317.md) | low | decision | A Lightning payment that finishes after its screen was reset loses its scan link and its unknown-outcome notice |
-| [F318](F318.md) | medium | decision | A mint amount limit the app cannot read is treated as no limit |
-| [F319](F319.md) | low | decision | An LNURL invoice the phone's clock says has expired is still sent to the mint |
-| [F320](F320.md) | medium | decision | A middleman a cut-short swap run trusted stays trusted, and one whose balance cannot be read is untrusted |
-| [F321](F321.md) | low | decision | Old ecash claims count a launch with no network towards the five attempts that end them |
-| [F322](F322.md) | medium | decision | A pasted Lightning address offers ecash by message to the key its domain's NIP-05 names |
-| [F323](F323.md) | low | decision | Nostr payments go to up to 32 relay hints from the nprofile, ws:// ones included |
+| [F311](F311.md) | medium | device | Check on a phone that a Nostr payment no relay answered stays on hold and cannot be paid twice |
+| [F313](F313.md) | medium | device | Delete All past a damaged key index or vault manifest has not been run on a phone |
 | [F324](F324.md) | medium | fix | A payment-request preview can adopt an unrelated send of the same mint and amount made after it opened |
 | [F325](F325.md) | low | fix | A mint added while a picker with a destination is open is offered without the picker's rules |
 | [F326](F326.md) | low | fix | Receive View all lists every currency's requests, addresses and offers, and a request row shows no unit |
@@ -249,20 +235,14 @@ reports) keep their evidence, and link here for anything still open.
 | [F332](F332.md) | low | fix | The receive tab shows the previous unit's Cashu request for one frame, and a failed New address says nothing |
 | [F333](F333.md) | low | fix | A creqA whose body is a byte string reads as an empty request; a Lightning address at a bracketed IP cannot be paid |
 | [F334](F334.md) | high | device | What the file-audit fixes changed that only a phone can show |
-| [F335](F335.md) | medium | decision | Recovery may drop pending mint operations after a restore; which should it drop |
-| [F336](F336.md) | low | decision | A mint hosted on www shares its online dot with the bare host, and a typed www address loses its www |
-| [F337](F337.md) | medium | decision | Rebalance choices the file-audit fixes left: Stop during a payment, route fallbacks, unmeasured fees, a new mint's share |
+| [F335](F335.md) | medium | upstream | Recovery still has to drop a pending mint operation Coco would settle wrongly |
+| [F337](F337.md) | medium | decision | Max fee for a route through other mints is checked against measured fees only, not what a swap pays |
 | [F338](F338.md) | low | fix | Rebalance screen leftovers: a stopped last leg reads cancelled, a timing-bound settled check, stale rows |
-| [F339](F339.md) | low | decision | A relay list the relays accepted is reported as failed when the saved list or signer changed during the send |
-| [F340](F340.md) | low | decision | A 255-byte private Bluetooth message from stock bitchat is misread |
-| [F341](F341.md) | medium | decision | An AI wallet whose keychain copy and plain copy disagree never loads, and nothing resolves it |
-| [F342](F342.md) | low | investigation | A picker whose screen stays mounted after a tap would stop every later picker opening |
-| [F343](F343.md) | low | decision | A half-copied pre-v2 wallet backup left by 0.1.2 or earlier is still taken for a whole one |
+| [F340](F340.md) | low | device | A 255-byte private Bluetooth message from stock bitchat: see it arrive on phones |
 | [F344](F344.md) | low | investigation | Release reruns rely on GitHub's release list returning drafts to the workflow token |
 | [F345](F345.md) | low | fix | The ambient NFC loop and Tap to pay stop waiting with releaseSession, so a reader can arm after they stopped |
 | [F346](F346.md) | low | fix | A mint's cached operator profile is kept after the mint names another operator |
 | [F347](F347.md) | low | fix | A screen that mounts after an early cached value starts no read and shows that value as complete |
-| [F348](F348.md) | low | decision | When every relay refuses the sender's own copy of a sent token, nothing sends it again |
 | [F349](F349.md) | low | fix | NUT-27 mint backup discovery: the seed and relay choice is in no ADR, and the relay read keeps every event |
 | [F350](F350.md) | low | fix | Small code and comment leftovers from the second wave of file-audit fixes |
 

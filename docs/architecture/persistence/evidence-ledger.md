@@ -1,5 +1,15 @@
 # Evidence ledger
 
+**Decision audit, 2026-12-03. Candidate `fe4540c7d` passed the automated upgrade checks. An in-place phone upgrade remains outstanding.**
+
+| Evidence | Result |
+| --- | --- |
+| Shipped releases | All 20 release epochs passed in 13 suites. 1,576 tests passed and two opt-in fixture writers were skipped. The new payment-link table was opened against each of the 13 historical Coco SQLite fixtures. |
+| Payment after restart | File-backed SQLite and the installed Coco package exercised a partial reclaim, a full reclaim and a cancelled reservation. Only the latter two reopened the bill. The mounted payment provider rejected a changed signer and accepted the original signer. |
+| Recovery and deletion | The full app suite passed, including account switching during a guarded save, verification of lifecycle repairs, interrupted journal backups, isolated export filenames and the second confirmation for deletion. These tests use synthetic records and simulated device services. |
+| Source comparison | Compared `release/surface.sh` at `505564fbf` and `fe4540c7d`. The changes include SQLite request links, migration handling and recovery copies. The scan reported the same persisted store names, storage dependencies and seed derivation expressions. |
+| Native upgrade | Release verdict remains INCONCLUSIVE. F334 tracks in-place phone upgrades, Android sharing and native database and storage behavior. F311 tracks process termination and Nostr delivery on a phone. |
+
 **Coco nightly bump, 2026-12-01, candidate `chore/coco-latest-nightly`: INCONCLUSIVE (PASS on automated persistence surface; device in-place upgrades NOT RUN).**
 
 `@cashu/coco-core`, `@cashu/coco-expo-sqlite` and `@cashu/coco-react` move from `0.0.0-nightly-20261120132306-58abfae`
