@@ -298,6 +298,16 @@ async function adoptLeftoverBareStores(): Promise<void | typeof RUN_AGAIN> {
   if (unconfirmed) return RUN_AGAIN;
 }
 
+/** Whether saved text is a JSON object, as every store row is. A write cut short is not. */
+function parsesAsStoreRow(raw: string): boolean {
+  try {
+    const row: unknown = JSON.parse(raw);
+    return typeof row === 'object' && row !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Migrate all profile-scoped Zustand stores from the old index-based
  * AsyncStorage key format to the current pubkey-based format.
@@ -343,8 +353,16 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
       const oldData = await AsyncStorage.getItem(oldKey);
       if (!oldData) continue;
 
-      // A partially completed upgrade may already have newer profile data.
-      if ((await AsyncStorage.getItem(newKey)) === null) {
+      const existing = await AsyncStorage.getItem(newKey);
+      // Only identical bytes prove that every field survived. A newer live
+      // row stays active, while an unreadable one must not open on defaults.
+      if (existing !== null && existing !== oldData) {
+        if (!parsesAsStoreRow(existing)) {
+          throw new Error(`index_to_pubkey found an unreadable conflicting copy of ${base}`);
+        }
+        continue;
+      }
+      if (existing === null) {
         await AsyncStorage.setItem(newKey, oldData);
         // A save can be dropped, or land damaged, without an error. Take back
         // what this copy left and stop, as a save that throws does: the gate

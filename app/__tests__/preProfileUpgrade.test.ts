@@ -220,14 +220,16 @@ describe('second launch, once account 0 has its row', () => {
     addAccountZeroRow();
   });
 
-  it('removes the bare keys and keeps what the account holds', async () => {
+  it('removes matching bare rows and keeps both versions of a changed row', async () => {
     // Saved during the first session, after the copy.
     const savedSince = blob({ selectedMint: 'https://mint.example/Bitcoin' });
     mockStorage[scoped('mint-store')] = savedSince;
 
     await expect(runGlobalMigrations()).resolves.toBeUndefined();
 
-    for (const name of Object.keys(MOVED)) expect(mockStorage[name]).toBeUndefined();
+    expect(mockStorage['routstr-store']).toBeUndefined();
+    expect(mockStorage['scan-history-store']).toBeUndefined();
+    expect(mockStorage['mint-store']).toBe(MINT);
     expect(mockStorage[scoped('routstr-store')]).toBe(ROUTSTR);
     expect(mockStorage[scoped('scan-history-store')]).toBe(SCAN_HISTORY);
     expect(mockStorage[scoped('mint-store')]).toBe(savedSince);

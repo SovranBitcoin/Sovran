@@ -148,6 +148,85 @@ it.each([
   }
 );
 
+it('keeps the source when the copy an earlier try left behind is damaged', async () => {
+  // The copy landed cut short and could not be taken back either: the removal
+  // failed too. The retry finds a row at the new key that is neither the
+  // source nor anything a store could have saved.
+  mockStorage = indexKeyedInstall();
+  const copyKey = `routstr-store:profile:${pubkey0}`;
+  let writes = 0;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    writes += 1;
+    mockStorage[key] = writes === 2 ? value.slice(0, 5) : value;
+  });
+  const remove = jest.mocked(AsyncStorage.removeItem);
+  const removeAsUsual = remove.getMockImplementation();
+  remove.mockImplementation(async (key) => {
+    if (key === copyKey) throw new Error('storage busy');
+    delete mockStorage[key];
+  });
+  await expect(runGlobalMigrations()).rejects.toThrow('storage busy');
+  remove.mockImplementation(removeAsUsual);
+  const damaged = blob({ balance: 21 }).slice(0, 5);
+  expect(mockStorage[copyKey]).toBe(damaged);
+
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    mockStorage[key] = value;
+  });
+  await expect(runGlobalMigrations()).rejects.toThrow('routstr-store');
+  expect(mockStorage[COMPLETED_KEY]).toBeUndefined();
+
+  // The only whole copy is still on the phone, and nothing was written over.
+  expect(mockStorage['routstr-store']).toBe(blob({ balance: 21 }));
+  expect(mockStorage[copyKey]).toBe(damaged);
+  // A store that did copy whole is moved as before.
+  expect(mockStorage['mint-store']).toBeUndefined();
+  expect(mockStorage[`mint-store:profile:${pubkey0}`]).toBe(blob({ mints: ['https://mint.zero'] }));
+});
+
+it('removes the source when the copy an earlier try left behind is whole', async () => {
+  // Stopped after the copy was confirmed and before its source was removed.
+  mockStorage = {
+    ...indexKeyedInstall(),
+    [`routstr-store:profile:${pubkey0}`]: blob({ balance: 21 }),
+  };
+
+  await expect(runGlobalMigrations()).resolves.toBeUndefined();
+
+  expect(mockStorage['routstr-store']).toBeUndefined();
+  expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBe(blob({ balance: 21 }));
+});
+
+it.each(['[]', '{}', blob({ balance: 34 }, 1)])(
+  'retains both versions of a nonzero account row when the destination differs: %s',
+  async (existing) => {
+    const source = blob({ apiKey: 'synthetic-credit-key', recoveryTokens: ['synthetic-token'] });
+    const oldKey = 'routstr-store:profile:1';
+    const newKey = `routstr-store:profile:${pubkey1}`;
+    mockStorage = { ...indexKeyedInstall(), [oldKey]: source, [newKey]: existing };
+    await runGlobalMigrations();
+    expect(mockStorage[oldKey]).toBe(source);
+    expect(mockStorage[newKey]).toBe(existing);
+  }
+);
+
+it('keeps nonzero account data pending behind the storage gate for a truncated destination', async () => {
+  const oldKey = 'routstr-store:profile:1';
+  const newKey = `routstr-store:profile:${pubkey1}`;
+  const source = blob({ apiKey: 'synthetic-credit-key' });
+  mockStorage = { ...indexKeyedInstall(), [oldKey]: source, [newKey]: '{"state":' };
+  await expect(runGlobalMigrations()).rejects.toThrow('routstr-store');
+  expect(mockStorage[COMPLETED_KEY]).toBeUndefined();
+  expect(mockStorage[oldKey]).toBe(source);
+  expect(mockStorage[newKey]).toBe('{"state":');
+  // A repaired destination still has to match the retained source on retry.
+  mockStorage[newKey] = source;
+  await runGlobalMigrations();
+  expect(mockStorage[newKey]).toBe(source);
+  expect(mockStorage[oldKey]).toBeUndefined();
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).toContain('index-to-pubkey-keys-v2');
+});
+
 it('keeps a finished migration marked when a later one fails', async () => {
   mockStorage = { ...currentInstall(), 'settings-store': blob({ theme: 'aurora' }) };
   mockStorage[COMPLETED_KEY] = JSON.stringify(['index-to-pubkey-keys-v2']);
