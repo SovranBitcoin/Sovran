@@ -164,15 +164,13 @@ type ConfirmSendEffectError = {
   fallbackFailure?: unknown;
 };
 
-type ConfirmMeltEffectSuccess =
-  | {
-      kind: 'completed';
-      step: 'navigateToMeltPreview';
-      data: StepDataMap['navigateToMeltPreview'];
-      links: MachineEffectLink[];
-      notifications: MachineEffectNotification[];
-    }
-  | Stale;
+type ConfirmMeltEnded = {
+  kind: 'completed';
+  step: 'navigateToMeltPreview';
+  data: StepDataMap['navigateToMeltPreview'];
+  links: MachineEffectLink[];
+  notifications: MachineEffectNotification[];
+};
 
 type MeltQuotePreviewEffectSuccess =
   | {
@@ -181,7 +179,7 @@ type MeltQuotePreviewEffectSuccess =
     }
   | Stale;
 
-type ConfirmPaymentRequestEffectSuccess =
+type ConfirmPaymentRequestEnded =
   | {
       kind: 'completed';
       step: 'navigateToPaymentRequest';
@@ -201,8 +199,7 @@ type ConfirmPaymentRequestEffectSuccess =
       kind: 'rolledBack';
       cause: Error;
       errorMessage?: string;
-    }
-  | Stale;
+    };
 
 type MintReviewInfoEffectSuccess =
   | {
@@ -337,7 +334,6 @@ interface RunConfirmMeltEffectConfig {
   operation: NonNullable<MachineOperations['executeMelt']>;
   onPrepared?: Parameters<NonNullable<MachineOperations['executeMelt']>>[0]['onPrepared'];
   context: FlowContext;
-  isStale: (op: string) => boolean;
 }
 
 interface RunMeltQuotePreviewEffectConfig {
@@ -350,7 +346,6 @@ interface RunConfirmPaymentRequestEffectConfig {
   data: StepDataMap['navigateToPaymentRequest'];
   operation: NonNullable<MachineOperations['executePaymentRequest']>;
   context: FlowContext;
-  isStale: (op: string) => boolean;
 }
 
 interface RunMintReviewInfoEffectConfig {
@@ -527,7 +522,7 @@ function buildConfirmMeltResult(
   result: { historyEntry: string },
   data: StepDataMap['navigateToMeltPreview'],
   context: FlowContext,
-): ConfirmMeltEffectSuccess {
+): ConfirmMeltEnded {
   const parsed = parseHistoryEntryOnce(result.historyEntry);
   const links: MachineEffectLink[] = parsed?.id
     ? [
@@ -564,6 +559,7 @@ function buildConfirmMeltResult(
           unit: data.unit,
           rawInput: context.rawInput,
           source: context.source,
+          resolvedScan: context.resolvedScan,
         },
       },
       {
@@ -595,7 +591,7 @@ function buildConfirmPaymentRequestResult(
   result: PaymentRequestOperationResult,
   data: StepDataMap['navigateToPaymentRequest'],
   context: FlowContext,
-): ConfirmPaymentRequestEffectSuccess {
+): ConfirmPaymentRequestEnded {
   const parsed = parseHistoryEntryOnce(result.historyEntry);
   // Pay opened the processing indicator as this payment: a payment request
   // for this mint, amount and unit. Whatever closes it is reported the same.
@@ -643,6 +639,7 @@ function buildConfirmPaymentRequestResult(
         unit: data.unit,
         rawInput: context.rawInput,
         source: context.source,
+        resolvedScan: context.resolvedScan,
       },
     });
   }
@@ -1237,6 +1234,15 @@ function runOperation<R, S, E>(args: {
     });
 }
 
+/** The machine decides whether to apply this result when it resumes. */
+function runPayment<R, S>(args: {
+  run: () => Promise<R>;
+  done: (result: R) => S;
+  failed: (cause: unknown) => EffectFailure;
+}): ResultAsync<S, EffectFailure> {
+  return ResultAsync.fromThrowable(args.run, args.failed)().map(args.done);
+}
+
 export function runMintQuoteEffect({
   data,
   operations,
@@ -1366,14 +1372,11 @@ export function runConfirmMeltEffect({
   operation,
   onPrepared,
   context,
-  isStale,
 }: RunConfirmMeltEffectConfig): ResultAsync<
-  ConfirmMeltEffectSuccess,
+  ConfirmMeltEnded,
   EffectFailure
 > {
-  return runOperation({
-    op: 'executeMelt',
-    isStale,
+  return runPayment({
     // No `quoteId` field when no pre-created quote exists.
     run: () =>
       operation({
@@ -1449,14 +1452,11 @@ export function runConfirmPaymentRequestEffect({
   data,
   operation,
   context,
-  isStale,
 }: RunConfirmPaymentRequestEffectConfig): ResultAsync<
-  ConfirmPaymentRequestEffectSuccess,
+  ConfirmPaymentRequestEnded,
   EffectFailure
 > {
-  return runOperation({
-    op: 'executePaymentRequest',
-    isStale,
+  return runPayment({
     run: () =>
       operation({
         mintUrl: data.mintUrl,
@@ -1464,7 +1464,7 @@ export function runConfirmPaymentRequestEffect({
         amount: data.amount,
         unit: data.unit,
       }),
-    done: (result) => {
+    done: (result): ConfirmPaymentRequestEnded => {
       if (!result.rolledBack) {
         return buildConfirmPaymentRequestResult(result, data, context);
       }

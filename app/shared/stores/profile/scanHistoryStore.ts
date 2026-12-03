@@ -73,7 +73,7 @@ interface ScanHistoryActions {
     inputType?: string;
     container?: string;
     optionKinds?: string[];
-  }) => void;
+  }) => ScanHistoryEntry | undefined;
   /** Link a scan entry to a transaction by matching the raw string. */
   linkTransaction: (raw: string, transactionId: string) => void;
 }
@@ -184,6 +184,7 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
           const now = Date.now();
           const key = normaliseForDedupe(raw);
 
+          let recorded: ScanHistoryEntry | undefined;
           set((state) => {
             const existingIndex = state.entries.findIndex(
               (entry) => normaliseForDedupe(entry.raw) === key
@@ -191,7 +192,7 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
             let nextEntries: ScanHistoryEntry[];
             if (existingIndex !== -1) {
               nextEntries = [...state.entries];
-              nextEntries[existingIndex] = {
+              recorded = {
                 ...nextEntries[existingIndex],
                 source,
                 scannedAt: now,
@@ -199,8 +200,9 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
                 ...(container != null && { container }),
                 ...(optionKinds != null && { optionKinds }),
               };
+              nextEntries[existingIndex] = recorded;
             } else {
-              const newEntry: ScanHistoryEntry = {
+              recorded = {
                 id: mintLocalId('scan'),
                 raw,
                 type,
@@ -211,10 +213,11 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
                 scannedAt: now,
               };
               // Tail-evict oldest by scannedAt once the cap is breached. Stable when under cap.
-              nextEntries = newestScans([...state.entries, newEntry]);
+              nextEntries = newestScans([...state.entries, recorded]);
             }
             return { entries: nextEntries };
           });
+          return recorded;
         },
 
         linkTransaction: (raw: string, transactionId: string) => {

@@ -15,7 +15,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createPaymentMachine } from "../../src/machine/createMachine";
 import { defaultDetectors } from "../../src/detectors";
-import { PaymentRequestUndeliveredError } from "../../src/errors";
+import {
+  MeltOutcomeUnknownError,
+  PaymentRequestUndeliveredError,
+} from "../../src/errors";
 import { setLogger } from "../../src/logger";
 import type {
   FlowStep,
@@ -199,6 +202,37 @@ async function toMintListWithoutMint(machine: Machine) {
 // ---------------------------------------------------------------------------
 // Early returns
 // ---------------------------------------------------------------------------
+
+describe("a reset between payment resolution and settlement", () => {
+  it.each(["melt", "request"] as const)("keeps the reset screen when the %s has just resolved", async (rail) => {
+    const settled = deferred<{ historyEntry: string }>();
+    const readingResult = deferred();
+    const tm = build({
+      operations: {
+        executeMelt: () => settled.promise,
+        executePaymentRequest: () => settled.promise,
+      },
+    });
+    if (rail === "melt") await toMeltPreview(tm.machine);
+    else await toPaymentRequest(tm.machine);
+
+    const pay = rail === "melt" ? tm.confirmMelt() : tm.machine.confirmPaymentRequest();
+    const history = JSON.stringify({ id: "settled", type: rail === "melt" ? "melt" : "send" });
+    settled.resolve({
+      get historyEntry() {
+        readingResult.resolve();
+        return history;
+      },
+    });
+    // Resume after the effect has built its result, before the machine gets it.
+    await readingResult.promise;
+    tm.machine.reset();
+    const outcome = await pay;
+    expect(tm.machine.getStep()).toBe("idle");
+    if (rail === "request") expect(outcome).toEqual({ kind: "ignored" });
+    expect(tm.notificationCalls.filter((call) => call.key === "onTransactionCreated")).toHaveLength(1);
+  });
+});
 
 describe("a turn's early returns", () => {
   it("drops an event that arrives while a resolve runs, and is free once it lands", async () => {
@@ -683,39 +717,111 @@ describe("Pay on a melt preview", () => {
     expect(tm.calls("executeMelt")).toBe(1);
   });
 
-  it("drops a melt that lands after a reset and leaves the newer turn's lock alone", async () => {
-    const melt = deferred<{ historyEntry: string }>();
-    const quote = deferred<MeltQuotePreview>();
-    let quotes = 0;
-    const tm = build({
-      operations: {
-        executeMelt: () => melt.promise,
-        quoteMelt: async () => (++quotes === 1 ? meltQuote() : quote.promise),
-      },
+  // Leaving the screen while a melt is out resets the machine. The payment
+  // still happened, so the host is still told (its scan link, its
+  // notifications), from the left turn's own data; the newer turn is not
+  // touched.
+  describe("a melt that ends after a reset", () => {
+    const NEWER = "newer@walletofsatoshi.com";
+    /** Pay, leave, and start a newer payment whose quote is still out. */
+    async function leaveWhilePaying() {
+      const melt = deferred<{ historyEntry: string }>();
+      const quote = deferred<MeltQuotePreview>();
+      let quotes = 0;
+      const tm = build({
+        operations: {
+          executeMelt: () => melt.promise,
+          quoteMelt: async () => (++quotes === 1 ? meltQuote() : quote.promise),
+        },
+        direct: { linkTransaction: (link) => void links.push(link) },
+      });
+      const links: unknown[] = [];
+      await toMeltPreview(tm.machine);
+      const pay = tm.confirmMelt();
+      expect(await isFree(tm.machine)).toBe(false);
+      const told = (key: string) =>
+        tm.notificationCalls.filter((c) => c.key === key).map((c) => c.data);
+      // Every notification of one confirm carries its preview's id.
+      const left = (told("onPaymentProcessing")[0] as { previewId: string }).previewId;
+
+      tm.machine.reset();
+      expect(isExecuting(tm.machine)).toBe(false);
+      await tm.machine.execute(NEWER);
+      const newer = tm.machine.enterAmount({ value: 300, unit: "sat" }, MINT1);
+      /** The newer turn still holds the machine, then finishes as its own. */
+      const newerIsUntouched = async () => {
+        expect(isExecuting(tm.machine)).toBe(true);
+        expect(await isFree(tm.machine)).toBe(false);
+        expect(tm.machine.getContext().rawInput).toBe(NEWER);
+        quote.resolve(meltQuote({ quoteAmount: 300, flowAmount: 300 }));
+        await newer;
+        expect(tm.machine.getStep()).toBe("navigateToMeltPreview");
+        expect(tm.machine.getContext().amount).toBe(300);
+        expect(isExecuting(tm.machine)).toBe(false);
+        expect(await isFree(tm.machine)).toBe(true);
+      };
+      return { tm, melt, pay, left, links, told, newerIsUntouched };
+    }
+
+    it("links the payment to its scan and tells the host, and leaves the newer turn alone", async () => {
+      const { melt, pay, left, links, told, newerIsUntouched } = await leaveWhilePaying();
+
+      melt.resolve({
+        historyEntry: JSON.stringify({ id: "melt-1", type: "melt", state: "PAID" }),
+      });
+      await pay;
+
+      // The left payment's own target and scan, not the newer flow's.
+      expect(links).toEqual([
+        { scannedInput: INPUTS.lightningAddress, transactionId: "melt-1" },
+      ]);
+      expect(told("onPaymentConfirmed")).toEqual([
+        expect.objectContaining({ previewId: left, variant: "melt", amount: 200 }),
+      ]);
+      expect(told("onTransactionCreated")).toEqual([
+        expect.objectContaining({
+          transactionId: "melt-1",
+          rawInput: INPUTS.lightningAddress,
+        }),
+      ]);
+      expect(told("onMeltQuoteCreated")).toHaveLength(1);
+      await newerIsUntouched();
     });
-    await toMeltPreview(tm.machine);
-    const pay = tm.confirmMelt();
-    expect(await isFree(tm.machine)).toBe(false);
 
-    tm.machine.reset();
-    expect(isExecuting(tm.machine)).toBe(false);
-    await tm.machine.execute(INPUTS.lightningAddress);
-    const newer = tm.machine.enterAmount({ value: 300, unit: "sat" }, MINT1);
+    it("says a payment whose outcome is unknown may still complete", async () => {
+      const { melt, pay, left, links, told, newerIsUntouched } = await leaveWhilePaying();
 
-    melt.resolve({
-      historyEntry: JSON.stringify({ id: "melt-1", type: "melt", state: "PAID" }),
+      melt.reject(new MeltOutcomeUnknownError("op-7", new Error("connection lost")));
+      await pay;
+
+      expect(told("onPaymentFailed")).toEqual([
+        expect.objectContaining({
+          previewId: left,
+          variant: "melt",
+          amount: 200,
+          outcomeUnknown: true,
+          authored: true,
+        }),
+      ]);
+      expect(links).toEqual([]);
+      expect(told("onPaymentConfirmed")).toEqual([]);
+      await newerIsUntouched();
     });
-    await pay;
-    expect(tm.calls("linkTransaction")).toBe(0);
-    expect(tm.notificationCalls.some((c) => c.key === "onPaymentConfirmed")).toBe(false);
-    expect(isExecuting(tm.machine)).toBe(true);
-    expect(await isFree(tm.machine)).toBe(false);
 
-    quote.resolve(meltQuote({ quoteAmount: 300, flowAmount: 300 }));
-    await newer;
-    expect(tm.machine.getContext().amount).toBe(300);
-    expect(isExecuting(tm.machine)).toBe(false);
-    expect(await isFree(tm.machine)).toBe(true);
+    it("says a payment that failed did fail, without offering the newer flow another option", async () => {
+      const { tm, melt, pay, left, told, newerIsUntouched } = await leaveWhilePaying();
+
+      melt.reject(new Error("mint said no"));
+      await pay;
+
+      expect(told("onPaymentFailed")).toEqual([
+        expect.objectContaining({ previewId: left, variant: "melt", amount: 200 }),
+      ]);
+      expect(told("onPaymentFailed")[0]).not.toHaveProperty("outcomeUnknown");
+      expect(tm.handled("chooseFallbackOption")).toBe(0);
+      expect(tm.handled("error")).toBe(0);
+      await newerIsUntouched();
+    });
   });
 });
 
@@ -801,6 +907,89 @@ describe("Pay on a payment request", () => {
     expect(await first).toEqual({ kind: "ignored" });
     expect(tm.machine.getStep()).toBe("idle");
     expect(await isFree(tm.machine)).toBe(true);
+  });
+
+  // As for a melt: the left payment's link and notifications still reach the
+  // host. Its caller, a screen that is gone, still resolves `ignored`.
+  describe("a send that ends after a reset", () => {
+    async function leaveWhileSending() {
+      const sent = deferred<{ historyEntry: string; rolledBack?: boolean; errorMessage?: string }>();
+      const links: unknown[] = [];
+      const tm = build({
+        operations: { executePaymentRequest: () => sent.promise },
+        direct: { linkTransaction: (link) => void links.push(link) },
+      });
+      await toPaymentRequest(tm.machine);
+      const request = (tm.handlerCalls.at(-1)!.data as { paymentRequest: string }).paymentRequest;
+      const first = tm.machine.confirmPaymentRequest();
+      const told = (key: string) =>
+        tm.notificationCalls.filter((c) => c.key === key).map((c) => c.data);
+      const left = (told("onPaymentProcessing")[0] as { previewId: string }).previewId;
+      tm.machine.reset();
+      await tm.machine.execute(INPUTS.lightningAddress);
+      const newerIsUntouched = async () => {
+        expect(await first).toEqual({ kind: "ignored" });
+        expect(tm.machine.getContext().rawInput).toBe(INPUTS.lightningAddress);
+        expect(tm.handled("error")).toBe(0);
+        expect(tm.handled("chooseFallbackOption")).toBe(0);
+        expect(isExecuting(tm.machine)).toBe(false);
+        expect(await isFree(tm.machine)).toBe(true);
+      };
+      return { tm, sent, left, request, links, told, newerIsUntouched };
+    }
+
+    it("links a delivered payment to its request and tells the host", async () => {
+      const { sent, left, request, links, told, newerIsUntouched } = await leaveWhileSending();
+
+      sent.resolve({
+        historyEntry: JSON.stringify({ id: "pr-1", type: "send", state: "pending" }),
+      });
+      await newerIsUntouched();
+
+      // The request as the left preview showed it.
+      expect(links).toEqual([{ scannedInput: request, transactionId: "pr-1" }]);
+      expect(told("onPaymentConfirmed")).toEqual([
+        expect.objectContaining({ previewId: left, variant: "paymentRequest" }),
+      ]);
+      expect(told("onTransactionCreated")).toEqual([
+        expect.objectContaining({
+          transactionId: "pr-1",
+          rawInput: INPUTS.paymentRequestBasic,
+        }),
+      ]);
+    });
+
+    it("says ecash that left and was not taken back may still be claimed", async () => {
+      const { sent, left, told, newerIsUntouched } = await leaveWhileSending();
+
+      sent.reject(new PaymentRequestUndeliveredError("op-9", new Error("relay down")));
+      await newerIsUntouched();
+
+      expect(told("onPaymentFailed")).toEqual([
+        expect.objectContaining({
+          previewId: left,
+          variant: "paymentRequest",
+          outcomeUnknown: true,
+          message: "relay down",
+        }),
+      ]);
+    });
+
+    it("says a send that was taken back was returned", async () => {
+      const { sent, left, told, newerIsUntouched } = await leaveWhileSending();
+
+      sent.resolve({
+        historyEntry: JSON.stringify({ id: "pr-1", type: "send", state: "rolledBack" }),
+        rolledBack: true,
+        errorMessage: "relay refused",
+      });
+      await newerIsUntouched();
+
+      expect(told("onPaymentFailed")).toEqual([
+        expect.objectContaining({ previewId: left, variant: "paymentRequest", rolledBack: true }),
+      ]);
+      expect(told("onPaymentConfirmed")).toEqual([]);
+    });
   });
 
   // As for a melt, a link that throws after delivery is logged: the caller

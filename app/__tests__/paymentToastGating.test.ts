@@ -10,12 +10,17 @@
  */
 
 import { createPaymentMachine } from 'wallet';
+import { registerActiveAccount } from '@/shared/lib/account/accountRegistry';
+import { useScanHistoryStore } from '@/shared/stores/profile/scanHistoryStore';
 
 import { createSovranNotifications } from '@/features/send/lib/sovranPaymentConfig';
 import { ERROR_COPY } from '@/shared/lib/errors/catalog';
 import { paymentLog } from '@/shared/lib/logger';
 import { paramPopup, staticPopup } from '@/shared/lib/popup';
-import { setTransactionAnnotation } from '@/shared/stores/profile/transactionAnnotationStore';
+import {
+  setTransactionAnnotation,
+  transactionAnnotationAdapter,
+} from '@/shared/stores/profile/transactionAnnotationStore';
 import { paymentToasts, toastKey } from '@/shared/stores/runtime/paymentStatusStore';
 
 jest.mock('expo-router', () => ({
@@ -34,6 +39,7 @@ jest.mock('@/features/bitchat/lib/profileScope', () => ({
 }));
 jest.mock('@/shared/lib/logger', () => ({
   paymentLog: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  storeLog: { info: jest.fn(), debug: jest.fn(), warn: jest.fn() },
   mintUrlLogFields: jest.fn(() => ({ mintHost: 'mint.example', mintHash: 'mock-hash' })),
 }));
 jest.mock('@/shared/lib/id', () => jest.requireActual('@/shared/lib/id'));
@@ -44,11 +50,17 @@ jest.mock('@/shared/lib/nfc', () => ({
   NfcError: class NfcError extends Error {},
   isUserCancelError: jest.fn(() => false),
 }));
-jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
-  setTransactionAnnotation: jest.fn(),
-  linkTransactionAnnotation: jest.fn(),
-  setDistributionAnnotation: jest.fn(),
+jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
+  createProfileScopedStorage: () => ({
+    getItem: async () => null,
+    setItem: async () => {},
+    removeItem: async () => {},
+  }),
 }));
+jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => {
+  const actual = jest.requireActual('@/shared/stores/profile/transactionAnnotationStore');
+  return { ...actual, setTransactionAnnotation: jest.fn(actual.setTransactionAnnotation) };
+});
 jest.mock('@/shared/lib/popup', () => ({
   copyPopup: jest.fn(),
   copyTokenAsEmoji: jest.fn(),
@@ -81,9 +93,6 @@ jest.mock('@/shared/stores/profile/npcMintStore', () => ({
 jest.mock('@/shared/lib/cashu/npc', () => ({ getNpcAddress: jest.fn() }));
 jest.mock('@/shared/stores/global/settingsStore', () => ({
   useSettingsStore: { getState: jest.fn(() => ({})) },
-}));
-jest.mock('@/shared/stores/profile/scanHistoryStore', () => ({
-  useScanHistoryStore: { getState: jest.fn(() => ({})) },
 }));
 jest.mock('@/shared/stores/profile/sendReachabilityStore', () => ({
   useSendReachabilityStore: {
@@ -571,5 +580,109 @@ describe('a payment request whose token is handed over', () => {
       phase: 'handed-off',
       content: { variant: 'payment-request', target: { type: 'send', operationId: 'op-1' } },
     });
+  });
+});
+
+describe('payment attribution when confirmations finish late', () => {
+  const raw = 'person@example.org';
+  function machineForDelivery() {
+    const target = { localPreviewId: '', mintUrl: BASE.mintUrl, quoteIds: [] };
+    const pending: ((value: { historyEntry: string }) => void)[] = [];
+    const operation = () =>
+      new Promise<{ historyEntry: string }>((resolve) => pending.push(resolve));
+    const machine = createPaymentMachine({
+      handlers: {
+        navigateToMeltPreview: (data) => {
+          target.localPreviewId = data.localPreviewId;
+        },
+      },
+      notifications: createSovranNotifications(),
+      getContext: () => ({
+        trustedMintUrls: [BASE.mintUrl],
+        mintBalances: { [BASE.mintUrl]: 1000 },
+        proofAmounts: {},
+        mintMethodCapabilities: {
+          [BASE.mintUrl]: {
+            mint: {},
+            melt: { bolt11: { method: 'bolt11', unit: 'sat', supported: true, disabled: false } },
+          },
+        },
+      }),
+      getUnit: () => 'sat',
+      scanSources: {},
+      operations: {
+        executeSend: async () => ({ historyEntry: '' }),
+        executeMintQuote: async () => ({ historyEntry: '' }),
+        buildMintListItems: async () => [],
+        executeMelt: operation,
+        executePaymentRequest: operation,
+      },
+    });
+    return { machine, target, pending };
+  }
+
+  it('links a repeated address to its latest scan and gives each payment its own method', async () => {
+    useScanHistoryStore.setState({ entries: [] });
+    const { machine, target, pending } = machineForDelivery();
+    const scan = async (source: string) => {
+      machine.reset();
+      await machine.scan!(raw, { source });
+      await machine.enterAmount({ value: 200, unit: 'sat' }, BASE.mintUrl);
+    };
+    await scan('qr');
+    expect(machine.getStep()).toBe('navigateToMeltPreview');
+    expect(machine.canConfirmMelt(target)).toBe(true);
+    const first = machine.confirmMelt(target);
+    expect(pending).toHaveLength(1);
+    await scan('clipboard');
+    expect(machine.getStep()).toBe('navigateToMeltPreview');
+    const second = machine.confirmMelt(target);
+    pending[1]({ historyEntry: JSON.stringify({ id: 'second', type: 'melt' }) });
+    await second;
+    pending[0]({ historyEntry: JSON.stringify({ id: 'first', type: 'melt' }) });
+    await first;
+    expect(useScanHistoryStore.getState().entries).toMatchObject([
+      { source: 'paste', transactionId: 'second' },
+    ]);
+    expect(transactionAnnotationAdapter.get('id:first')).toMatchObject({ scanMethod: 'qr' });
+    expect(transactionAnnotationAdapter.get('id:second')).toMatchObject({ scanMethod: 'paste' });
+  });
+
+  it('keeps a delayed delivery out of the newly active profile', async () => {
+    let account: string | undefined;
+    registerActiveAccount(() => account);
+    try {
+      const { machine, pending } = machineForDelivery();
+      account = 'first';
+      await machine.execute(PAYMENT_REQUEST, { reset: true });
+      const paying = machine.confirmPaymentRequest();
+      account = 'second';
+      useScanHistoryStore.setState({ entries: [] });
+      const current = machineForDelivery();
+      await current.machine.scan!(PAYMENT_REQUEST, { source: 'clipboard' });
+      const currentPay = current.machine.confirmPaymentRequest();
+      const delivery = (id: string) => ({
+        historyEntry: JSON.stringify({
+          id,
+          type: 'send',
+          operationId: id,
+          metadata: { transportType: 'http', paymentRequest: PAYMENT_REQUEST },
+        }),
+      });
+      current.pending[0](delivery('current-delivery'));
+      await currentPay;
+      pending[0](delivery('old-delivery'));
+      await paying;
+      expect(transactionAnnotationAdapter.get('op:current-delivery')).toMatchObject({
+        paymentRequestRole: 'payer',
+      });
+      expect(useScanHistoryStore.getState().entries).toMatchObject([
+        { source: 'paste', transactionId: 'current-delivery' },
+      ]);
+      expect(transactionAnnotationAdapter.get('op:old-delivery')).toBeUndefined();
+      expect(transactionAnnotationAdapter.get('id:old-delivery')).toBeUndefined();
+    } finally {
+      registerActiveAccount(() => undefined);
+    }
   });
 });
