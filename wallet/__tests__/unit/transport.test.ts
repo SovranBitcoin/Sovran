@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getEncodedToken, Amount, type Proof } from "@cashu/cashu-ts";
+import { getEncodedToken, Amount, MintOperationError, type Proof } from "@cashu/cashu-ts";
 import {
   classifyMeshToken,
   meshTokenDedupeKey,
@@ -569,7 +569,257 @@ describe("createMeshRedeemOrchestrator", () => {
   });
 });
 
+// A drain cut short after the mint's swap leaves the entry `redeeming` with
+// the ecash already in the wallet. The next drain's receive is answered
+// "spent"; the wallet's own receive of those proofs says who spent it.
+describe("a drop the mint calls spent", () => {
+  const SECRETS = ["aa".repeat(16), "bb".repeat(16)];
+  const TOKEN = encode(SECRETS.map((secret) => proof(secret)));
+  const ARRIVED = 1_000;
+  const heldProofs = SECRETS.map((secret) => ({ secret }));
+  const receiveRow = (overrides: Record<string, unknown> = {}) => ({
+    id: "receive:op-own",
+    type: "receive",
+    state: "finalized",
+    createdAt: ARRIVED + 5,
+    mintUrl: `${MINT_URL}/`,
+    token: { mint: MINT_URL, proofs: heldProofs },
+    ...overrides,
+  });
+
+  function wallet(options: {
+    history?: unknown[];
+    inFlight?: unknown[];
+    refresh?: (id: string) => Promise<{ state: string }>;
+    readHistory?: (offset: number, limit: number) => Promise<unknown[]>;
+  }) {
+    const rows = options.history ?? [];
+    return {
+      mint: { isTrustedMint: async () => true },
+      ops: {
+        receive: {
+          listInFlight: vi.fn(async () => options.inFlight ?? []),
+          refresh: vi.fn(options.refresh ?? (async () => ({ state: "executing" }))),
+        },
+      },
+      history: {
+        getPaginatedHistory: vi.fn(
+          options.readHistory ??
+            (async (offset: number, limit: number) => rows.slice(offset, offset + limit)),
+        ),
+      },
+    };
+  }
+
+  function drainSpent(
+    manager: ReturnType<typeof wallet>,
+    queued: Partial<MeshRedeemEntry> = {},
+    error = new Error("Token already spent"),
+  ) {
+    const queue = createQueue({
+      h1: entry({ token: TOKEN, status: "redeeming", receivedAt: ARRIVED, ...queued }),
+    });
+    const onRedeemed = vi.fn();
+    const onFailed = vi.fn();
+    const orchestrator = createMeshRedeemOrchestrator({
+      getManager: () => manager as never,
+      queue: queue.port,
+      executeAutoRedeem: async () => {
+        throw error;
+      },
+      onRedeemed,
+      onFailed,
+    });
+    return orchestrator.drain().then(() => ({ queue, onRedeemed, onFailed }));
+  }
+
+  it("is recorded as received when this wallet's own receive holds its proofs", async () => {
+    const { queue, onRedeemed, onFailed } = await drainSpent(
+      wallet({ history: [receiveRow()] }),
+    );
+    expect(queue.statuses).toEqual([
+      ["h1", "redeeming"],
+      ["h1", "redeemed"],
+    ]);
+    expect(onRedeemed).toHaveBeenCalledWith(
+      "h1",
+      expect.objectContaining({ token: TOKEN }),
+      "receive:op-own",
+      true,
+    );
+    expect(onFailed).not.toHaveBeenCalled();
+  });
+
+  it("includes the arrival second when SQLite truncated the receive timestamp", async () => {
+    const { queue } = await drainSpent(
+      wallet({ history: [receiveRow({ createdAt: 1_000 })] }),
+      { receivedAt: 1_250 },
+    );
+    expect(queue.statuses).toContainEqual(["h1", "redeemed"]);
+  });
+
+  it("reconciles Cashu code 11001 when the mint localizes its message", async () => {
+    const { queue } = await drainSpent(
+      wallet({ history: [receiveRow()] }), {}, new MintOperationError(11001, "Déjà dépensé"),
+    );
+    expect(queue.statuses).toContainEqual(["h1", "redeemed"]);
+  });
+
+  it("finds that receive beyond the first page of history", async () => {
+    const newer = Array.from({ length: 250 }, (_, n) => ({
+      id: `send:${n}`,
+      type: "send",
+      state: "finalized",
+      createdAt: ARRIVED + 10,
+      mintUrl: MINT_URL,
+    }));
+    const { queue } = await drainSpent(wallet({ history: [...newer, receiveRow()] }));
+    expect(queue.statuses).toContainEqual(["h1", "redeemed"]);
+  });
+
+  it.each([
+    ["no receive of it is in this wallet", []],
+    ["the receive holds only some of its proofs", [receiveRow({ token: { proofs: heldProofs.slice(0, 1) } })]],
+    ["the receive holds a proof it does not", [receiveRow({ token: { proofs: [...heldProofs, { secret: "cc" }] } })]],
+    ["the receive was at another mint", [receiveRow({ mintUrl: "https://other.test" })]],
+    ["the receive did not finish", [receiveRow({ state: "rolled_back", token: undefined })]],
+    ["the proofs left this wallet in a send", [receiveRow({ type: "send" })]],
+    ["the receive is older than the drop", [receiveRow({ createdAt: ARRIVED - 1 })]],
+  ])("stays spent when %s", async (_label, history) => {
+    const { queue, onRedeemed, onFailed } = await drainSpent(wallet({ history }));
+    expect(queue.statuses).toEqual([
+      ["h1", "redeeming"],
+      ["h1", "spent"],
+    ]);
+    expect(onRedeemed).not.toHaveBeenCalled();
+    expect(onFailed).toHaveBeenCalledWith("h1", expect.anything(), "spent", "Token already spent");
+  });
+
+  it("stops reading history at the time the drop arrived", async () => {
+    const manager = wallet({
+      history: [
+        ...Array.from({ length: 100 }, () => receiveRow({ id: "receive:other", createdAt: ARRIVED - 1, token: { proofs: [] } })),
+        receiveRow(),
+      ],
+    });
+    await drainSpent(manager);
+    expect(manager.history.getPaginatedHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets Coco finish a receive of it that is still in flight, and records it received", async () => {
+    const manager = wallet({
+      inFlight: [{ id: "op-own", state: "executing", mintUrl: MINT_URL, inputProofs: heldProofs }],
+      refresh: async () => ({ state: "finalized" }),
+    });
+    const { queue, onRedeemed } = await drainSpent(manager);
+    expect(manager.ops.receive.refresh).toHaveBeenCalledWith("op-own");
+    expect(queue.statuses).toContainEqual(["h1", "redeemed"]);
+    expect(onRedeemed).toHaveBeenCalledWith("h1", expect.anything(), "receive:op-own", true);
+  });
+
+  it.each([
+    [
+      "Coco has not finished its own receive of it",
+      wallet({
+        inFlight: [{ id: "op-own", state: "executing", mintUrl: MINT_URL, inputProofs: heldProofs }],
+      }),
+    ],
+    [
+      "the wallet's history cannot be read",
+      wallet({
+        readHistory: async () => {
+          throw new Error("database is locked");
+        },
+      }),
+    ],
+  ])("is asked about again later, not called spent, while %s", async (_label, manager) => {
+    const { queue, onRedeemed, onFailed } = await drainSpent(manager);
+    expect(queue.statuses).toEqual([["h1", "redeeming"]]);
+    expect(queue.retries).toEqual(["h1"]);
+    expect(onRedeemed).not.toHaveBeenCalled();
+    expect(onFailed).toHaveBeenCalledWith("h1", expect.anything(), "retrying", "Token already spent");
+  });
+
+  it("stays spent when its own receive in flight turns out rolled back", async () => {
+    const { queue } = await drainSpent(
+      wallet({
+        inFlight: [{ id: "op-own", state: "executing", mintUrl: MINT_URL, inputProofs: heldProofs }],
+        refresh: async () => ({ state: "rolled_back" }),
+      }),
+    );
+    expect(queue.statuses).toContainEqual(["h1", "spent"]);
+  });
+
+  it("is recorded as received after a profile switch cut its receive short", async () => {
+    const history: unknown[] = [];
+    const manager = wallet({ history });
+    const other = wallet({});
+    let current: unknown = manager;
+    const saved = { h1: entry({ token: TOKEN, receivedAt: ARRIVED }) };
+    const queue = createQueue(saved);
+    queue.port.markStatus = (hash, status) => {
+      queue.statuses.push([hash, status]);
+      saved.h1 = { ...saved.h1, status: status as MeshRedeemEntry["status"] };
+      return true;
+    };
+    let swapped = false;
+    const onRedeemed = vi.fn();
+    const orchestrator = createMeshRedeemOrchestrator({
+      getManager: () => current as never,
+      queue: queue.port,
+      executeAutoRedeem: async () => {
+        if (swapped) throw new Error("Token already spent");
+        swapped = true;
+        history.push(receiveRow());
+        // The person switches profile while the mint's swap is settling.
+        current = other;
+        return { historyEntryId: "receive:op-own" };
+      },
+      onRedeemed,
+    });
+
+    await orchestrator.drain();
+    expect(saved.h1.status).toBe("redeeming");
+    expect(onRedeemed).not.toHaveBeenCalled();
+
+    current = manager;
+    await orchestrator.drain();
+    expect(saved.h1.status).toBe("redeemed");
+    expect(onRedeemed).toHaveBeenCalledWith("h1", expect.anything(), "receive:op-own", true);
+  });
+
+  it("does not record anything when the profile changes during the lookup", async () => {
+    const other = wallet({});
+    let current: unknown;
+    const manager = wallet({
+      readHistory: async () => {
+        current = other;
+        return [receiveRow()];
+      },
+    });
+    current = manager;
+    const queue = createQueue({
+      h1: entry({ token: TOKEN, status: "redeeming", receivedAt: ARRIVED }),
+    });
+    const onRedeemed = vi.fn();
+    await createMeshRedeemOrchestrator({
+      getManager: () => current as never,
+      queue: queue.port,
+      executeAutoRedeem: async () => {
+        throw new Error("Token already spent");
+      },
+      onRedeemed,
+    }).drain();
+    expect(queue.statuses).toEqual([["h1", "redeeming"]]);
+    expect(onRedeemed).not.toHaveBeenCalled();
+  });
+});
+
 describe("classifyMeshRedeemError", () => {
+  it("uses a structured code before interpreting a legacy spent message", () => {
+    expect(classifyMeshRedeemError(new MintOperationError(11002, "Token already spent"))).not.toBe("spent");
+  });
+
   it("maps message patterns to kinds", () => {
     expect(classifyMeshRedeemError(new Error("Token already   spent"))).toBe(
       "spent",
