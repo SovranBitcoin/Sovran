@@ -746,7 +746,7 @@ type PaymentAttempt =
   | { kind: "running" }
   | { kind: "accepted" | "unconfirmed"; operationId: string; singleUse: boolean };
 
-function nostrBillCanRetryAfterRollback(operation: RolledBackSendOperation): boolean {
+function billCanRetryAfterRollback(operation: RolledBackSendOperation): boolean {
   const { token, reclaimData } = operation;
   if (token == null) return reclaimData == null; // Cancelled before token creation.
 
@@ -2106,12 +2106,7 @@ export function createDefaultOperations(
           // Read only. Coco's normal history refresh and reclaim own settlement.
           const operation = await mgr.ops.send.get(previous.operationId).catch(() => undefined);
           const state = operation?.state;
-          if (
-            operation?.state === "rolled_back" &&
-            (delivery.via === "nostr"
-              ? nostrBillCanRetryAfterRollback(operation)
-              : !operation.token || operation.reclaimData)
-          ) {
+          if (operation?.state === "rolled_back" && billCanRetryAfterRollback(operation)) {
             previous = undefined;
           } else if (previous.kind === "accepted" && !previous.singleUse && state === "pending") {
             previous = undefined;
