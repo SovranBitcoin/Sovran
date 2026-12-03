@@ -78,16 +78,12 @@ const mint = {
   quoteRequests: 0,
   /** While set, every request waits on it. */
   hold: null as Promise<void> | null,
+  /** When set, the mint answers every quote lookup under this quote id. */
+  answersAs: null as string | null,
 };
 
 function response(status: number, body: unknown) {
-  return {
-    ok: status < 400,
-    status,
-    headers: { get: () => null },
-    text: async () => JSON.stringify(body),
-    json: async () => body,
-  };
+  return new Response(JSON.stringify(body), { status });
 }
 
 async function mintHttp(url: unknown, init?: { body?: string }) {
@@ -125,7 +121,7 @@ async function mintHttp(url: unknown, init?: { body?: string }) {
     };
     if ('status' in answer) return response(answer.status, answer.body);
     return response(200, {
-      quote: quoteId,
+      quote: mint.answersAs ?? quoteId,
       request: 'lnbc1fixture',
       amount: 21,
       unit: 'sat',
@@ -206,6 +202,16 @@ function fakeCoco() {
     canRestoreOutputs: true,
     /** When set, the app dies right after the mint swaps: execute never returns normally. */
     killAfterSwap: null as null | (() => void),
+    /** Paid quotes this wallet was handed. Coco mints them itself; here `mintImported` does. */
+    imported: [] as string[],
+    mintImported() {
+      for (const quote of coco.imported) {
+        const answer = mint.quotes.get(quote);
+        if (!answer || 'status' in answer || answer.state !== 'PAID') continue;
+        mint.quotes.set(quote, { ...answer, state: 'ISSUED' });
+        coco.saved.push(21);
+      }
+    },
     listeners: [] as { event: string; listener: () => void }[],
     manager(): Manager {
       const fake = {
@@ -216,6 +222,19 @@ function fakeCoco() {
               const state = coco.stored.get(secret);
               return state ? [{ secret, state }] : [];
             }),
+        },
+        quotes: {
+          mint: {
+            import: async (input: {
+              mintUrl: string;
+              method: string;
+              quote: { quote: string };
+            }) => {
+              if (!coco.trusted.has(input.mintUrl)) throw new UnknownMintError(`not trusted`);
+              // Coco keeps one row per quote: a second hand-over changes nothing.
+              if (!coco.imported.includes(input.quote.quote)) coco.imported.push(input.quote.quote);
+            },
+          },
         },
         ops: {
           receive: {
@@ -315,7 +334,13 @@ const storeWrites = () =>
 
 beforeEach(async () => {
   mockDisk.clear();
-  Object.assign(mint, { reachable: true, stateRequests: 0, quoteRequests: 0, hold: null });
+  Object.assign(mint, {
+    reachable: true,
+    stateRequests: 0,
+    quoteRequests: 0,
+    hold: null,
+    answersAs: null,
+  });
   for (const set of [mint.spent, mint.pending, mint.invalid, mint.signed, mint.quotes]) set.clear();
   now = START;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
@@ -406,8 +431,8 @@ describe('reading the old row', () => {
       groups: [],
       skipped: 0,
       mintQuotes: [
-        { mintUrl: MINT, mintQuoteId: 'q0', amount: 5, unit: 'sat' },
-        { mintUrl: MINT, mintQuoteId: 'q1', amount: 21, unit: 'sat' },
+        { profilePubkeyHex: PUBKEY_0, mintUrl: MINT, mintQuoteId: 'q0', amount: 5, unit: 'sat' },
+        { profilePubkeyHex: PUBKEY_0, mintUrl: MINT, mintQuoteId: 'q1', amount: 21, unit: 'sat' },
       ],
     });
   });
@@ -962,25 +987,90 @@ describe('old Lightning invoices', () => {
     }
   };
 
-  it('keeps the row and records an invoice the mint holds paid and unminted', async () => {
+  it('hands a paid, unminted invoice to the wallet, and removes the row once the mint has issued it', async () => {
     mockDisk.set(ROW, rowWith('q1'));
     mint.quotes.set('q1', { state: 'PAID', expiry: 1 });
+    const coco = fakeCoco();
 
-    await launch(fakeCoco());
-    await launch(fakeCoco());
-
+    await launch(coco);
+    expect(coco.imported).toEqual(['q1']);
     expect(quotes()).toEqual([
       {
         mintUrl: MINT,
         amount: 21,
         unit: 'sat',
         status: 'paid-unclaimed',
-        attempts: 0,
-        nextAttemptAt: 0,
+        attempts: 1,
+        nextAttemptAt: START + HOUR_MS,
       },
     ]);
+    expect(mockDisk.get(ROW)).toBe(rowWith('q1'));
+
+    // The wallet mints it. The mint is not asked again until the wait is over.
+    coco.mintImported();
+    now += HOUR_MS - 1;
+    await launch(coco);
     expect(mint.quoteRequests).toBe(1);
     expect(mockDisk.get(ROW)).toBe(rowWith('q1'));
+
+    now += 1;
+    await launch(coco);
+    expect(mint.quoteRequests).toBe(2);
+    expect(quotes()).toMatchObject([{ status: 'nothing-to-claim' }]);
+    expect(coco.saved).toEqual([21]);
+    expect(mockDisk.has(ROW)).toBe(false);
+  });
+
+  it('leaves a paid invoice at a mint the wallet does not trust alone, and hands it over once the mint is trusted', async () => {
+    mockDisk.set(ROW, rowWith('q1'));
+    mint.quotes.set('q1', { state: 'PAID', expiry: 1 });
+    const coco = fakeCoco();
+    coco.trusted.clear();
+
+    await launch(coco);
+    now += 30 * 24 * HOUR_MS;
+    await launch(coco);
+
+    expect(coco.imported).toEqual([]);
+    expect(quotes()).toMatchObject([{ status: 'paid-unclaimed', attempts: 0, nextAttemptAt: 0 }]);
+    // Asked once, to learn it is paid; never again while the mint is not trusted.
+    expect(mint.quoteRequests).toBe(1);
+    expect(mockDisk.get(ROW)).toBe(rowWith('q1'));
+
+    coco.trusted.add(MINT);
+    await launch(coco);
+    expect(coco.imported).toEqual(['q1']);
+  });
+
+  it('stops asking about a paid invoice the mint never issues after five spaced attempts, and keeps the row', async () => {
+    mockDisk.set(ROW, rowWith('q1'));
+    mint.quotes.set('q1', { state: 'PAID', expiry: 1 });
+    const coco = fakeCoco();
+
+    for (const waitHours of [0, 1, 24, 72, 168]) {
+      now += waitHours * HOUR_MS;
+      await launch(coco);
+    }
+    expect(quotes()).toMatchObject([{ status: 'paid-unclaimed', attempts: 5 }]);
+    expect(mint.quoteRequests).toBe(5);
+
+    now += 365 * 24 * HOUR_MS;
+    await launch(coco);
+    expect(mint.quoteRequests).toBe(5);
+    expect(coco.imported).toEqual(['q1']);
+    expect(mockDisk.get(ROW)).toBe(rowWith('q1'));
+  });
+
+  it('never mints from an answer about another quote', async () => {
+    mockDisk.set(ROW, rowWith('q1'));
+    mint.quotes.set('q1', { state: 'PAID', expiry: 1 });
+    mint.answersAs = 'someone-elses-quote';
+    const coco = fakeCoco();
+
+    await launch(coco);
+
+    expect(coco.imported).toEqual([]);
+    expect(quotes()).toMatchObject([{ status: 'open', attempts: 1 }]);
   });
 
   it.each([

@@ -54,7 +54,7 @@ type ReadRow = Extract<LegacyEcashRead, { kind: 'read' }>;
  * Worked out from the profile list on every run, never from what an earlier
  * run stored, so a group cannot be left waiting for an account that is gone.
  */
-function targetAccount(group: LegacyEcashGroup): number {
+function targetAccount(group: Pick<LegacyEcashGroup, 'profilePubkeyHex'>): number {
   const { profiles } = useProfileStore.getState();
   const match = profiles.find((profile) => profile.pubkey === group.profilePubkeyHex);
   if (match) return match.accountIndex;
@@ -65,6 +65,16 @@ function walletPort(manager: Manager): LegacyClaimPorts['wallet'] {
   const receive = manager.ops.receive;
   return {
     isTrusted: (mintUrl) => manager.mint.isTrustedMint(normalizeMintUrl(mintUrl)),
+
+    // Coco's processor mints a paid quote it is given, now and on every later
+    // start, through its ordinary mint operation. It refuses an untrusted mint.
+    async importPaidQuote(mintUrl, quote) {
+      await manager.quotes.mint.import({
+        mintUrl: normalizeMintUrl(mintUrl),
+        method: 'bolt11',
+        quote,
+      });
+    },
 
     async heldSecrets(mintUrl, proofSecrets) {
       if (proofSecrets.length === 0) return new Set();
