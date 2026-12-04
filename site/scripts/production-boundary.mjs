@@ -4,8 +4,8 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const PUBLIC_ROUTES = {
-  '/': 'index.astro', '/download': 'download.astro', '/releases': 'releases.astro',
-  '/roadmap': 'roadmap.astro', '/faq': 'faq.astro', '/[legal]': '[legal].astro', '/404': '404.astro',
+  '/': 'index.astro', '/download': 'download.astro',
+  '/faq': 'faq.astro', '/[legal]': '[legal].astro', '/404': '404.astro',
   '/health': 'health.ts', '/build.json': 'build.json.ts', '/legal/documents.json': 'legal/documents.json.ts',
 };
 export const privateRoute = path => /^\/(?:dev|screenshots|logos|social|mockups|scenes[^/]*|__artwork)(?:\/|$)/.test(path);

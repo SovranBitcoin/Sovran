@@ -27,9 +27,9 @@ server {
     proxy_set_header If-Range $http_if_range;
     proxy_hide_header Set-Cookie;
 
-    # Exact pages must win over the publisher's artifact namespace.
-    location = /releases { try_files /releases/index.html =404; }
-    location = /releases/ { try_files /releases/index.html =404; }
+    # Exact routes must win over the publisher's artifact namespace.
+    location = /releases { return 404; }
+    location = /releases/ { return 404; }
     location = /releases/channels.json {
         if ($artifact_origin = "") { return 503; }
         proxy_pass $artifact_origin$request_uri;

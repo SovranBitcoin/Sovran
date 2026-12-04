@@ -3,9 +3,9 @@ import Page from '../layouts/Page.astro';
 import Downloads from '../components/Downloads.astro';
 import { siteCopy } from '../../../copy/src/site';
 const { hero, proof } = siteCopy;
-// Exported by scripts/hero-image.mjs, cropped above the capture's tab bar.
+// Exported by scripts/hero-image.mjs at full iPhone aspect ratio.
 const phone = (format: string) => [600, 900].map(width => `/hero/wallet-${width}.${format} ${width}w`).join(', ');
-const sizes = '(min-width: 1100px) 388px, (min-width: 424px) 312px, 74vw';
+const sizes = '(min-width: 1100px) 292px, (min-width: 424px) 272px, 74vw';
 ---
 <Page>
   <!-- The FAQ moved to its own page; keep old /#faq links working. -->
@@ -16,20 +16,24 @@ const sizes = '(min-width: 1100px) 388px, (min-width: 424px) 312px, 74vw';
         <h1 id="hero-title">{hero.title}</h1>
         <p class="hero-text">{hero.text}</p>
         <div id="download" class="hero-download"><Downloads compact /></div>
-        <p class="hero-risk">{siteCopy.risk} <a href="/terms">Read the terms</a></p>
+        <p class="hero-risk">{siteCopy.risk} <a href="/terms">Terms</a></p>
+        <p class="hero-trust"><a href={proof.source.href} rel="noreferrer">{proof.source.label}</a><span aria-hidden="true"> · </span><a href={proof.grant.href} rel="noreferrer">{proof.grant.label}</a></p>
       </div>
       <div class="hero-phone">
         <div class="device">
-          <picture>
-            <source type="image/avif" srcset={phone('avif')} sizes={sizes} />
-            <source type="image/webp" srcset={phone('webp')} sizes={sizes} />
-            <img src="/hero/wallet-600.webp" width="600" height="1050" alt={hero.alt} fetchpriority="high" decoding="async" />
-          </picture>
+          <span class="device-btn device-btn-action" aria-hidden="true"></span>
+          <span class="device-btn device-btn-vol-up" aria-hidden="true"></span>
+          <span class="device-btn device-btn-vol-down" aria-hidden="true"></span>
+          <span class="device-btn device-btn-power" aria-hidden="true"></span>
+          <div class="device-screen">
+            <picture>
+              <source type="image/avif" srcset={phone('avif')} sizes={sizes} />
+              <source type="image/webp" srcset={phone('webp')} sizes={sizes} />
+              <img src="/hero/wallet-600.webp" width="600" height="1304" alt={hero.alt} fetchpriority="high" decoding="async" />
+            </picture>
+          </div>
         </div>
       </div>
     </div>
-  </section>
-  <section id="proof" class="proof" aria-label="Source and support">
-    <p class="wrap"><a href={proof.source.href} rel="noreferrer">{proof.source.label}</a><span aria-hidden="true"> · </span><a href={proof.grant.href} rel="noreferrer">{proof.grant.label}</a></p>
   </section>
 </Page>

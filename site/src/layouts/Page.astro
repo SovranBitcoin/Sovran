@@ -6,8 +6,8 @@ interface Props { title?: string; description?: string; noindex?: boolean }
 const { title = siteCopy.title, description = siteCopy.description, noindex = false } = Astro.props;
 const path = Astro.url.pathname.replace(/\/$/, '') || '/';
 const source = 'https://github.com/SovranBitcoin/Sovran';
-const header = [['/releases', 'Releases'], ['/roadmap', 'Roadmap'], ['/download', 'Download']];
-const footer = [['/download', 'Download'], ['/releases', 'Releases'], ['/roadmap', 'Roadmap'], ['/faq', 'FAQ'], ['/terms', 'Terms'], ['/privacy', 'Privacy']];
+const header = [['/faq', 'FAQ'], ['/download', 'Download']];
+const footer = [['/download', 'Download'], ['/faq', 'FAQ'], ['/terms', 'Terms'], ['/privacy', 'Privacy']];
 // Never advertise an old scene export after the screenshots or composition change.
 let socialImage;
 try {

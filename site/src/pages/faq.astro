@@ -10,6 +10,6 @@ import { siteCopy } from '../../../copy/src/site';
       <p>{item.answer}</p>
       {'links' in item && <p class="faq-links">{item.links.map(link => <a href={link.href}>{link.label}</a>)}</p>}
     </section>)}
-    <aside class="risk"><h2>Before adding money</h2><p>{siteCopy.risk}</p></aside>
+    <aside class="risk"><h2>Before adding money</h2><p>{siteCopy.risk} <a href="/terms">Terms</a></p></aside>
   </div>
 </Page>
