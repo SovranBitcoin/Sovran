@@ -76,7 +76,7 @@ test('HTML ships allowlisted download links ready on first load without a retry 
   }
   // The home page keeps primary links in compact form; the QR card stays on /download.
   expect(download).toContain('src="/downloads/download-qr.svg"');
-  expect(home).not.toContain('download-qr');
+  expect(home).not.toContain('download-qr.svg');
   expect(home).toContain('class="downloads downloads-compact"');
 });
 test('no bundled channel snapshot, media endpoint dependency, analytics, private env, or React', () => {
@@ -124,7 +124,11 @@ test('pages load only the two Mona Sans weights in use, as preloaded WOFF2', () 
   const preloads = [...html.matchAll(/<link rel="preload" href="([^"]+)" as="font" type="font\/woff2" crossorigin>/g)].map(match => match[1]);
   expect(preloads.sort()).toEqual(['/fonts/MonaSans/MonaSans-ExtraBold.woff2', '/fonts/MonaSans/MonaSans-Regular.woff2']);
   expect(readdirSync(new URL('dist/fonts/MonaSans/', site)).sort()).toEqual(['MonaSans-ExtraBold.woff2', 'MonaSans-Regular.woff2', 'OFL.txt']);
-  const css = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(match => read(`dist${match[1]}`)).join('');
+  const linkedCss = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(match => read(`dist${match[1]}`)).join('');
+  const inlineCss = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('');
+  expect(linkedCss).toBe('');
+  expect(inlineCss.length).toBeGreaterThan(1000);
+  const css = inlineCss + linkedCss;
   expect(css.match(/@font-face/g)).toHaveLength(2);
   expect(css).toContain('font-display:swap');
 });

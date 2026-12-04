@@ -7,7 +7,7 @@ export default defineConfig({
   site: 'https://sovran.money',
   output: 'static',
   trailingSlash: 'never',
-  build: { format: 'directory', inlineStylesheets: 'never' },
+  build: { format: 'directory', inlineStylesheets: 'always' },
   integrations: [productionBoundary(), { name: 'sovran-local-workbench', hooks: {
     'astro:config:setup': async ({ command, updateConfig }) => {
       if (command === 'dev') {
