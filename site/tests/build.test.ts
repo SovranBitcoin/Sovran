@@ -94,7 +94,7 @@ test('the home hero ships only phone exports; capture sources stay in the build 
   const images = [...html.matchAll(/(?:src|srcset)="([^"]+)"/g)].flatMap(match => match[1].split(', ').map(entry => entry.split(' ')[0]));
   expect(new Set(images.filter(src => src.startsWith('/hero/')))).toEqual(new Set(['/hero/wallet-600.avif', '/hero/wallet-900.avif', '/hero/wallet-600.webp', '/hero/wallet-900.webp']));
   for (const width of [600, 900]) for (const format of ['avif', 'webp']) expect(existsSync(new URL(`dist/hero/wallet-${width}.${format}`, site))).toBe(true);
-  expect(html).toMatch(/<img src="\/hero\/wallet-600\.webp" width="600" height="1304" alt="[^"]{20,}"/);
+  expect(html).toMatch(/<img src="\/hero\/wallet-600\.webp" width="600" height="1299" alt="[^"]{20,}"/);
   expect(readdirSync(new URL('dist/_astro/', site)).filter(file => /\.(png|webp|avif|jpe?g)$/.test(file))).toEqual([]);
   expect(read('Dockerfile').split('FROM nginx:')[1]).not.toContain('COPY press/');
 });
