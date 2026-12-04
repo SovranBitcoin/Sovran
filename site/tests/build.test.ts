@@ -52,30 +52,29 @@ test('all static routes and JSON revisions are built', () => {
   expect(JSON.parse(read('dist/build.json')).revisions.privacy).toMatch(/^[a-f0-9]{64}$/);
   expect(JSON.parse(read('dist/build.json')).analytics).toBe('withheld');
 });
-test('HTML starts with channels disabled and without store links', () => {
+test('HTML ships allowlisted download links ready on first load without a retry gate', () => {
   const home = read('dist/index.html');
   for (const channel of ['appStore', 'googlePlay']) expect(home).toContain(`data-channel="${channel}"`);
   for (const secondary of ['freedomStore', 'githubApk', 'zapstore']) expect(home).not.toContain(`data-channel="${secondary}"`);
   const download = read('dist/download/index.html');
   for (const channel of ['appStore', 'freedomStore', 'googlePlay', 'githubApk', 'zapstore']) expect(download).toContain(`data-channel="${channel}"`);
-  expect(download).toContain('Not verified');
   expect(download).toContain('aria-label="iOS downloads"');
   expect(download).toContain('aria-label="Android downloads"');
+  expect(download).toContain('Publisher fingerprints');
   for (const [html, expectedCount] of [[home, 2], [download, 5]] as const) {
-    expect(html).not.toMatch(/href="https:\/\/(apps\.apple|play\.google|zapstore|freedomstore)/);
     expect(html).not.toContain('http-equiv="refresh"');
+    expect(html).not.toContain('Checking availability');
+    expect(html).not.toContain('data-retry');
     const badges = [...html.matchAll(/<a\b[^>]*\bdata-action\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0]);
     expect(badges).toHaveLength(expectedCount);
     for (const badge of badges) {
-      expect(badge).not.toMatch(/\bhref=/);
-      expect(badge).toContain('aria-disabled="true"');
-      expect(badge).toContain('tabindex="-1"');
+      expect(badge).toMatch(/\bhref="https:\/\//);
+      expect(badge).not.toContain('aria-disabled="true"');
       expect(badge).toContain('<svg');
       expect(badge).not.toContain('className');
     }
-    expect(html).toContain('Checking availability...');
   }
-  // The home page keeps the live check in compact form; the QR card stays on /download.
+  // The home page keeps primary links in compact form; the QR card stays on /download.
   expect(download).toContain('src="/downloads/download-qr.svg"');
   expect(home).not.toContain('download-qr');
   expect(home).toContain('class="downloads downloads-compact"');

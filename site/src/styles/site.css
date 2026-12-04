@@ -154,9 +154,6 @@ nav { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .download-qr-card span { font-size: 13px; font-weight: 800; }
 .download-qr-card small { color: var(--faint); font-size: 11px; }
 .download-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 22px; }
-.download-status { margin: 0; color: var(--muted); font-size: 14px; }
-.downloads[data-state="ready"] .download-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.downloads [hidden] { display: none; }
 .download-more { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--soft); }
 .downloads-compact { gap: 8px; }
 .downloads-compact .download-options-layout { display: block; }

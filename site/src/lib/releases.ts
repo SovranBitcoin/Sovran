@@ -6,6 +6,27 @@ export type ReleaseAvailability = Record<ReleaseChannel, AvailableRelease | null
 export const channelLabels: Record<ReleaseChannel, string> = {
   appStore: 'App Store', freedomStore: 'Freedom Store', googlePlay: 'Google Play', githubApk: 'Android APK', zapstore: 'Zapstore',
 };
+export const defaultReleases: ReleaseAvailability = {
+  appStore: { version: '0.1.3', build: '176', url: 'https://apps.apple.com/app/id6499554529' },
+  freedomStore: { version: '0.1.3', build: '176', url: 'https://freedomstore.io' },
+  googlePlay: { version: '0.1.3', build: '24', url: 'https://play.google.com/store/apps/details?id=com.sovranbitcoin' },
+  githubApk: {
+    version: '0.1.3',
+    build: '24',
+    url: 'https://github.com/SovranBitcoin/Sovran/releases/download/v0.1.3/sovran-0.1.3.apk',
+    sha256: '2fca91015f0669685d808cae3a6caa274c4f15d1a2acad3893188b1ca758a941',
+    certificateSha256: 'b598befca67352eff6a0333e9a963c76db42bd3d1c64920ebd8b5b84751e59af',
+    size: 247607844,
+  },
+  zapstore: {
+    version: '0.1.3',
+    build: '24',
+    url: 'https://zapstore.dev/apps/com.sovranbitcoin',
+    sha256: '2fca91015f0669685d808cae3a6caa274c4f15d1a2acad3893188b1ca758a941',
+    certificateSha256: 'b598befca67352eff6a0333e9a963c76db42bd3d1c64920ebd8b5b84751e59af',
+    size: 247607844,
+  },
+};
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

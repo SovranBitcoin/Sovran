@@ -21,11 +21,4 @@ export const siteCopy = {
     { question: 'Which phones can run it?', answer: 'Sovran has iOS and Android download options. Each store has its own release schedule, so versions and features may differ. The download page checks current availability before showing a link.', links: [{ label: 'See download options', href: '/download' }] },
   ],
   risk: 'Experimental Cashu ecash. Mints hold the backing bitcoin and can fail. Start small.',
-  downloads: {
-    loading: 'Checking availability...',
-    failure: 'Could not check availability. Try again.',
-    ready: 'Availability checked.',
-    unavailable: 'Not available',
-    retry: 'Retry',
-  },
 } as const;
