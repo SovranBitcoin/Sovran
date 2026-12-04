@@ -34,6 +34,9 @@ import { extractDomain, getMintDisplayName } from '@/shared/lib/url';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { Log, paymentLog } from '@/shared/lib/logger';
 
+/** Shown for a failed step whose failure came with no words: Retry and Skip never depend on them. */
+export const TRANSFER_FAILED = 'This transfer failed.';
+
 export type StepStatus =
   | 'pending'
   | 'creatingInvoice'
@@ -255,9 +258,9 @@ export const RebalanceStepRow: React.FC<RebalanceStepRowProps> = ({
             unit={unit}
           />
 
-          {isFailed && errorMessage && (
+          {isFailed && (
             <VStack gap={8} className="pb-3">
-              <TransferErrorBanner message={errorMessage} />
+              <TransferErrorBanner message={errorMessage || TRANSFER_FAILED} />
 
               {routeSuggestion?.status === 'searching' && (
                 <HStack align="center" gap={8} className="px-4">

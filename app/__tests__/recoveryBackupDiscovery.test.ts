@@ -8,6 +8,8 @@
  */
 import { mnemonicToSeedSync } from '@scure/bip39';
 import { ok } from 'neverthrow';
+import * as nip44 from 'nostr-tools/nip44';
+import { finalizeEvent } from 'nostr-tools/pure';
 
 import type { DiscoverMint, discoverMints } from '@/shared/lib/apiClient';
 import {
@@ -38,7 +40,72 @@ const audited = (urls: string[]) =>
   );
 
 const backupEvent = (mints: string[]) =>
-  encodeMintBackupEvent(deriveMintBackupKeys(seed()), { mints }, { createdAt: 10 });
+  encodeMintBackupEvent(deriveMintBackupKeys(seed()), { mints }, { createdAtSec: 10 });
+
+/** A backup as another wallet may write it: any list at all, with no limit of ours applied. */
+function looseBackupEvent(mints: unknown[]) {
+  const keys = deriveMintBackupKeys(seed());
+  return finalizeEvent(
+    {
+      kind: 30078,
+      created_at: 10,
+      tags: [['d', 'mint-list']],
+      content: nip44.v2.encrypt(
+        JSON.stringify({ mints }),
+        nip44.v2.utils.getConversationKey(keys.privateKey, keys.publicKeyHex)
+      ),
+    },
+    keys.privateKey
+  );
+}
+
+describe('a backup longer than recovery will search', () => {
+  const fromBackup = (mints: unknown[]) =>
+    discoverRecoveryMintUrls({
+      knownUrls: ['https://known.example'],
+      fetchMints: audited([]),
+      backup: { readSeed: async () => seed(), fetchEvents: async () => [looseBackupEvent(mints)] },
+    });
+
+  it('finds a mint listed after 200 addresses it cannot use', async () => {
+    // Plain http, a local host, an address with a port, the wallet's own mint, and repeats.
+    const unusable = Array.from(
+      { length: 250 },
+      (_, i) =>
+        [
+          `http://plain${i}.example`,
+          'https://localhost',
+          `https://ported${i}.example:3338`,
+          'https://known.example',
+          'https://twice.example',
+        ][i % 5]
+    );
+
+    await expect(fromBackup([...unusable, 'https://funded.example'])).resolves.toEqual([
+      'https://twice.example',
+      'https://funded.example',
+    ]);
+  });
+
+  it('does not let already known addresses use up backup admission slots', async () => {
+    const knownUrls = Array.from({ length: 205 }, (_, i) => `https://known${i}.example`);
+    const result = await discoverRecoveryMintUrls({
+      knownUrls,
+      fetchMints: audited([]),
+      backup: {
+        readSeed: async () => seed(),
+        fetchEvents: async () => [looseBackupEvent([...knownUrls, 'https://funded.example'])],
+      },
+    });
+    expect(result).toEqual(['https://funded.example']);
+  });
+
+  it('still searches no more than 100 of its mints, the first ones listed', async () => {
+    const mints = Array.from({ length: 250 }, (_, i) => `https://m${i}.example`);
+
+    await expect(fromBackup(mints)).resolves.toEqual(mints.slice(0, 100));
+  });
+});
 
 describe('discoverRecoveryMintUrls', () => {
   it('puts backed-up mints ahead of audited ones, without duplicates or known mints', async () => {

@@ -22,7 +22,8 @@ const COLLAPSE_HOLD_MS = COLLAPSE_DURATION_MS + 20;
 interface RollbackStore {
   inFlight: Set<string>;
   collapsing: Set<string>;
-  start: (operationId: string) => void;
+  /** False, changing nothing, when a take-back of it is already running. */
+  start: (operationId: string) => boolean;
   succeed: (operationId: string) => void;
   fail: (operationId: string) => void;
 }
@@ -47,7 +48,11 @@ export const useRollbackStore = create<RollbackStore>({
 })((set, get) => ({
   inFlight: new Set<string>(),
   collapsing: new Set<string>(),
-  start: (operationId) => set((s) => ({ inFlight: withValue(s.inFlight, operationId) })),
+  start: (operationId) => {
+    if (get().inFlight.has(operationId)) return false;
+    set((s) => ({ inFlight: withValue(s.inFlight, operationId) }));
+    return true;
+  },
   succeed: (operationId) => {
     set((s) => ({
       inFlight: without(s.inFlight, operationId),

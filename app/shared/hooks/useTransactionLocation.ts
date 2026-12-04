@@ -8,6 +8,7 @@
 
 import * as Location from 'expo-location';
 
+import { activeAccountKey } from '@/shared/lib/account/accountRegistry';
 import { log } from '@/shared/lib/logger';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import {
@@ -56,8 +57,14 @@ async function getLocationForTransaction(): Promise<TransactionCoordinates | nul
  * Combines capture + store so callers don't need to coordinate both steps.
  */
 export async function captureAndStoreLocation(transactionId: string): Promise<boolean> {
+  const account = activeAccountKey();
   const location = await getLocationForTransaction();
   if (!location) return false;
+  // The prompt and the fix can outlast a profile switch (the stores are the new
+  // profile's by then) or the person turning location stamping off.
+  if (activeAccountKey() !== account || !useSettingsStore.getState().sendLocationEnabled) {
+    return false;
+  }
 
   useTransactionLocationStore.getState().setTransactionLocation(transactionId, location);
   setTransactionAnnotation(`id:${transactionId}`, {

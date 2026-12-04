@@ -433,7 +433,6 @@ describe('runConfirmMeltEffect', () => {
       data: confirmMeltData,
       operation: executeMelt,
       context: sendContext,
-      isStale: () => false,
     });
 
     expect(result.isOk()).toBe(true);
@@ -497,7 +496,6 @@ describe('runConfirmMeltEffect', () => {
         throw new Error('Route not found');
       },
       context: sendContext,
-      isStale: () => false,
     });
 
     expect(result.isErr()).toBe(true);
@@ -506,21 +504,6 @@ describe('runConfirmMeltEffect', () => {
       kind: 'failed',
       cause: expect.any(Error),
     });
-  });
-
-  it('returns a stale result when executeMelt resolves after reset', async () => {
-    const result = await runConfirmMeltEffect({
-      data: confirmMeltData,
-      operation: async () => ({
-        historyEntry: meltHistoryEntry('late-melt-entry'),
-      }),
-      context: sendContext,
-      isStale: (op) => op === 'executeMelt',
-    });
-
-    expect(result.isOk()).toBe(true);
-    if (result.isErr()) return;
-    expect(result.value).toEqual({ kind: 'stale' });
   });
 });
 
@@ -534,7 +517,6 @@ describe('runConfirmPaymentRequestEffect', () => {
       data: confirmPaymentRequestData,
       operation: executePaymentRequest,
       context: sendContext,
-      isStale: () => false,
     });
 
     expect(result.isOk()).toBe(true);
@@ -590,7 +572,6 @@ describe('runConfirmPaymentRequestEffect', () => {
         errorMessage: 'Delivery failed',
       }),
       context: sendContext,
-      isStale: () => false,
     });
 
     expect(result.isOk()).toBe(true);
@@ -609,7 +590,6 @@ describe('runConfirmPaymentRequestEffect', () => {
         throw new Error('Transport down');
       },
       context: sendContext,
-      isStale: () => false,
     });
 
     expect(result.isErr()).toBe(true);
@@ -620,20 +600,6 @@ describe('runConfirmPaymentRequestEffect', () => {
     });
   });
 
-  it('returns a stale result when executePaymentRequest resolves after reset', async () => {
-    const result = await runConfirmPaymentRequestEffect({
-      data: confirmPaymentRequestData,
-      operation: async () => ({
-        historyEntry: paymentRequestHistoryEntry('late-payment-request-entry'),
-      }),
-      context: sendContext,
-      isStale: (op) => op === 'executePaymentRequest',
-    });
-
-    expect(result.isOk()).toBe(true);
-    if (result.isErr()) return;
-    expect(result.value).toEqual({ kind: 'stale' });
-  });
 });
 
 describe('runNfcWriteBackEffect', () => {

@@ -5,7 +5,7 @@
 // coco-core's `Manager` exposes a curated public API (`mint`, `wallet`,
 // `history`, `ops`, …) but several wallet flows still need access to fields
 // that the public surface marks `private`: `proofRepository`, `walletService`,
-// `meltOperationRepository`, and `mintOperationRepository`. Without a seam,
+// `meltOperationRepository`, and `transactionRunner`. Without a seam,
 // each caller writes its own `(manager as unknown as { … })` cast, and a
 // future coco rename silently breaks all of them.
 //
@@ -31,7 +31,10 @@ import {
   Manager,
   type CocoConfig,
   type CoreProof,
+  type CoreEvents,
+  type MintOperation,
 } from '@cashu/coco-core';
+import { getSecretsFromSerializedOutputData } from '@cashu/coco-core/adapter';
 import type { Wallet } from '@cashu/cashu-ts';
 import { getKeysetUnits, getMintKeysets } from 'wallet';
 import { cashuLog, initPhase, mintUrlLogFields } from '@/shared/lib/logger';
@@ -43,6 +46,7 @@ interface BackgroundOwner {
 }
 
 interface ManagerInternals {
+  eventBus: { emit<E extends keyof CoreEvents>(event: E, payload: CoreEvents[E]): Promise<void> };
   initPlugins(): Promise<void>;
   mintOperationWatcher?: BackgroundOwner;
   proofStateWatcher?: BackgroundOwner;
@@ -60,13 +64,46 @@ interface ManagerInternals {
   walletRestoreService: {
     restoreKeyset(mintUrl: string, wallet: Wallet, keysetId: string, unit?: string): Promise<void>;
   };
-  mintOperationRepository: {
-    delete(id: string): Promise<void>;
+  /** Coco makes every change to an operation in one of these, one at a time. */
+  transactionRunner: {
+    run<T>(
+      work: (tx: {
+        mintOperations: {
+          getById(id: string): Promise<MintOperation | null>;
+          delete(id: string): Promise<void>;
+        };
+        proofs: { getProofsBySecrets(mintUrl: string, secrets: string[]): Promise<CoreProof[]> };
+        /** The rebalance swap a mint operation or its quote belongs to, finished ones included. */
+        mintSwapOperations: {
+          getByChild(kind: 'mint', operationId: string): Promise<object | null>;
+          getByQuote(
+            kind: 'mint',
+            quote: { mintUrl: string; method: string; quoteId: string }
+          ): Promise<object | null>;
+        };
+      }) => Promise<T>
+    ): Promise<T>;
   };
 }
 
 function internals(manager: Manager): ManagerInternals {
   return manager as unknown as ManagerInternals;
+}
+
+// Automatic trust release must inspect proofs and update trust on the same SQLite handle.
+const sessionRepositories = new WeakMap<Manager, CocoConfig['repo']>();
+
+export function runTrustStorage(manager: Manager) {
+  const repo = sessionRepositories.get(manager);
+  if (!repo) throw new Error('Wallet repositories unavailable for trust cleanup');
+  return {
+    repo,
+    async notifyUntrusted(metadata: CoreEvents['mint:updated']) {
+      const { eventBus } = internals(manager);
+      await eventBus.emit('mint:untrusted', { mintUrl: metadata.mint.mintUrl });
+      await eventBus.emit('mint:updated', metadata);
+    },
+  };
 }
 
 /**
@@ -82,6 +119,7 @@ export async function openLocalCocoManager(config: CocoConfig): Promise<Manager>
   const manager = new LocalManager(config);
   try {
     await internals(manager).initPlugins();
+    sessionRepositories.set(manager, config.repo);
     return manager;
   } catch (error) {
     try {
@@ -199,17 +237,57 @@ export async function getWallet(manager: Manager, mintUrl: string, unit: string)
 }
 
 /**
- * Drop one mint operation, via the private MintOperationRepository.
+ * Drop one pending mint operation that can never mint, in one of Coco's own
+ * transactions. Returns whether it was dropped.
  *
- * Used by recovery flows to abandon mint ops whose deterministic outputs were
- * generated against a stale counter (NPC-sync race) and would loop forever.
- * Coco does not yet expose a public abandon API; revisit when it does.
+ * Recovery calls this after a restore. A wallet restored from its phrase
+ * counts its outputs from zero, so a receive prepared before the restore has
+ * caught up is built on outputs the mint signed long ago, and the mint
+ * refuses them. Left alone, Coco finds those outputs among the restored
+ * proofs, marks the operation finished and never mints the invoice it was
+ * for. Dropped, the invoice is minted by a new operation on fresh outputs
+ * (`restoredPendingMint.test.ts` pins both). Coco has no public way to abandon
+ * an operation; revisit when it does.
+ *
+ * An operation leads to money, so it is dropped only on evidence:
+ *
+ * - One of its outputs is already stored as a proof. A pending operation has
+ *   never sent its outputs, and a restore stores every signature the mint
+ *   gives back, so a stored output is one the mint signed for something else.
+ * - It is still pending. The caller picked it from a list read earlier, and
+ *   Coco may have started issuing it since; deleting it then would lose the
+ *   record of outputs the mint is signing.
+ * - It is not the receiving side of a rebalance swap, which only the swap may
+ *   touch (Coco's own writes refuse to, `assertOrdinaryChildWork`).
+ *
+ * All of it is read in the transaction that deletes, on the runner Coco moves
+ * an operation to executing through. Those run one at a time, so nothing
+ * changes in between.
  */
-export async function deleteMintOperation(manager: Manager, id: string): Promise<void> {
+export async function deleteMintOperation(manager: Manager, id: string): Promise<boolean> {
   cashuLog.info('cashu.manager_internals.mint_operation_delete.start', { id });
   try {
-    await internals(manager).mintOperationRepository.delete(id);
+    const kept = await internals(manager).transactionRunner.run(async (tx) => {
+      const operation = await tx.mintOperations.getById(id);
+      if (!operation) return 'missing';
+      if (operation.state !== 'pending') return operation.state;
+      const { mintUrl, method, quoteId } = operation;
+      const swap =
+        (await tx.mintSwapOperations.getByChild('mint', id)) ??
+        (await tx.mintSwapOperations.getByQuote('mint', { mintUrl, method, quoteId }));
+      if (swap) return 'swap-child';
+      const { keepSecrets, sendSecrets } = getSecretsFromSerializedOutputData(operation.outputData);
+      const stored = await tx.proofs.getProofsBySecrets(mintUrl, [...keepSecrets, ...sendSecrets]);
+      if (stored.length === 0) return 'no-stored-output';
+      await tx.mintOperations.delete(id);
+      return null;
+    });
+    if (kept !== null) {
+      cashuLog.info('cashu.manager_internals.mint_operation_delete.kept', { id, why: kept });
+      return false;
+    }
     cashuLog.info('cashu.manager_internals.mint_operation_delete.done', { id });
+    return true;
   } catch (error) {
     cashuLog.warn('cashu.manager_internals.mint_operation_delete.failed', {
       id,
@@ -319,10 +397,11 @@ const PROBE_COUNTER_WINDOW = 100;
  * building the outputs from the seed here rather than through `Wallet`.
  *
  * Read-only: `Wallet.restore` returns proofs without persisting. Only mints
- * that answer yes go on to a real restore.
+ * that answer yes go on to a real restore, which is what trusts them: asking
+ * never does, so a run that stops after probing has no trust to take back.
  */
 export async function probeMintForHistory(manager: Manager, mintUrl: string): Promise<boolean> {
-  const { keysets } = await manager.mint.addMint(mintUrl, { trusted: true });
+  const { keysets } = await manager.mint.addMint(mintUrl);
   for (const keyset of keysets) {
     if (!isRestorableKeysetId(keyset.id)) continue;
     const unit = (keyset.unit ?? 'sat').toLowerCase();

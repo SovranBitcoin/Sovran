@@ -52,8 +52,8 @@ A sender who locks ecash cannot take it back, as in 0.1.3.
 
 Cancelling a locked send that has left is refused by coco before any state
 changes, so the send stays pending and finalizes when the recipient claims it.
-The transaction list still offers cancel for any pending send, and for a locked
-one that tap fails and changes nothing; it did the same in 0.1.3.
+The transaction list offers cancel by the same rule as the send's own screen, so a
+locked send that has left shows none; 0.1.3 offered it, and the tap failed and changed nothing.
 
 The timed-lock code and its tests stay. Those tests switch the gate on, so the
 behaviour remains specified. `wallet/__tests__/unit/reclaim-gate.test.ts` and

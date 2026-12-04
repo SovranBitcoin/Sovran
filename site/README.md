@@ -115,10 +115,9 @@ those notices.
 
 ## Content And Downloads
 
-`copy/src/site.ts` owns plain homepage, FAQ, release and roadmap copy.
+`copy/src/site.ts` owns plain homepage, FAQ, and download copy.
 `copy/legal/documents.json` owns canonical policies; builds validate and publish
-their exact revisions. Roadmap items and source implementation do not establish
-store availability. Releases remain dated, newest-first, with source links.
+their exact revisions. Source implementation does not establish store availability.
 
 `scripts/site-brand.mjs` derives the site mark and download-QR logo from the same
 brand master used by the native app. Builds verify it with `--check`. The

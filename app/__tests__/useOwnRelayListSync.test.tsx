@@ -53,6 +53,8 @@ const mockAppStateListeners = new Set<(state: string) => void>();
 let mockOffline = false;
 /** The active account, whose key the signer holds. */
 let mockActive = 'a1'.repeat(32);
+/** How the active account was made: from the recovery phrase, or from an imported key. */
+let mockSource: 'derived' | 'imported' | undefined;
 const mockProfileListeners = new Set<() => void>();
 let mockClient: FakeClient;
 
@@ -103,8 +105,11 @@ jest.mock('react-native-web/dist/exports/AppState', () => ({
     },
   },
 }));
-jest.mock('@/shared/stores/global/profileStore', () =>
-  jest
+jest.mock('@/shared/stores/global/profileStore', () => ({
+  useProfileStore: {
+    getState: () => ({ profiles: [{ pubkey: mockActive, source: mockSource }] }),
+  },
+  ...jest
     .requireActual<typeof import('./helpers/profileStoreMock')>('./helpers/profileStoreMock')
     .activeAccountReaders(
       () => ({ getActiveProfile: () => ({ pubkey: mockActive }) }),
@@ -113,8 +118,8 @@ jest.mock('@/shared/stores/global/profileStore', () =>
         mockProfileListeners.add(notify);
         return () => mockProfileListeners.delete(notify);
       }
-    )
-);
+    ),
+}));
 jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
   createProfileScopedStorage: () => ({
     getItem: async () => null,
@@ -191,6 +196,7 @@ beforeEach(() => {
   mockAsked.length = 0;
   mockGate = () => Promise.resolve();
   mockActive = A;
+  mockSource = undefined;
   const signer = fakeSigner(A);
   Object.defineProperty(signer, 'pubkey', { get: () => mockActive });
   mockClient = fakeClient({ signer, subscribeRelay: mockSubscription });
@@ -392,6 +398,43 @@ describe('first-run publish of the default relays', () => {
     });
   });
 
+  it('never publishes the defaults by itself for an imported account', async () => {
+    // Its key was used in another app first, so its list may live on a relay never asked here.
+    mockSource = 'imported';
+    await mountAndWait(A);
+
+    expect(mockPublishEvent).not.toHaveBeenCalled();
+    // It runs on the defaults, with nothing recorded as published.
+    expect(store()).toMatchObject({ entries: [], hasPublished: false, source: 'default' });
+    expect(getKnownOwnWriteRelays(A)).toEqual([...DEFAULT_URLS]);
+    // Discovery is over: coming back to the app neither reads nor publishes again.
+    const reads = mockAsked.length;
+    await act(async () => {
+      for (const listener of mockAppStateListeners) listener('active');
+    });
+    expect(mockAsked).toHaveLength(reads);
+    expect(mockPublishEvent).not.toHaveBeenCalled();
+  });
+
+  it('publishes its defaults for an imported account once the person does so in Network settings', async () => {
+    mockSource = 'imported';
+    await mountAndWait(A);
+    await act(async () => {
+      const result = await beginRelayListEdit(mockClient, A);
+      if (result.isErr()) throw new Error(result.error.type);
+      try {
+        expect((await result.value.review(result.value.base).publish()).isOk()).toBe(true);
+      } finally {
+        result.value.dispose();
+      }
+    });
+    expect(mockPublishEvent).toHaveBeenCalledTimes(1);
+    expect(mockPublishEvent.mock.calls[0][0].event.tags).toEqual(
+      DEFAULT_URLS.map((url) => ['r', url])
+    );
+    expect(store()).toMatchObject({ hasPublished: true, source: 'relay' });
+  });
+
   it('leaves an edit made before the first-run answer to the person to publish', async () => {
     const read = deferred();
     mockGate = () => read.promise;
@@ -399,8 +442,12 @@ describe('first-run publish of the default relays', () => {
     await act(async () => {
       jest.advanceTimersByTime(1_500);
     });
-    // The person adds a relay in Network settings while the read is out.
-    store().addRelay('wss://mine.example/', { read: true, write: true });
+    // A proposal of the person's own becomes the saved list while the read is out.
+    const mine = { url: 'wss://mine.example/', read: true, write: true };
+    useRelayListStore.setState({
+      entries: [...DEFAULT_URLS.map((url) => ({ url, read: true, write: true })), mine],
+      source: 'local',
+    });
     await act(async () => read.resolve());
 
     // Neither replaced by the defaults nor marked published: Network settings
@@ -409,13 +456,6 @@ describe('first-run publish of the default relays', () => {
     expect(store()).toMatchObject({ source: 'local', hasPublished: false });
     expect(store().entries.map((e) => e.url)).toEqual([...DEFAULT_URLS, 'wss://mine.example/']);
     expect(getKnownOwnWriteRelays(A)).toBeNull();
-  });
-
-  it('after the first-run publish, adding one relay keeps the defaults', async () => {
-    await mountAndWait(A);
-    store().addRelay('wss://mine.example/', { read: true, write: true });
-
-    expect(store().entries.map((e) => e.url)).toEqual([...DEFAULT_URLS, 'wss://mine.example/']);
   });
 
   it('does not publish again once a list was published', async () => {
@@ -435,6 +475,54 @@ describe('first-run publish of the default relays', () => {
     await mountAndWait(A);
     expect(mockPublishEvent).toHaveBeenCalledTimes(2);
     expect(store().hasPublished).toBe(true);
+  });
+});
+
+describe('retrying within the session', () => {
+  it('tries the first-run publish again on the next trigger when no relay accepted it', async () => {
+    mockPublishEvent.mockReturnValueOnce(errAsync({ type: 'no-relay-accepted' }));
+    const view = await mountAndWait(A);
+    expect(store().hasPublished).toBe(false);
+
+    await act(async () => {
+      for (const listener of mockAppStateListeners) listener('active');
+    });
+
+    expect(mockPublishEvent).toHaveBeenCalledTimes(2);
+    expect(store().hasPublished).toBe(true);
+    view.unmount();
+  });
+
+  it('reads once the store finishes loading after the first attempt found it unloaded', async () => {
+    const hydrated = jest.spyOn(useRelayListStore.persist, 'hasHydrated').mockReturnValue(false);
+    const view = await mountAndWait(A);
+    expect(mockAsked).toHaveLength(0);
+
+    hydrated.mockRestore();
+    await act(async () => {
+      await useRelayListStore.persist.rehydrate();
+    });
+
+    expect(mockAsked.length).toBeGreaterThan(0);
+    expect(getKnownOwnWriteRelays(A)).toEqual([...DEFAULT_URLS]);
+    view.unmount();
+  });
+
+  it('does not count discovery from an earlier client as this attempt succeeding when the read throws', async () => {
+    useRelayListStore.setState({ discoveredFor: A });
+    mockRelays.set(DAMUS, { events: [REMOTE()] });
+    mockSeedPool.mockImplementationOnce(() => {
+      throw new Error('pool gone');
+    });
+    const view = await mountAndWait(A);
+    const asked = mockAsked.length;
+
+    await act(async () => {
+      for (const listener of mockAppStateListeners) listener('active');
+    });
+
+    expect(mockAsked.length).toBeGreaterThan(asked);
+    view.unmount();
   });
 });
 
@@ -638,8 +726,11 @@ it('reads and publishes to a learned old write relay removed before its first qu
   const view = await mountAndWait(A);
   expect(mockAsked.flatMap((read) => read.relays)).not.toContain(old);
   expect(store().entries.map((entry) => entry.url)).toEqual([old]);
-  store().removeRelay(old);
-  store().addRelay(next, { read: true, write: true });
+  // A proposal saved by an older release that drops the learned relay.
+  useRelayListStore.setState({
+    entries: [{ url: next, read: true, write: true }],
+    source: 'local',
+  });
   await act(async () => {
     const result = await beginRelayListEdit(mockClient, A);
     if (result.isErr()) throw new Error(result.error.type);

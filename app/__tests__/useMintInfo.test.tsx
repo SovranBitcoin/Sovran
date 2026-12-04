@@ -15,10 +15,18 @@ import { useMintInfo } from '@/shared/hooks/useMintInfo';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const pending = new Map<string, (info: GetInfoResponse) => void>();
-const mockGetMintInfo = (url: string) =>
-  new Promise<GetInfoResponse>((resolve) => {
-    pending.set(url, resolve);
-  });
+const failing = new Map<string, (error: Error) => void>();
+const mockGetMintInfo = jest.fn(
+  (url: string) =>
+    new Promise<GetInfoResponse>((resolve, reject) => {
+      pending.set(url, resolve);
+      failing.set(url, reject);
+    })
+);
+let mockIsOffline = false;
+jest.mock('@/runtime/connectivity', () => ({
+  useOfflineStatus: () => ({ isOffline: mockIsOffline }),
+}));
 
 jest.mock('@/features/mint/hooks/useMintManagement', () => ({
   useMintManagement: () => ({ mints: [], getMintInfo: mockGetMintInfo }),
@@ -59,6 +67,33 @@ describe('useMintInfo', () => {
 
     await act(async () => pending.get(MINT_B)?.(info('Mint B')));
     expect(seen).toEqual(info('Mint B'));
+    act(() => renderer.unmount());
+  });
+
+  // A fetch that failed with no network is asked again when the network is
+  // back, on the same mounted screen: the mint's name is not lost until remount.
+  it('asks again when the network returns after a failed fetch', async () => {
+    const MINT = 'https://c.example';
+    let seen: GetInfoResponse | null = null;
+    function Probe() {
+      seen = useMintInfo(MINT);
+      return null;
+    }
+    mockIsOffline = true;
+    mockGetMintInfo.mockClear();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Probe />);
+    });
+    await act(async () => failing.get(MINT)?.(new Error('Network request failed')));
+    expect(seen).toBeNull();
+    expect(mockGetMintInfo).toHaveBeenCalledTimes(1);
+
+    mockIsOffline = false;
+    await act(async () => renderer.update(<Probe />));
+    expect(mockGetMintInfo).toHaveBeenCalledTimes(2);
+    await act(async () => pending.get(MINT)?.(info('Mint C')));
+    expect(seen).toEqual(info('Mint C'));
     act(() => renderer.unmount());
   });
 });

@@ -21,8 +21,12 @@ export function insertStepsAfter<T extends RebalanceTransfer>(
 
 /**
  * One transfer per hop of `chainPath`, each a copy of `baseStep` between two
- * neighbouring mints. Ids are `makeId('<idPrefix>-<hop index>')`: swap history
- * refers to legs by these ids, so the scheme must not change.
+ * neighbouring mints, without its debit cap and exact amount: those bound the
+ * whole transfer, and every hop pays fees of its own. A hop is direct only:
+ * the route is the one that was picked, so a hop Lightning cannot route fails
+ * instead of being sent through mints nobody picked, past the hop and fee
+ * limits. Ids are `makeId('<idPrefix>-<hop index>')`: swap history refers to
+ * legs by these ids, so the scheme must not change.
  */
 export function createChainSteps<T extends RebalanceTransfer>({
   baseStep,
@@ -39,7 +43,7 @@ export function createChainSteps<T extends RebalanceTransfer>({
 }): T[] {
   const steps: T[] = [];
   for (let index = 0; index < chainPath.length - 1; index++) {
-    steps.push({
+    const hop: T = {
       ...baseStep,
       id: makeId(`${idPrefix}-${index}`),
       fromMintUrl: chainPath[index],
@@ -47,7 +51,11 @@ export function createChainSteps<T extends RebalanceTransfer>({
       chainId,
       chainPath: [...chainPath],
       chainHopIndex: index,
-    });
+      directOnly: true,
+    };
+    delete hop.sourceDebitCap;
+    delete hop.exactAmount;
+    steps.push(hop);
   }
   return steps;
 }

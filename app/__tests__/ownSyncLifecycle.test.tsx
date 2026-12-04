@@ -21,6 +21,7 @@ import { err, ok } from 'neverthrow';
 
 import { useFollowSync } from '@/shared/lib/nostr/ownsync/useFollowSync';
 import { useMuteListSync } from '@/shared/lib/nostr/ownsync/useMuteListSync';
+import { nostrLog } from '@/shared/lib/logger';
 import { useOwnSocialGraphSeed } from '@/shared/lib/nostr/ownsync/useOwnSocialGraphSeed';
 import { useNostrSocialStore } from '@/shared/stores/profile/nostrSocialStore';
 
@@ -295,6 +296,17 @@ describe('useMuteListSync', () => {
     expect(mockSyncMuteList.mock.calls.map(([, pubkey]) => pubkey)).toEqual([A, A, B]);
     expect(mockAppStateListeners.size).toBe(1);
     expect(mockHydrationListeners.size).toBe(1);
+  });
+
+  it('logs a failed restore', async () => {
+    const warn = jest.spyOn(nostrLog, 'warn').mockImplementation(() => undefined);
+    mockSyncMuteList.mockRejectedValueOnce(new Error('Mute-list read timed out'));
+    renderHook(() => useMuteListSync());
+    await act(async () => undefined);
+    expect(warn).toHaveBeenCalledWith('nostr.mute_list.sync_failed', {
+      error: 'Mute-list read timed out',
+    });
+    warn.mockRestore();
   });
 
   it('stops listening on unmount', async () => {

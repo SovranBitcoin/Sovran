@@ -29,6 +29,7 @@ import type { GetInfoResponse } from '@cashu/cashu-ts';
 import type { MintCatalogEntry } from 'wallet';
 
 import { projectMintMeta } from '@/features/mint/lib/auditInfo';
+import { dataResetGeneration } from '@/shared/lib/account/dataResetFence';
 import { fetchNostrProfile } from '@/shared/lib/apiClient';
 import { fetchMintReviews } from '@/shared/lib/nostr/fetchMintReviews';
 import { reviewAggregateOf } from '@/shared/lib/nostr/reviewAggregate';
@@ -39,6 +40,7 @@ import {
   type MintInfoForNostr,
 } from '@/shared/lib/nostr/extractMintNostrPubkey';
 import { useMintMetadataStore } from '@/shared/stores/global/mintMetadataStore';
+import { whenLoaded } from '@/shared/lib/persist/hydrationOutcome';
 
 type MintCatalogNetworkMode = 'cache-only' | 'cache-first' | 'network-first';
 
@@ -83,9 +85,19 @@ function readCachedEntry(mintUrl: string): { entry: MintCatalogEntry; info: unkn
   return { entry, info };
 }
 
+/**
+ * Whether the store has loaded: a write before that is saved over. Each writer
+ * then compares `dataResetGeneration()` in the same step as its write, with no
+ * await between, so Delete All cannot clear storage between check and write.
+ */
+function storeLoaded(): Promise<boolean> {
+  return whenLoaded(useMintMetadataStore, { orFailed: true, timeoutMs: 10_000 });
+}
+
 async function resolveNostrProfile(
   mintUrl: string,
   pubkey: string,
+  generation: number,
   signal?: AbortSignal
 ): Promise<{ followers: number | undefined; reputation: number | null } | undefined> {
   const store = useMintMetadataStore.getState();
@@ -116,7 +128,9 @@ async function resolveNostrProfile(
     (profile.value.followers !== undefined || typeof profile.value.score === 'number')
   ) {
     const { followers, score } = profile.value;
-    useMintMetadataStore.getState().setSocial(mintUrl, followers, score);
+    if ((await storeLoaded()) && dataResetGeneration() === generation) {
+      useMintMetadataStore.getState().setSocial(mintUrl, followers, score);
+    }
     log.info('mint.catalog.profile.fetch_success', {
       ...mintUrlLogFields(mintUrl),
       followers,
@@ -141,6 +155,7 @@ async function fetchEntry(
   cached: { entry: MintCatalogEntry; info: unknown },
   signal?: AbortSignal
 ): Promise<MintCatalogEntry> {
+  const generation = dataResetGeneration();
   log.debug('mint.catalog.entry.fetch_start', {
     ...mintUrlLogFields(mintUrl),
     hasCachedFields: hasCatalogFields(cached.entry),
@@ -178,13 +193,15 @@ async function fetchEntry(
       return null;
     });
     if (signal?.aborted) return cached.entry;
-    if (isMintInfoObject(info)) {
+    if (isMintInfoObject(info) && (await storeLoaded()) && dataResetGeneration() === generation) {
       useMintMetadataStore.getState().setIdentity(mintUrl, info as unknown as GetInfoResponse);
     }
   }
 
   if (reviewRes && reviewRes.isOk()) {
     const review = reviewRes.value;
+    // Weigh the answer against the saved aggregate, which exists only once loaded.
+    const loaded = await storeLoaded();
     const stored = useMintMetadataStore.getState().getCached(mintUrl);
     const aggregate = reviewAggregateOf(review, stored?.reviewCount, stored?.averageScore);
     if (aggregate.authoritative) {
@@ -196,9 +213,11 @@ async function fetchEntry(
       // guard let a stale snapshot outlive the source (audit F3). A fallback
       // tier may fill an unknown score while retaining the stored count.
       // Only the aggregate (score + count) is persisted — never the raw rows.
-      useMintMetadataStore
-        .getState()
-        .setReviewsAggregate(mintUrl, aggregate.score, aggregate.reviewCount);
+      if (loaded && dataResetGeneration() === generation) {
+        useMintMetadataStore
+          .getState()
+          .setReviewsAggregate(mintUrl, aggregate.score, aggregate.reviewCount);
+      }
     } else if (stored) {
       if (typeof stored.averageScore === 'number') entry.kymScore = stored.averageScore;
       if (stored.reviewCount !== undefined) entry.reviewCount = stored.reviewCount;
@@ -216,7 +235,7 @@ async function fetchEntry(
 
   const pubkey = metadata?.operatorPubkey ?? extractMintNostrPubkey(info as MintInfoForNostr);
   if (pubkey) {
-    const profile = await resolveNostrProfile(mintUrl, pubkey, signal);
+    const profile = await resolveNostrProfile(mintUrl, pubkey, generation, signal);
     if (profile) {
       if (profile.followers !== undefined) entry.contactFollowers = profile.followers;
       if (typeof profile.reputation === 'number') {

@@ -11,15 +11,19 @@ import { errField, logger } from '../logger';
 
 /**
  * The fields colada reads from a history entry. Loose: every other coco-core
- * field (mintUrl, state, token, …) passes through untouched. `amount` is a
+ * field (mintUrl, state, …) passes through untouched. `amount` is a
  * plain number in colada's own entries but a serialized coco `Amount` (a
- * string) when the row comes straight from coco's history.
+ * string) when the row comes straight from coco's history. A malformed
+ * `operationId` or `token` is dropped rather than failing the whole entry:
+ * callers re-serialize the entry, and losing it would also lose its token.
  */
 const ParsedHistoryEntrySchema = z.looseObject({
   id: z.string().optional(),
   type: z.string().optional(),
   amount: z.union([z.number(), z.string()]).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
+  operationId: z.string().optional().catch(undefined),
+  token: z.looseObject({}).optional().catch(undefined),
 });
 
 export type ParsedHistoryEntry = z.infer<typeof ParsedHistoryEntrySchema>;

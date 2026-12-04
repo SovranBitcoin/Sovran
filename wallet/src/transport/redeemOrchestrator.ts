@@ -18,9 +18,15 @@
 //    public-broadcast bearer path and hostile senders can.)
 // ---------------------------------------------------------------------------
 
+import { getTokenMetadata } from "@cashu/cashu-ts";
 import type { Manager } from "@cashu/coco-core";
-import { NetworkError, HttpResponseError } from "@cashu/coco-core";
+import {
+  NetworkError,
+  HttpResponseError,
+  operationHistoryId,
+} from "@cashu/coco-core";
 import { logger, mintUrlFields } from "../logger";
+import { normalizeMintUrl } from "./plan";
 import {
   isMeshRedeemDue,
   meshRedeemPhase,
@@ -65,7 +71,9 @@ type MeshRedeemFailure = "retrying" | "spent" | "failed";
 
 export function classifyMeshRedeemError(err: unknown): MeshRedeemErrorKind {
   const message = err instanceof Error ? err.message : String(err);
-  if (/already.{0,8}spent|token.{0,8}spent|11001/i.test(message))
+  const code = typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
+  if (code === 11001) return "spent";
+  if (typeof code !== "number" && /already.{0,8}spent|token.{0,8}spent|11001/i.test(message))
     return "spent";
   if (err instanceof NetworkError) return "network";
   if (err instanceof HttpResponseError && err.status >= 500) return "network";
@@ -75,6 +83,89 @@ export function classifyMeshRedeemError(err: unknown): MeshRedeemErrorKind {
   // Manager/keyring races (e.g. key pair not registered yet) — retry later.
   if (/key pair not found/i.test(message)) return "retryable";
   return "fatal";
+}
+
+/** History rows read at a time while looking for this wallet's own receive. */
+const OWN_RECEIVE_PAGE_SIZE = 100;
+
+type OwnReceive =
+  /** This wallet received the token: the history row of that receive. */
+  | { kind: "finished"; historyEntryId: string }
+  /** Coco is still finishing a receive of it, or the wallet could not be read. */
+  | { kind: "unknown" }
+  | { kind: "none" };
+
+/**
+ * This wallet's own receive of a token the mint calls spent. A drain cut
+ * short after the mint's swap (a kill, a profile switch) leaves the entry
+ * `redeeming` with the ecash already here, and so does a receive by hand.
+ *
+ * Matched on the token's proof secrets, all of them and no others, at the
+ * entry's mint: nothing looser tells this wallet's swap from someone else's.
+ * A receive Coco is still recovering is finished first. Finished receives are
+ * read newest first, back to when the drop arrived: a receive of this drop
+ * cannot be older than the drop.
+ */
+async function findOwnReceive(
+  manager: Manager,
+  entry: MeshRedeemEntry,
+): Promise<OwnReceive> {
+  const secrets = new Set<string>();
+  try {
+    for (const proof of getTokenMetadata(entry.token).incompleteProofs) {
+      secrets.add(proof.secret);
+    }
+  } catch {
+    // A token that cannot be read was never received here.
+  }
+  if (secrets.size === 0) return { kind: "none" };
+  const mintUrl = normalizeMintUrl(entry.mintUrl);
+  const isThisToken = (
+    receiveMintUrl: string,
+    proofs: readonly { secret: string }[] | undefined,
+  ) =>
+    normalizeMintUrl(receiveMintUrl) === mintUrl &&
+    proofs?.length === secrets.size &&
+    proofs.every((proof) => secrets.has(proof.secret));
+
+  try {
+    for (const operation of await manager.ops.receive.listInFlight()) {
+      if (operation.state !== "executing") continue;
+      if (!isThisToken(operation.mintUrl, operation.inputProofs)) continue;
+      const { state } = await manager.ops.receive.refresh(operation.id);
+      if (state === "finalized") {
+        return {
+          kind: "finished",
+          historyEntryId: operationHistoryId("receive", operation.id),
+        };
+      }
+      if (state !== "rolled_back") return { kind: "unknown" };
+    }
+    // Coco's SQLite adapter stores operation creation times in whole seconds.
+    const arrivalSecond = Math.floor(entry.receivedAt / 1000) * 1000;
+    for (let offset = 0; ; offset += OWN_RECEIVE_PAGE_SIZE) {
+      const rows = await manager.history.getPaginatedHistory(
+        offset,
+        OWN_RECEIVE_PAGE_SIZE,
+      );
+      for (const row of rows) {
+        if (row.createdAt < arrivalSecond) return { kind: "none" };
+        if (
+          row.type === "receive" &&
+          row.state === "finalized" &&
+          isThisToken(row.mintUrl, row.token?.proofs)
+        ) {
+          return { kind: "finished", historyEntryId: row.id };
+        }
+      }
+      if (rows.length < OWN_RECEIVE_PAGE_SIZE) return { kind: "none" };
+    }
+  } catch (err) {
+    logger.warn("transport.redeem.ownReceiveLookupFailed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { kind: "unknown" };
+  }
 }
 
 interface MeshRedeemOrchestratorConfig {
@@ -97,12 +188,16 @@ interface MeshRedeemOrchestratorConfig {
   onRedeeming?: (tokenHash: string, entry: MeshRedeemEntry) => void;
   /**
    * Entry recorded redeemed (push the mesh `redeemed` status + confirm UI
-   * here). Not called when the queue refused to record it.
+   * here). Not called when the queue refused to record it. `alreadyReceived`
+   * is true when this run did not receive the token: the mint called it spent
+   * and the wallet's own earlier receive of it was found, so no wallet event
+   * of a receive follows.
    */
   onRedeemed?: (
     tokenHash: string,
     entry: MeshRedeemEntry,
     historyEntryId: string | null,
+    alreadyReceived: boolean,
   ) => void;
   /**
    * A failed attempt, as the queue recorded it (flip the toast here). Not
@@ -161,9 +256,10 @@ export function createMeshRedeemOrchestrator(
     const cutoff = now();
     // `redeeming` entries are recovered too: single-flight means they can
     // only exist from a drain interrupted by a crash or an expired
-    // background budget. Retrying is safe — a receive that actually
-    // completed re-classifies as `spent`. Like a waiting entry, one whose
-    // retry time is still to come waits for it.
+    // background budget. Retrying is safe — the mint calls a receive that
+    // actually completed `spent`, and `findOwnReceive` then records it as
+    // received. Like a waiting entry, one whose retry time is still to come
+    // waits for it.
     const due = Object.entries(config.queue.entries()).filter(([, entry]) =>
       isMeshRedeemDue(meshRedeemPhase(entry), cutoff),
     );
@@ -219,40 +315,61 @@ export function createMeshRedeemOrchestrator(
       } catch (err) {
         if (config.getManager() !== manager) return;
         const message = err instanceof Error ? err.message : String(err);
-        const recorded = recordFailure(tokenHash, err, message);
+        let kind = classifyMeshRedeemError(err);
+        if (kind === "spent") {
+          // Spent by this wallet is a receive, not a failure.
+          const own = await findOwnReceive(manager, entry);
+          if (config.getManager() !== manager) return;
+          if (own.kind === "finished") {
+            recordRedeemed(tokenHash, entry, own.historyEntryId, true);
+            continue;
+          }
+          // Not known yet: asked again later, never called spent on a guess.
+          if (own.kind === "unknown") kind = "retryable";
+        }
+        const recorded = recordFailure(tokenHash, kind, message);
         if (recorded) config.onFailed?.(tokenHash, entry, recorded, message);
         else refused(tokenHash, "failure");
         continue;
       }
       if (config.getManager() !== manager) return;
-      if (!config.queue.markStatus(tokenHash, "redeemed")) {
-        refused(tokenHash, "redeemed");
-        continue;
-      }
-      logger.info("transport.redeem.success", {
+      recordRedeemed(tokenHash, entry, historyEntryId, false);
+    }
+  }
+
+  function recordRedeemed(
+    tokenHash: string,
+    entry: MeshRedeemEntry,
+    historyEntryId: string | null,
+    alreadyReceived: boolean,
+  ): void {
+    if (!config.queue.markStatus(tokenHash, "redeemed")) {
+      refused(tokenHash, "redeemed");
+      return;
+    }
+    logger.info("transport.redeem.success", {
+      tokenHash: tokenHash.slice(0, 12),
+      amount: entry.amount,
+      alreadyReceived,
+      ...mintUrlFields(entry.mintUrl),
+    });
+    try {
+      config.onRedeemed?.(tokenHash, entry, historyEntryId, alreadyReceived);
+    } catch (err) {
+      // The token is received and recorded; the rest of the run goes on.
+      logger.warn("transport.redeem.onRedeemedFailed", {
         tokenHash: tokenHash.slice(0, 12),
-        amount: entry.amount,
-        ...mintUrlFields(entry.mintUrl),
+        error: err instanceof Error ? err.message : String(err),
       });
-      try {
-        config.onRedeemed?.(tokenHash, entry, historyEntryId);
-      } catch (err) {
-        // The token is received and recorded; the rest of the run goes on.
-        logger.warn("transport.redeem.onRedeemedFailed", {
-          tokenHash: tokenHash.slice(0, 12),
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
     }
   }
 
   /** Records a failed receive; returns what was recorded, or null when refused. */
   function recordFailure(
     tokenHash: string,
-    err: unknown,
+    kind: MeshRedeemErrorKind,
     message: string,
   ): MeshRedeemFailure | null {
-    const kind = classifyMeshRedeemError(err);
     logger.warn("transport.redeem.attemptFailed", {
       tokenHash: tokenHash.slice(0, 12),
       kind,
@@ -260,8 +377,8 @@ export function createMeshRedeemOrchestrator(
     });
     switch (kind) {
       case "spent":
-        // Duplicate delivery race (an equivalent token already redeemed)
-        // or the sender reclaimed. Nothing actionable.
+        // Redeemed by someone else, or the sender reclaimed. Nothing
+        // actionable.
         return config.queue.markStatus(tokenHash, "spent", message)
           ? "spent"
           : null;

@@ -1,7 +1,11 @@
 import type { NostrClient } from 'nostr/client';
 import type { VerifiedEvent } from 'nostr-tools/pure';
 import { z } from 'zod';
-import { useFeedIgnoreStore, normalizeIgnoreHex } from '@/shared/stores/profile/ignoreStore';
+import {
+  BlockListFullError,
+  useFeedIgnoreStore,
+  normalizeIgnoreHex,
+} from '@/shared/stores/profile/ignoreStore';
 import {
   changeMute,
   isNewerMuteList,
@@ -47,7 +51,16 @@ export async function decodeMuteList(
       event.content,
       event.content.includes('?iv=') ? 'nip04' : 'nip44'
     );
-    privateTags = Tags.parse(JSON.parse(plaintext));
+    // The parser's own message can quote the decrypted text: say only that it is unreadable.
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(plaintext);
+    } catch {
+      throw new Error('Unreadable mute list');
+    }
+    const checked = Tags.safeParse(parsed);
+    if (!checked.success) throw new Error('Unreadable mute list');
+    privateTags = checked.data;
   }
   return { id: event.id, createdAt: event.created_at, tags: Tags.parse(event.tags), privateTags };
 }
@@ -84,6 +97,14 @@ export async function syncMuteList(client: NostrClient, pubkey: string): Promise
 
 /** Local protection is immediate and stays in place if relay synchronization fails. */
 export class BlockSyncError extends Error {}
+export { BlockListFullError };
+
+/** A newer list arrived while the replacement was being built: build again on it. */
+class MuteListChangedError extends Error {
+  constructor() {
+    super('Mute list changed; retry sync');
+  }
+}
 
 export function setPersonBlocked(
   client: NostrClient,
@@ -110,58 +131,62 @@ export function setPersonBlocked(
     scope.dispose();
     return Promise.reject(error);
   }
+  const publishBlocks = async () => {
+    scope.check();
+    const signer = await matchingSigner(client, ownPubkey);
+    scope.check();
+    // The edit waits until this session knows the account's relays and has
+    // read them all, a relay silent read after read left out.
+    const read = await readForEdit(client, ownPubkey, 10000);
+    scope.check();
+    if (read.status === 'waiting') throw new Error(WAITING[read.reason]);
+    // Never replace unreadable encrypted entries.
+    const fetched = read.newest ? await decodeMuteList(client, read.newest, ownPubkey) : null;
+    scope.check();
+    const cached = useFeedIgnoreStore.getState().muteList;
+    const base = (fetched && isNewerMuteList(fetched, cached) ? fetched : cached) ?? {
+      id: '',
+      createdAt: 0,
+      tags: [],
+      privateTags: [],
+    };
+    // `fetched` is empty only after every relay read answered;
+    // a timeout or unreadable list must never create a replacement.
+    if (fetched) useFeedIgnoreStore.getState().receiveMuteList(fetched);
+    const next = changeMute(base, pubkey, blocked);
+    const content = signer.encrypt(ownPubkey, JSON.stringify(next.privateTags), 'nip44');
+    scope.check();
+    const event = await signReplacement(client, signer, scope, {
+      kind: 10000,
+      pubkey: ownPubkey,
+      replaces: base.createdAt,
+      tags: next.tags,
+      content,
+    });
+    const latestKnown = useFeedIgnoreStore.getState().muteList;
+    if (latestKnown && isNewerMuteList(latestKnown, base)) throw new MuteListChangedError();
+    const published = await publishToRelaysRead(client, event, read.relays);
+    scope.check();
+    if (published.isErr()) throw new Error('No relay accepted the mute list');
+    // As for the profile and the relay list: a signer replaced during the send records nothing.
+    if (client.signer !== signer) throw new Error('Account signer changed');
+    const accepted = {
+      id: event.id,
+      createdAt: event.created_at,
+      tags: event.tags,
+      privateTags: next.privateTags,
+    };
+    useFeedIgnoreStore.getState().receiveMuteList(accepted, { [pubkey]: blocked });
+  };
   const work = (queues.get(client) ?? Promise.resolve())
     .catch(() => undefined)
-    .then(async () => {
-      scope.check();
-      const signer = await matchingSigner(client, ownPubkey);
-      scope.check();
-      // The edit waits until this session knows the account's relays and has
-      // read them all, a relay silent read after read left out.
-      const read = await readForEdit(client, ownPubkey, 10000);
-      scope.check();
-      if (read.status === 'waiting') throw new Error(WAITING[read.reason]);
-      // Never replace unreadable encrypted entries.
-      const fetched = read.newest ? await decodeMuteList(client, read.newest, ownPubkey) : null;
-      scope.check();
-      const cached = useFeedIgnoreStore.getState().muteList;
-      const base = (fetched && isNewerMuteList(fetched, cached) ? fetched : cached) ?? {
-        id: '',
-        createdAt: 0,
-        tags: [],
-        privateTags: [],
-      };
-      // `fetched` is empty only after every relay read answered;
-      // a timeout or unreadable list must never create a replacement.
-      if (fetched) useFeedIgnoreStore.getState().receiveMuteList(fetched);
-      let next = base;
-      for (const key of useFeedIgnoreStore.getState().ignoredPubkeys)
-        next = changeMute(next, key, true);
-      const overrides = useFeedIgnoreStore.getState().blockOverrides;
-      for (const [key, value] of Object.entries(overrides)) next = changeMute(next, key, value);
-      const content = signer.encrypt(ownPubkey, JSON.stringify(next.privateTags), 'nip44');
-      scope.check();
-      const event = await signReplacement(client, signer, scope, {
-        kind: 10000,
-        pubkey: ownPubkey,
-        replaces: base.createdAt,
-        tags: next.tags,
-        content,
-      });
-      const latestKnown = useFeedIgnoreStore.getState().muteList;
-      if (latestKnown && isNewerMuteList(latestKnown, base))
-        throw new Error('Mute list changed; retry sync');
-      const published = await publishToRelaysRead(client, event, read.relays);
-      scope.check();
-      if (published.isErr()) throw new Error('No relay accepted the mute list');
-      const accepted = {
-        id: event.id,
-        createdAt: event.created_at,
-        tags: event.tags,
-        privateTags: next.privateTags,
-      };
-      useFeedIgnoreStore.getState().receiveMuteList(accepted, overrides);
-    })
+    .then(() =>
+      // One more try on the newer list; a second change leaves the block on this device.
+      publishBlocks().catch((cause: unknown) => {
+        if (cause instanceof MuteListChangedError) return publishBlocks();
+        throw cause;
+      })
+    )
     .catch((cause: unknown) => {
       throw new BlockSyncError(
         cause instanceof Error ? cause.message : 'Block synchronization failed',

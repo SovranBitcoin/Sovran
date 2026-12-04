@@ -48,8 +48,8 @@ jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
 }));
 jest.mock('@/features/mint/components/rebalance', () => ({
   MIN_FEE_RESERVE: 5,
-  buildSwapGraph: jest.fn(),
-  pickIntermediaryPath: jest.fn(),
+  buildSwapGraph: jest.fn(() => new Map()),
+  pickIntermediaryPath: jest.fn(() => ({ path: null, reason: '' })),
   addLocalHistoryEdges: jest.fn(),
   getLocalCandidatesForDestination: () => [],
   releaseTrustWindow: async () => ({ stranded: [], untrustErrors: [] }),
@@ -276,7 +276,10 @@ it('lets B swap immediately and reconciles the funded leg when A is reopened', a
   await act(async () => {
     await reconcileSwapLegs({
       ops: {
-        mintSwap: { get: async () => ({ state: 'completed' }), cancel: async () => undefined },
+        mintSwap: {
+          get: async () => ({ state: 'completed' }),
+          cancel: async () => ({ state: 'completed' }),
+        },
         melt: { get: async () => ({ state: 'finalized' }), cancel: async () => {} },
         mint: { get: async () => ({ state: 'finalized' }) },
       },

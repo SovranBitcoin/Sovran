@@ -1,11 +1,12 @@
 import { getCornerStyle } from './CapsuleButton.corners';
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { StyleSheet, type GestureResponderEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { withAlpha } from '@/shared/lib/color';
 
 import { GlassView } from 'expo-glass-effect';
 
+import { useLatestRef } from '@/shared/hooks/useLatestRef';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { firePressHaptic } from '@/shared/ui/primitives/Haptics';
@@ -57,6 +58,18 @@ function useGlassTapFallback(onPress: () => void) {
   const rnghFired = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const moved = useRef(false);
+  // The pending fallback press, and the latest press handler for it to call:
+  // the one from the render it was scheduled in can be stale (disabled, busy).
+  // Both are settled during the commit, so a timer due right after a commit
+  // that disabled or removed the capsule cannot run ahead of passive effects.
+  const fallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestOnPress = useLatestRef(onPress);
+  const cancelFallback = useCallback(() => {
+    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
+    fallbackTimer.current = null;
+  }, []);
+  // An unmounted capsule never fires.
+  useLayoutEffect(() => cancelFallback, [cancelFallback]);
 
   const gesture = useMemo(
     () =>
@@ -71,11 +84,16 @@ function useGlassTapFallback(onPress: () => void) {
     [onPress]
   );
 
-  const onTouchStart = useCallback((e: GestureResponderEvent) => {
-    rnghFired.current = false;
-    moved.current = false;
-    touchStart.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-  }, []);
+  const onTouchStart = useCallback(
+    (e: GestureResponderEvent) => {
+      // A new touch replaces any tap still waiting to fire.
+      cancelFallback();
+      rnghFired.current = false;
+      moved.current = false;
+      touchStart.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+    },
+    [cancelFallback]
+  );
 
   const onTouchMove = useCallback((e: GestureResponderEvent) => {
     const start = touchStart.current;
@@ -90,10 +108,12 @@ function useGlassTapFallback(onPress: () => void) {
 
   const onTouchEnd = useCallback(() => {
     if (moved.current) return;
-    setTimeout(() => {
-      if (!rnghFired.current) onPress();
+    cancelFallback();
+    fallbackTimer.current = setTimeout(() => {
+      fallbackTimer.current = null;
+      if (!rnghFired.current) latestOnPress.current();
     }, TAP_FALLBACK_DELAY_MS);
-  }, [onPress]);
+  }, [cancelFallback, latestOnPress]);
 
   return { gesture, onTouchStart, onTouchMove, onTouchEnd };
 }

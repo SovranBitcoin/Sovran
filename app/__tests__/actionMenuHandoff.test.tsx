@@ -83,6 +83,11 @@ jest.mock('@shopify/flash-list', () => ({
   FlashList: (props: object) =>
     jest.requireActual<typeof import('react')>('react').createElement('FlashList', props),
 }));
+const mockGeneralErrorPopup = jest.fn();
+jest.mock('@/shared/lib/popup/popups/generalError', () => ({
+  ...jest.requireActual('@/shared/lib/popup/popups/generalError'),
+  generalErrorPopup: () => mockGeneralErrorPopup(),
+}));
 // react-native-web's TextInput needs a DOM; its props are what these tests read.
 jest.mock('react-native-web/dist/exports/TextInput', () => ({
   __esModule: true,
@@ -133,6 +138,7 @@ describe('action-menu host', () => {
       usePopupStore.getState().close();
     });
     resetAnimations();
+    mockGeneralErrorPopup.mockClear();
   });
 
   it('mounts the menu open with its rows, outside the accessibility tree', () => {
@@ -181,7 +187,8 @@ describe('action-menu host', () => {
           text: 'Delete',
           testID: 'delete',
           keepOpen: true,
-          onPress: () => replaceActionMenuPopup({ title: 'Confirmation' }),
+          onPress: () =>
+            replaceActionMenuPopup(getActionMenuSnapshot().seq, { title: 'Confirmation' }),
         },
       ],
     });
@@ -210,8 +217,9 @@ describe('action-menu host', () => {
           keepOpen: true,
           onPress: () =>
             new Promise<void>((resolve) => {
+              const { seq } = getActionMenuSnapshot();
               swap = () => {
-                replaceActionMenuPopup({ title: 'Import Nostr' });
+                replaceActionMenuPopup(seq, { title: 'Import Nostr' });
                 resolve();
               };
             }),
@@ -307,6 +315,168 @@ describe('action-menu host', () => {
       isOpen: true,
       current: { sheetId: 'action-menu' },
     });
+  });
+
+  it('shows a plain message in the form when a primary action rejects, and lets the person retry', async () => {
+    const onPress = jest.fn(async () => {
+      throw new Error('storage unavailable');
+    });
+    const r = open({
+      title: 'Import',
+      inputs: [{ id: 'key' }],
+      primaryAction: { text: 'Import', testID: 'import-submit', onPress },
+    });
+    await act(async () => {
+      await control(r, 'import-submit')!.props.onPress();
+    });
+    const shown = r.root
+      .findAll((node) => String(node.type) === 'Text')
+      .flatMap((node) => node.children.filter((child) => typeof child === 'string'));
+    expect(shown).toContain('Something went wrong. Please try again.');
+    expect(getActionMenuSnapshot().payload?.title).toBe('Import');
+    expect(control(r, 'import-submit')!.props.isDisabled).toBe(false);
+  });
+
+  it('ignores a scrim tap or swipe while a primary action is submitting', async () => {
+    let finish!: () => void;
+    const onDismiss = jest.fn();
+    const r = open({
+      title: 'Import',
+      onDismiss,
+      primaryAction: {
+        text: 'Import',
+        testID: 'import-submit',
+        onPress: () => new Promise<void>((resolve) => (finish = resolve)),
+      },
+    });
+    layOutAndLand(r);
+    await act(async () => {
+      control(r, 'import-submit')!.props.onPress();
+      await Promise.resolve();
+    });
+    act(() => {
+      scrim(r).props.onPress();
+    });
+    act(() => {
+      sheet(r).props.onDismissRequest();
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(getActionMenuSnapshot().payload?.title).toBe('Import');
+    expect(sheet(r).props.open).toBe(true);
+    // A drag down cannot pull the sheet away mid-submit either.
+    const pan = r.root.find((node) => String(node.type) === 'GestureDetector');
+    expect(pan.props.gesture.handlers.enabled).toBe(false);
+    await act(async () => finish());
+    expect(pan.props.gesture.handlers.enabled).toBe(true);
+    act(() => {
+      scrim(r).props.onPress();
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a menu item action that rejects as the error popup', async () => {
+    const r = open({
+      title: 'Share',
+      buttons: [
+        {
+          text: 'Copy',
+          testID: 'copy',
+          onPress: async () => {
+            throw new Error('clipboard unavailable');
+          },
+        },
+      ],
+    });
+    await act(async () => {
+      control(r, 'copy')!.props.onPress();
+      await Promise.resolve();
+    });
+    expect(mockGeneralErrorPopup).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells a menu replaced by another request, before any pick, that it was dismissed', () => {
+    const onDismiss = jest.fn();
+    open({ title: 'Reserved Proofs', onDismiss });
+    act(() => actionMenuPopup({ title: 'Second menu' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not tell a picked keepOpen menu it was dismissed when its row opens another menu', () => {
+    const onDismiss = jest.fn();
+    const r = open({
+      title: 'First',
+      onDismiss,
+      buttons: [
+        {
+          text: 'Next',
+          testID: 'next',
+          keepOpen: true,
+          onPress: () => actionMenuPopup({ title: 'Second' }),
+        },
+      ],
+    });
+    act(() => {
+      control(r, 'next')!.props.onPress();
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(title(r)).toBe('Second');
+  });
+
+  it('drops a late replace that lands after the menu was dismissed', () => {
+    const r = open({ title: 'Report' });
+    const { seq } = getActionMenuSnapshot();
+    act(() => {
+      scrim(r).props.onPress();
+    });
+    act(() => replaceActionMenuPopup(seq, { title: 'Reported' }));
+    expect(getActionMenuSnapshot().payload).toBeNull();
+    expect(sheet(r).props.open).toBe(false);
+  });
+
+  it('drops a late replace from a menu that another request has since replaced', () => {
+    const onDismiss = jest.fn();
+    open({ title: 'Report' });
+    const { seq } = getActionMenuSnapshot();
+    act(() => actionMenuPopup({ title: 'Second menu', onDismiss }));
+    act(() => replaceActionMenuPopup(seq, { title: 'Reported' }));
+    expect(getActionMenuSnapshot().payload?.title).toBe('Second menu');
+    expect(getActionMenuSnapshot().payload?.onDismiss).toBe(onDismiss);
+  });
+
+  it('springs the form back in place when a swipe lands just as a submit starts', async () => {
+    let finish!: () => void;
+    const onDismiss = jest.fn();
+    const r = open({
+      title: 'Import',
+      onDismiss,
+      primaryAction: {
+        text: 'Import',
+        testID: 'import-submit',
+        onPress: () => new Promise<void>((resolve) => (finish = resolve)),
+      },
+    });
+    layOutAndLand(r);
+    // The swipe started before the submit disabled the drag.
+    const pan = r.root.find((node) => String(node.type) === 'GestureDetector').props.gesture;
+    await act(async () => {
+      control(r, 'import-submit')!.props.onPress();
+      await Promise.resolve();
+    });
+    act(() => {
+      pan.handlers.onUpdate({ translationY: 200 });
+      pan.handlers.onEnd({ velocityY: 0 }, true);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(sheet(r).props.open).toBe(true);
+    const style = ([] as unknown[]).concat(panel(r).props.style).flat(Infinity) as {
+      transform?: { translateY?: number }[];
+    }[];
+    const offset = style.reduce(
+      (value, entry) => entry?.transform?.find((step) => 'translateY' in step)?.translateY ?? value,
+      Number.NaN
+    );
+    expect(offset).toBe(0);
+    await act(async () => finish());
   });
 
   it('keeps the second menu up when the first instance reports late', () => {

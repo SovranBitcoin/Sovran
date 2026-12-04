@@ -112,8 +112,7 @@ export function useNutDropCelebration({
       }
 
       if (state.status === 'success' && prevStatus === 'active') {
-        const amount = state.redeemedAmount ?? 0;
-        const unit = state.unit ?? 'sat';
+        const redeemed = state.redeemed ?? [];
         // The success lands an impact on the PLAYING ceremony when this
         // sender is current and the payoff hasn't fired yet — sync the
         // haptic to that 'held' flip. Everything else haptics now.
@@ -132,13 +131,17 @@ export function useNutDropCelebration({
         releaseClaims(claimedRef.current, state.tokenHashes);
         paymentLog.info('near_pay.celebration.success_observed', {
           peerID,
-          amount,
-          unit,
+          redeemed,
           impactsCurrent,
           reducedMotion,
         });
         if (reducedMotion) continue;
-        dispatch({ type: 'strike-success', peerID, amount, unit, now: Date.now() });
+        // One success per unit: the reducer folds the first into the playing
+        // ceremony and queues another unit as its own.
+        const now = Date.now();
+        for (const { amount, unit } of redeemed) {
+          dispatch({ type: 'strike-success', peerID, amount, unit, now });
+        }
         continue;
       }
 

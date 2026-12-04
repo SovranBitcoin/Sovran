@@ -32,7 +32,8 @@ import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { Spacer } from '@/shared/ui/primitives/View/Spacer';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { TransactionDetailShell } from '@/features/transactions/components/detail/TransactionDetailShell';
-import { useHistoryWithMelts } from '@/features/transactions';
+import { HistoryLoadRetry } from '@/features/transactions/components/HistoryLoadRetry';
+import { useCompleteHistory } from '@/features/transactions/hooks/useCompleteHistory';
 import type { HistoryEntry, MeltHistoryEntry, MintHistoryEntry } from '@cashu/coco-core';
 import { amountToNumber } from 'wallet/amount';
 import { navigateToTransactionDetail } from '@/shared/lib/nav/transactionDetailRoutes';
@@ -53,7 +54,7 @@ import {
 } from '@/shared/blocks/transfer';
 import { formatDate } from '@/shared/lib/date';
 import { formatAmount } from '@/shared/lib/currency';
-import { getMintDisplayName } from '@/shared/lib/url';
+import { getMintDisplayName, normalizeMintUrlKey } from '@/shared/lib/url';
 import { swapGroupOutcome, type SwapGroupOutcome } from '@/shared/lib/cashu/swapGroupPhase';
 import { useSwapMintInfo } from '../hooks/useSwapMintInfo';
 import {
@@ -229,23 +230,24 @@ export function SwapTransactionScreen({ groupId }: Props) {
     groupId ? state.groups[groupId] : undefined
   );
   const group = mockMode && groupId ? MOCK_SWAP_GROUPS[groupId] : liveGroup;
-  const { history } = useHistoryWithMelts();
+  const { history, coverage, retry } = useCompleteHistory();
   const [expanded, setExpanded] = useState(false);
   const chevronRotation = useSharedValue(0);
 
   const toggleExpanded = useCallback(() => {
     log.debug('tx.swap.toggle_expanded', { groupId });
-    setExpanded((prev) => {
-      chevronRotation.value = withTiming(prev ? 0 : 180, {
+    // Animate outside the state updater: React may run an updater twice.
+    chevronRotation.set(
+      withTiming(expanded ? 0 : 180, {
         duration: 280,
         easing: Easing.bezier(0.25, 0.1, 0.25, 1),
-      });
-      return !prev;
-    });
-  }, [chevronRotation, groupId]);
+      })
+    );
+    setExpanded(!expanded);
+  }, [chevronRotation, expanded, groupId]);
 
   const chevronAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${chevronRotation.value}deg` }],
+    transform: [{ rotate: `${chevronRotation.get()}deg` }],
   }));
 
   const mintUrls = useMemo(() => {
@@ -263,15 +265,28 @@ export function SwapTransactionScreen({ groupId }: Props) {
 
   const mintInfoMap = useSwapMintInfo(mintUrls);
 
-  const historyByQuoteId = useMemo(() => {
-    const map = new Map<string, HistoryEntry>();
+  // A quote id is unique only at one mint, for one kind of quote: with all of
+  // history read, another mint's entry can carry the same one.
+  const quoteEntry = useMemo(() => {
+    const byQuote = new Map<string, HistoryEntry[]>();
     for (const entry of history) {
       if (entry.type !== 'mint' && entry.type !== 'melt') continue;
       const quoteId = (entry as any).quoteId as string | undefined;
       if (!quoteId) continue;
-      map.set(quoteId, entry);
+      const key = `${entry.type}:${quoteId}`;
+      const entries = byQuote.get(key);
+      if (entries) entries.push(entry);
+      else byQuote.set(key, [entry]);
     }
-    return map;
+    return (type: 'mint' | 'melt', quoteId: string | undefined, mintUrl: string) => {
+      const entries = quoteId ? byQuote.get(`${type}:${quoteId}`) : undefined;
+      if (!entries) return undefined;
+      const mint = normalizeMintUrlKey(mintUrl);
+      // Of a mint's own, the later entry in history, as before. A lone entry
+      // is the leg's even if its mint URL was saved spelled another way.
+      const own = entries.filter((entry) => normalizeMintUrlKey(entry.mintUrl) === mint);
+      return own.pop() ?? (entries.length === 1 ? entries[0] : undefined);
+    };
   }, [history]);
 
   // Group legs by chainId for visual grouping, then filter out standalone
@@ -304,9 +319,12 @@ export function SwapTransactionScreen({ groupId }: Props) {
     if (!group)
       return { totalReceived: 0, totalSent: 0, totalFees: 0, stepCount: 0, resolvedGroups: [] };
 
+    // The header's figures. A routed swap passes through its middle mints, so
+    // only what arrived at the end of the route, or left its start, counts.
     let received = 0;
     let sent = 0;
-    // What left the wallet, for the fee.
+    // Every hop's in and out, for the fee.
+    let minted = 0;
     let spent = 0;
     let steps = 0;
     let hasMintHistory = false;
@@ -314,24 +332,27 @@ export function SwapTransactionScreen({ groupId }: Props) {
     const resolvedGroups = legGroups.map((lg) => {
       steps += lg.items.length;
       const resolved = lg.items.map((leg) => {
+        const route = leg.chainPath && leg.chainPath.length >= 3 ? leg.chainPath : null;
+        const arrives = !route || leg.toMintUrl === route[route.length - 1];
+        const departs = !route || leg.fromMintUrl === route[0];
         // Use actual history entry amounts where available; fall back to leg amounts
-        const mintEntry = leg.mintQuoteId
-          ? (historyByQuoteId.get(leg.mintQuoteId) as MintHistoryEntry | undefined)
-          : undefined;
-        const meltEntry = leg.meltQuoteId
-          ? (historyByQuoteId.get(leg.meltQuoteId) as MeltHistoryEntry | undefined)
-          : undefined;
+        const mintEntry = quoteEntry('mint', leg.mintQuoteId, leg.toMintUrl) as
+          MintHistoryEntry | undefined;
+        const meltEntry = quoteEntry('melt', leg.meltQuoteId, leg.fromMintUrl) as
+          MeltHistoryEntry | undefined;
 
         if (mintEntry) {
-          received += Math.abs(amountToNumber(mintEntry.amount));
+          const amount = Math.abs(amountToNumber(mintEntry.amount));
+          minted += amount;
+          if (arrives) received += amount;
           hasMintHistory = true;
         }
         if (meltEntry) {
           const melted = Math.abs(amountToNumber(meltEntry.amount));
-          sent += melted;
+          if (departs) sent += melted;
           spent += melted;
         } else if (leg.amount > 0) {
-          sent += leg.amount; // fallback for synthetic melts
+          if (departs) sent += leg.amount; // fallback for synthetic melts
           // A failed leg with no sign of either side never sent anything. One
           // whose mint arrived did, even if its melt is not loaded.
           if (leg.localStatus !== 'failed' || mintEntry) spent += leg.amount;
@@ -350,11 +371,11 @@ export function SwapTransactionScreen({ groupId }: Props) {
     return {
       totalReceived: received,
       totalSent: sent,
-      totalFees: ready ? Math.max(0, spent - received) : 0,
+      totalFees: ready ? Math.max(0, spent - minted) : 0,
       stepCount: steps,
       resolvedGroups,
     };
-  }, [group, legGroups, historyByQuoteId]);
+  }, [group, legGroups, quoteEntry]);
 
   if (!groupId || !group) {
     log.warn('tx.swap.not_found', { groupId });
@@ -414,6 +435,16 @@ export function SwapTransactionScreen({ groupId }: Props) {
             <Icon name="mdi:swap-horizontal" size={28} color={withAlpha(foreground, 0.9)} />
           </View>
         </HStack>
+
+        {/* Without every page of history, a leg's rows and the fee may be
+            missing below: say so, never show the gap as the answer. */}
+        {coverage === 'failed' ? (
+          <HistoryLoadRetry
+            title="Couldn't load all of this swap"
+            onRetry={() => void retry()}
+            testID="swap-load-retry"
+          />
+        ) : null}
 
         {/* ── Disclosure toggle (animated chevron, like SwiftUI DisclosureGroup) ── */}
         <Pressable

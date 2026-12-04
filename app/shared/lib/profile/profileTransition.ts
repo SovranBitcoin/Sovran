@@ -221,7 +221,11 @@ export function acquireTransition(): TransitionLock | null {
   let diskGuardTaken = false;
   let cancelSplash: (() => void) | undefined;
   let splashHeld = false;
+  let released = false;
   const release = async () => {
+    // Once only: a second call must not free the guard a newer flow has taken since.
+    if (released) return;
+    released = true;
     if (splashHeld) cancelSplash?.();
     transitionInFlight = false;
     if (diskGuardTaken) {

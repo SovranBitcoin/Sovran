@@ -30,6 +30,8 @@ let mockContactRows: {
   score: number;
 }[] = [];
 let mockLoading = false;
+let mockStatus = 'idle';
+const mockRetry = jest.fn();
 let mockQuickPay: {
   pubkey: string;
   source: string;
@@ -79,7 +81,16 @@ jest.mock('react-native-reanimated', () => {
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: () => 0,
     useAnimatedStyle: () => ({}),
-    useSharedValue: (v: number) => ({ value: v }),
+    useSharedValue: (value: number) => {
+      const shared = {
+        value,
+        get: () => shared.value,
+        set: (next: number) => {
+          shared.value = next;
+        },
+      };
+      return shared;
+    },
     withTiming: (v: number) => v,
   };
 });
@@ -107,7 +118,12 @@ jest.mock('@/features/nearPay/hooks/useRememberPeers', () => ({ useRememberPeers
 // screen's tiers, so the row is a leaf.
 jest.mock('@/features/nearPay/components/NearbyPeerRow', () => ({ NearbyPeerRow: () => null }));
 jest.mock('@/features/search/hooks/useOverlaidContactSearch', () => ({
-  useOverlaidContactSearch: () => ({ contactRows: mockContactRows, loading: mockLoading }),
+  useOverlaidContactSearch: () => ({
+    contactRows: mockContactRows,
+    loading: mockLoading,
+    status: mockStatus,
+    retry: mockRetry,
+  }),
   CONTACT_SEARCH_MIN_LENGTH: 3,
 }));
 jest.mock('@/features/send/hooks/useQuickPayPeople', () => ({
@@ -245,6 +261,8 @@ describe('SendScreen — People search unified with wallet/feed', () => {
   beforeEach(() => {
     mockContactRows = [];
     mockLoading = false;
+    mockStatus = 'idle';
+    mockRetry.mockReset();
     mockQuickPay = [];
     mockFreshPeers = [];
     mockStartSendEcash.mockReset();
@@ -326,6 +344,17 @@ describe('SendScreen — People search unified with wallet/feed', () => {
     const renderer = renderSend();
     type(renderer, 'zzzznope');
     expect(hasText(renderer, 'No people found')).toBe(true);
+  });
+
+  // A failed search is not "nobody": it says so and offers the retry.
+  it('shows a failed search as failed with a retry, not as no people found', () => {
+    mockStatus = 'error';
+    const renderer = renderSend();
+    type(renderer, 'calle');
+    expect(hasText(renderer, 'No people found')).toBe(false);
+    expect(has(renderer, 'send-people-search-retry')).toBe(true);
+    press(renderer, 'send-people-search-retry');
+    expect(mockRetry).toHaveBeenCalledTimes(1);
   });
 
   it('shows recent people AT REST (unfocused, empty query), tappable into the payment seam', () => {

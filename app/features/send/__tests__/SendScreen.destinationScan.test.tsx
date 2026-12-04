@@ -64,7 +64,16 @@ jest.mock('react-native-reanimated', () => {
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: () => 0,
     useAnimatedStyle: () => ({}),
-    useSharedValue: (v: number) => ({ value: v }),
+    useSharedValue: (value: number) => {
+      const shared = {
+        value,
+        get: () => shared.value,
+        set: (next: number) => {
+          shared.value = next;
+        },
+      };
+      return shared;
+    },
     withTiming: (v: number) => v,
   };
 });

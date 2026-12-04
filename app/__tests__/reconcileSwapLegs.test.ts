@@ -535,6 +535,43 @@ it('runs one pass at a time, and one more for requests that land during it', asy
   expect(coco.ops.mint.get).toHaveBeenCalledTimes(2);
 });
 
+it('ends each pass with the step it was given, once the legs have been read', async () => {
+  savedLeg('settling');
+  const coco = manager({ mint: { state: 'finalized' } });
+  const order: string[] = [];
+  coco.ops.mint.get.mockImplementation(async () => {
+    order.push('legs');
+    return { state: 'finalized' };
+  });
+  const reconciler = createSwapLegReconciler(coco, async (isCurrent) => {
+    order.push(isCurrent() ? 'after' : 'after, stopped');
+  });
+
+  reconciler.run();
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+
+  expect(order).toEqual(['legs', 'after']);
+});
+
+it('does not run that step once stopped', async () => {
+  savedLeg('settling');
+  let finishRead: (operation: Operation) => void = () => {};
+  const coco = manager({});
+  coco.ops.mint.get.mockImplementation(
+    () => new Promise<Operation>((resolve) => (finishRead = resolve))
+  );
+  const after = jest.fn(async () => {});
+  const reconciler = createSwapLegReconciler(coco, after);
+
+  reconciler.run();
+  await new Promise((resolve) => setImmediate(resolve));
+  reconciler.stop();
+  finishRead({ state: 'finalized' });
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+
+  expect(after).not.toHaveBeenCalled();
+});
+
 describe('a pass whose write was refused because the leg changed while it was read', () => {
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -586,7 +623,9 @@ describe('a pass whose write was refused because the leg changed while it was re
 });
 
 describe('a leg backed by a native Coco mintSwap operation', () => {
-  function swapLeg(status: 'paymentPending' | 'settling' | 'melting') {
+  function swapLeg(
+    status: 'paymentPending' | 'settling' | 'melting' | 'verifying' | 'invoiceReady'
+  ) {
     const leg = savedLeg(status);
     useSwapTransactionsStore.getState().tagMintSwap(leg.groupId, leg.legId, 'swap-op-1');
     return leg;
@@ -655,5 +694,52 @@ describe('a leg backed by a native Coco mintSwap operation', () => {
     expect(coco.ops.mintSwap.cancel).toHaveBeenCalledWith('swap-op-1');
     expect(leg()).toMatchObject({ localStatus: 'failed', errorMessage: expect.any(String) });
     expect(groupState(leg.groupId)).toBe('finished');
+  });
+
+  describe('left part-way by a run that is gone (the app was killed before the swap was authorized)', () => {
+    it.each([
+      ['melting', 'prepared'],
+      ['verifying', 'prepared'],
+      ['invoiceReady', 'prepared'],
+      ['melting', 'preparing'],
+    ] as const)(
+      'cancels the swap of a leg left at %s while Coco has it as %s, and fails the leg',
+      async (status, state) => {
+        const leg = swapLeg(status);
+        const coco = swapManager(state);
+
+        await reconcileSwapLegs(coco);
+
+        expect(coco.ops.mintSwap.cancel).toHaveBeenCalledWith('swap-op-1');
+        expect(leg()).toMatchObject({ localStatus: 'failed', errorMessage: expect.any(String) });
+        expect(groupState(leg.groupId)).toBe('finished');
+      }
+    );
+
+    it('leaves the swap alone while a live run owns its group: that run is about to authorize it', async () => {
+      const leg = swapLeg('melting');
+      const release = holdSwapGroup(leg.groupId);
+      const coco = swapManager('prepared');
+
+      await reconcileSwapLegs(coco);
+      release();
+
+      expect(coco.ops.mintSwap.cancel).not.toHaveBeenCalled();
+      expect(leg().localStatus).toBe('melting');
+    });
+
+    it.each(['melting', 'paymentPending'] as const)(
+      'keeps a %s leg as it is when Coco did not cancel: the payment went out while the cancel waited',
+      async (status) => {
+        const leg = swapLeg(status);
+        const coco = swapManager('prepared');
+        coco.ops.mintSwap.cancel.mockResolvedValue({ state: 'source_pending' });
+
+        await reconcileSwapLegs(coco);
+
+        expect(leg().localStatus).toBe(status);
+        expect(groupState(leg.groupId)).toBe('running');
+      }
+    );
   });
 });

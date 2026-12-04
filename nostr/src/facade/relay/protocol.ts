@@ -196,6 +196,14 @@ export type RelayPoolConfig = {
   verify?: SignatureCheck;
 };
 
+/**
+ * The relays to ask, each once. One URL listed twice would put two
+ * subscriptions with the same id on one socket, and the second replaces the first.
+ */
+function relayUrls(relays: readonly string[]): string[] {
+  return [...new Set(relays.filter((r) => r.length > 0))];
+}
+
 export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnection {
   const Ctor =
     config.WebSocketImpl ?? (globalThis as { WebSocket?: new (url: string) => WebSocketLike }).WebSocket;
@@ -221,7 +229,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
           }),
         );
       }
-      const relays = config.relays.filter((r) => r.length > 0);
+      const relays = relayUrls(config.relays);
       if (!pool || relays.length === 0) {
         return Promise.resolve(
           err<RawRelayEvent[], NaggError>({
@@ -329,7 +337,7 @@ export function createRelayPoolConnection(config: RelayPoolConfig): RelayConnect
     },
 
     subscribe(filters, onEvent) {
-      const relays = config.relays.filter((r) => r.length > 0);
+      const relays = relayUrls(config.relays);
       if (!pool || relays.length === 0) return () => {};
 
       const seen = new Set<string>();

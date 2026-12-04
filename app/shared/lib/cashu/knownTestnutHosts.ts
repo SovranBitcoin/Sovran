@@ -16,7 +16,8 @@ export function isKnownTestnutHost(mintUrl: string): boolean {
   let verdict = false;
   try {
     const raw = /^[a-z][a-z0-9+.-]*:\/\//i.test(mintUrl) ? mintUrl : `https://${mintUrl}`;
-    const host = new URL(raw).hostname.toLowerCase();
+    // A fully-qualified name ends in the DNS root dot; it is the same host.
+    const host = new URL(raw).hostname.toLowerCase().replace(/\.$/, '');
     verdict = KNOWN_TESTNUT_HOSTS.has(host) || host.endsWith('.testnut.cashu.space');
   } catch {
     // Not a URL: not a testnut host.

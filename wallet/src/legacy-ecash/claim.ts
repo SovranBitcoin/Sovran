@@ -1,3 +1,4 @@
+import type { MintQuoteBolt11Response } from "@cashu/cashu-ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
@@ -27,12 +28,26 @@ import type {
  *                  ──► left-unclaimed   the person declined
  *   left-unclaimed ──► open     the person trusted the mint later
  *
- * `settled` and `could-not-claim` are final. Nothing is retried for ever.
+ * `settled` and `could-not-claim` are final. Nothing is retried for ever, with
+ * one exception: a receive that was sent is asked about until the wallet's own
+ * record says how it ended, because its value may already be in the wallet.
  *
  * Before any of that, a group's proofs are compared with account 0's wallet,
  * whichever account they belong in: releases 0.0.45 to 0.0.56 imported every
  * old profile into that one wallet without swapping. Proofs found there are
  * finished with, and only the rest is claimed into the group's own account.
+ *
+ * An old Lightning invoice is looked up at its mint:
+ *
+ *   open ──► nothing-to-claim   minted, never paid and expired, or unknown to the mint
+ *        ──► unresolved         five lookups gave no answer that settles it
+ *        ──► paid-unclaimed     paid, and its ecash was never minted
+ *   paid-unclaimed ──► nothing-to-claim   the mint says the ecash was issued
+ *
+ * A paid invoice at a trusted mint is handed to the wallet, which mints it as
+ * it mints any Lightning receive. The mint is asked again on a later pass, and
+ * only its word that the ecash was issued ends the matter. After five attempts
+ * the invoice is left as `paid-unclaimed`, which keeps the old row.
  */
 
 export type LegacyProofState = "UNSPENT" | "SPENT" | "PENDING";
@@ -41,14 +56,20 @@ export type LegacyReceiveState = "prepared" | "executing" | "finalized" | "rolle
  * What the mint said about an old invoice. `unknown-quote` is only for an
  * answer that says, in so many words, that the mint has no such quote.
  */
-export interface LegacyMintQuoteAnswer {
-  state: "unpaid" | "paid" | "issued" | "unknown-quote";
+export type LegacyMintQuoteAnswer = {
   /** When the invoice stops being payable, in Unix seconds, if the mint says. */
   expirySec: number | null;
-}
+} & (
+  | { state: "unpaid" | "issued" | "unknown-quote" }
+  /** `quote` is the mint's answer as it sent it, which is what the wallet mints from. */
+  | { state: "paid"; quote: MintQuoteBolt11Response }
+);
 
 /** The run's wallet is no longer the open one. Nothing more may be written. */
 class LegacyClaimStopped extends Error {}
+
+/** A record did not reach the disk. That says nothing about a mint: the pass ends and no attempt is counted. */
+class LegacyRecordNotSaved extends Error {}
 
 /** A failure whose class is already known to the code that raised it. */
 export class LegacyClaimFault extends Error {
@@ -68,7 +89,7 @@ export interface LegacyClaimPorts {
   /** Every account on this phone. A removed account's wallet database is gone. */
   accounts: readonly number[];
   /** The account a group belongs in. Always one of `accounts`. */
-  targetAccount(group: LegacyEcashGroup): number;
+  targetAccount(source: LegacyEcashGroup | LegacyMintQuote): number;
   /** False once the wallet this run started with is no longer the open one. */
   isLive(): boolean;
   records: {
@@ -82,10 +103,16 @@ export interface LegacyClaimPorts {
     checkStates(mintUrl: string, proofs: LegacyProof[]): Promise<LegacyProofState[]>;
     /** keyset id -> unit, as the mint lists them today. */
     keysetUnits(mintUrl: string): Promise<Map<string, string>>;
-    quoteState(mintUrl: string, mintQuoteId: string): Promise<LegacyMintQuoteAnswer>;
+    quoteState(invoice: LegacyMintQuote): Promise<LegacyMintQuoteAnswer>;
   };
   wallet: {
     isTrusted(mintUrl: string): Promise<boolean>;
+    /**
+     * Hands a paid invoice to the wallet, which mints it on its own afterwards.
+     * Resolves once the wallet holds the quote, not once the ecash is minted.
+     * Handing over a quote the wallet already holds changes nothing.
+     */
+    importPaidQuote(mintUrl: string, quote: MintQuoteBolt11Response): Promise<void>;
     /** The secrets among these that the open wallet already stores. */
     heldSecrets(mintUrl: string, proofSecrets: string[]): Promise<Set<string>>;
     /** Records a receive without contacting the mint. */
@@ -155,27 +182,33 @@ function stopWhenNotLive(ports: LegacyClaimPorts): LegacyClaimPorts {
       assertLive();
     }
   };
+  const saved = async (write: () => Promise<void>): Promise<void> => {
+    assertLive();
+    try {
+      await write();
+    } catch (error) {
+      throw new LegacyRecordNotSaved("legacy ecash record not saved", { cause: error });
+    }
+  };
   const { records, mint, wallet } = ports;
   return {
     ...ports,
     records: {
       read: () => records.read(),
-      writeGroup: (id, record) => {
-        assertLive();
-        return settled(records.writeGroup(id, record));
-      },
-      writeQuote: (id, record) => {
-        assertLive();
-        return settled(records.writeQuote(id, record));
-      },
+      writeGroup: (id, record) => settled(saved(() => records.writeGroup(id, record))),
+      writeQuote: (id, record) => settled(saved(() => records.writeQuote(id, record))),
     },
     mint: {
       checkStates: (mintUrl, proofs) => settled(mint.checkStates(mintUrl, proofs)),
       keysetUnits: (mintUrl) => settled(mint.keysetUnits(mintUrl)),
-      quoteState: (mintUrl, mintQuoteId) => settled(mint.quoteState(mintUrl, mintQuoteId)),
+      quoteState: (invoice) => settled(mint.quoteState(invoice)),
     },
     wallet: {
       isTrusted: (mintUrl) => settled(wallet.isTrusted(mintUrl)),
+      importPaidQuote: (mintUrl, quote) => {
+        assertLive();
+        return settled(wallet.importPaidQuote(mintUrl, quote));
+      },
       heldSecrets: (mintUrl, proofSecrets) => settled(wallet.heldSecrets(mintUrl, proofSecrets)),
       prepareReceive: (mintUrl, unit, proofs) => settled(wallet.prepareReceive(mintUrl, unit, proofs)),
       executeReceive: (operationId) => {
@@ -378,6 +411,14 @@ async function workOnGroup(run: GroupRun): Promise<void> {
 
 async function recordFailure(run: GroupRun, error: unknown): Promise<void> {
   const errorClass = classifyLegacyClaimError(error);
+  if (run.record.claiming !== null) {
+    // A receive that was sent may have brought its value in. Until the wallet's
+    // record settles it, the group is asked about on every pass, no attempt is
+    // counted and it is never given up on.
+    logger.warn("legacy_ecash.group.failed", { errorClass, attempts: run.record.attempts, final: false, error });
+    await save(run, { lastError: errorClass });
+    return;
+  }
   const attempts = run.record.attempts + 1;
   const final = FINAL_ERROR_CLASSES.has(errorClass) || attempts >= LEGACY_CLAIM_MAX_ATTEMPTS;
   logger.warn("legacy_ecash.group.failed", { errorClass, attempts, final, error });
@@ -407,21 +448,21 @@ async function isDue(run: GroupRun): Promise<boolean> {
   return record.attempts === 0 || ports.nowMs >= record.nextAttemptAt;
 }
 
-/** Whether the mint's answer shows there is nothing to mint, ecash to mint, or neither. */
-function quoteOutcome(
-  answer: LegacyMintQuoteAnswer,
-  nowMs: number
-): "nothing-to-claim" | "paid-unclaimed" | null {
-  if (answer.state === "paid") return "paid-unclaimed";
-  if (answer.state === "issued" || answer.state === "unknown-quote") return "nothing-to-claim";
-  // Unpaid settles it only once the invoice can no longer be paid.
-  const expired = answer.expirySec !== null && answer.expirySec * 1000 < nowMs;
-  return expired ? "nothing-to-claim" : null;
+/**
+ * Whether the mint's answer shows there is nothing left to mint. An unpaid
+ * invoice settles it only once it can no longer be paid, and never for an
+ * invoice the mint has called paid before.
+ */
+function nothingToClaim(answer: LegacyMintQuoteAnswer, nowMs: number, wasPaid: boolean): boolean {
+  if (answer.state === "issued") return true;
+  if (answer.state === "unknown-quote") return !wasPaid;
+  if (answer.state === "paid" || wasPaid) return false;
+  return answer.expirySec !== null && answer.expirySec * 1000 < nowMs;
 }
 
 async function checkQuote(ports: LegacyClaimPorts, quote: LegacyMintQuote): Promise<void> {
   const id = legacyQuoteRecordId(quote);
-  const record: LegacyQuoteRecord = ports.records.read().quotes[id] ?? {
+  let record: LegacyQuoteRecord = ports.records.read().quotes[id] ?? {
     mintUrl: quote.mintUrl,
     amount: quote.amount,
     unit: quote.unit,
@@ -429,28 +470,47 @@ async function checkQuote(ports: LegacyClaimPorts, quote: LegacyMintQuote): Prom
     attempts: 0,
     nextAttemptAt: 0,
   };
-  if (record.status !== "open") return;
+  if (record.status !== "open" && record.status !== "paid-unclaimed") return;
+  const wasPaid = record.status === "paid-unclaimed";
+  if (wasPaid && record.attempts >= LEGACY_CLAIM_MAX_ATTEMPTS) return;
   if (record.attempts > 0 && ports.nowMs < record.nextAttemptAt) return;
+  const mayMint =
+    ports.accountIndex === ports.targetAccount(quote) && (await ports.wallet.isTrusted(quote.mintUrl));
+  // A paid invoice is only asked about again by the wallet that can mint it.
+  if (wasPaid && !mayMint) return;
 
-  let outcome: ReturnType<typeof quoteOutcome> = null;
+  let answer: LegacyMintQuoteAnswer | null = null;
   try {
-    outcome = quoteOutcome(await ports.mint.quoteState(quote.mintUrl, quote.mintQuoteId), ports.nowMs);
+    answer = await ports.mint.quoteState(quote);
+    if (answer.state === "paid" && mayMint) {
+      await ports.wallet.importPaidQuote(quote.mintUrl, answer.quote);
+      logger.info("legacy_ecash.quote.handed_to_wallet", { attempts: record.attempts + 1 });
+    }
   } catch (error) {
     if (error instanceof LegacyClaimStopped) throw error;
     logger.warn("legacy_ecash.quote.failed", { attempts: record.attempts + 1, error });
   }
-  if (outcome) {
-    await ports.records.writeQuote(id, { ...record, status: outcome });
+  if (answer && nothingToClaim(answer, ports.nowMs, wasPaid)) {
+    await ports.records.writeQuote(id, { ...record, status: "nothing-to-claim" });
     return;
   }
-  // No answer, or one that proves nothing either way. After the last attempt
-  // the invoice stays unresolved, which keeps the old row.
+  if (answer?.state === "paid" && !wasPaid) {
+    // Failed lookups before this say nothing about minting: the count starts again.
+    record = { ...record, status: "paid-unclaimed", attempts: 0, nextAttemptAt: 0 };
+    if (!mayMint) {
+      await ports.records.writeQuote(id, record);
+      return;
+    }
+  }
+  // No answer, one that proves nothing either way, or a paid invoice that the
+  // mint has not issued yet. After the last attempt an invoice never seen paid
+  // is unresolved. Either way the old row is kept.
   const attempts = record.attempts + 1;
   const final = attempts >= LEGACY_CLAIM_MAX_ATTEMPTS;
   await ports.records.writeQuote(id, {
     ...record,
     attempts,
-    status: final ? "unresolved" : "open",
+    status: final && record.status === "open" ? "unresolved" : record.status,
     nextAttemptAt: final ? 0 : ports.nowMs + RETRY_DELAYS_MS[attempts - 1]!,
   });
 }
@@ -494,7 +554,7 @@ export async function runLegacyEcashClaim(
         try {
           await compareWithFirstAccount(run);
         } catch (error) {
-          if (error instanceof LegacyClaimStopped) throw error;
+          if (error instanceof LegacyClaimStopped || error instanceof LegacyRecordNotSaved) throw error;
           // A local read failed. Nothing is claimed until it has succeeded.
           logger.warn("legacy_ecash.compare.failed", { error });
         }
@@ -518,7 +578,7 @@ export async function runLegacyEcashClaim(
         if (!(await isDue(run))) continue;
         await workOnGroup(run);
       } catch (error) {
-        if (error instanceof LegacyClaimStopped) throw error;
+        if (error instanceof LegacyClaimStopped || error instanceof LegacyRecordNotSaved) throw error;
         await recordFailure(run, error);
       }
     }
@@ -526,7 +586,9 @@ export async function runLegacyEcashClaim(
   } catch (error) {
     if (error instanceof LegacyClaimStopped) return;
     // The record could not be saved. The next launch asks again.
-    logger.error("legacy_ecash.record.write_failed", { error });
+    logger.error("legacy_ecash.record.write_failed", {
+      error: error instanceof LegacyRecordNotSaved ? error.cause : error,
+    });
   }
 }
 

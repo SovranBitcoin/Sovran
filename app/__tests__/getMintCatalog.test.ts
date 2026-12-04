@@ -25,10 +25,12 @@ jest.mock('@/shared/lib/apiClient', () => ({
 import { ok } from 'neverthrow';
 import type { GetInfoResponse } from '@cashu/cashu-ts';
 
+import { dataResetGeneration, fenceDataReset } from '@/shared/lib/account/dataResetFence';
 import { getMintCatalog } from '@/shared/lib/getMintCatalog';
+import * as hydrationOutcome from '@/shared/lib/persist/hydrationOutcome';
 import type { LegacyMintAudit } from '@/shared/stores/global/mintMetadataTypes';
 import { discoverMint, fetchNostrProfile, reviewMint } from '@/shared/lib/apiClient';
-import { useMintMetadataStore } from '@/shared/stores/global/mintMetadataStore';
+import { getCachedMintInfo, useMintMetadataStore } from '@/shared/stores/global/mintMetadataStore';
 
 const MINT_URL = 'https://mint.example.com';
 const OPERATOR_PUBKEY = 'a'.repeat(64);
@@ -164,6 +166,106 @@ describe('getMintCatalog cache-first behavior', () => {
       signal: controller.signal,
     });
     expect(useMintMetadataStore.getState().getCached(MINT_URL)?.auditState).toBeUndefined();
+  });
+
+  it('writes nothing back when Delete All clears storage while the answers are on their way', async () => {
+    (discoverMint as jest.Mock).mockResolvedValue(ok(undefined));
+    (reviewMint as jest.Mock).mockImplementation(async () => {
+      fenceDataReset();
+      return ok({ score: 3.7, recommendations: [{ score: 4, comment: 'recommended' }] });
+    });
+    (fetchNostrProfile as jest.Mock).mockResolvedValue(ok({ followers: 55, score: 77 }));
+    const getMintInfo = jest.fn().mockResolvedValue({
+      name: 'Example Mint',
+      pubkey: 'mint-pubkey',
+      version: '1.0.0',
+      contact: [{ method: 'nostr', info: OPERATOR_PUBKEY }],
+    });
+
+    await getMintCatalog([MINT_URL], getMintInfo, { networkMode: 'network-first' });
+
+    expect(getMintInfo).toHaveBeenCalled();
+    expect(fetchNostrProfile).toHaveBeenCalled();
+    expect(useMintMetadataStore.getState().getCached(MINT_URL)).toBeUndefined();
+  });
+
+  it('writes nothing back through the Select Mint lookup when Delete All runs while the mint answers', async () => {
+    (discoverMint as jest.Mock).mockResolvedValue(ok(undefined));
+    let answer!: (info: GetInfoResponse) => void;
+    const fetcher = jest.fn(() => new Promise<GetInfoResponse>((resolve) => (answer = resolve)));
+    const done = getMintCatalog([MINT_URL], (url) => getCachedMintInfo(fetcher, url), {
+      networkMode: 'network-first',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetcher).toHaveBeenCalled();
+
+    fenceDataReset();
+    answer(auditData().info as unknown as GetInfoResponse);
+    await done;
+
+    expect(useMintMetadataStore.getState().getCached(MINT_URL)).toBeUndefined();
+  });
+
+  it('never writes after Delete All fences, even when it fences right after the store load check', async () => {
+    (discoverMint as jest.Mock).mockResolvedValue(ok(undefined));
+    (reviewMint as jest.Mock).mockResolvedValue(
+      ok({ score: 3.7, recommendations: [{ score: 4, comment: 'recommended' }] })
+    );
+    const realWhenLoaded = hydrationOutcome.whenLoaded;
+    let fenced = false;
+    const spy = jest.spyOn(hydrationOutcome, 'whenLoaded').mockImplementation((store, options) => {
+      const loaded = realWhenLoaded(store, options);
+      if (store === useMintMetadataStore && !fenced) {
+        fenced = true;
+        // Delete All's continuation, queued just before the catalogue resumes.
+        void loaded.then(() => queueMicrotask(fenceDataReset));
+      }
+      return loaded;
+    });
+    const writes: number[] = [];
+    const stop = useMintMetadataStore.subscribe(() => writes.push(dataResetGeneration()));
+    const started = dataResetGeneration();
+    try {
+      await getMintCatalog([MINT_URL], jest.fn().mockResolvedValue(null), {
+        networkMode: 'network-first',
+      });
+    } finally {
+      stop();
+      spy.mockRestore();
+    }
+
+    expect(dataResetGeneration()).toBe(started + 1);
+    expect(writes.every((generation) => generation === started)).toBe(true);
+  });
+
+  it('weighs a fallback review answer against the saved total once the store has loaded', async () => {
+    (discoverMint as jest.Mock).mockResolvedValue(ok(undefined));
+    (reviewMint as jest.Mock).mockResolvedValue(
+      ok({ score: 4, recommendations: [{ score: 4, comment: 'one relay row' }], tier: 'relay' })
+    );
+    const realWhenLoaded = hydrationOutcome.whenLoaded;
+    let finishLoad!: (loaded: boolean) => void;
+    const metadataLoad = new Promise<boolean>((resolve) => (finishLoad = resolve));
+    const spy = jest
+      .spyOn(hydrationOutcome, 'whenLoaded')
+      .mockImplementation((store, options) =>
+        store === useMintMetadataStore ? metadataLoad : realWhenLoaded(store, options)
+      );
+    try {
+      const done = getMintCatalog([MINT_URL], jest.fn().mockResolvedValue(null), {
+        networkMode: 'network-first',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The saved aggregate arrives with the store's load.
+      useMintMetadataStore.getState().setReviewsAggregate(MINT_URL, 4.5, 90);
+      finishLoad(true);
+      const catalog = await done;
+
+      expect(catalog[MINT_URL]).toMatchObject({ reviewCount: 90 });
+      expect(useMintMetadataStore.getState().getCached(MINT_URL)?.reviewCount).toBe(90);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('returns cached catalog fields without network calls in cache-only mode', async () => {

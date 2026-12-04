@@ -46,6 +46,7 @@ jest.mock('@/shared/lib/routstr/sdk/driver', () => ({
   sdkRecoveryVaultNames: () => [],
 }));
 jest.mock('@/shared/lib/routstr/securePersistence', () => ({
+  RoutstrCredentialConflictError: class extends Error {},
   createRoutstrPersistence: () => ({
     getItem: async () => null,
     setItem: async () => undefined,

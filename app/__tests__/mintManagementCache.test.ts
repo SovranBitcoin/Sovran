@@ -288,7 +288,7 @@ describe('the account reset and overlapping Managers', () => {
     await flush();
   });
 
-  it('a new Manager mounting while the old one’s read is in flight joins it and keeps the old list', async () => {
+  it('a new Manager mounting while the old one’s read is in flight reads its own mints', async () => {
     const oldManager = mockManager;
     const oldLoad = deferred<Mint[]>();
     oldManager.mint.getAllTrustedMints.mockReturnValueOnce(oldLoad.promise);
@@ -299,12 +299,47 @@ describe('the account reset and overlapping Managers', () => {
     const { result } = renderHook(() => useMintManagement());
     await act(async () => oldLoad.resolve([mint('https://old-account.example')]));
 
-    // QUIRK: the shared read is not keyed by Manager, so without the account
-    // reset in between, the new Manager shows (and caches) the old one's mints.
-    expect(mockManager.mint.getAllTrustedMints).not.toHaveBeenCalled();
-    expect(urls(result.current.mints)).toEqual(['https://old-account.example']);
+    expect(mockManager.mint.getAllTrustedMints).toHaveBeenCalledTimes(1);
+    expect(urls(result.current.mints)).toEqual(['https://b.example']);
     const warm = renderHook(() => useMintManagement());
-    expect(urls(warm.result.current.mints)).toEqual(['https://old-account.example']);
+    expect(urls(warm.result.current.mints)).toEqual(['https://b.example']);
     await flush();
+  });
+
+  it('a consumer whose Manager changes in place never shows the old Manager’s mints', async () => {
+    const oldLoad = deferred<Mint[]>();
+    mockManager.mint.getAllTrustedMints.mockResolvedValueOnce([
+      mint('https://old-account.example'),
+    ]);
+    const { result, rerender } = renderHook(() => useMintManagement());
+    await flush();
+    expect(urls(result.current.mints)).toEqual(['https://old-account.example']);
+    // A refresh for the old Manager is still out when the Manager changes.
+    mockManager.mint.getAllTrustedMints.mockReturnValueOnce(oldLoad.promise);
+    await act(async () => mockManager.emit('mint:updated'));
+
+    mockManager = makeManager('B');
+    const newLoad = deferred<Mint[]>();
+    mockManager.mint.getAllTrustedMints.mockReturnValueOnce(newLoad.promise);
+    rerender({});
+    expect(result.current.mints).toEqual([]);
+    await act(async () => newLoad.resolve([mint('https://b.example')]));
+    await act(async () => oldLoad.resolve([mint('https://old-account.example')]));
+
+    expect(urls(result.current.mints)).toEqual(['https://b.example']);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('the account reset finishes when the read in flight fails', async () => {
+    const load = deferred<Mint[]>();
+    mockManager.mint.getAllTrustedMints.mockReturnValueOnce(load.promise);
+    renderHook(() => useMintManagement()).unmount();
+
+    const disposing = Promise.resolve(holder().dispose());
+    await act(async () => {
+      load.reject(new Error('database closed'));
+      await expect(disposing).resolves.toBeUndefined();
+    });
+    expect(holder().inspect!()).toBe(true);
   });
 });

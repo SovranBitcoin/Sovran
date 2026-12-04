@@ -29,6 +29,7 @@ import { Alert } from 'react-native';
 import { log, nostrLog, redactError } from '../logger';
 import { CocoManager } from '@/shared/lib/cashu/manager';
 import { forgetWalletDatabases } from '@/shared/lib/cashu/walletDatabaseRecord';
+import { profileVaultNames } from './profileVaultNames';
 import { getPublicKey } from 'nostr-tools/pure';
 import { decode as decodeNip19 } from 'nostr-tools/nip19';
 import {
@@ -582,14 +583,29 @@ export async function recoverMnemonicSession(mnemonic: string): Promise<boolean>
 }
 
 /**
+ * How Delete All ended. `damaged`: a record it reads before deleting anything
+ * (the list of saved keys, a vault manifest) does not parse, and nothing was
+ * deleted; trying again meets the same record. `failed`: anything else, which
+ * a later try may get past.
+ */
+type DeleteAllResult = 'deleted' | 'failed' | 'damaged';
+
+/**
  * Nuclear wipe — delete ALL app data and restart fresh.
  * Clears: all Zustand stores, all AsyncStorage, all SecureStore keys,
  * all SQLite databases. Nothing survives.
+ *
+ * `pastDamagedRecords` is for the person's second confirmation after a
+ * `damaged` refusal: delete everything that can still be named. What only the
+ * damaged record named stays in secure storage, so the screen that asks must
+ * say so.
  */
-export async function deleteAllProfiles(): Promise<boolean> {
+export async function deleteAllProfiles(
+  options: { pastDamagedRecords?: boolean } = {}
+): Promise<DeleteAllResult> {
   const lock = acquireTransition();
-  if (!lock) return false;
-  if (!(await lock.takeDiskGuard())) return false;
+  if (!lock) return 'failed';
+  if (!(await lock.takeDiskGuard())) return 'failed';
   // Set once the first irreversible deletion starts.
   let erasing = false;
   try {
@@ -600,11 +616,17 @@ export async function deleteAllProfiles(): Promise<boolean> {
     const accountIndexes = Array.from(new Set([0, ...profiles.map((p) => p.accountIndex)]));
     const importedPubkeys = profiles.filter((p) => p.source === 'imported').map((p) => p.pubkey);
 
-    const clearSecureData = await prepareSecureDataReset(
-      accountIndexes,
-      importedPubkeys,
-      profiles.map((p) => p.pubkey)
-    );
+    const pubkeys = profiles.map((p) => p.pubkey);
+    const clearSecureData = options.pastDamagedRecords
+      ? await prepareSecureDataReset(accountIndexes, importedPubkeys, pubkeys, {
+          vaultNames: profileVaultNames(),
+        })
+      : await prepareSecureDataReset(accountIndexes, importedPubkeys, pubkeys);
+    if (clearSecureData === 'damaged') {
+      log.warn('profile.orchestrator.delete_all_refused', { reason: 'damaged_records' });
+      await lock.release();
+      return 'damaged';
+    }
 
     // If the wipe stops after the databases are gone, reopening must not take
     // their absence for a loss and ask for a restore. Waited for, but a list
@@ -665,18 +687,18 @@ export async function deleteAllProfiles(): Promise<boolean> {
     if (!(await teardownAndRestart())) {
       await holdUntilReopened('Please close and reopen the app to complete the reset.');
     }
-    return true;
+    return 'deleted';
   } catch (error) {
     log.error('profile.orchestrator.delete_all_failed', { erasing, error: redactError(error) });
     if (!erasing) {
       await lock.release();
-      return false;
+      return 'failed';
     }
     // Part of the installation is gone. The account providers must not come
     // back over it, so the lock is kept and the app waits to be reopened.
     await holdUntilReopened(
       'The reset did not finish. Please close and reopen the app, then try again.'
     );
-    return false;
+    return 'failed';
   }
 }

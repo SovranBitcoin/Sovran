@@ -18,7 +18,7 @@ import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { Screen as ScreenWrapper } from '@/shared/ui/composed/Screen';
 import { extractDomain } from '@/shared/lib/url';
 import { mintHistoryEntryExpired } from '@/shared/lib/utils';
-import { useHistoryWithMelts } from '@/features/transactions/hooks/useHistoryWithMelts';
+import { useCompleteHistory } from '@/features/transactions/hooks/useCompleteHistory';
 import { log, useLifecycleLogger } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import {
@@ -94,7 +94,7 @@ const ZAP_OPTIONS = {
 export function FiltersScreen() {
   useLifecycleLogger('FiltersScreen');
   const { trustedMints } = useMints();
-  const { history } = useHistoryWithMelts();
+  const { history, coverage } = useCompleteHistory();
   const isTestnutMint = useIsTestnutMint();
   // Every real account, plus the testnut accounts this wallet actually has.
   const { availableUnits } = useActiveUnit();
@@ -113,17 +113,21 @@ export function FiltersScreen() {
   const { currency, paymentType, direction, status, mintUrl, source, lock, counterparty, zap } =
     draft;
 
-  const mintOptions = useMemo(
-    () => [
-      { mintUrl: 'all', name: 'All Mints', icon_url: undefined as string | undefined },
-      ...trustedMints.map((mint) => ({
+  // A currency is one account, on one side of the testnut split: a mint on the
+  // other side has no entry there, so it is neither offered nor kept as a filter.
+  const onSide = (url: string, unit: string) =>
+    url === 'all' || unit.toLowerCase() === 'all' || isTestnutMint(url) === isTestnutUnit(unit);
+  const mintOptions = [
+    { mintUrl: 'all', name: 'All Mints', icon_url: undefined as string | undefined },
+    ...trustedMints
+      // A filter that arrived set stays in sight, so it can be taken off.
+      .filter((mint) => onSide(mint.mintUrl, currency) || mint.mintUrl === mintUrl)
+      .map((mint) => ({
         mintUrl: mint.mintUrl,
         name: mint.mintInfo?.name || extractDomain(mint.mintUrl) || 'Unknown',
         icon_url: mint.mintInfo?.icon_url,
       })),
-    ],
-    [trustedMints]
-  );
+  ];
 
   const handleApply = () => {
     log.info('tx.filters.apply', {
@@ -217,7 +221,11 @@ export function FiltersScreen() {
                 // The count is said aloud, not squeezed into half a row: beside
                 // Reset this slot holds about twelve characters.
                 text: 'Apply',
-                accessibilityLabel: `Apply filters, ${resultCount} results`,
+                // Only a count of all of history: a partial one is a wrong number.
+                accessibilityLabel:
+                  coverage === 'complete'
+                    ? `Apply filters, ${resultCount} results`
+                    : 'Apply filters',
                 variant: 'primary',
                 onPress: async () => handleApply(),
               },
@@ -263,7 +271,10 @@ export function FiltersScreen() {
             tabs={currencyTabs}
             labelFor={(value) => (isTestnutUnit(value) ? accountUnitLabel(value) : value)}
             activeTab={currency.toUpperCase()}
-            onTabChange={(value) => change({ currency: value.toLowerCase() })}
+            onTabChange={(value) => {
+              const next = value.toLowerCase();
+              change({ currency: next, mintUrl: onSide(mintUrl, next) ? mintUrl : 'all' });
+            }}
             accessibilityRole="radio"
             testIDFor={(value) => `filter-currency-${value.toLowerCase()}`}
           />

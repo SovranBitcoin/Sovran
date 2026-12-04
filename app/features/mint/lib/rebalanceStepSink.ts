@@ -12,6 +12,7 @@ import {
   type TransferStep,
 } from '@/features/mint/components/rebalance';
 import { formatCandidateRoutingDetail } from '@/features/mint/lib/rebalanceRunState';
+import type { RunTrustRecord } from '@/features/mint/lib/rebalanceWalletPort';
 import { activePubkey } from '@/shared/stores/global/profileStore';
 import { foldIntoSwapToast } from '@/shared/hooks/usePaymentStatusListener';
 import { describeError } from '@/shared/lib/errors';
@@ -44,6 +45,26 @@ function profileStoresHold(account: string | undefined): boolean {
 /** The swap history store, while it still holds `account`'s groups. */
 export function swapHistoryOf(account: string | undefined) {
   return profileStoresHold(account) ? useSwapTransactionsStore.getState() : null;
+}
+
+/**
+ * The record of the mints a run trusted, kept on its swap group. Saved while
+ * the profile stores still hold the group's account, and not otherwise: with
+ * no record the mint is not trusted.
+ */
+export function runTrustRecordOf(group: () => StartedGroup | null): RunTrustRecord {
+  return {
+    async save(mintUrl) {
+      const started = group();
+      const history = started && swapHistoryOf(started.account);
+      if (!started || !history) throw new Error('No swap to record the trusted mint on');
+      await history.recordRunTrust(started.id, mintUrl);
+    },
+    clear(mintUrls) {
+      const started = group();
+      if (started && mintUrls.length > 0) swapHistoryOf(started.account)?.forgetRunTrust(mintUrls);
+    },
+  };
 }
 
 /** Row copy for a melt the wallet sent but could not yet confirm. */

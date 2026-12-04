@@ -2,6 +2,8 @@
 const { defineConfig } = require('eslint/config');
 const expoConfig = require('eslint-config-expo/flat');
 const viewStatePlugin = require('./eslint-plugin-view-state');
+const reanimatedPlugin = require('./eslint-plugin-reanimated');
+const jsxRenderPlugin = require('./eslint-plugin-jsx-render');
 
 // The `.tsx` files the React Compiler cannot compile, straight from the ratchet
 // `check:react-compiler` maintains. Used to scope the `react-perf` rules — see
@@ -477,5 +479,20 @@ module.exports = defineConfig([
     files: ['features/**/*.tsx'],
     plugins: { 'view-state': viewStatePlugin },
     rules: { 'view-state/no-jsx-loading-branch': 'error' },
+  },
+  // Shared values go through `.get()`/`.set()`, which the React Compiler
+  // needs. Tests may read `.value` to assert: they are not compiled.
+  {
+    files: ['**/*.ts', '**/*.tsx'],
+    ignores: ['**/__tests__/**'],
+    plugins: { reanimated: reanimatedPlugin },
+    rules: { 'reanimated/shared-value-access': 'error' },
+  },
+  // `{count && <Row />}` renders the text "0" when the number is zero, which
+  // throws outside <Text> on native. Type-aware: only numeric operands are flagged.
+  {
+    files: ['**/*.tsx'],
+    plugins: { 'jsx-render': jsxRenderPlugin },
+    rules: { 'jsx-render/no-numeric-and': 'error' },
   },
 ]);

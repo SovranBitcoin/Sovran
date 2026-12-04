@@ -37,13 +37,28 @@ export function createBatcher<V>(options: BatcherOptions<V>): Batcher<V> {
     timer = null;
     const batch = queue;
     queue = [];
+    // The queue is already emptied: a key whose fetch or resolver throws is rejected and freed to be asked again.
+    const fail = (entry: (typeof batch)[number], thrown: unknown) => {
+      entry.release();
+      entry.resolve(Promise.reject(thrown));
+    };
     for (let start = 0; start < batch.length; start += maxKeys) {
       const chunk = batch.slice(start, start + maxKeys);
-      const resolveKey = options.fetch(chunk.map((entry) => entry.key));
+      let resolveKey: ReturnType<typeof options.fetch>;
+      try {
+        resolveKey = options.fetch(chunk.map((entry) => entry.key));
+      } catch (thrown) {
+        for (const entry of chunk) fail(entry, thrown);
+        continue;
+      }
       for (const entry of chunk) {
-        const value = resolveKey(entry.key);
-        entry.resolve(value);
-        void Promise.allSettled([value, resolveKey.settled]).then(entry.release);
+        try {
+          const value = resolveKey(entry.key);
+          entry.resolve(value);
+          void Promise.allSettled([value, resolveKey.settled]).then(entry.release);
+        } catch (thrown) {
+          fail(entry, thrown);
+        }
       }
     }
   }

@@ -12,7 +12,7 @@ import {
   type OwnProfileLoadResult,
 } from '@/shared/lib/nostr/profile/publishOwnProfileMetadata';
 import { guardedRouter } from '@/shared/hooks/useGuardedRouter';
-import { paramPopup } from '@/shared/lib/popup';
+import { actionMenuPopup, paramPopup } from '@/shared/lib/popup';
 
 jest.mock('@/shared/lib/cashu/npcIdentity', () => ({ loadNpcIdentity: jest.fn() }));
 jest.mock('@/shared/hooks/useNip05Verification', () => ({ useNip05Verification: jest.fn() }));
@@ -108,7 +108,10 @@ jest.mock('@/shared/ui/composed/BottomButtons', () => ({
 }));
 jest.mock('@/shared/ui/primitives/Avatar', () => ({ Avatar: () => null }));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({
-  Pressable: ({ children }: React.PropsWithChildren) => children,
+  Pressable: ({ children, testID, onPress }: React.PropsWithChildren<Record<string, unknown>>) =>
+    jest
+      .requireActual<typeof import('react')>('react')
+      .createElement('pressable', { testID, onPress }, children),
 }));
 jest.mock('@/shared/ui/primitives/Button', () => ({ Button: () => null }));
 jest.mock('@/shared/ui/primitives/Text', () => ({
@@ -466,6 +469,80 @@ it('does not re-save an unchanged identity while editing another field offline',
   expect(publishOwnProfileMetadata).toHaveBeenCalledWith(
     expect.objectContaining({ patch: { name: 'New' } })
   );
+});
+
+it('lets the person save a name change when another client saved fields this editor would reject', async () => {
+  const about = 'x'.repeat(501);
+  jest.mocked(loadOwnProfileMetadata).mockResolvedValue({
+    status: 'found',
+    snapshot: {
+      content: { name: 'Old', lud16: 'bob+tips@domain.com', about },
+      createdAt: 10,
+      eventId: 'b'.repeat(64),
+    },
+  });
+  jest.mocked(publishOwnProfileMetadata).mockReturnValue(
+    okAsync({
+      eventId: 'c'.repeat(64),
+      anyAccepted: true,
+      accepted: [],
+      failed: [],
+      relayResults: [],
+    })
+  );
+  await act(async () => {
+    renderer = TestRenderer.create(<SettingsEditProfileScreen />);
+  });
+  const control = (testID: string) => renderer.root.findByProps({ testID });
+  act(() => {
+    control('edit-profile-name').props.onChangeText('New');
+  });
+  expect(control('edit-profile-save').props.disabled).toBe(false);
+  await act(async () => {
+    await control('edit-profile-save').props.onPress();
+  });
+  // The untouched fields are left exactly as they were published.
+  expect(publishOwnProfileMetadata).toHaveBeenCalledWith(
+    expect.objectContaining({ patch: { name: 'New' } })
+  );
+
+  // Editing one of those fields still has to pass its check.
+  act(() => {
+    control('edit-profile-lud16').props.onChangeText('alice+tips@domain.com');
+  });
+  expect(control('edit-profile-save').props.disabled).toBe(true);
+});
+
+it('answers a malformed pasted picture URL with its message instead of throwing', async () => {
+  mockLatest = { content: { name: 'Old' }, createdAt: 10, eventId: 'b'.repeat(64) };
+  await act(async () => {
+    renderer = TestRenderer.create(<SettingsEditProfileScreen />);
+  });
+  act(() => {
+    renderer.root.findByProps({ testID: 'edit-profile-avatar' }).props.onPress();
+  });
+  const lastMenu = () => jest.mocked(actionMenuPopup).mock.calls.at(-1)![0];
+  act(() => {
+    void lastMenu().buttons!.find((button) => button.testID === 'edit-profile-picture-url')!
+      .onPress!(jest.fn());
+  });
+  const sheet = lastMenu();
+  const submit = (url: string) => {
+    const io = { setError: jest.fn(), close: jest.fn() };
+    act(() => {
+      void sheet.primaryAction!.onPress({ 'edit-profile-picture-url': url }, io);
+    });
+    return io;
+  };
+
+  for (const url of ['abc', '', 'http://example.com/me.png']) {
+    const io = submit(url);
+    expect(io.setError).toHaveBeenCalledWith('Enter an HTTPS image URL.');
+    expect(io.close).not.toHaveBeenCalled();
+  }
+  const io = submit(' https://example.com/me.png ');
+  expect(io.setError).not.toHaveBeenCalled();
+  expect(io.close).toHaveBeenCalled();
 });
 
 describe('a saved profile whose pubkey is not 32-byte hex', () => {

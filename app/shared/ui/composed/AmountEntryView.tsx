@@ -29,6 +29,7 @@ import { View } from '@/shared/ui/primitives/View/View';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import Icon from 'assets/icons';
 import { cashuLog } from '@/shared/lib/logger';
+import { generalErrorPopup } from '@/shared/lib/popup/popups/generalError';
 
 import type { ButtonHandlerProps } from '@/shared/ui/composed/ButtonHandler';
 
@@ -61,6 +62,31 @@ interface FiatAmountDisplayProps {
   size: number;
   lineHeight: number;
   align?: 'left' | 'center' | 'right';
+}
+
+/** An extra button beside a split Next. Returns the action's promise so the
+ *  shared Button's single-flight guard holds it; a failure (Paste, Scan QR)
+ *  reaches the user as the error popup, as on the plain footer. */
+async function runExtraButton(
+  button: ButtonHandlerProps['buttons'][number],
+  index: number
+): Promise<void> {
+  cashuLog.info('amount_entry.extra_button.press', {
+    index,
+    testID: button.testID ?? null,
+    disabled: button.disabled ?? false,
+    loading: button.loading ?? false,
+  });
+  try {
+    await button.onPress?.();
+  } catch (error) {
+    cashuLog.error('amount_entry.extra_button.failed', {
+      index,
+      testID: button.testID ?? null,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    generalErrorPopup();
+  }
 }
 
 /**
@@ -465,15 +491,7 @@ export function AmountEntryView({
                 variant={extraButtons[0].variant}
                 loading={extraButtons[0].loading}
                 disabled={extraButtons[0].disabled}
-                onPress={() => {
-                  cashuLog.info('amount_entry.extra_button.press', {
-                    index: 0,
-                    testID: extraButtons[0].testID ?? null,
-                    disabled: extraButtons[0].disabled ?? false,
-                    loading: extraButtons[0].loading ?? false,
-                  });
-                  void extraButtons[0].onPress?.();
-                }}
+                onPress={() => runExtraButton(extraButtons[0], 0)}
               />
             </View>
           ) : null}
@@ -491,15 +509,7 @@ export function AmountEntryView({
                 variant={extraButtons[1].variant ?? 'secondary'}
                 loading={extraButtons[1].loading}
                 disabled={extraButtons[1].disabled}
-                onPress={() => {
-                  cashuLog.info('amount_entry.extra_button.press', {
-                    index: 1,
-                    testID: extraButtons[1].testID ?? null,
-                    disabled: extraButtons[1].disabled ?? false,
-                    loading: extraButtons[1].loading ?? false,
-                  });
-                  void extraButtons[1].onPress?.();
-                }}
+                onPress={() => runExtraButton(extraButtons[1], 1)}
               />
             </View>
           ) : null}

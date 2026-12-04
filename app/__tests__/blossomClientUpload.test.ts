@@ -26,7 +26,7 @@ jest.mock('@/shared/lib/nostr/media/blossomAuth', () => ({
   __esModule: true,
   buildBlossomAuthEvent: () => ({ kind: 24242, content: '', created_at: 0, tags: [] }),
   encodeAuthHeader: () => 'Nostr xxx',
-  sha256Hex: () => 'deadbeef',
+  sha256Hex: () => 'd'.repeat(64),
 }));
 
 jest.mock('@/shared/lib/logger', () => ({
@@ -47,7 +47,11 @@ const { getInfoAsync, createUploadTask } = (
   }
 ).__mocks;
 
-const okBody = JSON.stringify({ url: 'https://b/abc.jpg', sha256: 'deadbeef', size: 10 });
+/** The hash of the file as sent (the mocked `sha256Hex`), and another blob's. */
+const SENT = 'd'.repeat(64);
+const STORED = 'c'.repeat(64);
+
+const okBody = JSON.stringify({ url: 'https://b/abc.jpg', sha256: SENT, size: 10 });
 
 /** Builds a createUploadTask mock whose uploadAsync returns/throws per the queue. */
 function queueUploads(outcomes: { status?: number; body?: string; throw?: boolean }[]) {
@@ -91,6 +95,42 @@ describe('uploadToBlossom resilience', () => {
 
     expect(result.isOk()).toBe(true);
     expect(result._unsafeUnwrap().url).toBe('https://b/abc.jpg');
+    expect(createUploadTask).toHaveBeenCalledTimes(1);
+  });
+
+  // A server that strips photo metadata on upload (blosstr documents it) stores
+  // other bytes: its hash is what the link serves and what a delete there names.
+  it('takes an upload the server stored under another hash, and records that hash', async () => {
+    queueUploads([
+      { body: JSON.stringify({ url: 'https://b/abc.jpg', sha256: STORED, size: 10 }) },
+    ]);
+    const result = await uploadToBlossom(baseOpts());
+
+    expect(result._unsafeUnwrap().sha256).toBe(STORED);
+    expect(createUploadTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('records the hash in lower case however the server spells it', async () => {
+    queueUploads([
+      {
+        body: JSON.stringify({ url: 'https://b/abc.jpg', sha256: STORED.toUpperCase(), size: 10 }),
+      },
+    ]);
+    const result = await uploadToBlossom(baseOpts());
+
+    expect(result._unsafeUnwrap().sha256).toBe(STORED);
+  });
+
+  // The server answered 2xx, so it took the file: sending it again changes nothing.
+  it.each([
+    ['a hash that is not 64 hex', { url: 'https://b/abc.jpg', sha256: 'zz' }],
+    ['a hash of the wrong length', { url: 'https://b/abc.jpg', sha256: `${SENT}00` }],
+    ['a link that is not a web address', { url: 'file:///etc/hosts', sha256: SENT }],
+  ])('refuses a descriptor with %s, without sending the file again', async (_what, descriptor) => {
+    queueUploads([{ body: JSON.stringify({ ...descriptor, size: 10 }) }]);
+    const result = await uploadToBlossom(baseOpts());
+
+    expect(result._unsafeUnwrapErr()).toEqual({ type: 'bad-response' });
     expect(createUploadTask).toHaveBeenCalledTimes(1);
   });
 

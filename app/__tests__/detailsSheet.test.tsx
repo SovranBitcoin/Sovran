@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
 
 import { CopyableValue } from '@/shared/ui/composed/CopyableValue';
@@ -86,6 +86,36 @@ describe('transaction details', () => {
     await waitFor(() =>
       expect(Clipboard.setStringAsync).toHaveBeenCalledWith('State: PAID\nQuote ID: quote-000021')
     );
+  });
+
+  it('says so on the button when Copy all cannot write to the clipboard', async () => {
+    jest.mocked(Clipboard.setStringAsync).mockRejectedValueOnce(new Error('clipboard unavailable'));
+    render(<DetailsSheetContent onClose={jest.fn()} items={ITEMS} />);
+    fireEvent.press(screen.getByLabelText('Copy all'));
+    expect(await screen.findByLabelText('Copy failed')).toBeTruthy();
+  });
+
+  it('keeps a repeated Copy failed up for its full moment after each retry', async () => {
+    jest.useFakeTimers();
+    try {
+      jest
+        .mocked(Clipboard.setStringAsync)
+        .mockRejectedValueOnce(new Error('clipboard unavailable'))
+        .mockRejectedValueOnce(new Error('clipboard unavailable'));
+      render(<DetailsSheetContent onClose={jest.fn()} items={ITEMS} />);
+      fireEvent.press(screen.getByLabelText('Copy all'));
+      expect(await screen.findByLabelText('Copy failed')).toBeTruthy();
+      // Retry just before the first message would clear, and fail again.
+      act(() => jest.advanceTimersByTime(1400));
+      fireEvent.press(screen.getByLabelText('Copy failed'));
+      await act(async () => Promise.resolve());
+      act(() => jest.advanceTimersByTime(1000));
+      expect(screen.getByLabelText('Copy failed')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(500));
+      expect(screen.getByLabelText('Copy all')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('leaves an unredeemed token out of Copy all', async () => {

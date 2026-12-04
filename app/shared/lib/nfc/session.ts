@@ -48,7 +48,12 @@ async function cancelStaleSession(): Promise<void> {
   }
 }
 
+// Counts cancelSessionRequest calls, so an acquisition can tell that one
+// landed while its checks ran.
+let cancelRequests = 0;
+
 export async function acquireSession(): Promise<void> {
+  const cancelRequestsAtStart = cancelRequests;
   if (!(await isNfcSupported())) {
     throw new NfcError('NFC is not supported on this device', 'NOT_SUPPORTED');
   }
@@ -57,6 +62,10 @@ export async function acquireSession(): Promise<void> {
   }
   await ensureNfcStarted();
   await cancelStaleSession();
+  // Its flow stopped waiting while the checks ran: ask for no tag.
+  if (cancelRequests !== cancelRequestsAtStart) {
+    throw new NfcError('NFC scan cancelled', 'CANCELLED');
+  }
   let timeout: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([
@@ -94,6 +103,15 @@ export async function releaseSession(): Promise<void> {
       error: e instanceof Error ? e.message : String(e),
     });
   }
+}
+
+/**
+ * A flow stops waiting for a tag (its screen closed): cancels the tag request,
+ * and an acquisition still running its checks never makes one.
+ */
+export async function cancelSessionRequest(): Promise<void> {
+  cancelRequests += 1;
+  await releaseSession();
 }
 
 export async function withSession<T>(fn: () => Promise<T>): Promise<T> {

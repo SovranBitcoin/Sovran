@@ -105,7 +105,16 @@ export interface SwapGroup {
   title: string;
   state: SwapGroupState;
   legs: SwapLeg[];
+  /**
+   * Mints a run of this group trusted so it could route through them, and has
+   * not untrusted since. Saved before the mint is trusted, so a run cut short
+   * leaves a record of whose trust it was: `releaseRunTrust` gives it back.
+   */
+  trustedForRun?: string[];
 }
+
+/** Most mints one group records as trusted for its runs; the reader accepts no more. */
+const MAX_RUN_TRUSTED = 64;
 
 type QuoteIdKind = 'mint' | 'melt';
 
@@ -191,6 +200,15 @@ interface SwapTransactionsActions {
   /** Move a leg along `LEG_MOVES`; a move the table does not list is refused. */
   setLegStatus: (groupId: string, legId: string, update: SwapLegStatusUpdate) => void;
 
+  /**
+   * Record on the group that its run is about to trust `mintUrl`. Resolves
+   * once that is written to storage; rejects when it could not be recorded,
+   * and the mint must then not be trusted.
+   */
+  recordRunTrust: (groupId: string, mintUrl: string) => Promise<void>;
+  /** These mints are no longer trusted for a run: drop them from every group's record. */
+  forgetRunTrust: (mintUrls: readonly string[]) => void;
+
   getGroup: (groupId: string) => SwapGroup | null;
 }
 
@@ -213,6 +231,7 @@ const SwapLegLocalStatusSchema = z
 const SwapGroupStateSchema = z.enum(['running', 'finished', 'cancelled']).catch('cancelled');
 
 /** Longest leg error message kept. */
+const runTrustUrlSchema = z.string().max(2048);
 const MAX_ERROR_MESSAGE = 2048;
 
 /** A leg's error message as saved: clipped to what the reader accepts. */
@@ -245,6 +264,9 @@ const PersistedSwapGroup = z.looseObject({
   title: z.string().max(512),
   state: SwapGroupStateSchema,
   legs: z.array(PersistedLeg).max(256),
+  // Absent in groups saved before the field existed. A record that cannot be
+  // read is read as absent, which leaves its mints trusted, as an older build did.
+  trustedForRun: z.array(runTrustUrlSchema).max(MAX_RUN_TRUSTED).optional().catch(undefined),
 });
 
 const PersistedQuoteIndexEntry = z.looseObject({
@@ -418,6 +440,47 @@ export const useSwapTransactionsStore = create<SwapTransactionsStore>({
             };
           })
         );
+      },
+
+      recordRunTrust: async (groupId, mintUrl) => {
+        runTrustUrlSchema.parse(mintUrl);
+        const group = get().groups[groupId];
+        const recorded = group?.trustedForRun ?? [];
+        if (!group || (!recorded.includes(mintUrl) && recorded.length >= MAX_RUN_TRUSTED)) {
+          throw new Error('The swap has no room to record the mint it would trust');
+        }
+        if (!recorded.includes(mintUrl)) {
+          storeLog.info('store.swap_tx.record_run_trust', { groupId, mint: mintUrl });
+          set((state) => ({
+            groups: {
+              ...state.groups,
+              [groupId]: { ...state.groups[groupId], trustedForRun: [...recorded, mintUrl] },
+            },
+          }));
+        }
+        // Zustand's own save is not awaited by anyone: write again and wait for it.
+        const { name, storage, partialize, version } =
+          useSwapTransactionsStore.persist.getOptions();
+        if (name && storage && partialize) {
+          await storage.setItem(name, { state: partialize(get()), version });
+        }
+      },
+
+      forgetRunTrust: (mintUrls) => {
+        const gone = new Set(mintUrls);
+        set((state) => {
+          const groups = { ...state.groups };
+          let changed = false;
+          for (const [id, group] of Object.entries(state.groups)) {
+            if (!group.trustedForRun?.some((url) => gone.has(url))) continue;
+            changed = true;
+            groups[id] = {
+              ...group,
+              trustedForRun: group.trustedForRun.filter((url) => !gone.has(url)),
+            };
+          }
+          return changed ? { groups } : state;
+        });
       },
 
       getGroup: (groupId) => {

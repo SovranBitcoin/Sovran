@@ -152,12 +152,7 @@
     "expo-image-picker",
     "react-native"
   ],
-  "features/send/providers/Colada.tsx": [
-    "expo-clipboard",
-    "expo-linking",
-    "expo-router",
-    "react-native"
-  ],
+  "features/send/providers/Colada.tsx": ["expo-clipboard", "expo-router", "react-native"],
   "features/send/screens/AmountFlowScreen.tsx": ["expo-router"],
   "features/send/screens/AmountSelector.tsx": ["react-native"],
   "features/send/screens/LightningSendScreen.tsx": ["react-native"],

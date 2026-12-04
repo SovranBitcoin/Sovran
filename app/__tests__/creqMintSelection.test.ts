@@ -69,6 +69,46 @@ describe('deriveCreqMintSelection', () => {
     expect(s.options[2].reason).toBe(REASON_OVER_CAP);
   });
 
+  it('still advertises a mint when a stale exclusion covers every one, with the lock off', () => {
+    // The other mint was removed after this one was switched off.
+    const s = deriveCreqMintSelection({
+      ...base,
+      mints: [A],
+      excluded: { [A.mintUrl]: true },
+    });
+    // An empty list makes the standing request fail with "No accepted mints".
+    expect(s.displayMints).toEqual([A.mintUrl]);
+    expect(s.advertisedCount).toBe(1);
+    expect(s.options[0]).toMatchObject({
+      enabled: true,
+      switchDisabled: true,
+      reason: REASON_LAST_MINT,
+    });
+    // The saved exclusions no longer say what is shown: they are cleared.
+    expect(s.needsExclusionReset).toBe(true);
+  });
+
+  it('asks for the stale exclusions to be cleared when they cover every mint, with the lock off', () => {
+    const s = deriveCreqMintSelection({
+      ...base,
+      mints: [A, B, C],
+      excluded: { [A.mintUrl]: true, [B.mintUrl]: true, [C.mintUrl]: true },
+    });
+    // Every switch shows on, so a saved exclusion would make one a dead switch.
+    expect(s.options.map((o) => o.enabled)).toEqual([true, true, true]);
+    expect(s.displayMints).toEqual([A.mintUrl, B.mintUrl, C.mintUrl]);
+    expect(s.needsExclusionReset).toBe(true);
+  });
+
+  it('leaves exclusions alone while a mint is still on', () => {
+    const s = deriveCreqMintSelection({
+      ...base,
+      mints: [A, B, C],
+      excluded: { [A.mintUrl]: true, [B.mintUrl]: true },
+    });
+    expect(s.needsExclusionReset).toBe(false);
+  });
+
   describe('P2PK lock active', () => {
     it('forces off mints without NUT-11 support, with a reason', () => {
       const s = deriveCreqMintSelection({ ...base, mints: [A, B, C], p2pkLockActive: true });

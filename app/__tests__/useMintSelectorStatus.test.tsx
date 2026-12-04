@@ -27,8 +27,11 @@ jest.mock('@/features/mint', () => ({
   useMintManagement: () => ({ mints: mockWallet.mints, isLoading: mockWallet.isLoading }),
 }));
 jest.mock('@/shared/stores/profile/mintStore', () => ({
-  useMintStore: (selector: (state: { selectedMint?: string }) => unknown) =>
-    selector({ selectedMint: mockWallet.selectedMint }),
+  useMintStore: (selector: (state: { selectedMint?: string; activeUnit: string }) => unknown) =>
+    selector({ selectedMint: mockWallet.selectedMint, activeUnit: 'sat' }),
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  useIsTestnutMint: () => () => false,
 }));
 jest.mock('@/shared/stores/global/settingsStore', () => ({
   useSettingsStore: (selector: (state: { mockMode: boolean }) => unknown) =>

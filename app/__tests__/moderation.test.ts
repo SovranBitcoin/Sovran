@@ -97,9 +97,12 @@ describe('Nostr moderation contracts', () => {
     ]);
     expect(reconcileBlockedPeople([], null, previous, { [person]: false })).toEqual([]);
   });
-  it('rejects an oversized update before an invalid persisted projection can replace blocks', () => {
+  it('caps an oversized update, keeping everyone blocked now before anyone new', () => {
     const previous = [person];
-    expect(() => reconcileBlockedPeople(previous, null, list([['p', other]]), {}, 1)).toThrow();
+    expect(reconcileBlockedPeople(previous, null, list([['p', other]]), {}, 1)).toEqual([person]);
+    expect(reconcileBlockedPeople([], null, list([['p', other]]), { [person]: true }, 1)).toEqual([
+      person,
+    ]);
     expect(previous).toEqual([person]);
   });
   it('reports private-message senders without including a private event ID or message', () => {
@@ -116,5 +119,11 @@ describe('optional DM word filter', () => {
   it('is inactive when disabled and ignores an empty dictionary', () => {
     expect(shouldCensorDm('a bad message', false, ['bad'])).toBe(false);
     expect(shouldCensorDm('anything', true, [])).toBe(false);
+  });
+
+  it('matches a saved word whatever its case or Unicode form', () => {
+    expect(shouldCensorDm('buy spam now', true, ['Spam'])).toBe(true);
+    expect(shouldCensorDm('ＳＰＡＭ here', true, ['spam'])).toBe(true);
+    expect(shouldCensorDm('spam here', true, ['ＳＰＡＭ'])).toBe(true);
   });
 });

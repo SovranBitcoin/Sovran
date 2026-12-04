@@ -399,6 +399,9 @@ const PATCHES = [
   // favorite): content length 0x00–0xFE = literal 1 byte (stock-identical);
   // 0xFF = sentinel + 2-byte big-endian length (≤64 KB). messageID stays 1-byte.
   // Stock misparses our >254-byte content — acceptable (Sovran↔Sovran payments).
+  // Stock's own 255-byte content also has length byte 0xFF: the decoder reads
+  // the marker when the two-byte length fits the packet and otherwise stock's
+  // 255 when exactly 255 bytes are left. Mirror of patch-bitchat-imports.js.
   {
     file: 'model/NoiseEncrypted.kt',
     name: 'EXTENDED_PM_ENCODE_GUARD',
@@ -432,13 +435,23 @@ const PATCHES = [
     anchor:
       /                val length = data\[offset\]\.toUByte\(\)\.toInt\(\)\n                offset \+= 1/,
     replacement:
-      '                // [sovran] extended length read: 0xFF sentinel → 2-byte BE.\n' +
+      '                // [sovran] 0xFF length: the marker for a 2-byte big-endian length when\n' +
+      '                // that length fits the packet, else stock\'s one-byte 255, which is\n' +
+      '                // the last field, so exactly 255 bytes are left.\n' +
       '                var length = data[offset].toUByte().toInt()\n' +
       '                offset += 1\n' +
       '                if (length == 0xFF) {\n' +
-      '                    if (offset + 2 > data.size) return null\n' +
-      '                    length = (data[offset].toUByte().toInt() shl 8) or data[offset + 1].toUByte().toInt()\n' +
-      '                    offset += 2\n' +
+      '                    val extended = if (offset + 2 <= data.size) {\n' +
+      '                        (data[offset].toUByte().toInt() shl 8) or data[offset + 1].toUByte().toInt()\n' +
+      '                    } else {\n' +
+      '                        Int.MAX_VALUE\n' +
+      '                    }\n' +
+      '                    if ((type != TLVType.CONTENT || data.size - offset != 255) && extended <= data.size - offset - 2) {\n' +
+      '                        length = extended\n' +
+      '                        offset += 2\n' +
+      '                    } else if (data.size - offset != 255) {\n' +
+      '                        return null\n' +
+      '                    }\n' +
       '                }',
   },
 ];

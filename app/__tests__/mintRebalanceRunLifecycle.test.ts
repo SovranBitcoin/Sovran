@@ -10,6 +10,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import { Amount } from '@cashu/coco-core';
 import { useMintRebalanceOrchestrator } from '@/features/mint/hooks/useMintRebalanceOrchestrator';
 import type { RebalancePlan } from '@/features/mint/components/rebalance/rebalancePlanner';
+import { PAYMENT_PENDING_DETAIL } from '@/features/mint/lib/rebalanceStepSink';
 import { cashuLog } from '@/shared/lib/logger';
 
 jest.mock('@cashu/coco-react', () => ({ useManager: () => mockManager }));
@@ -46,8 +47,8 @@ jest.mock('@/shared/stores/runtime/swapStatusStore', () => ({
 // helpers and quote preparation wrappers still execute against the fake manager.
 jest.mock('@/features/mint/components/rebalance', () => ({
   MIN_FEE_RESERVE: 5,
-  buildSwapGraph: jest.fn(),
-  pickIntermediaryPath: jest.fn(),
+  buildSwapGraph: jest.fn(() => new Map()),
+  pickIntermediaryPath: (...args: unknown[]) => mockPickPath(...args),
   addLocalHistoryEdges: jest.fn(),
   getLocalCandidatesForDestination: () => mockLocalCandidates,
   releaseTrustWindow: (...args: unknown[]) => mockReleaseTrust(...args),
@@ -56,7 +57,10 @@ jest.mock('@/features/mint/components/rebalance', () => ({
 
 const SOURCE = 'https://source.example';
 const DESTINATION = 'https://destination.example';
-const mockReleaseTrust = jest.fn().mockResolvedValue({ stranded: [], untrustErrors: [] });
+const mockReleaseTrust = jest
+  .fn()
+  .mockResolvedValue({ stranded: [], untrustErrors: [], released: [] });
+const mockPickPath = jest.fn((..._args: unknown[]) => ({ path: null, reason: '' }));
 let mockLocalCandidates: string[] = [];
 const mockTransactions = {
   groups: {},
@@ -68,6 +72,8 @@ const mockTransactions = {
   tagMelt: jest.fn(),
   finalizeGroup: jest.fn(),
   reopenGroup: jest.fn(),
+  recordRunTrust: jest.fn(async (_groupId: string, _mintUrl: string) => {}),
+  forgetRunTrust: jest.fn(),
 };
 const mockStatus = {
   active: null as { state: string; meta: { groupId?: string } } | null,
@@ -165,11 +171,11 @@ const plan: RebalancePlan = {
   targetBalances: { [SOURCE]: 900, [DESTINATION]: 100 },
 };
 let mounted: { current: ReturnType<typeof useMintRebalanceOrchestrator> }[] = [];
-function mount(unit = 'sat') {
+function mount(unit = 'sat', computedPlan = plan) {
   const hook = renderHook(() =>
     useMintRebalanceOrchestrator({
       unit,
-      computedPlan: plan,
+      computedPlan,
       trustedMints: [{ mintUrl: SOURCE }, { mintUrl: DESTINATION }],
       mintInfoMap: {},
       middlemanRouting: {
@@ -177,7 +183,8 @@ function mount(unit = 'sat') {
         maxFee: 5,
         minSuccessRate: 0.9,
         requireLastOk: true,
-        trustMode: 'trusted_only',
+        // The routes here pass through a mint the person has not added.
+        trustMode: 'allow_untrusted',
       },
       minTransferThreshold: 5,
     })
@@ -194,10 +201,14 @@ beforeEach(() => {
   mockLocalCandidates = [];
   mockManager = createManager();
 });
-afterEach(() => {
+afterEach(async () => {
   // A run still going holds its group for the process; end it with the test.
+  // One stopped while a leg was paying ends once that payment has settled.
   for (const result of mounted) act(() => result.current.handleCancelRun());
   for (const resolve of pendingWaitResolvers.splice(0)) resolve();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1000);
+  });
   mounted = [];
   jest.clearAllTimers();
   jest.useRealTimers();
@@ -259,20 +270,111 @@ test('a run whose payment is rolled back finishes with the toast failed', async 
   expect(mockStatus.complete).not.toHaveBeenCalled();
 });
 
-test('cancelling a run marks the group and the toast cancelled', async () => {
-  keepRecipientPending();
-  const { result } = mount();
-  await act(async () => result.current.handleStart());
-  act(() => result.current.handleCancelRun());
-  await act(async () => {
-    await jest.advanceTimersByTimeAsync(16000);
+describe('Stop', () => {
+  const twoSteps: RebalancePlan = {
+    ...plan,
+    steps: [...plan.steps, { ...plan.steps[0], id: 'step-2' }],
+  };
+
+  test('between two legs ends the run at once, as cancelled', async () => {
+    const { result } = mount('sat', twoSteps);
+    await act(async () => result.current.handleStart());
+    expect(result.current.stepStates['step-1'].status).toBe('done');
+    act(() => result.current.handleCancelRun());
+
+    expect(result.current.runStatus).toBe('cancelled');
+    expect(mockTransactions.finalizeGroup).toHaveBeenCalledWith('group-1', 'cancelled');
+    expect(mockStatus.cancel).toHaveBeenCalledTimes(1);
+
+    await finishRun();
+    expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(1);
+    expect(mockTransactions.finalizeGroup).not.toHaveBeenCalledWith('group-1', 'finished');
+    expect(mockStatus.complete).not.toHaveBeenCalled();
   });
 
-  expect(result.current.runStatus).toBe('cancelled');
-  expect(mockTransactions.finalizeGroup).toHaveBeenCalledWith('group-1', 'cancelled');
-  expect(mockTransactions.finalizeGroup).not.toHaveBeenCalledWith('group-1', 'finished');
-  expect(mockStatus.cancel).toHaveBeenCalledTimes(1);
-  expect(mockStatus.complete).not.toHaveBeenCalled();
+  test('between two legs says a payment is pending when the first was sent and has not arrived', async () => {
+    keepRecipientPending();
+    const { result } = mount('sat', twoSteps);
+    await act(async () => result.current.handleStart());
+    // The wait for the receiving mint ran out; the second leg has not opened yet.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_100);
+    });
+    expect(result.current.stepStates['step-1'].status).toBe('settling');
+    expect(result.current.stepStates['step-2'].status).toBe('pending');
+    act(() => result.current.handleCancelRun());
+
+    expect(result.current.runStatus).toBe('cancelled');
+    expect(mockTransactions.finalizeGroup).toHaveBeenCalledWith('group-1', 'cancelled');
+    expect(mockStatus.settleUnknown).toHaveBeenCalledWith(PAYMENT_PENDING_DETAIL);
+    expect(mockStatus.cancel).not.toHaveBeenCalled();
+
+    await finishRun();
+    expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(1);
+  });
+
+  test('while a leg is being paid keeps the swap going, and held, until that payment settles', async () => {
+    keepRecipientPending();
+    const { result } = mount('sat', twoSteps);
+    await act(async () => result.current.handleStart());
+    act(() => result.current.handleCancelRun());
+
+    // The payment is out: nothing is called cancelled yet, and no other swap may start.
+    expect(result.current.runStatus).toBe('running');
+    expect(mockTransactions.finalizeGroup).not.toHaveBeenCalled();
+    expect(mockStatus.cancel).not.toHaveBeenCalled();
+    const other = mount();
+    await act(async () => other.result.current.handleStart());
+    expect(other.result.current.runStatus).toBe('idle');
+    expect(cashuLog.info).toHaveBeenCalledWith('mint.rebalance.start_blocked_by_active_swap');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(16000);
+    });
+
+    // It was sent and has not arrived: the run ends without its second leg,
+    // and the toast says a payment is pending, not that the swap was cancelled.
+    expect(result.current.stepStates['step-1'].status).toBe('settling');
+    expect(result.current.runStatus).toBe('cancelled');
+    expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(1);
+    expect(mockTransactions.finalizeGroup).toHaveBeenCalledTimes(1);
+    expect(mockTransactions.finalizeGroup).toHaveBeenCalledWith('group-1', 'cancelled');
+    expect(mockStatus.settleUnknown).toHaveBeenCalledWith(PAYMENT_PENDING_DETAIL);
+    expect(mockStatus.cancel).not.toHaveBeenCalled();
+    expect(mockStatus.complete).not.toHaveBeenCalled();
+
+    // The hold is gone with the run.
+    mockTransactions.startGroup.mockReturnValueOnce('group-2');
+    await act(async () => other.result.current.handleStart());
+    expect(other.result.current.runStatus).toBe('running');
+  });
+
+  test('while a leg is being paid ends the run as cancelled once that payment has arrived', async () => {
+    let arrive!: () => void;
+    mockManager.ops.mintSwap.execute.mockImplementationOnce(
+      (id: string) =>
+        new Promise((resolve) => {
+          arrive = () => resolve(makeSwapOp(id, 'completed'));
+        })
+    );
+    const { result } = mount('sat', twoSteps);
+    await act(async () => result.current.handleStart());
+    act(() => result.current.handleCancelRun());
+    expect(result.current.runStatus).toBe('running');
+
+    await act(async () => {
+      arrive();
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(result.current.stepStates['step-1'].status).toBe('done');
+    expect(mockStatus.setLegDone).toHaveBeenCalledWith('step-1');
+    expect(result.current.runStatus).toBe('cancelled');
+    expect(mockManager.ops.mintSwap.execute).toHaveBeenCalledTimes(1);
+    expect(mockTransactions.finalizeGroup).toHaveBeenCalledWith('group-1', 'cancelled');
+    expect(mockStatus.cancel).toHaveBeenCalledTimes(1);
+    expect(mockStatus.settleUnknown).not.toHaveBeenCalled();
+  });
 });
 
 test('pressing start twice in a row runs one swap', async () => {
@@ -338,7 +440,13 @@ test('skip is ignored while a run is going and marks the step skipped once it is
   act(() => result.current.handleSkip(step));
   expect(result.current.stepStates['step-1'].status).not.toBe('skipped');
 
+  // Stopped while its leg was paying: the run is over once that payment has settled.
   act(() => result.current.handleCancelRun());
+  act(() => result.current.handleSkip(step));
+  expect(result.current.stepStates['step-1'].status).not.toBe('skipped');
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(16000);
+  });
   act(() => result.current.handleSkip(step));
   expect(result.current.stepStates['step-1'].status).toBe('skipped');
 });
@@ -381,7 +489,7 @@ test('a run that throws ends its group as cancelled, fails the toast and stops t
   expect(result.current.runStatus).toBe('cancelled');
 });
 
-test('a run aborted by a wallet change ends its group and the toast as cancelled', async () => {
+test('a run aborted by a wallet change ends its group as cancelled, and says its payment is pending', async () => {
   keepRecipientPending();
   const { result, rerender } = mount();
   await act(async () => result.current.handleStart());
@@ -396,10 +504,25 @@ test('a run aborted by a wallet change ends its group and the toast as cancelled
 
   expect(mockTransactions.finalizeGroup).toHaveBeenCalledTimes(1);
   expect(mockTransactions.finalizeGroup).toHaveBeenCalledWith('group-1', 'cancelled');
-  expect(mockStatus.cancel).toHaveBeenCalledTimes(1);
+  // The leg was sent and had not arrived when the run ended.
+  expect(mockStatus.settleUnknown).toHaveBeenCalledWith(PAYMENT_PENDING_DETAIL);
+  expect(mockStatus.cancel).not.toHaveBeenCalled();
   expect(mockStatus.complete).not.toHaveBeenCalled();
   expect(mockStatus.fail).not.toHaveBeenCalled();
   expect(result.current.runStatus).toBe('cancelled');
+});
+
+test('the first run searches the auditor graph for a transfer Lightning could not route', async () => {
+  failNextMelt();
+  const { result } = mount();
+  await act(async () => result.current.handleStart());
+  await finishRun();
+
+  expect(result.current.stepStates['step-1'].status).toBe('failed');
+  expect(mockPickPath).toHaveBeenCalledTimes(1);
+  expect(mockPickPath).toHaveBeenCalledWith(
+    expect.objectContaining({ from: SOURCE, to: DESTINATION })
+  );
 });
 
 test('retry-failed runs a failed step again', async () => {

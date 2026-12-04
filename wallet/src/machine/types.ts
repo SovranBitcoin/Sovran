@@ -397,6 +397,17 @@ export type ErrorCode =
   | "NFC_READ_FAILED"
   | "UNIT_NOT_FUNDED";
 
+interface ResolvedScan {
+  rawInput: string;
+  parsedType: string;
+  intentType: string;
+  source?: string;
+  /** Container format — `'bip321'` when the input was a bitcoin: URI. */
+  container?: string;
+  /** Payment option kinds available in the input (e.g. `['lightningInvoice', 'paymentRequest']`). */
+  optionKinds?: string[];
+}
+
 export interface FlowContext {
   parsed?: ParsedPaymentInput;
   intent?: ResolvedIntent;
@@ -516,6 +527,8 @@ export interface FlowContext {
    * the swap server-side.
    */
   offline?: boolean;
+  /** The occurrence reported to onScanResolved, retained across confirmation. */
+  resolvedScan?: ResolvedScan;
   /** Original raw input string from scan/execute. Available after EXECUTE. */
   rawInput?: string;
   /** Scan source hint. Persisted for the flow's lifetime (cleared on reset). */
@@ -725,16 +738,7 @@ export type NotificationHandlerMap = {
    * `source` is the scan source hint (e.g. `'qr'`, `'clipboard'`,
    * `'deeplink'`) when available.
    */
-  onScanResolved?: (data: {
-    rawInput: string;
-    parsedType: string;
-    intentType: string;
-    source?: string;
-    /** Container format — `'bip321'` when the input was a bitcoin: URI. */
-    container?: string;
-    /** Payment option kinds available in the input (e.g. `['lightningInvoice', 'paymentRequest']`). */
-    optionKinds?: string[];
-  }) => MaybeAsync;
+  onScanResolved?: (data: ResolvedScan) => MaybeAsync;
   /**
    * Called when a multi-step operation starts (melt, payment request).
    * The wallet shows a processing indicator (toast/sheet).
@@ -745,6 +749,8 @@ export type NotificationHandlerMap = {
      * payment notifications of the same confirm carry the same id, and no
      * other preview's do: it is how the wallet tells this payment's
      * notifications from those of another of the same mint, amount and unit.
+     * They also arrive when the payment ends after its screen was left (a
+     * reset), while another flow may be on screen: handle each by this id.
      */
     previewId: string;
     variant: "melt" | "paymentRequest" | "send";
@@ -1020,6 +1026,7 @@ export type NotificationHandlerMap = {
     amount: number;
     unit: string;
     rawInput?: string;
+    resolvedScan?: ResolvedScan;
     source?: string;
   }) => MaybeAsync;
 

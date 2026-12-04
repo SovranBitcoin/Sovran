@@ -1,6 +1,8 @@
 import { useBalanceContext } from '@cashu/coco-react';
 import { amountToNumber } from 'wallet/amount';
 
+import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
+
 type TotalsByUnit = ReturnType<typeof useBalanceContext>['balances']['totalByUnit'];
 
 /**
@@ -12,7 +14,14 @@ export function holdsMoneyInAnyUnit(totalByUnit: TotalsByUnit): boolean {
   return Object.values(totalByUnit).some((balance) => amountToNumber(balance.total) > 0);
 }
 
+/**
+ * A testnut's ecash is worthless (wallet `units/accounts`), so a wallet that
+ * holds only that has no money to lose.
+ */
 export function useHoldsMoney(): boolean {
   const { balances } = useBalanceContext();
-  return holdsMoneyInAnyUnit(balances.totalByUnit);
+  const isTestnutMint = useIsTestnutMint();
+  return Object.entries(balances.byMintAndUnit).some(
+    ([mintUrl, byUnit]) => !isTestnutMint(mintUrl) && holdsMoneyInAnyUnit(byUnit)
+  );
 }

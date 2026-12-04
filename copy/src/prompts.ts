@@ -47,6 +47,7 @@ export const relayEditCopy = {
   publish: "Publish relay list",
   publishing: "Publishing…",
   failed: "Could not publish. Read your latest list and review again.",
+  unrecorded: "Published, but your list changed meanwhile. Review again.",
   noWrite: "Add a relay to write to, or restore defaults.",
   success: (count: number) =>
     count === 1 ? "Published to 1 relay." : `Published to ${count} relays.`,
@@ -59,4 +60,19 @@ export const relayEditCopy = {
   permissions: "Change permissions",
   remove: (url: string) => `Remove ${url}`,
   options: (url: string) => `Options for ${url}`,
+} as const;
+
+/**
+ * Delete All when a record it reads before deleting anything is damaged. The
+ * first try deletes nothing and says why; a second confirmation deletes what
+ * Sovran can still name, and says what may be left behind.
+ */
+export const deleteAllDamagedCopy = {
+  refused:
+    "Nothing was deleted. A record of what Sovran saved on this phone is damaged, so Sovran cannot check that it would delete everything.",
+  again:
+    "You can still delete everything Sovran can find: your accounts, wallets, keys and recovery phrase. Keys or payment data that only the damaged record listed may stay in this phone's secure storage.",
+  slide: "Swipe to delete anyway →",
+  title: "Delete what Sovran can find?",
+  confirm: "Delete anyway",
 } as const;

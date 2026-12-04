@@ -152,9 +152,12 @@ export function SendScreen({ unit }: { unit: string }) {
   // `useOverlaidContactSearch` wraps `useContactSearch` + the kind-0 overlay so
   // Send inherits identical results and per-result metrics, but WITHOUT
   // the Search tab's place matches, which read the location.
-  const { contactRows, loading: searchLoading } = useOverlaidContactSearch(
-    hasFeature('nostrSearch') ? query : ''
-  );
+  const {
+    contactRows,
+    loading: searchLoading,
+    status: searchStatus,
+    retry: retrySearch,
+  } = useOverlaidContactSearch(hasFeature('nostrSearch') ? query : '');
   const trimmed = query.trim();
   const isTyping = trimmed.length >= CONTACT_SEARCH_MIN_LENGTH;
 
@@ -185,10 +188,12 @@ export function SendScreen({ unit }: { unit: string }) {
   // Drives the list → glass-row cross-fade + the container collapse.
   const progress = useSharedValue(0);
   useEffect(() => {
-    progress.value = withTiming(inSearch ? 1 : 0, {
-      duration: METHODS_FADE_MS,
-      easing: Easing.inOut(Easing.cubic),
-    });
+    progress.set(
+      withTiming(inSearch ? 1 : 0, {
+        duration: METHODS_FADE_MS,
+        easing: Easing.inOut(Easing.cubic),
+      })
+    );
   }, [inSearch, progress]);
 
   // Keep the collapsed icon row mounted through the fade-BACK so unfocusing is a
@@ -396,7 +401,7 @@ export function SendScreen({ unit }: { unit: string }) {
   );
 
   const containerHeightStyle = useAnimatedStyle(() => ({
-    height: interpolate(progress.value, [0, 1], [methods.length * LISTROW_H, COLLAPSED_H]),
+    height: interpolate(progress.get(), [0, 1], [methods.length * LISTROW_H, COLLAPSED_H]),
   }));
   // The opaque expanded layer fades out to reveal the collapsed row beneath —
   // a parent-opacity fade (same technique the wallet headerLeft uses over its
@@ -404,7 +409,7 @@ export function SendScreen({ unit }: { unit: string }) {
   // `GlassView` (scroll-safe, unlike the headerLeft's SwiftUI Host glass which
   // pins on scroll) — verify on device that its glass survives this fade.
   const listFadeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.85], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(progress.get(), [0, 0.85], [1, 0], Extrapolation.CLAMP),
   }));
 
   // The four method icons, shared by both states + both capability branches.
@@ -564,7 +569,17 @@ export function SendScreen({ unit }: { unit: string }) {
                 testID={`send-contact:${row.pubkey}`}
               />
             ))}
-            {!searchLoading && renderedPeople.length === 0 && freshPeers.length === 0 ? (
+            {searchStatus === 'error' && renderedPeople.length === 0 ? (
+              <ListRow
+                leading={
+                  <Icon name="mdi:cloud-off-outline" size={24} color={withAlpha(foreground, 0.5)} />
+                }
+                title="Couldn't search for people"
+                subtitle="Tap to try again"
+                onPress={retrySearch}
+                testID="send-people-search-retry"
+              />
+            ) : !searchLoading && renderedPeople.length === 0 && freshPeers.length === 0 ? (
               <View style={styles.emptyWrap}>
                 <Text color={withAlpha(foreground, 0.5)}>No people found</Text>
               </View>

@@ -18,6 +18,9 @@ interface UseLoggedChatSendOptions<TArgs extends unknown[]> {
 }
 
 /**
+ * Resolves `true` once the send completes and `undefined` when it was dropped
+ * because another send is still in flight.
+ *
  * Single-flight send wrapped in the canonical `chat.send.dispatch` /
  * `chat.send.complete` / `chat.send.failed` taxonomy, so every chat surface
  * reports send latency the same way.
@@ -30,13 +33,14 @@ export function useLoggedChatSend<TArgs extends unknown[]>({
   surface,
   send,
   dispatchExtras,
-}: UseLoggedChatSendOptions<TArgs>): (...args: TArgs) => Promise<void | undefined> {
+}: UseLoggedChatSendOptions<TArgs>): (...args: TArgs) => Promise<true | undefined> {
   return useSingleFlight(async (...args: TArgs) => {
     const sendStart = performance.now();
     log.info('chat.send.dispatch', { surface, ...dispatchExtras(...args) });
     try {
       await send(...args);
       log.info('chat.send.complete', { surface, duration_ms: elapsedMs(sendStart) });
+      return true as const;
     } catch (err) {
       log.warn('chat.send.failed', { surface, duration_ms: elapsedMs(sendStart), err });
       throw err;

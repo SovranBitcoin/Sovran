@@ -7,6 +7,7 @@ export {
 } from './signer';
 export {
   NostrClient,
+  RelayRefusedError,
   type NostrClientConfig,
   type NostrClientEvent,
   type RelayHealth,

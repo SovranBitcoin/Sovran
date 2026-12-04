@@ -29,7 +29,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { withAlpha } from '@/shared/lib/color';
-import { accountMintUrls, toRealUnit } from 'wallet';
+import { accountMintUrls } from 'wallet';
 import { usePaymentFlowMachine } from 'wallet/react';
 
 import Icon from 'assets/icons';
@@ -45,13 +45,7 @@ import { useNearbyRadio } from '@/features/nearPay/lib/nearbyRadio';
 import { useNutDropStrike } from '@/features/nearPay/hooks/useNutDropStrike';
 import type { StrikeState } from '@/features/nearPay/lib/nutDropStrikeState';
 import { peerAvatarState, peerNostrPubkey, toLayoutPeer } from '@/features/nearPay/lib/peerProfile';
-import { nearPayPeerTapLog, planNearPaySend } from '@/features/nearPay/lib/nearPaySendDecision';
-import {
-  notifyNoSharedMint,
-  notifyNearbyNeedsConnection,
-  notifyNutDropNeedsBitcoinAccount,
-  notifyNutDropPeerNotReady,
-} from '@/features/nearPay/lib/startNearPaySend';
+import { startNearPaySend } from '@/features/nearPay/lib/startNearPaySend';
 import { useOfflineStatus } from '@/runtime/connectivity';
 import {
   useRecentPeopleProfiles,
@@ -1781,126 +1775,93 @@ export function NearPayScreen() {
   ]);
 
   const handleSelectPeer = useCallback(
-    async (peer: NearPayLayoutPeer, avatarRect: AvatarRect) => {
-      // Require a fresh authenticated recipient, a shared mint and the
-      // connection needed to create the P2PK lock.
-      if (toRealUnit(useMintStore.getState().activeUnit) !== 'sat') {
-        paymentLog.info('near_pay.peer.needs_bitcoin_account', { peerID: peer.peerID });
-        await notifyNutDropNeedsBitcoinAccount();
-        return;
-      }
-      const plan = planNearPaySend({ peer, ourMints, isOffline });
-      paymentLog.info('near_pay.peer.tap', nearPayPeerTapLog({ peer, plan, ourMints, isOffline }));
-      // No valid creq ⇒ not confirmed patched; no mint in common ⇒ the
-      // recipient couldn't redeem. Block BEFORE any session/transition state
-      // (leaves the radar exactly as it was; also covers the Random button).
-      if (plan.mode === 'block') {
-        paymentLog.info(
-          plan.reason === 'no-shared-mint'
-            ? 'near_pay.peer.no_shared_mint'
-            : 'near_pay.peer.not_ready',
-          { peerID: peer.peerID, reason: plan.reason }
-        );
-        if (plan.reason === 'offline') {
-          await notifyNearbyNeedsConnection();
-        } else if (plan.reason === 'no-shared-mint') {
-          await notifyNoSharedMint(peer.name);
-        } else {
-          await notifyNutDropPeerNotReady(peer.name);
-        }
-        return;
-      }
-      paymentLog.info('near_pay.peer.select', {
-        peerID: peer.peerID,
-        hasDirectLink: peer.hasDirectLink,
-        isConnected: peer.isConnected,
-      });
-      setSelectedPeer(peer);
-      setSelectedPeerRect(avatarRect);
-      stopSharedElementAnimations();
-      amountContentOpacity.set(0);
-      amountContentTranslateY.set(AMOUNT_CONTENT_ENTER_OFFSET);
-      setSharedAvatarPeer(peer);
-      amountPanelTranslateX.set(0);
-      amountPanelTranslateY.set(0);
-      const sharedAvatarStart = getSharedAvatarTransform(avatarRect, fieldSizing.avatarSize);
-      sharedAvatarX.set(sharedAvatarStart.x);
-      sharedAvatarY.set(sharedAvatarStart.y);
-      sharedAvatarScale.set(sharedAvatarStart.scale);
-      sharedAvatarOpacity.set(1);
-      useNearPaySessionStore.getState().start({
-        peerID: peer.peerID,
-        nickname: peer.name,
-        hasDirectLink: peer.hasDirectLink,
-        lastSeen: peer.lastSeen,
-        creq: peer.creq,
-        nostrPubkeyHex: peer.nostrPubkeyHex,
-        walletCapabilityExpiresAt: peer.walletCapabilityExpiresAt,
-      });
-      // Failure paths must only unwind THIS selection — the radar stays
-      // tappable while a send is in flight, so the session-id guard ensures a
-      // slow attempt's failure can't clear a newer session started meanwhile.
-      const sessionId = useNearPaySessionStore.getState().active?.id ?? null;
-      const startSendSpan = paymentLog
-        .child({ flowId: `near-pay-start-send-${Date.now()}` })
-        .startSpan(
-          'near_pay.perf.start_send_ecash',
-          {
+    (peer: NearPayLayoutPeer, avatarRect: AvatarRect) =>
+      // The radar pins the machine to sat, so the account's unit is the one to check.
+      startNearPaySend({
+        peer,
+        name: peer.name,
+        unit: useMintStore.getState().activeUnit,
+        ourMints,
+        isOffline,
+        open: () => {
+          setSelectedPeer(peer);
+          setSelectedPeerRect(avatarRect);
+          stopSharedElementAnimations();
+          amountContentOpacity.set(0);
+          amountContentTranslateY.set(AMOUNT_CONTENT_ENTER_OFFSET);
+          setSharedAvatarPeer(peer);
+          amountPanelTranslateX.set(0);
+          amountPanelTranslateY.set(0);
+          const sharedAvatarStart = getSharedAvatarTransform(avatarRect, fieldSizing.avatarSize);
+          sharedAvatarX.set(sharedAvatarStart.x);
+          sharedAvatarY.set(sharedAvatarStart.y);
+          sharedAvatarScale.set(sharedAvatarStart.scale);
+          sharedAvatarOpacity.set(1);
+          useNearPaySessionStore.getState().start({
             peerID: peer.peerID,
-            hasAvatar: !!peer.avatarUrl,
+            nickname: peer.name,
             hasDirectLink: peer.hasDirectLink,
-            isConnected: peer.isConnected,
-          },
-          {
-            warnAtMs: 250,
-            errorAtMs: 1000,
+            lastSeen: peer.lastSeen,
+            creq: peer.creq,
+            nostrPubkeyHex: peer.nostrPubkeyHex,
+            walletCapabilityExpiresAt: peer.walletCapabilityExpiresAt,
+          });
+        },
+        start: async (plan) => {
+          const startSendSpan = paymentLog
+            .child({ flowId: `near-pay-start-send-${Date.now()}` })
+            .startSpan(
+              'near_pay.perf.start_send_ecash',
+              {
+                peerID: peer.peerID,
+                hasAvatar: !!peer.avatarUrl,
+                hasDirectLink: peer.hasDirectLink,
+                isConnected: peer.isConnected,
+              },
+              {
+                warnAtMs: 250,
+                errorAtMs: 1000,
+              }
+            );
+          // NOTE: this try/catch keeps the screen on the React Compiler bailout
+          // list — its body is dense with spreads and ternaries, which the
+          // compiler cannot lower. Moving the span out too would turn the
+          // compiler on for the whole radar, which needs a look on a phone.
+          try {
+            // The operation binds delivery before execution; the mint allowlist
+            // and recipient lock remain fixed for this selection.
+            await machine.startSendEcash({
+              reset: true,
+              p2pkLockPubkey: plan.lockPubkey,
+              recipientPubkey: plan.recipientPubkey,
+              allowedMints: plan.allowedMints,
+              recipientProfile: {
+                displayName: peer.name,
+                avatarUrl: peer.avatarUrl ?? null,
+                nip05: readProfileRecord(plan.recipientPubkey)?.nip05 ?? null,
+              },
+            });
+            startSendSpan.end({
+              completed: true,
+            });
+          } catch (err) {
+            startSendSpan.end({
+              completed: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            throw err;
           }
-        );
-      // NOTE: this try/catch keeps the screen on the React Compiler bailout
-      // list — its body is dense with spreads and ternaries, which the compiler
-      // cannot lower. Hoisting it would mean threading the machine, the plan,
-      // the span and six setters through a module-scope function, on the Nut
-      // Drop send path; not a trade worth making for a memoization win.
-      try {
-        // The operation binds delivery before execution; the mint allowlist
-        // and recipient lock remain fixed for this selection.
-        paymentLog.info('near_pay.start_send', {
-          peerID: peer.peerID,
-        });
-        await machine.startSendEcash({
-          reset: true,
-          p2pkLockPubkey: plan.lockPubkey,
-          recipientPubkey: plan.recipientPubkey,
-          allowedMints: plan.allowedMints,
-          recipientProfile: {
-            displayName: peer.name,
-            avatarUrl: peer.avatarUrl ?? null,
-            nip05: readProfileRecord(plan.recipientPubkey)?.nip05 ?? null,
-          },
-        });
-        startSendSpan.end({
-          completed: true,
-        });
-      } catch (err) {
-        startSendSpan.end({
-          completed: false,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        setSelectedPeer(null);
-        setSelectedPeerRect(null);
-        setSharedAvatarPeer(null);
-        amountPanelTranslateX.set(0);
-        amountPanelTranslateY.set(0);
-        amountContentOpacity.set(0);
-        amountContentTranslateY.set(AMOUNT_CONTENT_ENTER_OFFSET);
-        if (useNearPaySessionStore.getState().active?.id === sessionId) {
-          useNearPaySessionStore.getState().clear();
-        }
-        paymentLog.error('near_pay.peer.start_send_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    },
+        },
+        onFailed: () => {
+          setSelectedPeer(null);
+          setSelectedPeerRect(null);
+          setSharedAvatarPeer(null);
+          amountPanelTranslateX.set(0);
+          amountPanelTranslateY.set(0);
+          amountContentOpacity.set(0);
+          amountContentTranslateY.set(AMOUNT_CONTENT_ENTER_OFFSET);
+        },
+      }),
     [
       machine,
       ourMints,

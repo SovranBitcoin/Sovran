@@ -267,3 +267,106 @@ it('keeps deduping a new fetch after an old parse is discarded following reset',
   expect(deduped[0].id).toBe(4000);
   expect(mockFetchJson).toHaveBeenCalledTimes(2);
 });
+
+describe('btcMapStore loads that are stale, unchecked, duplicated or late', () => {
+  const place = (id: number) => ({
+    id,
+    lat: 51,
+    lon: -0.1,
+    icon: 'cafe',
+    updated_at: '2025-09-18T05:36:26.232Z',
+  });
+  const details = (id: number) => ({ ...place(id), name: 'Green Town' });
+  const savedFile = (state: Record<string, unknown>) =>
+    JSON.stringify({ state: { placesCache: null, placeDetailsCache: {}, ...state }, version: 1 });
+
+  it('returns only readable saved places when a refresh fails', async () => {
+    await coldStart(
+      savedFile({ placesCache: { data: [null, place(1), { id: 2 }], timestamp: 1 } })
+    );
+    mockFetchJson.mockImplementationOnce(async (_url, parse) => parse([{ id: 'x' }]));
+    await expect(useBTCMapStore.getState().fetchPlaces(true)).resolves.toEqual([place(1)]);
+  });
+
+  it('treats a saved place detail of the wrong shape as a cache miss', async () => {
+    await coldStart(
+      savedFile({ placeDetailsCache: { '7': { data: 'cafe', timestamp: Date.now() } } })
+    );
+    expect(useBTCMapStore.getState().getCachedPlaceDetails(7)).toBeNull();
+    mockFetchJson.mockImplementationOnce(async (_url, parse) => parse(details(7)));
+    await expect(useBTCMapStore.getState().fetchPlaceDetails(7)).resolves.toEqual(details(7));
+    expect(mockFetchJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves a saved place detail of the right shape as it was saved', async () => {
+    await coldStart(
+      savedFile({ placeDetailsCache: { '7': { data: details(7), timestamp: Date.now() } } })
+    );
+    const cached = useBTCMapStore.getState().getCachedPlaceDetails(7);
+    expect(cached).toEqual(details(7));
+    expect(useBTCMapStore.getState().getCachedPlaceDetails(7)).toBe(cached);
+  });
+
+  it('treats a saved place detail with a non-text osm field as a cache miss', async () => {
+    const saved = { ...details(7), 'osm:contact:website': 42 };
+    await coldStart(
+      savedFile({ placeDetailsCache: { '7': { data: saved, timestamp: Date.now() } } })
+    );
+    expect(useBTCMapStore.getState().getCachedPlaceDetails(7)).toBeNull();
+  });
+
+  it('drops non-text osm fields from a fetched place detail', async () => {
+    const fetched = {
+      ...details(7),
+      'osm:contact:website': 42,
+      'osm:contact:phone': { n: 1 },
+      'osm:payment:lightning': 'yes',
+    };
+    mockFetchJson.mockImplementationOnce(async (_url, parse) => parse(fetched));
+    const loaded = await useBTCMapStore.getState().fetchPlaceDetails(7);
+    expect(loaded).toEqual({ ...details(7), 'osm:payment:lightning': 'yes' });
+    expect(useBTCMapStore.getState().getCachedPlaceDetails(7)).toEqual(loaded);
+  });
+
+  it('makes one request for two concurrent loads of the same place', async () => {
+    let finish!: () => void;
+    mockFetchJson.mockImplementationOnce(
+      (_url, parse) => new Promise((resolve) => (finish = () => resolve(parse(details(7)))))
+    );
+    const store = useBTCMapStore.getState();
+    const first = store.fetchPlaceDetails(7);
+    const second = store.fetchPlaceDetails(7);
+    finish();
+    await expect(Promise.all([first, second])).resolves.toEqual([details(7), details(7)]);
+    expect(mockFetchJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fail one load of a place when another caller of it leaves', async () => {
+    let finish!: () => void;
+    mockFetchJson.mockImplementationOnce(
+      (_url, parse) => new Promise((resolve) => (finish = () => resolve(parse(details(7)))))
+    );
+    const store = useBTCMapStore.getState();
+    const leaving = new AbortController();
+    const first = store.fetchPlaceDetails(7, false, { signal: leaving.signal });
+    const second = store.fetchPlaceDetails(7);
+    leaving.abort();
+    await expect(first).rejects.toBeDefined();
+    finish();
+    await expect(second).resolves.toEqual(details(7));
+    expect(mockFetchJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the store empty when a place detail lands after reset', async () => {
+    let finish!: () => void;
+    mockFetchJson.mockImplementationOnce(
+      (_url, parse) => new Promise((resolve) => (finish = () => resolve(parse(details(7)))))
+    );
+    const store = useBTCMapStore.getState();
+    const loading = store.fetchPlaceDetails(7);
+    store.reset();
+    finish();
+    await expect(loading).resolves.toEqual(details(7));
+    expect(useBTCMapStore.getState().placeDetailsCache).toEqual({});
+  });
+});

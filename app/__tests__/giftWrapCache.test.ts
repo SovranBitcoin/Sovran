@@ -181,4 +181,21 @@ describe('across a restart', () => {
     expect(persisted?.[tokenWrap.id]).toBeUndefined();
     expect(JSON.stringify([...mockDisk.values()])).not.toContain('cashuB');
   });
+
+  it('keeps a token off storage when it is glued to a word or carried in a tag', async () => {
+    const cache = loadCache();
+    const glued = wrapFor(ALICE, 'tok_cashuBo2F0gaJhaUgA1234567890abcdef');
+    const plain = wrapFor(ALICE, 'thanks');
+    cache.unwrap(ALICE, glued, ALICE_SECRET);
+    const opened = cache.unwrap(ALICE, plain, ALICE_SECRET)!;
+    cache.cache.put(ALICE, 'tagged', {
+      ...opened,
+      tags: [...opened.tags, ['token', 'cashuBo2F0gaJhaUgA1234567890abcdef']],
+    });
+
+    await flushSaves();
+
+    expect(Object.keys(stored(`nip17-unwrap-cache:v1:${ALICE}`))).toEqual([plain.id]);
+    expect(JSON.stringify([...mockDisk.values()])).not.toContain('cashuB');
+  });
 });

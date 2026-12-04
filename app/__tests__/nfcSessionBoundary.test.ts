@@ -17,6 +17,7 @@ import { createPaymentMachine } from 'wallet';
 
 import { createNfcAdapter, writeTokenToNFC } from '@/shared/lib/nfc';
 import { holdNfcReader } from '@/shared/lib/nfc/reader';
+import { cancelSessionRequest } from '@/shared/lib/nfc/session';
 import { buildTextNdef, decodeNdefText } from '@/shared/lib/nfc/ndef';
 
 type Tag = {
@@ -200,6 +201,24 @@ describe('the session', () => {
     jest.useRealTimers();
   });
 
+  // The flow stopped waiting before the tag request was made: there is nothing
+  // native to cancel yet, so the acquisition itself must stop.
+  it('a cancel while the checks are still running stops that acquisition, and not the next', async () => {
+    let answerEnabled!: (enabled: boolean) => void;
+    native.isEnabled.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answerEnabled = resolve))
+    );
+    const attempt = writeTokenToNFC(TOKEN);
+    const outcome = expect(attempt).rejects.toMatchObject({ code: 'CANCELLED' });
+    await cancelSessionRequest();
+    answerEnabled(true);
+    await outcome;
+    expect(native.requestTechnology).not.toHaveBeenCalled();
+
+    await writeTokenToNFC(TOKEN);
+    expect(native.requestTechnology).toHaveBeenCalledTimes(1);
+  });
+
   it('passes a user cancel through unwrapped', async () => {
     mockNative.request = async () => {
       throw new Error('cancelled');
@@ -245,6 +264,18 @@ describe('reading a payment request', () => {
 
     await expect(adapter.writeToken(TOKEN)).rejects.toMatchObject({ code: 'TAG_LOST' });
     expect(native.cancelTechnologyRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a token too large to write back before sending anything', async () => {
+    mockTag.current = terminalWith(CREQ);
+    const adapter = createNfcAdapter();
+    await adapter.readPaymentRequest();
+    mockTag.current.log = [];
+
+    await expect(adapter.writeToken('x'.repeat(70_000))).rejects.toMatchObject({
+      code: 'NDEF_TOO_LARGE',
+    });
+    expect(mockTag.current.log).toEqual([]);
   });
 });
 
@@ -362,6 +393,14 @@ describe('writing a token to a tag', () => {
     mockTag.current.cc = cc({ maxNdef: 64 });
     await expect(writeTokenToNFC(TOKEN)).rejects.toMatchObject({ code: 'TAG_TOO_SMALL' });
     expect(mockTag.current.log.some((l) => l.startsWith('UPDATE'))).toBe(false);
+  });
+
+  it('refuses a token too large for any tag before asking for one', async () => {
+    await expect(writeTokenToNFC('x'.repeat(70_000))).rejects.toMatchObject({
+      code: 'NDEF_TOO_LARGE',
+    });
+    expect(native.requestTechnology).not.toHaveBeenCalled();
+    expect(mockTag.current.log).toEqual([]);
   });
 
   it('writes without checks to a tag with no capability container', async () => {

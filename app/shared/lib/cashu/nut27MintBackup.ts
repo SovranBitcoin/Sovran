@@ -12,23 +12,28 @@
  * backups through it (`fetchBackedUpMintUrls`); `encodeMintBackupEvent` exists
  * for interop tests and a later backup writer. What a relay returns is
  * untrusted: an event counts only when it is signed by the derived key and
- * decrypts, and its plaintext must match the schema below.
+ * decrypts. Its list is then read entry by entry, since another wallet wrote it.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import * as nip44 from 'nostr-tools/nip44';
 import { finalizeEvent, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure';
 import { z } from 'zod';
+import { admitRecoveryMints } from './recoveryMintUrls';
 
 export const MINT_BACKUP_KIND = 30078;
 const MINT_BACKUP_D_TAG = 'mint-list';
 const DOMAIN_SEPARATOR = new TextEncoder().encode('cashu-mint-backup');
 /** BIP-39 `mnemonicToSeed` output length. */
 const SEED_BYTES = 64;
-/** A backup is a short list; anything bigger is not one. */
+/** Maximum distinct usable mints admitted from a backup, and maximum entries written. */
 const MAX_BACKUP_MINTS = 200;
 const MAX_MINT_URL_LENGTH = 2048;
 /** NIP-44 v2 caps plaintext at 64 KiB; its base64 payload stays under this. */
 const MAX_CONTENT_LENGTH = 100_000;
+/** A backup carries a `d` tag and perhaps a `client` tag. Caps as for other relay events. */
+const MAX_TAGS = 32;
+const MAX_TAG_VALUES = 8;
+const MAX_TAG_VALUE_LENGTH = 2048;
 
 export interface MintBackupKeys {
   privateKey: Uint8Array;
@@ -36,22 +41,51 @@ export interface MintBackupKeys {
   publicKeyHex: string;
 }
 
+const BackupMintUrl = z.string().min(1).max(MAX_MINT_URL_LENGTH);
+const BackupTimestamp = z.number().int().nonnegative().optional();
+
 /** The decrypted content. `timestamp` is optional: not every writer sets it. */
 const MintBackupPayload = z.object({
-  mints: z.array(z.string().min(1).max(MAX_MINT_URL_LENGTH)).max(MAX_BACKUP_MINTS),
-  timestamp: z.number().int().nonnegative().optional(),
+  mints: z.array(BackupMintUrl).max(MAX_BACKUP_MINTS),
+  timestamp: BackupTimestamp,
 });
 type MintBackupPayload = z.infer<typeof MintBackupPayload>;
 
-/** The event fields the codec reads, as a relay delivers them. */
+/** A decoded backup. `createdAtSec` is the event's `created_at`: seconds, not ms. */
+type MintBackup = MintBackupPayload & { createdAtSec: number };
+
+/** Preserve an intentional empty backup and let recovery fall back past an unreadable list. */
+function readBackupPayload(json: unknown, knownUrls: readonly string[]): MintBackupPayload | null {
+  const listed = z.object({ mints: z.array(z.unknown()) }).safeParse(json);
+  if (!listed.success) return null;
+  const candidates = listed.data.mints.map((mint) =>
+    typeof mint === 'string' && mint.length <= MAX_MINT_URL_LENGTH ? mint : null
+  );
+  const mints = admitRecoveryMints(candidates, knownUrls, MAX_BACKUP_MINTS);
+  if (!mints) return null;
+  const timestamp = BackupTimestamp.safeParse((json as { timestamp?: unknown }).timestamp);
+  return timestamp.success && timestamp.data !== undefined
+    ? { mints, timestamp: timestamp.data }
+    : { mints };
+}
+
+/** Zod reads every item before it checks a length, so the count is checked first. */
+const boundedArray = <Item extends z.ZodType>(item: Item, max: number) =>
+  z.custom<unknown[]>((value) => Array.isArray(value) && value.length <= max).pipe(z.array(item));
+
+/**
+ * The event fields the codec reads, as a relay delivers them. Every field is
+ * bounded: the shape is checked before the event is serialised and hashed, so
+ * a relay cannot make that work as large as it likes.
+ */
 const MintBackupEventShape = z.object({
-  id: z.string(),
+  id: z.string().regex(/^[0-9a-f]{64}$/),
   kind: z.literal(MINT_BACKUP_KIND),
   pubkey: z.string().regex(/^[0-9a-f]{64}$/),
   created_at: z.number().int().nonnegative(),
   content: z.string().max(MAX_CONTENT_LENGTH),
-  tags: z.array(z.array(z.string())),
-  sig: z.string(),
+  tags: boundedArray(boundedArray(z.string().max(MAX_TAG_VALUE_LENGTH), MAX_TAG_VALUES), MAX_TAGS),
+  sig: z.string().regex(/^[0-9a-f]{128}$/),
 });
 
 /** NUT-27 key pair for a wallet seed (the 64-byte BIP-39 seed). */
@@ -84,13 +118,13 @@ function selfConversationKey(keys: MintBackupKeys): Uint8Array {
 export function encodeMintBackupEvent(
   keys: MintBackupKeys,
   payload: MintBackupPayload,
-  options: { createdAt: number; client?: string }
+  options: { createdAtSec: number; client?: string }
 ): Event {
   const plaintext = JSON.stringify(MintBackupPayload.parse(payload));
   return finalizeEvent(
     {
       kind: MINT_BACKUP_KIND,
-      created_at: options.createdAt,
+      created_at: options.createdAtSec,
       tags: [['d', MINT_BACKUP_D_TAG], ...(options.client ? [['client', options.client]] : [])],
       content: nip44.v2.encrypt(plaintext, selfConversationKey(keys)),
     },
@@ -101,12 +135,13 @@ export function encodeMintBackupEvent(
 /**
  * The mint list in one relay event, or null when the event is not this seed's
  * backup: wrong kind or `d` tag, another author, a bad signature, content that
- * does not decrypt, or plaintext that does not match the schema.
+ * does not decrypt, or plaintext with no readable mint list.
  */
 export function decodeMintBackupEvent(
   keys: MintBackupKeys,
-  raw: unknown
-): (MintBackupPayload & { createdAt: number }) | null {
+  raw: unknown,
+  knownUrls: readonly string[] = []
+): MintBackup | null {
   const event = MintBackupEventShape.safeParse(raw);
   if (!event.success) return null;
   const { data } = event;
@@ -125,30 +160,31 @@ export function decodeMintBackupEvent(
   } catch {
     return null;
   }
-  const payload = MintBackupPayload.safeParse(json);
-  if (!payload.success) return null;
-  return { ...payload.data, createdAt: data.created_at };
+  const payload = readBackupPayload(json, knownUrls);
+  return payload && { ...payload, createdAtSec: data.created_at };
 }
 
 /**
  * The newest valid backup among relay events (addressable: the latest wins).
  * Equal `created_at` goes to the lowest event id (NIP-01), so the answer does
- * not depend on which relay answered first.
+ * not depend on which relay answered first. A list containing only unusable addresses is
+ * passed over so it cannot hide an older backup.
  */
 export function latestMintBackup(
   keys: MintBackupKeys,
-  events: readonly unknown[]
-): (MintBackupPayload & { createdAt: number }) | null {
-  let latest: { backup: MintBackupPayload & { createdAt: number }; id: string } | null = null;
+  events: readonly unknown[],
+  knownUrls: readonly string[] = []
+): MintBackup | null {
+  let latest: { backup: MintBackup; id: string } | null = null;
   for (const raw of events) {
-    const backup = decodeMintBackupEvent(keys, raw);
+    const backup = decodeMintBackupEvent(keys, raw, knownUrls);
     if (!backup) continue;
     // A decoded event passed `verifyEvent`, so its id is its hash.
     const id = (raw as { id: string }).id;
     if (
       !latest ||
-      backup.createdAt > latest.backup.createdAt ||
-      (backup.createdAt === latest.backup.createdAt && id < latest.id)
+      backup.createdAtSec > latest.backup.createdAtSec ||
+      (backup.createdAtSec === latest.backup.createdAtSec && id < latest.id)
     ) {
       latest = { backup, id };
     }

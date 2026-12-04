@@ -22,6 +22,18 @@ const NUTS = {
 };
 
 describe('mintNuts readers', () => {
+  // NUT-04/05 Settings: `disabled` says minting / melting is switched off,
+  // whatever methods are listed.
+  it('reports no methods for a disabled NUT-04 or NUT-05', () => {
+    const disabled = {
+      '4': { methods: [{ method: 'bolt11', unit: 'sat' }], disabled: true },
+      '5': { methods: [{ method: 'bolt11', unit: 'sat' }], disabled: true },
+    };
+    expect(mintMethodsFromNuts(disabled)).toEqual([]);
+    expect(mintMethodUnitPairsFromNuts(disabled)).toEqual([]);
+    expect(mintMethodUnitPairsFromNuts(disabled, '5')).toEqual([]);
+  });
+
   it('extracts NUT-04 (method, unit) pairs, lowercased and deduped', () => {
     expect(mintMethodUnitPairsFromNuts(NUTS)).toEqual([
       { method: 'bolt11', unit: 'sat' },

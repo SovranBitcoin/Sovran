@@ -266,6 +266,32 @@ describe('createAmountActionManager — envelope clamp', () => {
     expect(state.inputCap).toBeNull();
   });
 
+  it('re-checks the cap when toggling sats to dollars', () => {
+    // 1049 sat at $100k/BTC shows as $1.05 (cents-rounded), which is 1050 sat.
+    const { manager } = makeManager({
+      envelope: { unit: 'sat', minAmount: null, maxAmount: 1_049 },
+    });
+    manager.setInput('1049');
+    manager.toggle();
+    const state = manager.inspect();
+    expect(state.inputMode).toBe('fiat');
+    expect(state.rawInput).toBe('1.04');
+    expect(state.effectiveAmount.value).toBeLessThanOrEqual(1_049);
+    expect(state.clampedToCap).toBe(true);
+  });
+
+  it('recomputes clampedToCap for the toggled input', () => {
+    const { manager } = makeManager({
+      envelope: { unit: 'sat', minAmount: null, maxAmount: 50_000 },
+    });
+    manager.setInput('60000');
+    expect(manager.inspect().clampedToCap).toBe(true);
+    manager.toggle();
+    const state = manager.inspect();
+    expect(state.rawInput).toBe('50'); // 50 000 sat == $50.00, within the cap
+    expect(state.clampedToCap).toBe(false);
+  });
+
   it('null envelope leaves typing uncapped', () => {
     const { manager } = makeManager({ envelope: null });
     manager.setInput('999999999');

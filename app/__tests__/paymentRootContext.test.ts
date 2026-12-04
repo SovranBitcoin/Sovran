@@ -69,7 +69,9 @@ describe('fresh payment-root context clearing', () => {
     const walletProvider = readSource('wallet/src/react/ColadaProvider.tsx');
     const deepLinkEffect = walletProvider.slice(walletProvider.indexOf('deepLink.scan.start'));
 
-    expect(appProvider).toContain("onBeforeScan: () => clearPaymentContext('send.deeplink')");
+    expect(appProvider).toMatch(
+      /onBeforeScan: \(\) => \{[^}]*clearPaymentContext\('send\.deeplink'\);\s*\}/
+    );
     expectBefore(
       deepLinkEffect,
       'deepLinks.onBeforeScan?.();',

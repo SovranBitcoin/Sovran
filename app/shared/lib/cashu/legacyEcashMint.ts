@@ -1,4 +1,5 @@
 import { CheckStateEnum, Mint, MintOperationError, MintQuoteState, Wallet } from '@cashu/cashu-ts';
+import { z } from 'zod';
 import { LegacyClaimFault, type LegacyClaimPorts } from 'wallet';
 
 /**
@@ -44,11 +45,31 @@ async function withDeadline<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/** Proofs per NUT-07 request, as cashu-ts batches them. One request, one deadline. */
+const STATE_BATCH_SIZE = 500;
+
+// Nutshell 0.16's BOLT11 response predates amount, unit and the accounting pair.
+const HistoricalPaidQuote = z.strictObject({
+  quote: z.string(),
+  request: z.string().min(1),
+  paid: z.literal(true),
+  state: z.enum(['PAID', 'ISSUED']),
+  expiry: z.number().int().nonnegative().nullable(),
+});
+
 export const legacyEcashMint: LegacyClaimPorts['mint'] = {
   async checkStates(mintUrl, proofs) {
-    const states = await withDeadline(
-      new Wallet(mintUrl).checkProofsStates(proofs.map(({ id, secret }) => ({ id, secret })))
-    );
+    const wallet = new Wallet(mintUrl);
+    const states = [];
+    // One at a time, so a large group at a slow mint is never one race against one deadline.
+    for (let start = 0; start < proofs.length; start += STATE_BATCH_SIZE) {
+      const batch = proofs.slice(start, start + STATE_BATCH_SIZE);
+      states.push(
+        ...(await withDeadline(
+          wallet.checkProofsStates(batch.map(({ id, secret }) => ({ id, secret })))
+        ))
+      );
+    }
     return states.map(({ state }) =>
       state === CheckStateEnum.SPENT
         ? 'SPENT'
@@ -63,15 +84,54 @@ export const legacyEcashMint: LegacyClaimPorts['mint'] = {
     return new Map(keysets.map((keyset) => [keyset.id, keyset.unit]));
   },
 
-  async quoteState(mintUrl, mintQuoteId) {
+  async quoteState({ mintUrl, mintQuoteId, amount, unit }) {
     try {
-      const { state, expiry } = await withDeadline(
-        new Mint(mintUrl).checkMintQuoteBolt11(mintQuoteId)
-      );
+      // Inspect the wire pair before cashu-ts can derive both counters from state
+      // when just one is absent. Keep its normal HTTP error handling.
+      let partialAccounting = false;
+      // Keep cashu-ts's mint transport and its HTTP error contract.
+      // eslint-disable-next-line no-restricted-properties
+      const fetchFromMint = globalThis.fetch;
+      const mint = new Mint(mintUrl, {
+        requestFetch: Object.assign(
+          async (...args: Parameters<typeof fetch>) => {
+            const response = await fetchFromMint(...args);
+            if (!response.ok) return response;
+            const raw: unknown = await response.clone().json();
+            if (!raw || typeof raw !== 'object') return response;
+            const hasAccounting = 'amount_paid' in raw || 'amount_issued' in raw;
+            if (hasAccounting) {
+              partialAccounting =
+                Reflect.get(raw, 'amount_paid') == null ||
+                Reflect.get(raw, 'amount_issued') == null;
+              return response;
+            }
+            const historical = HistoricalPaidQuote.safeParse(raw);
+            if (historical.success && historical.data.quote === mintQuoteId) {
+              return new Response(JSON.stringify({ ...historical.data, amount, unit }));
+            }
+            return response;
+          },
+          { preconnect: fetchFromMint.preconnect }
+        ),
+      });
+      const quote = await withDeadline(mint.checkMintQuoteBolt11(mintQuoteId));
+      // An answer about some other quote is no answer, and must never be minted from.
+      if (
+        partialAccounting ||
+        quote.quote !== mintQuoteId ||
+        !quote.amount.equals(amount) ||
+        quote.unit !== unit
+      )
+        throw new LegacyClaimFault('transient');
+      const { state, expiry, amount_paid: paid, amount_issued: issued } = quote;
       const expirySec = typeof expiry === 'number' && Number.isFinite(expiry) ? expiry : null;
-      if (state === MintQuoteState.PAID) return { state: 'paid', expirySec };
-      if (state === MintQuoteState.ISSUED) return { state: 'issued', expirySec };
-      if (state === MintQuoteState.UNPAID) return { state: 'unpaid', expirySec };
+      if (state === MintQuoteState.PAID && paid.equals(amount) && issued.isZero())
+        return { state: 'paid', expirySec, quote };
+      if (state === MintQuoteState.ISSUED && paid.equals(amount) && issued.equals(amount))
+        return { state: 'issued', expirySec };
+      if (state === MintQuoteState.UNPAID && paid.isZero() && issued.isZero())
+        return { state: 'unpaid', expirySec };
       // A state this wallet does not know proves nothing.
       throw new LegacyClaimFault('transient');
     } catch (error) {

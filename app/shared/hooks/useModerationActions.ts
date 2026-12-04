@@ -1,7 +1,9 @@
 import { useNostrClient } from '@/runtime/nostrClient';
 import { actionMenuPopup, replaceActionMenuPopup, popup } from '@/shared/lib/popup';
+import { getActionMenuSnapshot } from '@/shared/lib/popup/popups/actionMenu';
 import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import {
+  BlockListFullError,
   BlockSyncError,
   publishReport,
   setPersonBlocked,
@@ -29,28 +31,43 @@ export function useModerationActions() {
         });
       },
       (error: unknown) => {
+        if (error instanceof BlockListFullError) {
+          popup({
+            message: 'Block list is full',
+            text: 'You can block up to 5,000 people. Unblock someone to block another.',
+            type: 'error',
+          });
+          return;
+        }
+        if (error instanceof BlockSyncError) {
+          // The change is sent again only when the person asks: a send carries the whole block list.
+          popup({
+            message: blocked ? 'Blocked on this device' : 'Unblocked on this device',
+            text: 'Could not sync this change to your other apps.',
+            type: 'error',
+            buttons: [
+              {
+                text: 'Try again',
+                testID: 'block-sync-retry',
+                onPress: () => void block(pubkey, blocked),
+              },
+            ],
+          });
+          return;
+        }
         popup({
-          message:
-            error instanceof BlockSyncError
-              ? blocked
-                ? 'Blocked on this device'
-                : 'Unblocked on this device'
-              : blocked
-                ? 'Could not block this person'
-                : 'Could not unblock this person',
-          text:
-            error instanceof BlockSyncError
-              ? 'Could not sync this change to your other apps.'
-              : 'Try again once your account has finished loading.',
+          message: blocked ? 'Could not block this person' : 'Could not unblock this person',
+          text: 'Try again once your account has finished loading.',
           type: 'error',
-          variant: error instanceof BlockSyncError ? 'toast' : undefined,
         });
       }
     );
   };
 
   const report = (pubkey: string, publicEventId?: string) => {
-    replaceActionMenuPopup({
+    // The menu this was picked from; a swap keeps its request number.
+    const { seq } = getActionMenuSnapshot();
+    replaceActionMenuPopup(seq, {
       title: 'Report reason',
       buttons: Object.entries(REPORT_REASONS).map(([reason, label]) => ({
         text: label,
@@ -58,7 +75,7 @@ export function useModerationActions() {
         icon: 'material-symbols:report-rounded',
         keepOpen: true,
         onPress: () =>
-          replaceActionMenuPopup({
+          replaceActionMenuPopup(seq, {
             title: 'Publish a public report?',
             buttons: [
               {

@@ -31,6 +31,26 @@ describe('nip65 parse/serialize', () => {
     expect(entries).toEqual([{ url: 'wss://dup.com/', read: false, write: true }]);
   });
 
+  it('a tag with an unknown marker does not turn off a relay an earlier tag listed', () => {
+    const entries = parseRelayList({
+      tags: [
+        ['r', 'wss://dup.com/', 'write'],
+        ['r', 'wss://dup.com/', 'Write'],
+        ['r', 'wss://both.com/'],
+        ['r', 'wss://both.com/', 'inbox'],
+      ],
+    });
+    expect(entries).toEqual([
+      { url: 'wss://dup.com/', read: false, write: true },
+      { url: 'wss://both.com/', read: true, write: true },
+    ]);
+  });
+
+  it('keeps a relay whose only tag has an unknown marker, as neither, for the editor to show', () => {
+    const entries = parseRelayList({ tags: [['r', 'wss://odd.com/', 'Write']] });
+    expect(entries).toEqual([{ url: 'wss://odd.com/', read: false, write: false }]);
+  });
+
   it('serialize round-trips: bare for both, marker otherwise', () => {
     const tags = serializeRelayList([
       { url: 'wss://both.com/', read: true, write: true },

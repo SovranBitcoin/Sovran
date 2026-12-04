@@ -1,5 +1,5 @@
 /**
- * A real Coco manager over in-memory repositories, seeded with a trusted mint,
+ * A real Coco manager over test repositories, seeded with a trusted mint,
  * its keysets and ready proofs, written the way Coco's own repositories hold
  * them. Nothing here needs a mint: tests that must prove that stub `fetch`.
  */
@@ -10,6 +10,7 @@ import {
   type CoreProof,
   type Manager,
 } from "@cashu/coco-core";
+import type { Repositories } from "@cashu/coco-core/adapter";
 
 export const SEEDED_MINT_URL = "https://mint.test";
 
@@ -66,8 +67,10 @@ export async function seedCoco(input: {
   meltBolt11?: boolean;
   /** Coco's watchers and processors, as the app runs them. Off unless asked for. */
   watchers?: "running";
+  repositories?: Repositories;
 }): Promise<SeededCoco> {
-  const repos = new MemoryRepositories();
+  const repos = input.repositories ?? new MemoryRepositories();
+  await repos.init();
   const mintInfo = {
     name: "Offline Contract Mint",
     pubkey: PUBKEYS[0],
@@ -125,23 +128,7 @@ export async function seedCoco(input: {
     });
   }
 
-  const manager = await initializeCoco({
-    repo: repos,
-    seedGetter: async () => new Uint8Array(64).fill(1),
-    ...(input.watchers === "running"
-      ? {}
-      : {
-          watchers: {
-            mintOperationWatcher: { disabled: true },
-            proofStateWatcher: { disabled: true },
-            meltQuoteWatcher: { disabled: true },
-          },
-          processors: {
-            mintOperationProcessor: { disabled: true },
-            meltSettlementProcessor: { disabled: true },
-          },
-        }),
-  });
+  const manager = await openSeededCoco(repos, input.watchers);
 
   const secrets: string[] = [];
   const rows: CoreProof[] = input.proofs.map((seed, index) => {
@@ -160,6 +147,26 @@ export async function seedCoco(input: {
   });
   await repos.proofRepository.saveProofs(SEEDED_MINT_URL, rows);
   return { manager, keysetIds, secrets };
+}
+
+export function openSeededCoco(repos: Repositories, watchers?: "running") {
+  return initializeCoco({
+    repo: repos,
+    seedGetter: async () => new Uint8Array(64).fill(1),
+    ...(watchers === "running"
+      ? {}
+      : {
+          watchers: {
+            mintOperationWatcher: { disabled: true },
+            proofStateWatcher: { disabled: true },
+            meltQuoteWatcher: { disabled: true },
+          },
+          processors: {
+            mintOperationProcessor: { disabled: true },
+            meltSettlementProcessor: { disabled: true },
+          },
+        }),
+  });
 }
 
 /** Reserved proofs, read the way app/shared/lib/cashu/managerInternals.ts does. */

@@ -57,8 +57,8 @@ async function resolveRecipientDmRelays(
  * NIP-17 `kind:10050` DM relays and refuses with `NoDirectMessageRelaysError`
  * when none are declared (so the send flow keeps the manual copy/share handoff
  * instead of publishing live proofs to relays the recipient may never read).
- * Resolves once the recipient wrap is accepted by a relay; the self-copy
- * publish is best-effort.
+ * Resolves once the recipient wrap is accepted by a relay and the self-copy
+ * publish has settled; a self-copy no relay took is logged, not thrown.
  */
 export async function publishGiftWrappedDM(params: {
   client: NostrClient;
@@ -94,8 +94,13 @@ export async function publishGiftWrappedDM(params: {
     targetedDmRelays: recipientRelays.length,
   });
 
+  // Awaited on purpose: nothing sends this wrap again later, so the send stays
+  // pending while the sender's own record of the token is still going out.
   const selfCopy = await publishEvent({ client, event: senderWrap, resolveOn: 'first-ok' });
   if (selfCopy.isErr()) {
+    // Best-effort by decision: it is logged, not thrown, and not sent again.
+    // Wallet history already holds the send, its token and the contact, and
+    // is where a send is taken back; only the chat thread lacks the bubble.
     nostrLog.warn('nostr.giftWrapDM.self_copy_failed', { error: selfCopy.error.type });
   }
 

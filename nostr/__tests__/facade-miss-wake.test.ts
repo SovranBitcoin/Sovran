@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createNostrEntityCache } from '../src/facade';
+import { ok, type Result } from 'neverthrow';
+import { createNostrDataLayer, createNostrEntityCache } from '../src/facade';
+import type { NaggError } from '../src/errors';
+import type { RawRelayEvent, RelayConnection } from '../src/facade/relay';
+import { trustingVerifier } from './signedEvents';
+import { createRelayTier } from './tiersWithVerifier';
 
 // ---------------------------------------------------------------------------
 // A profile no source had is not asked for again until its miss expires
@@ -86,6 +91,18 @@ describe('a miss that expires wakes whoever is watching it', () => {
     const cache = createNostrEntityCache();
     cache.recordProfileMisses(['alice', 'bob'], 'answered');
     cache.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a read that answers after the account switch arms no timer on the discarded cache', async () => {
+    let answer!: (result: Result<RawRelayEvent[], NaggError>) => void;
+    const relay: RelayConnection = { request: () => new Promise((resolve) => (answer = resolve)) };
+    const layer = createNostrDataLayer({ tiers: [createRelayTier({ connection: relay, verifier: trustingVerifier })] });
+    const read = layer.getProfiles({ pubkeys: ['a'.repeat(64)] });
+    await vi.advanceTimersByTimeAsync(0);
+    layer.cache.dispose();
+    answer(ok([]));
+    await read;
     expect(vi.getTimerCount()).toBe(0);
   });
 });

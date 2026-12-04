@@ -80,6 +80,9 @@ interface EcashStatusPillProps {
   totalAmount: number;
   unit: string;
   onPress: () => void;
+  /** Set when the figure could not be read: it is not known to be zero, so
+   *  the pill says so in place of an amount, and a tap reads it again. */
+  onRetry?: () => void;
   /** Applied only while the pill is live, so hidden layout slots never
    *  duplicate it in the AX tree. */
   testID: string;
@@ -94,6 +97,7 @@ function EcashStatusPill({
   totalAmount,
   unit,
   onPress,
+  onRetry,
   testID,
   reserveSlot = false,
 }: EcashStatusPillProps): React.ReactElement | null {
@@ -102,9 +106,11 @@ function EcashStatusPill({
   // Zero-amount pills keep an INVISIBLE slot only when some other account
   // page shows this pill (cross-page alignment); otherwise they render
   // nothing at all — no dead space below the balance.
-  const isPlaceholder = totalAmount <= 0;
+  const isPlaceholder = totalAmount <= 0 && !onRetry;
   if (isPlaceholder && !reserveSlot) return null;
-  const text = `${label}: ${(isPlaceholder ? 0 : totalAmount).toLocaleString()} ${unit.toUpperCase()}`;
+  const text = onRetry
+    ? `${label} UNAVAILABLE · RETRY`
+    : `${label}: ${(isPlaceholder ? 0 : totalAmount).toLocaleString()} ${unit.toUpperCase()}`;
 
   return (
     <View
@@ -113,7 +119,7 @@ function EcashStatusPill({
       <CapsuleButton
         label={text}
         icon="majesticons:coins"
-        onPress={isPlaceholder ? () => {} : onPress}
+        onPress={isPlaceholder ? () => {} : (onRetry ?? onPress)}
         testID={isPlaceholder ? undefined : testID}
         color={withAlpha(foreground, 0.85)}
         height={PILL_HEIGHT}
@@ -246,14 +252,26 @@ export function PrimaryBalance({
   const reservedTotal = mockMode ? 0 : breakdown.reserved;
   const pendingTotal = mockMode ? (isSatUnit ? mockPendingAmount : 0) : breakdown.pending;
   const lockedTotal = mockMode ? 0 : breakdown.redeeming;
+  // The balance itself was read; one of these two figures was not.
+  const unread = !mockMode && breakdown.status === 'ready' ? breakdown.unread : undefined;
+  const pendingUnread = unread?.pending ?? false;
+  const redeemingUnread = unread?.redeeming ?? false;
 
   useEffect(() => {
     onPillVisibilityChange?.(account.unit, {
-      pending: pendingTotal > 0,
+      pending: pendingTotal > 0 || pendingUnread,
       reserved: reservedTotal > 0,
-      redeeming: lockedTotal > 0,
+      redeeming: lockedTotal > 0 || redeemingUnread,
     });
-  }, [onPillVisibilityChange, account.unit, pendingTotal, reservedTotal, lockedTotal]);
+  }, [
+    onPillVisibilityChange,
+    account.unit,
+    pendingTotal,
+    reservedTotal,
+    lockedTotal,
+    pendingUnread,
+    redeemingUnread,
+  ]);
 
   const foreground = useThemeColor('foreground');
   const balanceTint = withAlpha(foreground, LIQUID_GLASS_BALANCE_TINT_ALPHA);
@@ -407,6 +425,7 @@ export function PrimaryBalance({
           totalAmount={pendingTotal}
           unit={realUnit}
           onPress={handlePendingPress}
+          onRetry={pendingUnread ? unread?.retry : undefined}
           reserveSlot={reservePillSlots?.pending}
         />
         <EcashStatusPill
@@ -423,6 +442,7 @@ export function PrimaryBalance({
           totalAmount={lockedTotal}
           unit={realUnit}
           onPress={handleRedeemingPress}
+          onRetry={redeemingUnread ? unread?.retry : undefined}
           reserveSlot={reservePillSlots?.redeeming}
         />
       </VStack>

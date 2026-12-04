@@ -42,7 +42,9 @@ const strike = (status: StrikeState['status'], hashes: string[]): StrikeState =>
   entrance: 'strike',
   statusChangedAt: 0,
   tokenHashes: hashes,
-  ...(status === 'success' ? { redeemedAmount: 21, unit: 'sat', redeemedHashes: hashes } : {}),
+  ...(status === 'success'
+    ? { redeemed: [{ amount: 21, unit: 'sat' }], redeemedHashes: hashes }
+    : {}),
 });
 const map = (state: StrikeState) => new Map([['peer-1', state]]);
 
@@ -109,4 +111,19 @@ it('never holds a failure, nor a receive with no strike', () => {
   announceOutcome('token-a', 'error');
   announceOutcome('token-b', 'success');
   expect(mockNotification.mock.calls).toEqual([['error'], ['success']]);
+});
+
+it('celebrates one sender’s amounts in different units apart, never summed', () => {
+  const hook = renderCeremony(map(strike('active', ['token-a', 'token-b'])));
+  const success: StrikeState = {
+    ...strike('success', ['token-a', 'token-b']),
+    redeemed: [
+      { amount: 21, unit: 'sat' },
+      { amount: 500, unit: 'usd' },
+    ],
+  };
+  act(() => hook.rerender({ strikeMap: map(success) }));
+  const { celebration } = hook.result.current;
+  expect(celebration.current).toMatchObject({ peerID: 'peer-1', amount: 21, unit: 'sat' });
+  expect(celebration.queue).toMatchObject([{ peerID: 'peer-1', amount: 500, unit: 'usd' }]);
 });

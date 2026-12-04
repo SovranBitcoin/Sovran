@@ -94,6 +94,12 @@ function distributeProportionally(
   return result;
 }
 
+/** Equal shares of 10,000 bp for `mintUrls`, the first ones taking the odd basis points. */
+function equalSplit(mintUrls: readonly string[]): Record<string, number> {
+  const shares = distributeProportionally(mintUrls.map(() => 0));
+  return Object.fromEntries(mintUrls.map((url, i) => [url, shares[i]]));
+}
+
 /**
  * Redistributes a delta among eligible mints
  * @param currentDistribution Current bp values for all mints
@@ -129,23 +135,11 @@ function redistributeDelta(
       result[url] = Math.max(0, (result[url] || 0) - takeAmounts[i]);
     });
   } else {
-    // Giving to others - distribute addition proportionally
-    const giveAmount = Math.abs(delta);
-
-    if (eligibleTotal === 0) {
-      // All eligible mints at 0, distribute equally
-      const perMint = Math.floor(giveAmount / eligibleMints.length);
-      const remainder = giveAmount - perMint * eligibleMints.length;
-      eligibleMints.forEach((url, i) => {
-        result[url] = perMint + (i < remainder ? 1 : 0);
-      });
-    } else {
-      // Distribute proportionally to existing values
-      const giveAmounts = distributeProportionally(eligibleValues, giveAmount);
-      eligibleMints.forEach((url, i) => {
-        result[url] = (result[url] || 0) + giveAmounts[i];
-      });
-    }
+    // Giving to others: in proportion to what they hold, equally when they all hold 0
+    const giveAmounts = distributeProportionally(eligibleValues, Math.abs(delta));
+    eligibleMints.forEach((url, i) => {
+      result[url] = (result[url] || 0) + giveAmounts[i];
+    });
   }
 
   return result;
@@ -182,6 +176,8 @@ export const useMintDistributionStore = create<MintDistributionStore>({
           allMintUrls: string[]
         ) => {
           storeLog.debug('store.mint_dist.set', { unit, mintUrl, newBp });
+          // Not a share: clamping would write NaN, or read Infinity as 100%.
+          if (!Number.isFinite(newBp)) return;
           const normalizedUnit = unit.toLowerCase();
           const clampedBp = Math.max(0, Math.min(TOTAL_BASIS_POINTS, Math.round(newBp)));
 
@@ -246,8 +242,8 @@ export const useMintDistributionStore = create<MintDistributionStore>({
 
             // Verify sum equals 10,000 and correct if needed
             const sum = Object.values(newDistribution).reduce((s, v) => s + v, 0);
-            if (sum !== TOTAL_BASIS_POINTS && allMintUrls.length > 0) {
-              const diff = TOTAL_BASIS_POINTS - sum;
+            let diff = TOTAL_BASIS_POINTS - sum;
+            if (diff !== 0) {
               /**
                * Determinism / invariants:
                * We must always end with exactly 10,000bp. Because we do integer math + rounding,
@@ -255,17 +251,18 @@ export const useMintDistributionStore = create<MintDistributionStore>({
                *
                * We fix it by applying the remainder to the largest *other* mint. This keeps the
                * changed mint exactly where the user set it, and avoids “flicker” when dragging.
+               * What that mint cannot take goes to the next largest, and last to the changed
+               * mint itself: with no other mint to take the rest, a lone mint holds 100%.
                */
-              const largestOther = otherMints.reduce(
-                (max, url) =>
-                  (newDistribution[url] || 0) > (newDistribution[max] || 0) ? url : max,
-                otherMints[0]
+              const largestFirst = [...otherMints].sort(
+                (a, b) => (newDistribution[b] || 0) - (newDistribution[a] || 0)
               );
-              if (largestOther) {
-                newDistribution[largestOther] = Math.max(
-                  0,
-                  (newDistribution[largestOther] || 0) + diff
-                );
+              for (const url of [...largestFirst, mintUrl]) {
+                if (diff === 0) break;
+                const before = newDistribution[url] || 0;
+                const after = Math.max(0, Math.min(TOTAL_BASIS_POINTS, before + diff));
+                newDistribution[url] = after;
+                diff -= after - before;
               }
             }
 
@@ -307,27 +304,19 @@ export const useMintDistributionStore = create<MintDistributionStore>({
                 }
               });
 
-              if (!needsUpdate) {
+              // Same mints and the shares add up: nothing to do. A saved split that does
+              // not add up (a share that could not be read loads as 0) is repaired here.
+              const values = mintUrls.map((url) => updated[url] || 0);
+              const sum = values.reduce((s, v) => s + v, 0);
+              if (!needsUpdate && sum === TOTAL_BASIS_POINTS) {
                 return state;
               }
 
-              // Normalize to ensure sum is 10,000
-              const values = mintUrls.map((url) => updated[url] || 0);
-              const sum = values.reduce((s, v) => s + v, 0);
-
-              if (sum !== TOTAL_BASIS_POINTS && sum > 0) {
+              // Normalize to ensure sum is 10,000: in proportion, equally when every share is 0
+              if (sum !== TOTAL_BASIS_POINTS) {
                 const normalized = distributeProportionally(values, TOTAL_BASIS_POINTS);
                 mintUrls.forEach((url, i) => {
                   updated[url] = normalized[i];
-                });
-              } else if (sum === 0) {
-                // Equal distribution for new setup
-                const equal = distributeProportionally(
-                  mintUrls.map(() => 1),
-                  TOTAL_BASIS_POINTS
-                );
-                mintUrls.forEach((url, i) => {
-                  updated[url] = equal[i];
                 });
               }
 
@@ -340,19 +329,10 @@ export const useMintDistributionStore = create<MintDistributionStore>({
             }
 
             // Create new equal distribution
-            const equalDistribution: Record<string, number> = {};
-            if (mintUrls.length > 0) {
-              const perMint = Math.floor(TOTAL_BASIS_POINTS / mintUrls.length);
-              const remainder = TOTAL_BASIS_POINTS - perMint * mintUrls.length;
-              mintUrls.forEach((url, i) => {
-                equalDistribution[url] = perMint + (i < remainder ? 1 : 0);
-              });
-            }
-
             return {
               distributions: {
                 ...state.distributions,
-                [normalizedUnit]: equalDistribution,
+                [normalizedUnit]: equalSplit(mintUrls),
               },
             };
           });
@@ -376,21 +356,11 @@ export const useMintDistributionStore = create<MintDistributionStore>({
               return state;
             }
 
-            const newDistribution: Record<string, number> = {};
-
-            // Set non-equalized mints to 0
-            mintUrls.forEach((url) => {
-              if (!mintsToEqualize.includes(url)) {
-                newDistribution[url] = 0;
-              }
-            });
-
-            // Distribute equally among mints to equalize
-            const perMint = Math.floor(TOTAL_BASIS_POINTS / mintsToEqualize.length);
-            const remainder = TOTAL_BASIS_POINTS - perMint * mintsToEqualize.length;
-            mintsToEqualize.forEach((url, i) => {
-              newDistribution[url] = perMint + (i < remainder ? 1 : 0);
-            });
+            // Non-equalized mints at 0, the others sharing equally
+            const newDistribution: Record<string, number> = {
+              ...Object.fromEntries(mintUrls.map((url) => [url, 0])),
+              ...equalSplit(mintsToEqualize),
+            };
 
             return {
               distributions: {
@@ -433,29 +403,17 @@ export const useMintDistributionStore = create<MintDistributionStore>({
               }
             }
 
-            const newDistribution = { ...current };
-            newDistribution[mintUrl] = 0;
-
-            if (eligibleMints.length > 0) {
-              // Distribute the removed bp
-              const eligibleValues = eligibleMints.map((url) => current[url] || 0);
-              const eligibleTotal = eligibleValues.reduce((sum, v) => sum + v, 0);
-
-              if (eligibleTotal === 0) {
-                // Equal distribution
-                const perMint = Math.floor(currentBp / eligibleMints.length);
-                const remainder = currentBp - perMint * eligibleMints.length;
-                eligibleMints.forEach((url, i) => {
-                  newDistribution[url] = perMint + (i < remainder ? 1 : 0);
-                });
-              } else {
-                // Proportional distribution
-                const additions = distributeProportionally(eligibleValues, currentBp);
-                eligibleMints.forEach((url, i) => {
-                  newDistribution[url] = (current[url] || 0) + additions[i];
-                });
-              }
+            // No other mint to take its share: a lone mint holds 100%.
+            if (eligibleMints.length === 0) {
+              return state;
             }
+
+            // Distribute the removed bp
+            const newDistribution = redistributeDelta(
+              { ...current, [mintUrl]: 0 },
+              -currentBp,
+              eligibleMints
+            );
 
             return {
               distributions: {

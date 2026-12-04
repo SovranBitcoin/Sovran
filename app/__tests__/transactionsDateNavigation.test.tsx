@@ -195,12 +195,20 @@ const mockHistory = {
   requested: 0,
   failing: false,
   latency: 5,
-  state: { history: [] as HistoryEntry[], hasMore: true, isFetching: true },
+  state: {
+    history: [] as HistoryEntry[],
+    hasMore: true,
+    isFetching: true,
+    loadFailed: false as boolean,
+    moreFailed: false as boolean,
+    loadedBackTo: null as number | null,
+  },
   listeners: new Set<() => void>(),
   loadMore: async () => {},
+  refresh: jest.fn(async () => {}),
 };
 let pageSize = 10;
-function publish(isFetching: boolean) {
+function publish(isFetching: boolean, moreFailed = false) {
   const { history: previous } = mockHistory.state;
   const next = mockHistory.all.slice(0, mockHistory.loaded);
   const same = next.length === previous.length && next.every((e, i) => e === previous[i]);
@@ -208,6 +216,9 @@ function publish(isFetching: boolean) {
     history: same ? previous : next,
     hasMore: mockHistory.loaded < mockHistory.all.length,
     isFetching,
+    loadFailed: false,
+    moreFailed,
+    loadedBackTo: next.at(-1)?.createdAt ?? null,
   };
   for (const listener of mockHistory.listeners) listener();
 }
@@ -223,7 +234,7 @@ mockHistory.loadMore = async () => {
   publish(true);
   if (mockHistory.held) return;
   setTimeout(
-    () => (mockHistory.failing ? act(() => publish(false)) : deliver()),
+    () => (mockHistory.failing ? act(() => publish(false, true)) : deliver()),
     mockHistory.latency
   );
 };
@@ -238,7 +249,7 @@ jest.mock('@/features/transactions/hooks/useHistoryWithMelts', () => ({
       },
       () => mockHistory.state
     );
-    return { ...state, loadMore: mockHistory.loadMore };
+    return { ...state, loadMore: mockHistory.loadMore, refresh: mockHistory.refresh };
   },
 }));
 function mockUsePageSize(size: number) {
@@ -432,8 +443,9 @@ beforeEach(() => {
     requested: 0,
     failing: false,
     latency: 5,
-    state: { history: [], hasMore: true, isFetching: true },
+    state: { history: [], hasMore: true, isFetching: true, loadFailed: false },
   });
+  mockHistory.refresh.mockClear();
   useSettingsStore.setState({ mockMode: false });
   useSwapTransactionsStore.setState({ groups: {}, quoteIdToGroup: {} });
 });
@@ -526,6 +538,37 @@ describe('opening the history', () => {
     frame(20);
     expect(mockHistory.requested).toBeGreaterThan(asked);
     expect(pillKeys()).toContain('2025-06');
+  });
+});
+
+describe('a history that cannot be read', () => {
+  // A failed first page is not "No transactions found": it says so, with a retry.
+  it('shows the failure with a retry, not the empty state', async () => {
+    await open();
+    act(() => {
+      mockHistory.state = {
+        history: [],
+        hasMore: true,
+        isFetching: false,
+        loadFailed: true,
+        moreFailed: false,
+        loadedBackTo: null,
+      };
+      for (const listener of mockHistory.listeners) listener();
+    });
+    frame(5);
+    const has = (text: string) =>
+      renderer.root.findAll((node) => node.props.title === text || node.props.children === text)
+        .length > 0;
+    expect(has('No transactions found')).toBe(false);
+    expect(has("Couldn't load your transactions")).toBe(true);
+    const retry = renderer.root.findAll(
+      (node) => node.props.testID === 'transactions-load-retry' && !!node.props.onPress
+    )[0];
+    act(() => {
+      retry.props.onPress();
+    });
+    expect(mockHistory.refresh).toHaveBeenCalledTimes(1);
   });
 });
 

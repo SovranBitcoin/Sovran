@@ -35,6 +35,7 @@ type MintInfo = Awaited<ReturnType<Manager["mint"]["getMintInfo"]>>;
 export interface ColadaConfig {
   manager: Manager;
 
+  nostrRequestLink?: DefaultOperationsConfig["nostrRequestLink"];
   captureSendDelivery?: DefaultOperationsConfig["captureSendDelivery"];
   sendNostrDM?: (dm: { nprofile: string; message: string }) => Promise<void>;
 
@@ -150,6 +151,7 @@ export function createColada(config: ColadaConfig): ColadaInstance {
     getManager: () => manager,
     getPreferredMintUrl: config.getPreferredMintUrl,
     sendNostrDM,
+    nostrRequestLink: config.nostrRequestLink,
     captureSendDelivery: config.captureSendDelivery,
     enrichMintReviewInfo,
     fetchMintCatalog: config.fetchMintCatalog,

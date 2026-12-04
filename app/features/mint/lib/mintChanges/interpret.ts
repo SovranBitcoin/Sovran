@@ -42,6 +42,8 @@ export type MintChangeFact =
       from?: number;
       to?: number;
       unit?: string;
+      /** The method's place in its list in the document the patch produced. */
+      methodIndex?: number;
     }
   /** NUT-06 `motd` — the one field the spec says wallets MUST show users. */
   | { kind: 'notice'; text?: string }
@@ -58,7 +60,7 @@ export type MintChangeFact =
   /** Recognised as a change, not as a meaning. Carries its own sentence. */
   | { kind: 'other'; text: string };
 
-/** The mint's current `nuts` map, used to resolve units a patch omits. */
+/** A mint's `nuts` map, used to resolve units a patch omits. */
 export type NutsMap = Record<string, unknown> | undefined;
 
 /* ── vocabulary ──────────────────────────────────────────────────────── */
@@ -97,13 +99,9 @@ function methodsOf(value: unknown): unknown[] {
   return Array.isArray(methods) ? methods : [];
 }
 
-/** `nuts['4'].methods[index]` from the mint's CURRENT doc — the unit a scalar
- *  patch op (`max_amount: 25000 → 100000`) can't carry on its own. */
-function currentMethod(
-  nuts: NutsMap,
-  nut: string,
-  index: number
-): { method?: string; unit?: string } {
+/** `nuts['4'].methods[index]` from the document the patch produced — the unit a
+ *  scalar patch op (`max_amount: 25000 → 100000`) can't carry on its own. */
+function methodAt(nuts: NutsMap, nut: string, index: number): { method?: string; unit?: string } {
   const entry = nuts?.[nut];
   const methods = methodsOf(entry);
   return methodOf(methods[index]);
@@ -115,9 +113,10 @@ const directionOf = (nut: string): Direction | null =>
 /* ── interpretation ──────────────────────────────────────────────────── */
 
 /**
- * `nuts` is the mint's CURRENT capability map (from `mintMetadataStore`), used
- * only to resolve units the patch itself omits. Absent → sentences leave the
- * unit off rather than guessing one.
+ * `nuts` is the capability map of the document this patch PRODUCED (a patch
+ * names a method by its place in that document's list), used only to resolve
+ * units the patch itself omits. Absent → sentences leave the unit off rather
+ * than guessing one.
  */
 export function interpretPatch(patch: PatchOp[], nuts?: NutsMap): MintChangeFact[] {
   const facts: MintChangeFact[] = [];
@@ -191,6 +190,24 @@ function pushNutFacts(facts: MintChangeFact[], rest: string[], ctx: OpContext): 
   }
 }
 
+/** One method gained or lost. An entry with no readable name is still a
+ *  method, so it is said as that much instead of being left out. */
+function pushRail(
+  facts: MintChangeFact[],
+  action: FactAction,
+  direction: Direction,
+  entry: unknown
+): void {
+  const { method, unit } = methodOf(entry);
+  if (method) {
+    facts.push({ kind: 'rail', action, direction, method, ...(unit ? { unit } : {}) });
+    return;
+  }
+  const verb = action === 'added' ? 'added' : 'dropped';
+  const noun = direction === 'receive' ? 'receiving' : 'sending';
+  facts.push({ kind: 'other', text: `${verb} a ${noun} method` });
+}
+
 function pushRailFacts(
   facts: MintChangeFact[],
   direction: Direction,
@@ -198,21 +215,22 @@ function pushRailFacts(
   tail: string[],
   ctx: OpContext
 ): void {
-  // Whole NUT-04/05 entry, or its whole `methods` array: every method inside is
-  // a rail gained or lost.
+  // Whole NUT-04/05 entry, or its whole `methods` array: a method only the old
+  // side held was lost, one only the new side holds was gained. An add has no
+  // old side and a remove no new one; a replace has both.
   if (tail.length === 0 || (tail.length === 1 && tail[0] === 'methods')) {
-    const methods = tail.length === 0 ? methodsOf(ctx.subject) : ((ctx.subject as unknown[]) ?? []);
-    for (const entry of Array.isArray(methods) ? methods : []) {
-      const { method, unit } = methodOf(entry);
-      if (method) {
-        facts.push({
-          kind: 'rail',
-          action: ctx.removed ? 'removed' : 'added',
-          direction,
-          method,
-          ...(unit ? { unit } : {}),
-        });
-      }
+    const list = (value: unknown): unknown[] =>
+      tail.length === 0 ? methodsOf(value) : Array.isArray(value) ? value : [];
+    const before = ctx.added ? [] : list(ctx.op.before);
+    const after = ctx.removed ? [] : list(ctx.op.value);
+    const key = (entry: unknown) => JSON.stringify(methodOf(entry));
+    const held = (entries: unknown[]) => new Set(entries.map(key));
+    const [old, current] = [held(before), held(after)];
+    for (const entry of before) {
+      if (!current.has(key(entry))) pushRail(facts, 'removed', direction, entry);
+    }
+    for (const entry of after) {
+      if (!old.has(key(entry))) pushRail(facts, 'added', direction, entry);
     }
     return;
   }
@@ -232,20 +250,12 @@ function pushRailFacts(
 
   // A whole method appended or removed.
   if (field === undefined) {
-    const { method, unit } = methodOf(ctx.subject);
-    if (!method) return;
-    facts.push({
-      kind: 'rail',
-      action: ctx.removed ? 'removed' : 'added',
-      direction,
-      method,
-      ...(unit ? { unit } : {}),
-    });
+    pushRail(facts, ctx.removed ? 'removed' : 'added', direction, ctx.subject);
     return;
   }
 
   const index = /^\d+$/.test(indexToken) ? Number(indexToken) : 0;
-  const resolved = currentMethod(ctx.nuts, nut, index);
+  const resolved = methodAt(ctx.nuts, nut, index);
 
   if (field === 'min_amount' || field === 'max_amount') {
     const from = int(ctx.op.before);
@@ -257,6 +267,7 @@ function pushRailFacts(
       ...(from !== undefined ? { from } : {}),
       ...(to !== undefined ? { to } : {}),
       ...(resolved.unit ? { unit: resolved.unit } : {}),
+      ...(/^\d+$/.test(indexToken) ? { methodIndex: index } : {}),
     });
     return;
   }

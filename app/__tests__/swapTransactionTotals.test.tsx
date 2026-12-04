@@ -24,6 +24,7 @@ import {
   type SwapLeg,
 } from '@/shared/stores/profile/swapTransactionsStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
+import { failNextPage, setPagedHistory } from './helpers/pagedHistory';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,9 +36,10 @@ function mockHost(name: string) {
 }
 
 let mockHistory: HistoryEntry[] = [];
-jest.mock('@/features/transactions', () => ({
-  useHistoryWithMelts: () => ({ history: mockHistory }),
-}));
+jest.mock(
+  '@/features/transactions/hooks/useHistoryWithMelts',
+  () => jest.requireActual('./helpers/pagedHistory').pagedHistoryModule
+);
 jest.mock('@/features/transactions/hooks/useSwapMintInfo', () => ({
   useSwapMintInfo: () => ({}),
 }));
@@ -66,6 +68,7 @@ jest.mock('@/shared/ui/primitives/View/HStack', () => ({ HStack: mockHost('HStac
 jest.mock('@/shared/ui/primitives/View/Spacer', () => ({ Spacer: mockHost('Spacer') }));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: mockHost('Pressable') }));
 jest.mock('assets/icons', () => mockHost('Icon'));
+const mockSharedValueWrites: number[] = [];
 jest.mock('react-native-reanimated', () => {
   const R = jest.requireActual<typeof import('react')>('react');
   const View = (props: Record<string, unknown>) =>
@@ -75,7 +78,33 @@ jest.mock('react-native-reanimated', () => {
     default: { View },
     Easing: { bezier: () => 'bezier' },
     LinearTransition: { duration: () => 'layout' },
-    useSharedValue: (value: number) => ({ value }),
+    // A shared value that lives across renders and records every write,
+    // whether made through `.value` or `.set()`.
+    useSharedValue: (initial: number) => {
+      const ref = R.useRef<{
+        value: number;
+        get: () => number;
+        set: (next: number) => void;
+      } | null>(null);
+      if (!ref.current) {
+        let current = initial;
+        const write = (next: number) => {
+          mockSharedValueWrites.push(next);
+          current = next;
+        };
+        ref.current = {
+          get value() {
+            return current;
+          },
+          set value(next: number) {
+            write(next);
+          },
+          get: () => current,
+          set: write,
+        };
+      }
+      return ref.current;
+    },
     useAnimatedStyle: (worklet: () => Record<string, unknown>) => worklet(),
     withTiming: (target: number) => target,
   };
@@ -158,6 +187,7 @@ function seedGroup(over: Partial<SwapGroup> & { legs: SwapLeg[] }) {
 
 let renderer: TestRenderer.ReactTestRenderer;
 async function render(groupId: string | undefined = 'g1') {
+  setPagedHistory(mockHistory);
   await act(async () => {
     renderer = TestRenderer.create(<SwapTransactionScreen groupId={groupId} />);
   });
@@ -493,7 +523,9 @@ describe('a chain that replaces a direct leg', () => {
 
     // The transfer arrived by the chain, so the swap is complete, as its history row says.
     expect(details()).toMatchObject({ Status: 'Complete', Steps: '2', 'Total Fees': '20 sat' });
-    expect(header()).toMatchObject({ amount: 1570, color: 'success' });
+    // What arrived at C, not what passed through B on the way.
+    expect(header()).toMatchObject({ amount: 780, color: 'success' });
+    expect(fiatLine()).toBe('780 sat as usd/symbol');
     expect(renderer.root.findAllByType('TransferCard' as never)).toHaveLength(1);
   });
 
@@ -514,6 +546,111 @@ describe('a chain that replaces a direct leg', () => {
       );
     expect(cards).toEqual([['swap-leg-melt-hop1'], ['swap-leg-melt-solo'], ['swap-leg-melt-hop2']]);
     expect(details()).toMatchObject({ Steps: '3' });
+  });
+});
+
+describe('a swap older than the newest page of history', () => {
+  it('finds its mint and melt among 150 entries and shows the fee', async () => {
+    seedGroup({ legs: [leg('l1', { amount: 1000, meltQuoteId: 'melt1', mintQuoteId: 'mint1' })] });
+    const filler = (i: number): HistoryEntry => ({
+      ...historyEntry('mint', `other-${i}`, 1),
+      id: `entry-${i}`,
+    });
+    mockHistory = Array.from({ length: 150 }, (_, i) => filler(i));
+    mockHistory.splice(
+      120,
+      2,
+      historyEntry('melt', 'melt1', -1010),
+      historyEntry('mint', 'mint1', 1000)
+    );
+
+    await render();
+
+    expect(header()).toMatchObject({ amount: 1000 });
+    expect(details()).toMatchObject({ 'Total Fees': '10 sat' });
+    await expand();
+    expect(rows().map((r) => r.testID)).toEqual([
+      'swap-leg-melt-melt-melt1',
+      'swap-leg-mint-mint-mint1',
+    ]);
+  });
+});
+
+describe('a quote id another mint also used', () => {
+  it('reads each leg from its own mint and kind, not whichever entry came last', async () => {
+    seedGroup({ legs: [leg('l1', { amount: 1000, meltQuoteId: 'melt1', mintQuoteId: 'q' })] });
+    mockHistory = [
+      historyEntry('melt', 'melt1', -1010),
+      historyEntry('mint', 'q', 1000),
+      // Older and unrelated: quote ids are only unique at one mint, per kind.
+      { ...historyEntry('mint', 'q', 5), id: 'elsewhere', mintUrl: C } as unknown as HistoryEntry,
+      { ...historyEntry('melt', 'q', -7), id: 'a-melt', mintUrl: B } as unknown as HistoryEntry,
+    ];
+
+    await render();
+
+    expect(header()).toMatchObject({ amount: 1000 });
+    expect(details()).toMatchObject({ 'Total Fees': '10 sat' });
+    await expand();
+    expect(rows().map((r) => r.testID)).toEqual([
+      'swap-leg-melt-melt-melt1',
+      'swap-leg-mint-mint-q',
+    ]);
+  });
+});
+
+describe('a swap whose page of history could not be read', () => {
+  it('says so with a retry instead of leaving stand-in rows and no fee', async () => {
+    seedGroup({ legs: [leg('l1', { amount: 1000, meltQuoteId: 'melt1', mintQuoteId: 'mint1' })] });
+    mockHistory = Array.from({ length: 700 }, (_, i) => ({
+      ...historyEntry('mint', `other-${i}`, 1),
+      id: `entry-${i}`,
+    }));
+    mockHistory.splice(
+      600,
+      2,
+      historyEntry('melt', 'melt1', -1010),
+      historyEntry('mint', 'mint1', 1000)
+    );
+    setPagedHistory(mockHistory);
+    failNextPage();
+    await act(async () => {
+      renderer = TestRenderer.create(<SwapTransactionScreen groupId="g1" />);
+    });
+
+    const retry = () =>
+      renderer.root.findAll(
+        (node) => (node.type as unknown) === 'Pressable' && node.props.testID === 'swap-load-retry'
+      );
+    expect(retry()).toHaveLength(1);
+    await act(async () => retry()[0]!.props.onPress());
+
+    expect(retry()).toHaveLength(0);
+    expect(details()).toMatchObject({ 'Total Fees': '10 sat' });
+  });
+});
+
+describe('a routed swap whose arrival has not loaded', () => {
+  it('shows what left the first mint, not every hop’s melt', async () => {
+    const hop = (id: string, from: string, to: string, amount: number, index: number) =>
+      leg(id, {
+        fromMintUrl: from,
+        toMintUrl: to,
+        amount,
+        chainId: 'ch1',
+        chainPath: [A, B, C],
+        chainHopIndex: index,
+        meltQuoteId: `melt-${id}`,
+      });
+    seedGroup({ state: 'running', legs: [hop('hop1', A, B, 800, 0), hop('hop2', B, C, 790, 1)] });
+    mockHistory = [
+      historyEntry('melt', 'melt-hop1', -800),
+      historyEntry('melt', 'melt-hop2', -790),
+    ];
+
+    await render();
+
+    expect(header()).toMatchObject({ amount: 800 });
   });
 });
 
@@ -549,5 +686,25 @@ describe('an unknown group', () => {
 
     expect(renderer.root.findAllByType('DetailsList' as never)).toHaveLength(0);
     expect(renderer.root.findByType('Screen' as never).props.name).toBe('SwapTransactionScreen');
+  });
+});
+
+describe('the legs toggle', () => {
+  it('turns the chevron once per press, even when React runs the state update twice', async () => {
+    seedGroup({ legs: [leg('l1', { amount: 1000, meltQuoteId: 'melt1', mintQuoteId: 'mint1' })] });
+    // Strict Mode runs state updater functions twice, as concurrent rendering may.
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <React.StrictMode>
+          <SwapTransactionScreen groupId="g1" />
+        </React.StrictMode>
+      );
+    });
+    mockSharedValueWrites.length = 0;
+
+    await expand();
+    expect(mockSharedValueWrites).toEqual([180]);
+    await expand();
+    expect(mockSharedValueWrites).toEqual([180, 0]);
   });
 });

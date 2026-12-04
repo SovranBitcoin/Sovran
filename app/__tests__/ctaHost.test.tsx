@@ -37,6 +37,8 @@ const mockScreenNavigation = {
 let mockBalance = 100;
 /** What the wallet holds in units other than sat, in each unit's smallest part. */
 let mockOtherUnits: Record<string, number> = {};
+/** The one mint holding it all; a URL with `testnut` in it is a test mint. */
+let mockMintUrl = 'https://mint.example';
 jest.mock('expo-router', () => ({
   router: {
     push: (...args: unknown[]) => mockPush(...args),
@@ -58,16 +60,18 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => {
 });
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
 jest.mock('@cashu/coco-react', () => ({
-  useBalanceContext: () => ({
-    balances: {
-      totalByUnit: Object.fromEntries(
-        Object.entries({ sat: mockBalance, ...mockOtherUnits }).map(([unit, total]) => [
-          unit,
-          { total, unit },
-        ])
-      ),
-    },
-  }),
+  useBalanceContext: () => {
+    const totalByUnit = Object.fromEntries(
+      Object.entries({ sat: mockBalance, ...mockOtherUnits }).map(([unit, total]) => [
+        unit,
+        { total, unit },
+      ])
+    );
+    return { balances: { totalByUnit, byMintAndUnit: { [mockMintUrl]: totalByUnit } } };
+  },
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  useIsTestnutMint: () => (mintUrl: string) => mintUrl.includes('testnut'),
 }));
 jest.mock('@/shared/lib/qrButtonAnchor', () => ({ useBootMorphCompleted: () => true }));
 jest.mock('@/runtime/connectivity', () => ({
@@ -150,6 +154,7 @@ beforeEach(async () => {
   mockNavigate.mockClear();
   mockBalance = 100;
   mockOtherUnits = {};
+  mockMintUrl = 'https://mint.example';
 });
 afterEach(() => {
   jest.restoreAllMocks();
@@ -252,6 +257,12 @@ it('asks a new wallet holding only dollars to back up, and says it holds money',
     params: { id: 'backup-recovery-phrase' },
   });
   expect(view.getByText(/You have money here now/)).toBeTruthy();
+});
+it('does not ask a new wallet whose only ecash is at a test mint', () => {
+  mockMintUrl = 'https://testnut.example';
+  mockOtherUnits = { usd: 500 };
+  render(<HostWithScreen />);
+  expect(mockPush).not.toHaveBeenCalled();
 });
 it('does not ask a new wallet that is empty in every unit', () => {
   mockBalance = 0;

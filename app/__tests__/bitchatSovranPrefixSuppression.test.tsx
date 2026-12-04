@@ -55,6 +55,20 @@ jest.mock('@/features/nearPay/hooks/useNearbyDiscovery', () => ({
 jest.mock('@/features/nearPay/hooks/useNutDropAutoRedeem', () => ({
   useNutDropAutoRedeem: jest.fn(),
 }));
+// The key a token-only DM is classified against, and the queue's storage.
+jest.mock('@/shared/providers/NostrKeysProvider', () => ({
+  useNostrKeysContext: () => ({ keys: { pubkey: 'ab'.repeat(32) } }),
+}));
+jest.mock('@/shared/stores/global/profileStore', () => ({
+  activePubkey: () => 'ab'.repeat(32),
+}));
+jest.mock('@/shared/lib/cashu/profileScopedStorage', () => ({
+  createProfileScopedStorage: () => ({
+    getItem: async () => null,
+    setItem: async () => undefined,
+    removeItem: async () => undefined,
+  }),
+}));
 // The mount and unmount timing lines would print after the last test.
 jest.mock('@/shared/lib/logger', () => ({
   ...jest.requireActual<object>('@/shared/lib/logger'),

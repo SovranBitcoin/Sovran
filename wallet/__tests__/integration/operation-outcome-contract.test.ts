@@ -419,8 +419,13 @@ describe("send: executeSend against a real Coco Manager", () => {
 });
 
 describe("HTTP payment request after reclaim", () => {
-  it.each([204, 422])("permits a fresh single-use payment after reclaim (HTTP %i)", async (status) => {
-    const { manager, mint, ops } = await harness([4, 4]);
+  it.each([
+    { status: 204, partial: false },
+    { status: 422, partial: false },
+    { status: 204, partial: true },
+    { status: 422, partial: true },
+  ])("allows a fresh payment only after full reclaim (HTTP $status, partial=$partial)", async ({ status, partial }) => {
+    const { manager, mint, ops, repos } = await harness([2, 2, 2, 2]);
     const target = "https://receiver.test/pay";
     const post = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status }))
@@ -457,9 +462,24 @@ describe("HTTP payment request after reclaim", () => {
     expect(mint.calls).toEqual([]);
     expect(await balance(manager)).toEqual({ spendable: 4, reserved: 0 });
 
+    if (partial) {
+      const send = await manager.ops.send.get(operationId);
+      if (send?.state !== "pending" || !send.token) throw new Error("Expected the held token");
+      expect(send.token.proofs).toHaveLength(2);
+      await repos.proofRepository.setProofState(MINT_URL, [send.token.proofs[0]!.secret], "spent");
+    }
     await manager.ops.send.reclaim(operationId);
     expect(await manager.ops.send.get(operationId)).toMatchObject({ state: "rolled_back" });
-    expect(await balance(manager)).toEqual({ spendable: 8, reserved: 0 });
+    expect(await balance(manager)).toEqual({ spendable: partial ? 6 : 8, reserved: 0 });
+    if (partial) {
+      const prepare = vi.spyOn(manager.paymentRequests, "prepare");
+      await expect(ops.executePaymentRequest!(payment)).rejects.toMatchObject({
+        name: "PaymentRequestRepeatError",
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledTimes(1);
+      return;
+    }
     await ops.executePaymentRequest!(payment);
     expect(post).toHaveBeenCalledTimes(2);
     expect(await balance(manager)).toEqual({ spendable: 4, reserved: 0 });

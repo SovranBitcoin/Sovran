@@ -2,7 +2,8 @@
 // LNURL Resolution — lightning address & lnurlp → bolt11 invoice
 //
 // Pure fetch-based resolution. No external LNURL libraries needed.
-// Uses the same address/lnurlp regex patterns as detectors.ts.
+// detectors.ts reads the address and lnurlp patterns from here, so what a
+// scan offers and what the pay path accepts are one rule.
 //
 // Consumers call requestInvoiceFromLnurl(target, amountSats) to convert
 // a lightning address or lnurlp URL into a bolt11 invoice for melt.
@@ -164,10 +165,9 @@ export function decodeLnurlBech32(input: string): string | null {
     if (prefix !== "lnurl") return null;
     const url = new TextDecoder().decode(bech32.fromWords(words));
     const parsed = new URL(url);
-    const onion = parsed.hostname.endsWith(".onion");
     if (
       parsed.protocol === "https:" ||
-      (onion && parsed.protocol === "http:")
+      (isOnionHost(parsed.hostname) && parsed.protocol === "http:")
     ) {
       return url;
     }
@@ -177,28 +177,46 @@ export function decodeLnurlBech32(input: string): string | null {
   }
 }
 
-function parseLnurlp(url: string): string | null {
-  if (!url) return null;
-  if (/^lnurl1/i.test(url.trim())) return decodeLnurlBech32(url);
+/**
+ * The URL an `lnurlp://host/path` target names, in any letter case, or null
+ * when it names none (the pattern alone lets through a port above 65535).
+ */
+function lnurlpUriToUrl(url: string): string | null {
   if (!LNURLP_REGEX.test(url.toLowerCase())) return null;
   const withoutProtocol = url.replace(/^lnurlp:\/\//i, "");
   const slashIndex = withoutProtocol.indexOf("/");
-  const protocol = withoutProtocol.toLowerCase().includes(".onion")
+  const hostEnd = slashIndex === -1 ? withoutProtocol.length : slashIndex;
+  const authority = withoutProtocol.slice(0, hostEnd).toLowerCase();
+  // Only an onion host goes over http: `.onion` in the path or query of a
+  // clearnet host must not take its pay params off https.
+  const protocol = isOnionHost(authority.replace(/:\d+$/, ""))
     ? "http://"
     : "https://";
-  if (slashIndex === -1) {
-    return `${protocol}${withoutProtocol.toLowerCase()}`;
+  const resolved = `${protocol}${authority}${withoutProtocol.slice(hostEnd)}`;
+  try {
+    new URL(resolved);
+    return resolved;
+  } catch {
+    return null;
   }
-  const domain = withoutProtocol.slice(0, slashIndex).toLowerCase();
-  const path = withoutProtocol.slice(slashIndex);
-  return `${protocol}${domain}${path}`;
+}
+
+/** An `lnurlp://host/path` target the pay path can resolve. */
+export function isLnurlpUri(value: string): boolean {
+  return lnurlpUriToUrl(value) !== null;
+}
+
+function parseLnurlp(url: string): string | null {
+  if (!url) return null;
+  if (/^lnurl1/i.test(url.trim())) return decodeLnurlBech32(url);
+  return lnurlpUriToUrl(url);
 }
 
 export function decodeUrlOrAddress(meltTarget: string): string | null {
   const address = parseLightningAddress(meltTarget);
   if (address) {
     const { username, domain } = address;
-    const protocol = domain.match(/\.onion$/) ? "http" : "https";
+    const protocol = isOnionHost(domain) ? "http" : "https";
     return `${protocol}://${domain}/.well-known/lnurlp/${encodeURIComponent(username)}`;
   }
   return parseLnurlp(meltTarget);
@@ -223,7 +241,7 @@ function assertSecureCallback(callback: string): URL {
       "LNURL callback is not a valid URL",
     );
   }
-  const isOnion = url.hostname.endsWith(".onion");
+  const isOnion = isOnionHost(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isOnion)) {
     logger.warn("lnurl.callback.insecure", {
       ...summarizeCallbackUrl(url),
@@ -421,8 +439,11 @@ export async function requestInvoiceFromLnurl(
   }
 
   const invoice = parsed.value.pr;
-  // Zero-amount invoices decode to `null`; LUD-06 forbids those, so a null
-  // reads as a mismatch against the requested amount.
+  // An invoice with no amount, and one that does not decode, both read as
+  // `null`: LUD-06 wants the requested amount, so a null is a mismatch.
+  // Its expiry is not checked against this phone's clock, here or for a pasted
+  // invoice: the mint pays, and refuses an expired one by its own clock before
+  // any ecash moves. A phone whose clock is wrong would refuse good invoices.
   const decodedMsats = decodeBolt11Invoice(invoice)?.amountMsat ?? null;
   if (decodedMsats !== amountMsats) {
     logger.warn("lnurl.invoice.amountMismatch", {

@@ -49,6 +49,8 @@ type SearchResultRowsProps = {
   remoteQueryLength: number;
   /** Re-run the people search after a failure; renders the error state's action. */
   onRetry?: () => void;
+  /** Re-run mint discovery after a failure. */
+  onRetryMints?: () => void;
 };
 
 function SearchUnavailable({ onRetry }: { onRetry?: () => void }) {
@@ -72,18 +74,26 @@ function SearchUnavailable({ onRetry }: { onRetry?: () => void }) {
 }
 
 /**
- * The People section's last row when the remote search failed but other rows
- * are on screen: the local matches stay, and this says what is missing.
+ * A section's last row when its remote search failed but other rows are on
+ * screen: the local matches stay, and this says what is missing.
  */
-function PeopleSearchFailedRow({ onRetry }: { onRetry?: () => void }) {
+function SearchFailedRow({
+  text,
+  testID,
+  onRetry,
+}: {
+  text: string;
+  testID: string;
+  onRetry?: () => void;
+}) {
   const muted = useThemeColor('muted');
   return (
     <View
       className="flex-row items-center gap-3 px-4 py-3"
-      testID="search-people-error"
+      testID={testID}
       accessibilityLiveRegion="polite">
       <Text size={14} color={muted} className="min-w-0 flex-1">
-        {"Couldn't search for more people."}
+        {text}
       </Text>
       {onRetry ? (
         <View className="shrink-0">
@@ -92,7 +102,7 @@ function PeopleSearchFailedRow({ onRetry }: { onRetry?: () => void }) {
             size="compact"
             variant="secondary"
             onPress={onRetry}
-            testID="search-people-error-retry"
+            testID={`${testID}-retry`}
           />
         </View>
       ) : null}
@@ -244,6 +254,7 @@ export function SearchResultRows({
   searchQuery,
   remoteQueryLength,
   onRetry,
+  onRetryMints,
 }: SearchResultRowsProps) {
   const walletContext = useWalletContext();
   const machine = usePaymentFlowMachine({ walletContext });
@@ -300,7 +311,21 @@ export function SearchResultRows({
       case 'person':
         return <PersonRow person={item} placeholder={state === 'placeholders'} />;
       case 'people-error':
-        return <PeopleSearchFailedRow onRetry={onRetry} />;
+        return (
+          <SearchFailedRow
+            text="Couldn't search for more people."
+            testID="search-people-error"
+            onRetry={onRetry}
+          />
+        );
+      case 'mints-error':
+        return (
+          <SearchFailedRow
+            text="Couldn't search for more mints."
+            testID="search-mints-error"
+            onRetry={onRetryMints}
+          />
+        );
     }
   };
 

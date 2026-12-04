@@ -16,6 +16,7 @@ import { useColorScheme } from '@/shared/hooks/useColorScheme';
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { log } from '@/shared/lib/logger';
+import { GENERAL_ERROR, generalErrorPopup } from '@/shared/lib/popup/popups/generalError';
 import { alpha } from '@/shared/styles/tokens';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { Sheet, SheetScrollView } from '@/shared/ui/composed/Sheet';
@@ -55,13 +56,23 @@ async function runPrimaryAction(
     setError: React.Dispatch<React.SetStateAction<string | null>>;
     setIsSubmitting: React.Dispatch<React.SetStateAction<boolean>>;
     selectedRef: React.MutableRefObject<boolean>;
+    submittingRef: React.MutableRefObject<boolean>;
     close: (afterClose?: () => void) => void;
   }
 ): Promise<void> {
-  const { inputValues, isSubmitting, setError, setIsSubmitting, selectedRef, close } = ctx;
+  const {
+    inputValues,
+    isSubmitting,
+    setError,
+    setIsSubmitting,
+    selectedRef,
+    submittingRef,
+    close,
+  } = ctx;
   if (isSubmitting) return;
   setError(null);
   setIsSubmitting(true);
+  submittingRef.current = true;
   try {
     await action.onPress(inputValues, {
       setError,
@@ -70,8 +81,33 @@ async function runPrimaryAction(
         close(afterClose);
       },
     });
+  } catch (error) {
+    // The form is still up: say so there, so the person can retry.
+    hostLog.error('actionMenuHost.primary_action_failed', {
+      testID: action.testID,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    setError(`${GENERAL_ERROR.message}. ${GENERAL_ERROR.text}`);
   } finally {
+    submittingRef.current = false;
     setIsSubmitting(false);
+  }
+}
+
+/** The sheet has already closed (unless `keepOpen`), so a failure reaches the
+ *  person as the error popup, as in the sheet lane. */
+async function runItemAction(
+  button: ActionMenuItem,
+  close: (afterClose?: () => void) => void
+): Promise<void> {
+  try {
+    await button.onPress?.(close);
+  } catch (error) {
+    hostLog.error('actionMenuHost.item_action_failed', {
+      testID: button.testID,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    generalErrorPopup();
   }
 }
 
@@ -158,12 +194,22 @@ function ActionMenuInstance({
   const isOpen = currentPayload !== null;
   const [closed, setClosed] = useState(!isOpen);
   const liveRef = useRef(true);
+  // A pick skips onDismiss; a scrim tap or swipe fires it.
+  const selectedRef = useRef(false);
+  const activeDismissRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     liveRef.current = true;
     return () => {
       liveRef.current = false;
+      // Another request replaced this one while it was still showing and
+      // unpicked (every close path here clears the callback or marks a pick):
+      // tell its owner, whose single-flight guard may be waiting on it.
+      if (getActionMenuSnapshot().seq === seq || selectedRef.current) return;
+      const onDismiss = activeDismissRef.current;
+      activeDismissRef.current = null;
+      onDismiss?.();
     };
-  }, []);
+  }, [seq]);
   // Preserve the existing handlers' identity while binding their async
   // callbacks to this request generation.
   const isCurrent = useCallback(
@@ -180,9 +226,6 @@ function ActionMenuInstance({
       ? `rgba(255,255,255,${alpha.strong})`
       : `rgba(0,0,0,${alpha.strong})`;
 
-  // A pick skips onDismiss; a scrim tap or swipe fires it.
-  const selectedRef = useRef(false);
-  const activeDismissRef = useRef<(() => void) | null>(null);
   // A successor waits for this sheet to finish closing.
   const afterCloseRef = useRef<(() => void) | null>(null);
 
@@ -191,6 +234,8 @@ function ActionMenuInstance({
   );
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Read synchronously by the dismiss handler, ahead of the state flush.
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     hostLog.info('actionMenuHost.payload', {
@@ -218,8 +263,10 @@ function ActionMenuInstance({
   );
 
   // A swipe down or a scrim tap.
+  // Ignored while a primary action runs, so its error lands on a visible form
+  // and its owner is not told "dismissed" mid-action.
   const handleDismissRequest = useCallback(() => {
-    if (!isCurrent()) return;
+    if (!isCurrent() || submittingRef.current) return;
     hostLog.info('actionMenuHost.openChange', { open: false, selected: selectedRef.current });
     const picked = selectedRef.current;
     const onDismiss = activeDismissRef.current;
@@ -236,7 +283,7 @@ function ActionMenuInstance({
       // `keepOpen` items swap the content in place (their onPress sets the
       // chained payload synchronously); everything else closes on press.
       if (!button.keepOpen) dismissActionMenuPopup();
-      void button.onPress?.(close);
+      void runItemAction(button, close);
     },
     [isCurrent, close]
   );
@@ -250,6 +297,7 @@ function ActionMenuInstance({
         setError,
         setIsSubmitting,
         selectedRef,
+        submittingRef,
         close,
       });
     },
@@ -434,6 +482,7 @@ function ActionMenuInstance({
     <Sheet
       open={isOpen}
       onDismissRequest={handleDismissRequest}
+      dragToDismiss={!isSubmitting}
       onClosed={handleClosed}
       height={snapPoint as `${number}%` | undefined}
       footer={footer}

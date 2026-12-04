@@ -227,9 +227,20 @@ async function buildHistoryLinkIndex(
 
 export async function buildPaymentRequestItems(
   manager: Manager,
-  opts: { standingId: string | undefined }
+  opts: {
+    standingId: string | undefined;
+    /**
+     * Keeps the requests that accept a mint on one side of the testnut split.
+     * A request names the real unit on either side, so its mints are what
+     * place it; one that names no mint is kept.
+     */
+    includeMint?: (mintUrl: string) => boolean;
+  }
 ): Promise<ReceiveRailItem[]> {
-  const operations = await manager.paymentRequests.incoming.list();
+  const { includeMint } = opts;
+  const operations = (await manager.paymentRequests.incoming.list()).filter(
+    (op) => !includeMint || op.mints.length === 0 || op.mints.some(includeMint)
+  );
   const sorted = [...operations].sort((a, b) => b.createdAt - a.createdAt);
   const needsLink = sorted.some((op) => op.singleUse && op.state === 'completed');
   const index = needsLink

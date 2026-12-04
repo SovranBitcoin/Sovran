@@ -4,7 +4,7 @@ import {
   PaymentRequestTransportType,
   decodePaymentRequest,
 } from "@cashu/cashu-ts";
-import type { Manager } from "@cashu/coco-core";
+import { OperationInProgressError, type Manager } from "@cashu/coco-core";
 import { nip19 } from "nostr-tools";
 
 import {
@@ -326,6 +326,212 @@ describe("rotateStandingPaymentRequest", () => {
     const standing = await rotateStandingPaymentRequest(manager, INPUT, store);
     expect(standing.operationId).toBe("op-3");
     expect(store.map[KEY]).toBe("op-3");
+  });
+});
+
+describe("rotateStandingPaymentRequest keeps one request claimable", () => {
+  it("leaves the recorded request live when the replacement cannot be created", async () => {
+    const cancel = vi.fn().mockResolvedValue(operation({ state: "cancelled" }));
+    const create = vi.fn().mockRejectedValue(new Error("db error"));
+    const store = memoryStore({ [KEY]: "op-1" });
+
+    await expect(
+      rotateStandingPaymentRequest(mockManager({ cancel, create }), INPUT, store),
+    ).rejects.toThrow("db error");
+
+    expect(cancel).not.toHaveBeenCalled();
+    expect(store.map[KEY]).toBe("op-1");
+  });
+
+  it("retires the recorded request only after the replacement is recorded", async () => {
+    const store = memoryStore({ [KEY]: "op-1" });
+    const recordedAtCancel: (string | undefined)[] = [];
+    const cancel = vi.fn(async () => {
+      recordedAtCancel.push(store.map[KEY]);
+      return operation({ state: "cancelled" });
+    });
+    const create = vi.fn().mockResolvedValue(
+      operation({
+        id: "op-2",
+        requestId: "req-2",
+        encodedRequest: encodedFixture("req-2"),
+      }),
+    );
+
+    await rotateStandingPaymentRequest(
+      mockManager({ cancel, create }),
+      INPUT,
+      store,
+    );
+
+    expect(cancel).toHaveBeenCalledWith("op-1", "rotated");
+    expect(recordedAtCancel).toEqual(["op-2"]);
+  });
+
+  it("refuses a rotation whose request could not be shown before it touches anything", async () => {
+    const cancel = vi.fn().mockResolvedValue(operation({ state: "cancelled" }));
+    const create = vi.fn().mockResolvedValue(operation({ id: "op-2" }));
+    const store = memoryStore({ [KEY]: "op-1" });
+
+    await expect(
+      rotateStandingPaymentRequest(
+        mockManager({ cancel, create }),
+        { ...INPUT, displayMints: [] },
+        store,
+      ),
+    ).rejects.toThrow("No accepted mints");
+
+    expect(create).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(store.map[KEY]).toBe("op-1");
+  });
+});
+
+describe("rotateStandingPaymentRequest records only a request it can show", () => {
+  // Coco normalizes the mint URLs it is given, so what the operation accepts
+  // is known only once it exists.
+  const SLASHED = [`${MINTS[0]}/`];
+  const replacement = () =>
+    operation({
+      id: "op-2",
+      requestId: "req-2",
+      encodedRequest: encodedFixture("req-2"),
+    });
+
+  it("keeps the recorded request and retires the replacement that cannot be shown", async () => {
+    const cancel = vi.fn().mockResolvedValue(operation({ state: "cancelled" }));
+    const create = vi.fn().mockResolvedValue(replacement());
+    const store = memoryStore({ [KEY]: "op-1" });
+
+    await expect(
+      rotateStandingPaymentRequest(
+        mockManager({ cancel, create }),
+        { unit: "sat", mints: SLASHED, displayMints: SLASHED },
+        store,
+      ),
+    ).rejects.toThrow("No accepted mints");
+
+    expect(store.map[KEY]).toBe("op-1");
+    expect(cancel.mock.calls.map(([id]) => id)).toEqual(["op-2"]);
+  });
+
+  it("records nothing when the first request cannot be shown", async () => {
+    const cancel = vi.fn().mockResolvedValue(operation({ state: "cancelled" }));
+    const create = vi.fn().mockResolvedValue(replacement());
+    const store = memoryStore();
+
+    await expect(
+      ensureStandingPaymentRequest(
+        mockManager({ cancel, create }),
+        { unit: "sat", mints: SLASHED, displayMints: SLASHED },
+        store,
+      ),
+    ).rejects.toThrow("No accepted mints");
+
+    expect(store.map[KEY]).toBeUndefined();
+    expect(cancel.mock.calls.map(([id]) => id)).toEqual(["op-2"]);
+  });
+});
+
+describe("rotateStandingPaymentRequest while the old request is being paid", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("retires the old request once the claim holding it has finished", async () => {
+    vi.useFakeTimers();
+    // Coco refuses to cancel an operation a claim is working on.
+    const cancel = vi
+      .fn()
+      .mockRejectedValueOnce(new OperationInProgressError("op-1"))
+      .mockRejectedValueOnce(new OperationInProgressError("op-1"))
+      .mockResolvedValue(operation({ state: "cancelled" }));
+    const create = vi.fn().mockResolvedValue(operation({ id: "op-2" }));
+    const store = memoryStore({ [KEY]: "op-1" });
+
+    const standing = await rotateStandingPaymentRequest(
+      mockManager({ cancel, create }),
+      INPUT,
+      store,
+    );
+    // The new request is not held back by the claim on the old one.
+    expect(standing.operationId).toBe("op-2");
+
+    await vi.runAllTimersAsync();
+    expect(cancel.mock.calls).toEqual([
+      ["op-1", "rotated"],
+      ["op-1", "rotated"],
+      ["op-1", "rotated"],
+    ]);
+  });
+
+  it("does not try again to retire a request that is already over", async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn().mockRejectedValue(new Error("not active"));
+    const create = vi.fn().mockResolvedValue(operation({ id: "op-2" }));
+
+    await rotateStandingPaymentRequest(
+      mockManager({ cancel, create }),
+      INPUT,
+      memoryStore({ [KEY]: "op-1" }),
+    );
+    await vi.runAllTimersAsync();
+
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe("two rotations at once", () => {
+  it("make one new request, shown to each caller with its own lock", async () => {
+    const ops = new Map([["op-1", operation()]]);
+    let made = 1;
+    const create = vi.fn(async () => {
+      made += 1;
+      const op = operation({
+        id: `op-${made}`,
+        requestId: `req-${made}`,
+        encodedRequest: encodedFixture(`req-${made}`),
+      });
+      ops.set(op.id, op);
+      return op;
+    });
+    const cancel = vi.fn().mockResolvedValue(operation({ state: "cancelled" }));
+    const manager = mockManager({
+      create,
+      cancel,
+      get: vi.fn(async (id: string) => ops.get(id) ?? null),
+    });
+    const store = memoryStore({ [KEY]: "op-1" });
+    const lock = "02" + "ab".repeat(32);
+
+    const [first, second] = await Promise.all([
+      rotateStandingPaymentRequest(manager, INPUT, store),
+      rotateStandingPaymentRequest(
+        manager,
+        { ...INPUT, lockP2pkPubkey: lock },
+        store,
+      ),
+    ]);
+
+    expect(create).toHaveBeenCalledOnce();
+    expect(first.operationId).toBe("op-2");
+    expect(second.operationId).toBe("op-2");
+    expect(decodePaymentRequest(second.encodedRequest).nut10?.data).toBe(lock);
+    expect(cancel.mock.calls).toEqual([["op-1", "rotated"]]);
+  });
+
+  it("both fail when the one rotation fails", async () => {
+    const create = vi.fn().mockRejectedValue(new Error("db error"));
+    const manager = mockManager({ create });
+    const store = memoryStore({ [KEY]: "op-1" });
+
+    const results = await Promise.allSettled([
+      rotateStandingPaymentRequest(manager, INPUT, store),
+      rotateStandingPaymentRequest(manager, INPUT, store),
+    ]);
+
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(create).toHaveBeenCalledOnce();
   });
 });
 

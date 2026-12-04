@@ -21,7 +21,7 @@ test('the actual preview server resolves Astro directory pages without an SPA fa
     const address = server.httpServer.address();
     if (!address || typeof address === 'string') throw new Error('No preview address');
     const origin = `http://127.0.0.1:${address.port}`;
-    for (const path of ['/', '/download', '/releases', '/terms', '/privacy']) {
+    for (const path of ['/', '/download', '/faq', '/terms', '/privacy']) {
       const response = await fetch(`${origin}${path}`);
       expect(response.status, path).toBe(200);
       expect(response.headers.get('content-type'), path).toContain('text/html');

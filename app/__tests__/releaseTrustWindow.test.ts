@@ -1,15 +1,30 @@
+import type { Manager } from '@cashu/coco-core';
 import {
-  releaseTrustWindow,
+  releaseTrustWindow as releaseWindow,
   formatStrandedRoutingDetail,
 } from '@/features/mint/components/rebalance/releaseTrustWindow';
 
 interface RecordedManager {
   manager: {
     wallet: { balances: { byMint: jest.Mock } };
-    mint: { untrustMint: jest.Mock };
+    releaseMint: jest.Mock;
   };
   untrusted: string[];
 }
+
+jest.mock('@/shared/lib/cashu/managerInternals', () => ({
+  runTrustStorage: (manager: unknown) => manager,
+}));
+jest.mock('@/shared/lib/cashu/releaseRunTrust', () => ({
+  releaseRecordedMint: (
+    manager: RecordedManager['manager'],
+    url: string,
+    _mayRelease: () => boolean,
+    sats: number
+  ) => manager.releaseMint(url, sats),
+}));
+const releaseTrustWindow = (manager: RecordedManager['manager'], urls: string[]) =>
+  releaseWindow(manager as unknown as Manager, urls);
 
 function makeManager(opts: {
   balances?: Record<string, { total: number }>;
@@ -28,12 +43,11 @@ function makeManager(opts: {
           }),
         },
       },
-      mint: {
-        untrustMint: jest.fn(async (url: string) => {
-          if (opts.untrustThrowsFor === url) throw new Error('untrust failed');
-          untrusted.push(url);
-        }),
-      },
+      releaseMint: jest.fn(async (url: string) => {
+        if (opts.untrustThrowsFor === url) throw new Error('untrust failed');
+        untrusted.push(url);
+        return true;
+      }),
     },
   };
 }
@@ -49,6 +63,16 @@ describe('releaseTrustWindow (audit 12.json F-001 / F-003)', () => {
     expect(untrusted).toEqual(['https://a.example', 'https://b.example']);
     expect(result.stranded).toEqual([]);
     expect(result.untrustErrors).toEqual([]);
+    expect(result.released).toEqual(['https://a.example', 'https://b.example']);
+  });
+
+  it('keeps the record when the conditional release detects incoming money', async () => {
+    const { manager, untrusted } = makeManager({});
+    manager.releaseMint.mockResolvedValue(false);
+    const result = await releaseTrustWindow(manager, ['https://mid.example/']);
+    expect(manager.releaseMint).toHaveBeenCalledWith('https://mid.example', 0);
+    expect(untrusted).toEqual([]);
+    expect(result.released).toEqual([]);
   });
 
   it('always untrusts even when an intermediary still holds funds (F-003 fix)', async () => {
@@ -68,13 +92,13 @@ describe('releaseTrustWindow (audit 12.json F-001 / F-003)', () => {
     expect(result.stranded).toEqual([{ url: 'https://stranded.example', balance: 42 }]);
   });
 
-  it('treats a balance-fetch failure as zero balance and still untrusts everything', async () => {
+  it('keeps every mint trusted when the balance cannot be read: one may hold money', async () => {
     const { manager, untrusted } = makeManager({ balancesThrows: true });
 
     const result = await releaseTrustWindow(manager, ['https://a.example', 'https://b.example']);
 
-    expect(untrusted).toEqual(['https://a.example', 'https://b.example']);
-    expect(result.stranded).toEqual([]);
+    expect(untrusted).toEqual([]);
+    expect(result).toEqual({ stranded: [], untrustErrors: [], released: [] });
   });
 
   it('records untrust errors but keeps untrusting the remaining mints', async () => {
@@ -87,6 +111,8 @@ describe('releaseTrustWindow (audit 12.json F-001 / F-003)', () => {
 
     expect(untrusted).toEqual(['https://b.example']);
     expect(result.untrustErrors.map((e) => e.url)).toEqual(['https://a.example']);
+    // Only what was untrusted is reported as released: the other is still trusted.
+    expect(result.released).toEqual(['https://b.example']);
   });
 
   it('is a no-op when no mints were temporarily trusted', async () => {
@@ -95,7 +121,7 @@ describe('releaseTrustWindow (audit 12.json F-001 / F-003)', () => {
     await releaseTrustWindow(manager, []);
 
     expect(manager.wallet.balances.byMint).not.toHaveBeenCalled();
-    expect(manager.mint.untrustMint).not.toHaveBeenCalled();
+    expect(manager.releaseMint).not.toHaveBeenCalled();
   });
 });
 

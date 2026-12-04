@@ -52,13 +52,14 @@ it('checks permission on every focus but asks for a fix at most once per 10 minu
     now.mockReturnValue(1_800_000_000_000 + 11 * 60_000);
     await focus();
     expect(Location.getLastKnownPositionAsync).toHaveBeenCalledTimes(2);
-    // Revoked: nothing is read, and the card reports it.
+    // Revoked: nothing is read, the card reports it and drops the old place.
     jest
       .mocked(Location.getForegroundPermissionsAsync)
       .mockResolvedValue(loose({ status: 'denied', canAskAgain: false }));
     const denied = await focus();
     expect(denied.setPermStatus).toHaveBeenCalledWith('denied');
-    expect(denied.setCoords).not.toHaveBeenCalled();
+    expect(denied.setCoords).toHaveBeenCalledWith(null);
+    expect(Location.getLastKnownPositionAsync).toHaveBeenCalledTimes(2);
   } finally {
     now.mockRestore();
   }
@@ -115,4 +116,13 @@ describe('a reused fix follows the permission it was taken under', () => {
     // The abandoned request cached nothing, so this focus asks for its own fix.
     expect(Location.getLastKnownPositionAsync).toHaveBeenCalledTimes(2);
   });
+});
+
+it('drops the last place when permission is withdrawn but can be asked again', async () => {
+  jest
+    .mocked(Location.getForegroundPermissionsAsync)
+    .mockResolvedValue(loose({ status: 'denied', canAskAgain: true }));
+  const withdrawn = await focus();
+  expect(withdrawn.setPermStatus).toHaveBeenCalledWith('undetermined');
+  expect(withdrawn.setCoords).toHaveBeenCalledWith(null);
 });

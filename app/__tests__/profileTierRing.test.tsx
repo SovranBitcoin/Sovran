@@ -46,7 +46,16 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedStyle: (fn: () => unknown) => fn(),
   withSequence: (...steps: unknown[]) => steps[steps.length - 1],
   useReducedMotion: () => mockReducedMotion,
-  useSharedValue: (value: number) => ({ value }),
+  useSharedValue: (value: number) => {
+    const shared = {
+      value,
+      get: () => shared.value,
+      set: (next: number) => {
+        shared.value = next;
+      },
+    };
+    return shared;
+  },
   withRepeat: (...args: unknown[]) => mockWithRepeat(...args),
   withTiming: (value: unknown) => value,
 }));

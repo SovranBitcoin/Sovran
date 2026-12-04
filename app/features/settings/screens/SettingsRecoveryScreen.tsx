@@ -114,12 +114,18 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
 
   // Routstr AI money still outside the wallet: the store's unfinished payments
   // and archived credentials, and the records the removed SDK left behind.
-  const { card: aiCard, collect: collectAiLeftovers } = useRoutstrRecoveryCard(
-    !gateMode && !preview
-  );
+  const {
+    card: aiCard,
+    collect: collectAiLeftovers,
+    fix: fixAiCredentials,
+  } = useRoutstrRecoveryCard(!gateMode && !preview);
   const handleReclaimAiLeftovers = async () => {
     if (locked) return;
     await collectAiLeftovers();
+  };
+  const handleFixAiCredentials = async () => {
+    if (locked) return;
+    await fixAiCredentials();
   };
 
   useEffect(() => {
@@ -276,6 +282,26 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
 
   // ─── Idle state ─────────────────────────────────────────────────────────
 
+  // handleStartRecovery ignores a swipe while the mint search runs, so the
+  // slider waits behind its loading line rather than taking a dropped swipe.
+  const renderSwipe = (label: string) =>
+    isDiscovering ? (
+      <Text size={14} className="text-muted" accessibilityLiveRegion="polite">
+        Loading mint list…
+      </Text>
+    ) : (
+      <SlideToConfirm
+        testID="recovery-swipe"
+        onConfirm={handleStartRecovery}
+        iconName="mdi:shield-refresh"
+        label={label}
+        trackColor={surfaceSecondary}
+        thumbColor={foreground}
+        textColor={foreground}
+        iconColor={surfaceSecondary}
+      />
+    );
+
   const renderIdleState = () => (
     <VStack gap={24} className="flex-1 px-6 pt-12">
       <VStack gap={24} className="flex-1 items-center justify-center">
@@ -315,22 +341,7 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
           />
         </HStack>
 
-        {isDiscovering ? (
-          <Text size={14} className="text-muted" accessibilityLiveRegion="polite">
-            Loading mint list…
-          </Text>
-        ) : (
-          <SlideToConfirm
-            testID="recovery-swipe"
-            onConfirm={handleStartRecovery}
-            iconName="mdi:shield-refresh"
-            label="Swipe to recover"
-            trackColor={surfaceSecondary}
-            thumbColor={foreground}
-            textColor={foreground}
-            iconColor={surfaceSecondary}
-          />
-        )}
+        {renderSwipe('Swipe to recover')}
         {aiCard.kind === 'settled' && (
           <Text testID="recovery-reclaim-ai-done" size={12} className="text-muted w-full px-4">
             {aiCard.message}
@@ -340,23 +351,33 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
           <VStack className="bg-surface-secondary w-full gap-2 rounded-2xl px-4 py-3">
             <VStack className="gap-0.5">
               <Text size={14} bold className="text-foreground">
-                Collect AI leftovers
+                {aiCard.kind === 'conflict' ? 'AI credentials need a fix' : 'Collect AI leftovers'}
               </Text>
               <Text testID="recovery-reclaim-ai-note" size={12} className="text-muted">
-                {aiCard.kind === 'unresolved'
+                {aiCard.kind === 'unresolved' || aiCard.kind === 'conflict'
                   ? aiCard.message
                   : aiCard.kind === 'loading'
                     ? 'Checking this account for leftover AI ecash…'
                     : 'Reclaim any unspent ecash left on previous Routstr AI nodes.'}
               </Text>
             </VStack>
-            <Button
-              testID="recovery-reclaim-ai"
-              variant="secondary"
-              text={aiCard.kind === 'collecting' ? 'Checking AI nodes…' : 'Collect AI leftovers'}
-              disabled={aiCard.kind === 'collecting' || locked}
-              onPress={handleReclaimAiLeftovers}
-            />
+            {aiCard.kind === 'conflict' ? (
+              <Button
+                testID="recovery-fix-ai"
+                variant="secondary"
+                text={aiCard.fixing ? 'Fixing…' : 'Fix'}
+                disabled={aiCard.fixing || locked}
+                onPress={handleFixAiCredentials}
+              />
+            ) : (
+              <Button
+                testID="recovery-reclaim-ai"
+                variant="secondary"
+                text={aiCard.kind === 'collecting' ? 'Checking AI nodes…' : 'Collect AI leftovers'}
+                disabled={aiCard.kind === 'collecting' || locked}
+                onPress={handleReclaimAiLeftovers}
+              />
+            )}
           </VStack>
         )}
 
@@ -608,16 +629,7 @@ export const SettingsRecoveryScreen: React.FC<SettingsRecoveryScreenProps> = ({
         </VStack>
 
         <VStack gap={12} className="w-full items-center pb-6">
-          <SlideToConfirm
-            testID="recovery-swipe"
-            onConfirm={handleStartRecovery}
-            iconName="mdi:shield-refresh"
-            label="Reswipe to try again"
-            trackColor={surfaceSecondary}
-            thumbColor={foreground}
-            textColor={foreground}
-            iconColor={surfaceSecondary}
-          />
+          {renderSwipe('Reswipe to try again')}
           {!gateMode && (
             <View className="w-full">
               <Button

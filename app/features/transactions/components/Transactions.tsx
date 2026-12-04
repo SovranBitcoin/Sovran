@@ -55,7 +55,6 @@ import {
   type ScanMethod,
   type TransactionDirection,
   type TransactionPaymentType,
-  toRealUnit,
 } from 'wallet';
 import { log, Log, SHOW_LOGS, timedDerive } from '@/shared/lib/logger';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
@@ -162,6 +161,10 @@ interface Props {
   embedded?: boolean;
   history: HistoryEntry[];
   isFetching?: boolean; // Loading state for fetching transactions
+  /** The history could not be read: the empty list says so, never "none found". */
+  loadFailed?: boolean;
+  /** Read the history again after a failure. */
+  onRetry?: () => void;
   /** Older history is still to come; the virtualized list waits for it (capped). */
   hasMore?: boolean;
   // Filtering options
@@ -296,6 +299,8 @@ export const Transactions = React.memo(
     embedded = false,
     history,
     isFetching = false,
+    loadFailed = false,
+    onRetry,
     hasMore = false,
     filter = 'all',
     type = 'all',
@@ -335,11 +340,30 @@ export const Transactions = React.memo(
     const liveSwapGroups = useSwapTransactionsStore((state) => state.groups);
     const swapGroupsById = mockMode ? MOCK_SWAP_GROUPS : liveSwapGroups;
 
-    const swapGroups = useMemo(() => {
-      if (account.unit === 'all') return Object.values(swapGroupsById);
-      return Object.values(swapGroupsById).filter((g) => g.unit === toRealUnit(account.unit));
-    }, [swapGroupsById, account.unit]);
     const isTestnutMint = useIsTestnutMint();
+    // A swap saves the real unit on either side of the testnut split, so its
+    // mints place the group. Its row stands for its hidden legs, so it shows
+    // wherever one of them would: on the account of each mint it moved money
+    // through (two, once a mint is found to be a test mint after the swap),
+    // and in a mint's view when that mint is one of them.
+    const swapGroups = useMemo(
+      () =>
+        Object.values(swapGroupsById).filter((group) => {
+          const inAccount = (mintUrl?: string) =>
+            belongsToAccount(account.unit, { unit: group.unit, mintUrl }, isTestnutMint);
+          const mints = group.legs.flatMap((leg) => [
+            leg.fromMintUrl,
+            leg.toMintUrl,
+            ...(leg.chainPath ?? []),
+          ]);
+          if (mintUrlFilter !== 'all') {
+            return mints.includes(mintUrlFilter) && inAccount(mintUrlFilter);
+          }
+          // No leg saved yet: nothing to place it by, so it goes by unit alone.
+          return mints.length === 0 ? inAccount() : mints.some(inAccount);
+        }),
+      [swapGroupsById, account.unit, isTestnutMint, mintUrlFilter]
+    );
 
     // Grouped rows replace their legs, so they may only do so on the view that
     // actually renders them. Under a direction/type filter — or embedded in a
@@ -802,16 +826,29 @@ export const Transactions = React.memo(
           renderLoading={() => <Spinner size={22} style={{ alignSelf: 'center', marginTop: 48 }} />}
           renderEmpty={() => (
             <View className="pt-8">
-              <EmptyStateCard
-                title="No transactions found"
-                subtitle="Try adjusting your filters or check back later"
-              />
+              {loadFailed ? (
+                <Pressable
+                  onPress={onRetry}
+                  accessibilityRole="button"
+                  testID="transactions-load-retry">
+                  <EmptyStateCard
+                    icon="mdi:cloud-off-outline"
+                    title="Couldn't load your transactions"
+                    subtitle="Tap to try again"
+                  />
+                </Pressable>
+              ) : (
+                <EmptyStateCard
+                  title="No transactions found"
+                  subtitle="Try adjusting your filters or check back later"
+                />
+              )}
             </View>
           )}
           renderData={() => null}
         />
       ),
-      [isFetching]
+      [isFetching, loadFailed, onRetry]
     );
 
     if (embedded) {
@@ -980,14 +1017,22 @@ function ViewAllButton({ count }: { count: number }) {
   );
 }
 
-function EmptyStateCard({ title, subtitle }: { title: string; subtitle: string }) {
+function EmptyStateCard({
+  title,
+  subtitle,
+  icon = 'fluent:clock-12-filled',
+}: {
+  title: string;
+  subtitle: string;
+  icon?: string;
+}) {
   const paint = useStylePaint();
   // On a bare surface the group above already supplies the breathing room.
   const paddingVertical = paint.cardIsBare ? paint.style.space.item : paint.style.space.section;
   return (
     <Surface>
       <View style={[styles.emptyState, { gap: paint.style.space.related, paddingVertical }]}>
-        <Icon name="fluent:clock-12-filled" size={28} color={paint.text.tertiary} />
+        <Icon name={icon} size={28} color={paint.text.tertiary} />
         <Text semibold size={16} color={paint.text.primary} style={styles.centered}>
           {title}
         </Text>

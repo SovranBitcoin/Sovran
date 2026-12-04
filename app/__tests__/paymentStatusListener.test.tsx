@@ -70,6 +70,10 @@ function createFakeManager() {
     }),
     quotes: { mint: { get: mintQuoteGet }, melt: { get: meltQuoteGet } },
     mint: { getAllTrustedMints: jest.fn().mockResolvedValue([{ mintUrl: MINT }]) },
+    // The standing request a payment landed on, as Coco holds it.
+    paymentRequests: {
+      incoming: { get: jest.fn().mockResolvedValue({ id: 'req-standing', mints: [MINT] }) },
+    },
     // Coco's recovery sweeps of every kind are running throughout: that a
     // sweep is running says nothing about the payment an event is of.
     ops: {
@@ -351,6 +355,66 @@ describe('usePaymentStatusListener', () => {
       { unit: 'sat', mints: [MINT] },
       expect.any(Object)
     );
+    unmount();
+  });
+
+  it('makes the new standing request for the mints the paid one accepted, not the first five trusted', async () => {
+    const trusted = [1, 2, 3, 4, 5, 6].map((n) => ({ mintUrl: `https://mint-${n}.example` }));
+    fake.manager.mint.getAllTrustedMints.mockResolvedValue(trusted);
+    // The receive screen made the paid request for this account's mints:
+    // the sixth, and one that is no longer trusted.
+    fake.manager.paymentRequests.incoming.get.mockResolvedValue({
+      id: 'req-standing',
+      mints: ['https://mint-6.example', 'https://gone.example', 'https://mint-2.example'],
+    });
+    const { unmount } = mount();
+    useMintStore.getState().setStandingQuote('creq|sat', 'req-standing');
+
+    act(() =>
+      fake.emit('receive-op:finalized', {
+        mintUrl: MINT,
+        operation: {
+          id: 'rop-1',
+          amount: 7,
+          unit: 'sat',
+          source: { type: 'payment-request', requestId: 'r1', requestOperationId: 'req-standing' },
+        },
+      })
+    );
+    await flush();
+
+    expect(fake.manager.paymentRequests.incoming.get).toHaveBeenCalledWith('req-standing');
+    expect(mockedRotateCreq).toHaveBeenCalledWith(
+      fake.manager,
+      { unit: 'sat', mints: ['https://mint-6.example', 'https://mint-2.example'] },
+      expect.any(Object)
+    );
+    unmount();
+  });
+
+  it('leaves the paid standing request in place when none of its mints is still trusted', async () => {
+    fake.manager.paymentRequests.incoming.get.mockResolvedValue({
+      id: 'req-standing',
+      mints: ['https://gone.example'],
+    });
+    const { unmount } = mount();
+    useMintStore.getState().setStandingQuote('creq|sat', 'req-standing');
+
+    act(() =>
+      fake.emit('receive-op:finalized', {
+        mintUrl: MINT,
+        operation: {
+          id: 'rop-1',
+          amount: 7,
+          unit: 'sat',
+          source: { type: 'payment-request', requestId: 'r1', requestOperationId: 'req-standing' },
+        },
+      })
+    );
+    await flush();
+
+    // A request with no mint list would tell a payer any mint is accepted.
+    expect(mockedRotateCreq).not.toHaveBeenCalled();
     unmount();
   });
 

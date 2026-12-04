@@ -41,12 +41,12 @@ export function createSecureVault(ownerPubkey: string, name: string) {
   }
 
   return {
-    async read(): Promise<string | null> {
-      await queues.get(prefix);
-      return (await readRecord())?.value ?? null;
+    read(): Promise<string | null> {
+      // Queued with the writes: a write two generations on reuses the slot being read.
+      return enqueue(async () => (await readRecord())?.value ?? null);
     },
     write(value: string): Promise<void> {
-      const write = async () => {
+      return enqueue(async () => {
         const previous = await readRecord();
         const generation = (previous?.manifest.generation ?? -1) + 1;
         const characters = Array.from(value);
@@ -82,13 +82,19 @@ export function createSecureVault(ownerPubkey: string, name: string) {
         // Each chunk was read back by writeSensitiveValue. Commit only once
         // every chunk is durable; a crash before this retains the old slot.
         await writeSensitiveValue(manifestKey, JSON.stringify(manifest));
-      };
-      const pending = (queues.get(prefix) ?? Promise.resolve()).then(write);
-      queues.set(
-        prefix,
-        pending.catch(() => {})
-      );
-      return pending;
+      });
     },
   };
+
+  function enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const pending = (queues.get(prefix) ?? Promise.resolve()).then(run);
+    queues.set(
+      prefix,
+      pending.then(
+        () => {},
+        () => {}
+      )
+    );
+    return pending;
+  }
 }

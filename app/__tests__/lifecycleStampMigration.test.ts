@@ -4,6 +4,15 @@ import {
   runGlobalMigrations,
 } from '@/shared/lib/migrations/globalMigrations';
 
+import { RESTORE_STATUSES, needsRestoreDecision } from '@/shared/stores/global/walletRestorePhase';
+import { z } from 'zod';
+
+/** The two fields the restore gate reads, as the lifecycle store's schema reads them. */
+const PersistedLifecycle = z.object({
+  seedCreatedAt: z.number().int().nonnegative().nullable(),
+  restoreStatus: z.enum(RESTORE_STATUSES),
+});
+
 type StorageMap = Record<string, string>;
 let mockStorage: StorageMap = {};
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -19,7 +28,23 @@ jest.mock('@/shared/lib/logger', () => ({
   log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
+/** Storage that loses the writes to `dropped` without an error. */
+const AsyncStorage = jest.requireMock<{ setItem: jest.Mock }>(
+  '@react-native-async-storage/async-storage'
+);
+function dropWritesTo(dropped: string) {
+  AsyncStorage.setItem.mockImplementation(async (key: string, value: string) => {
+    if (key !== dropped) mockStorage[key] = value;
+  });
+}
+afterEach(() => {
+  AsyncStorage.setItem.mockImplementation(async (key: string, value: string) => {
+    mockStorage[key] = value;
+  });
+});
+
 const COMPLETED_KEY = 'global-migrations-completed';
+const STAMP = 'wallet-lifecycle-stamp-existing-users-v1';
 const OTHERS_DONE = ['index-to-pubkey-keys-v2', 'legacy-global-theme-to-profile-v1'];
 const onboarded = JSON.stringify({ state: { hasSeenOnboarding: true }, version: 4 });
 
@@ -62,6 +87,73 @@ it.each(['pending', 'in-progress', 'failed', 'complete'])(
     expect(after['wallet-lifecycle']).toBe(recorded);
   }
 );
+
+describe('a lifecycle record that is not JSON', () => {
+  // Half a record: what a write cut short leaves. The store cannot load it,
+  // and the app would stop on the storage retry screen on every launch.
+  const DAMAGED = '{"state":{"seedCreatedAt":null,"restoreStatus":"pend';
+  const SIDE = 'wallet-lifecycle:unreadable';
+  const SIDE_2 = 'wallet-lifecycle:unreadable:2';
+
+  it.each([
+    ['finished onboarding', { 'settings-store': onboarded }],
+    ['has no saved settings', {}],
+  ])(
+    'is copied aside, then replaced by an undecided record, for a person who %s',
+    async (_who, settings) => {
+      const after = await runStamp({ ...settings, 'wallet-lifecycle': DAMAGED });
+
+      expect(after[SIDE]).toBe(DAMAGED);
+      // What the damaged record said is unknown, so nothing is claimed: no
+      // seed date and no restore decision. The restore gate then decides, and
+      // with a phrase in the keychain and no seed date it asks for a restore
+      // (`restoreGateDecision.test.tsx`).
+      const record = PersistedLifecycle.parse(JSON.parse(after['wallet-lifecycle']!).state);
+      expect(record.seedCreatedAt).toBeNull();
+      expect(needsRestoreDecision(record.restoreStatus)).toBe(true);
+      expect([...globalRowsWrittenByMigrations()]).toContain('wallet-lifecycle');
+    }
+  );
+
+  it('goes to the second place when an earlier copy holds other bytes', async () => {
+    const after = await runStamp({
+      'settings-store': onboarded,
+      'wallet-lifecycle': DAMAGED,
+      [SIDE]: 'an earlier unreadable record',
+    });
+
+    expect(after[SIDE]).toBe('an earlier unreadable record');
+    expect(after[SIDE_2]).toBe(DAMAGED);
+    expect(JSON.parse(after['wallet-lifecycle']!).state.restoreStatus).toBe('unknown');
+  });
+
+  it('is left as it is, and the migration fails, when the copy does not read back', async () => {
+    dropWritesTo(SIDE);
+
+    await expect(
+      runStamp({ 'settings-store': onboarded, 'wallet-lifecycle': DAMAGED })
+    ).rejects.toThrow('wallet-lifecycle');
+
+    expect(mockStorage['wallet-lifecycle']).toBe(DAMAGED);
+    // Not recorded as done: the next launch tries again.
+    expect(JSON.parse(mockStorage[COMPLETED_KEY]!)).not.toContain(STAMP);
+  });
+
+  it('is left as it is, and the migration fails, when both places hold other bytes', async () => {
+    const before = {
+      'settings-store': onboarded,
+      'wallet-lifecycle': DAMAGED,
+      [SIDE]: 'an earlier unreadable record',
+      [SIDE_2]: 'another unreadable record',
+    };
+
+    await expect(runStamp(before)).rejects.toThrow('wallet-lifecycle');
+
+    const { [COMPLETED_KEY]: done, ...rest } = mockStorage;
+    expect(rest).toEqual(before);
+    expect(JSON.parse(done!)).not.toContain(STAMP);
+  });
+});
 
 describe('an install from before the onboarding flag (0.0.61 and earlier)', () => {
   // stores/settingsStore.ts:386@a838d5bc3: the accepted terms, and no `hasSeenOnboarding` key.

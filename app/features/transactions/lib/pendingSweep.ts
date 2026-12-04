@@ -1,6 +1,27 @@
-import type { SendHistoryEntry } from '@cashu/coco-core';
+import type { Manager, SendHistoryEntry } from '@cashu/coco-core';
 import { cancellableSendsNow } from 'wallet';
 import { amountToNumber } from 'wallet/amount';
+import { attemptRollback } from '@/shared/lib/cashu/utils';
+import { useRollbackStore } from '@/shared/stores/runtime/rollbackStore';
+
+/**
+ * Takes one pending send back and says whether it is back. Null, doing
+ * nothing, when a take-back of it is already running: a row's own cancel and
+ * "cancel all" can both reach one send, and the second would report a
+ * failure, and stop the row's spinner, for a send that is being returned.
+ * One the other already took back is back, and Coco is not asked again.
+ */
+export async function reclaimPendingSend(
+  manager: Manager,
+  operationId: string
+): Promise<boolean | null> {
+  const { start, succeed, fail } = useRollbackStore.getState();
+  if (!start(operationId)) return null;
+  const ok = await attemptRollback(manager, operationId);
+  if (ok) succeed(operationId);
+  else fail(operationId);
+  return ok;
+}
 
 /**
  * The Pending tab's "cancel all": the sends a press will take back right now

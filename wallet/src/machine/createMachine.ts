@@ -780,21 +780,18 @@ export function createPaymentMachine(
   }
 
   /**
-   * Route an operation failure. For BIP321 multi-option flows, marks the
-   * failed option and routes to fallback or ALL_OPTIONS_DISABLED error.
-   * For single-option flows, notifies failure but keeps the current step
-   * so the user can retry.
+   * Tells the host a melt or a payment request failed, or that the person
+   * cancelled it. Only tells: it moves no step. Returns the failure's
+   * text, or null for a cancel.
    */
-  function routeOperationFailure(
+  function announceFailure(
     err: unknown,
     variant: "melt" | "paymentRequest",
-    failedValue: string,
     data: { mintUrl: string; amount: number; unit: string },
     opts?: { rolledBack?: boolean; undelivered?: boolean },
-  ): void {
+  ): { message: string; authored: boolean } | null {
     // A deliberate user cancel (e.g. dismissed fee sheet, nothing reserved)
-    // dismisses the processing indicator quietly — no failure toast, and the
-    // user stays on the preview step to retry or back out.
+    // dismisses the processing indicator quietly — no failure toast.
     if (isMeltUserCancelledError(err)) {
       logger.info("machine.operationFailure.userCancelled", { variant });
       tell("onPaymentCancelled", () =>
@@ -806,7 +803,7 @@ export function createPaymentMachine(
           unit: data.unit,
         }),
       );
-      return;
+      return null;
     }
 
     const { message, authored } = isMintOfflineError(err)
@@ -832,6 +829,53 @@ export function createPaymentMachine(
         ...failedOperationFields(err),
       }),
     );
+    return { message, authored };
+  }
+
+  /**
+   * Tells the host how a melt failed. One whose outcome is unknown may still
+   * pay, so it is told as that and never as a failure.
+   */
+  function announceMeltFailure(
+    cause: unknown,
+    data: { mintUrl: string; amount: number; unit: string },
+  ): void {
+    if (!(cause instanceof MeltOutcomeUnknownError)) {
+      announceFailure(cause, "melt", data);
+      return;
+    }
+    tell("onPaymentFailed", () =>
+      notifications?.onPaymentFailed?.({
+        previewId: previewIdOf(data),
+        variant: "melt",
+        mintUrl: data.mintUrl,
+        amount: data.amount,
+        unit: data.unit,
+        message: cause.message,
+        authored: cause.authored,
+        outcomeUnknown: true,
+        ...failedOperationFields(cause),
+      }),
+    );
+  }
+
+  /**
+   * Route an operation failure. For BIP321 multi-option flows, marks the
+   * failed option and routes to fallback or ALL_OPTIONS_DISABLED error.
+   * For single-option flows, notifies failure but keeps the current step
+   * so the user can retry.
+   */
+  function routeOperationFailure(
+    err: unknown,
+    variant: "melt" | "paymentRequest",
+    failedValue: string,
+    data: { mintUrl: string; amount: number; unit: string },
+    opts?: { rolledBack?: boolean; undelivered?: boolean },
+  ): void {
+    const failure = announceFailure(err, variant, data, opts);
+    // A user cancel: the user stays on the preview step to retry or back out.
+    if (!failure) return;
+    const { message, authored } = failure;
 
     // This or an earlier payment may have reached the recipient. Offering
     // another option automatically could pay them twice.
@@ -1357,14 +1401,16 @@ export function createPaymentMachine(
               }
             : {}),
           context: flowCtx,
-          isStale: stale,
         });
       } finally {
         endCommit(sendGeneration);
       }
 
+      if (stale("executeMelt")) {
+        effect.match(announcePayment, (failure) => announceMeltFailure(failure.cause, data));
+        return;
+      }
       if (effect.isOk()) {
-        if (effect.value.kind === "stale") return;
         logger.info("machine.melt.success", { ...mintUrlFields(data.mintUrl) });
         setStep(effect.value.step, effect.value.data);
         announcePayment(effect.value);
@@ -1379,19 +1425,7 @@ export function createPaymentMachine(
             phase: { kind: "unconfirmed", operationId: cause.operationId },
           });
           // Do not offer another rail or refresh the invoice: this one may pay.
-          tell("onPaymentFailed", () =>
-            notifications?.onPaymentFailed?.({
-              previewId: previewIdOf(data),
-              variant: "melt",
-              mintUrl: data.mintUrl,
-              amount: data.amount,
-              unit: data.unit,
-              message: cause.message,
-              authored: cause.authored,
-              outcomeUnknown: true,
-              ...failedOperationFields(cause),
-            }),
-          );
+          announceMeltFailure(cause, data);
         } else {
           if (data.meltQuote) {
             flowCtx = { ...flowCtx, spentMeltQuoteId: data.meltQuote.quoteId };
@@ -1440,15 +1474,24 @@ export function createPaymentMachine(
           data,
           operation: operations.executePaymentRequest,
           context: flowCtx,
-          isStale: stale,
         });
       } finally {
         endCommit(sendGeneration);
       }
 
+      if (stale("executePaymentRequest")) {
+        if (effect.isErr()) {
+          announceFailure(effect.error.cause, "paymentRequest", data, {
+            undelivered: effect.error.cause instanceof PaymentRequestUndeliveredError,
+          });
+        } else if (effect.value.kind === "rolledBack") {
+          announceFailure(effect.value.cause, "paymentRequest", data, { rolledBack: true });
+        } else {
+          announcePayment(effect.value);
+        }
+        return;
+      }
       if (effect.isOk()) {
-        if (effect.value.kind === "stale") return;
-
         if (effect.value.kind === "rolledBack") {
           // Delivery failed but ecash was reclaimed — route through standard
           // failure path so BIP321 multi-option flows show the fallback selector.
@@ -1759,6 +1802,7 @@ export function createPaymentMachine(
             container: flowCtx.parsed.container ?? undefined,
             optionKinds,
           };
+          flowCtx.resolvedScan = resolved;
           tell("onScanResolved", () =>
             notifications?.onScanResolved?.(resolved),
           );

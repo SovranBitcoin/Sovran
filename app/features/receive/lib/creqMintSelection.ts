@@ -46,8 +46,9 @@ export interface CreqMintSelection {
    *  may the encoding carry the nut10 lock (never lock over incapable-only
    *  mints). */
   p2pkLockEffective: boolean;
-  /** True when persisted exclusions turned off every P2PK-capable mint while
-   *  the lock is on — the UI should reset those exclusions. */
+  /** True when persisted exclusions turned off every mint that can be
+   *  advertised (with the lock on, every P2PK-capable one) — the UI should
+   *  reset those exclusions. */
   needsExclusionReset: boolean;
   advertisedCount: number;
   totalCount: number;
@@ -75,13 +76,17 @@ export function deriveCreqMintSelection(params: {
   const p2pkLockEffective = p2pkLockActive && hasP2pkCapableMint;
   const candidates = p2pkLockEffective ? mints.filter(supportsP2pk) : mints;
   const enabledCandidates = candidates.filter((m) => !excluded[m.mintUrl]);
-  // Contradictory persisted state (lock on + every capable mint excluded):
-  // advertise the capable set anyway — an empty list would mean "any mint",
-  // the one thing the lock filter must never produce — and flag the caller
-  // to reset the stale exclusions.
-  const needsExclusionReset =
-    p2pkLockEffective && candidates.length > 0 && enabledCandidates.length === 0;
-  const effective = needsExclusionReset ? candidates : enabledCandidates;
+  // Contradictory persisted state (every candidate excluded — the switches
+  // never allow it, but an exclusion outlives the removal of the other mint):
+  // advertise the candidates anyway. An empty list would mean "any mint", the
+  // one thing the lock filter must never produce, and with the lock off the
+  // standing request refuses to encode it ("No accepted mints"). The caller
+  // is also flagged to reset the stale exclusions, lock or no lock: every
+  // switch shows on, and one that is still saved as excluded would ignore
+  // being switched off.
+  const noneEnabled = candidates.length > 0 && enabledCandidates.length === 0;
+  const needsExclusionReset = noneEnabled;
+  const effective = noneEnabled ? candidates : enabledCandidates;
   const displayMints = effective.slice(0, maxAdvertised).map((m) => m.mintUrl);
   const advertised = new Set(displayMints);
 
@@ -98,7 +103,7 @@ export function deriveCreqMintSelection(params: {
         reason: REASON_NO_P2PK,
       };
     }
-    const enabled = !excluded[m.mintUrl] || needsExclusionReset;
+    const enabled = !excluded[m.mintUrl] || noneEnabled;
     const isLastEnabled = enabled && effective.length === 1;
     const overCap = enabled && !advertised.has(m.mintUrl);
     return {

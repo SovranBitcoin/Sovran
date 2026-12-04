@@ -73,7 +73,7 @@ interface ScanHistoryActions {
     inputType?: string;
     container?: string;
     optionKinds?: string[];
-  }) => void;
+  }) => ScanHistoryEntry | undefined;
   /** Link a scan entry to a transaction by matching the raw string. */
   linkTransaction: (raw: string, transactionId: string) => void;
 }
@@ -137,16 +137,33 @@ const PersistedScanHistoryStore = z.object({
  */
 const SENSITIVE_SCAN_RE = /(?:^|[^a-z0-9])(?:(?:nostrconnect|bunker):\/\/|nsec1[02-9ac-hj-np-z]+)/i;
 
-export function isSensitiveScanInput(raw: string): boolean {
+/**
+ * True when `raw` is known to hold a private key or a pairing link, read as
+ * written or percent-decoded as far as the decoder follows. What decides
+ * whether text an older release saved is blanked: text that only might hide a
+ * key is not erased on a guess.
+ */
+export function holdsPrivateKeyText(raw: string): boolean {
   if (!raw) return false;
   if (SENSITIVE_SCAN_RE.test(raw)) return true;
-  if (raw.includes('%')) {
-    const { decoded, settled } = percentDecodeFully(raw);
-    // Encoded deeper than the decoder follows: kept out of history unread.
-    if (!settled) return true;
-    if (decoded !== raw && SENSITIVE_SCAN_RE.test(decoded)) return true;
-  }
-  return false;
+  if (!raw.includes('%')) return false;
+  const { decoded } = percentDecodeFully(raw);
+  return decoded !== raw && SENSITIVE_SCAN_RE.test(decoded);
+}
+
+/** What is kept out of history: key text, and anything that might hide it. */
+export function isSensitiveScanInput(raw: string): boolean {
+  if (holdsPrivateKeyText(raw)) return true;
+  // Encoded deeper than the decoder follows: kept out of history unread.
+  return raw.includes('%') && !percentDecodeFully(raw).settled;
+}
+
+/** A scanned token: spendable by whoever reads its text, until it is claimed. */
+export function isTokenScan(scan: { type?: unknown; optionKinds?: unknown }): boolean {
+  return (
+    scan.type === 'ecash' ||
+    (Array.isArray(scan.optionKinds) && scan.optionKinds.includes('ecashToken'))
+  );
 }
 
 export const useScanHistoryStore = create<ScanHistoryStore>({
@@ -167,6 +184,7 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
           const now = Date.now();
           const key = normaliseForDedupe(raw);
 
+          let recorded: ScanHistoryEntry | undefined;
           set((state) => {
             const existingIndex = state.entries.findIndex(
               (entry) => normaliseForDedupe(entry.raw) === key
@@ -174,7 +192,7 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
             let nextEntries: ScanHistoryEntry[];
             if (existingIndex !== -1) {
               nextEntries = [...state.entries];
-              nextEntries[existingIndex] = {
+              recorded = {
                 ...nextEntries[existingIndex],
                 source,
                 scannedAt: now,
@@ -182,8 +200,9 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
                 ...(container != null && { container }),
                 ...(optionKinds != null && { optionKinds }),
               };
+              nextEntries[existingIndex] = recorded;
             } else {
-              const newEntry: ScanHistoryEntry = {
+              recorded = {
                 id: mintLocalId('scan'),
                 raw,
                 type,
@@ -194,10 +213,11 @@ export const useScanHistoryStore = create<ScanHistoryStore>({
                 scannedAt: now,
               };
               // Tail-evict oldest by scannedAt once the cap is breached. Stable when under cap.
-              nextEntries = newestScans([...state.entries, newEntry]);
+              nextEntries = newestScans([...state.entries, recorded]);
             }
             return { entries: nextEntries };
           });
+          return recorded;
         },
 
         linkTransaction: (raw: string, transactionId: string) => {

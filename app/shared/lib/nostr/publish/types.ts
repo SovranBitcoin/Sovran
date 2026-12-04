@@ -58,8 +58,8 @@ export interface PublishOptions {
   /** Retry policy override (merged over the default). */
   retry?: Partial<RetryPolicy>;
   /**
-   * `'first-ok'` stops retrying as soon as one relay accepts (latency-sensitive
-   * writes like reactions). `'all-settled'` runs the full retry budget so the
+   * `'first-ok'` resolves on the first relay that accepts and retries no more
+   * (latency-sensitive writes like reactions). `'all-settled'` runs the full retry budget so the
    * event lands as widely as possible (replaceable lists, drafts).
    *
    * `'optimistic'` resolves the moment the first relay accepts — so the UI can

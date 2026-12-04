@@ -557,10 +557,20 @@ async function rotateStandingCreqAfterClaim(ctx: {
 }): Promise<void> {
   const { manager, requestOpId, unit } = ctx;
   try {
-    const trusted = await manager.mint.getAllTrustedMints();
+    // The replacement accepts the mints the paid request accepted (the
+    // receiving account's, set by the receive screen) that are still trusted.
+    // Any other list could share no mint with the ones that screen shows.
+    const [trusted, claimed] = await Promise.all([
+      manager.mint.getAllTrustedMints(),
+      manager.paymentRequests.incoming.get(requestOpId),
+    ]);
+    const trustedUrls = new Set(trusted.map((m) => m.mintUrl));
+    const mints = (claimed?.mints ?? []).filter((url) => trustedUrls.has(url));
+    // A request that names no mint would tell a payer any mint is accepted.
+    if (mints.length === 0) throw new Error('No trusted mint left on the paid request');
     await rotateStandingPaymentRequest(
       manager,
-      { unit, mints: trusted.map((m) => m.mintUrl).slice(0, 5) },
+      { unit, mints },
       {
         get: (key) => useMintStore.getState().standingQuotes[key],
         set: (key, id) => useMintStore.getState().setStandingQuote(key, id),

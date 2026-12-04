@@ -4,9 +4,11 @@ import type { GetInfoResponse } from '@cashu/cashu-ts';
 import { useManager } from '@cashu/coco-react';
 import {
   createRebalanceEngine,
+  mintIssuerKey,
   createRebalanceLock,
   insertStepsAfter,
   type RebalanceEngine,
+  type RebalanceLegStatus,
   type RebalanceTransferOutcome,
 } from 'wallet';
 
@@ -39,6 +41,7 @@ import { findRebalanceRouteCandidates } from '@/features/mint/lib/rebalanceRoute
 import {
   createRebalanceStepSink,
   PAYMENT_PENDING_DETAIL,
+  runTrustRecordOf,
   swapHistoryOf,
   type StartedGroup,
 } from '@/features/mint/lib/rebalanceStepSink';
@@ -90,6 +93,23 @@ interface OwnedRun {
   /** The account the run, and its group, were started for. */
   account: string | undefined;
   release: () => void;
+  /** The leg whose payment was sent and has not come to an outcome yet. */
+  payingLegId: string | null;
+  /** A leg of this run was sent and was not seen to settle. */
+  leftUnsettled: boolean;
+  /**
+   * Cancel came while that leg was paying. The run starts nothing more, and
+   * stays the screen's run, holding its group, until the engine reports what
+   * the payment came to.
+   */
+  stopRequested: boolean;
+}
+
+/** Keep `run.payingLegId` and `run.leftUnsettled` from the engine's leg updates. */
+function trackPayingLeg(run: OwnedRun, legId: string, status: RebalanceLegStatus | undefined) {
+  if (status === 'settling' || status === 'paymentPending') run.leftUnsettled = true;
+  if (status === 'melting') run.payingLegId = legId;
+  else if (status && status !== 'verifying' && run.payingLegId === legId) run.payingLegId = null;
 }
 
 /** The Swap status toast, when it belongs to this group. */
@@ -137,7 +157,7 @@ function reportSwapLeg(
 function toRunResult(outcome: RebalanceTransferOutcome): RunResult {
   switch (outcome.status) {
     case 'aborted':
-      return { status: 'aborted' };
+      return { status: 'aborted', anyPending: false };
     case 'done':
     case 'skipped':
       return { status: 'finished', anyFailed: false, anyPending: false };
@@ -175,6 +195,11 @@ export function useMintRebalanceOrchestrator({
   }, [manager]);
 
   const [runPlan, setRunPlan] = useState<RebalancePlan | null>(null);
+  /**
+   * The running plan's steps, for the route search. A ref, because the engine
+   * a run started with was built before the plan was frozen.
+   */
+  const planStepsRef = useRef<readonly TransferStep[] | null>(null);
   const [stepStates, setStepStates] = useState<Record<string, StepState>>({});
   const stepStatesRef = useRef<Record<string, StepState>>({});
   const [runStatus, setRunStatus] = useState<RebalanceRunStatus>('idle');
@@ -188,12 +213,16 @@ export function useMintRebalanceOrchestrator({
 
   const runRef = useRef<OwnedRun | null>(null);
   const swapGroupRef = useRef<StartedGroup | null>(null);
+  const [runTrust] = useState(() => runTrustRecordOf(() => swapGroupRef.current));
   /** What the group's toast was started with, to show it again for a retry. */
   const toastStartRef = useRef<ToastStart | null>(null);
   const swapLegIdByStepIdRef = useRef<Record<string, string>>({});
   const isRunActive = useCallback(
     (run: OwnedRun) =>
-      isCurrentSession() && runRef.current === run && managerRef.current === manager,
+      isCurrentSession() &&
+      runRef.current === run &&
+      !run.stopRequested &&
+      managerRef.current === manager,
     [isCurrentSession, manager]
   );
 
@@ -222,7 +251,14 @@ export function useMintRebalanceOrchestrator({
       const toast = toastFor(groupId);
       if (toast) toast.resume();
       else if (toastStartRef.current) showToast(toastStartRef.current, stepStatesRef.current);
-      const run = { groupId, account, release: groupId ? holdSwapGroup(groupId) : () => {} };
+      const run: OwnedRun = {
+        groupId,
+        account,
+        release: groupId ? holdSwapGroup(groupId) : () => {},
+        payingLegId: null,
+        leftUnsettled: false,
+        stopRequested: false,
+      };
       runRef.current = run;
       return run;
     },
@@ -251,6 +287,9 @@ export function useMintRebalanceOrchestrator({
   useEffect(() => {
     stepStatesRef.current = stepStates;
   }, [stepStates]);
+  useEffect(() => {
+    if (runPlan) planStepsRef.current = runPlan.steps;
+  }, [runPlan]);
 
   // No unmount-abort: the run is a closure-bound async loop, and
   // `useSwapStatusStore` + the unified swap toast both live outside the
@@ -282,20 +321,29 @@ export function useMintRebalanceOrchestrator({
   );
 
   const engine = useMemo(() => {
-    const trustedMintUrls = trustedMints.map((mint) => mint.mintUrl);
+    const trustedMintUrls = trustedMints.map((mint) => mintIssuerKey(mint.mintUrl));
     return createRebalanceEngine({
-      wallet: createRebalanceWalletPort(manager, unit, sessionSignal),
+      wallet: createRebalanceWalletPort(manager, unit, runTrust, sessionSignal),
       sessionSignal,
-      findRoutes: (fromMintUrl, toMintUrl) =>
-        findRebalanceRouteCandidates({
+      findRoutes: (fromMintUrl, toMintUrl) => {
+        // A mint an earlier run trusted and has not given back yet is trusted
+        // in Coco, but the person never chose it: routing does not count it.
+        const trustedForRuns = new Set(
+          Object.values(useSwapTransactionsStore.getState().groups).flatMap(
+            (group) => group.trustedForRun?.map(mintIssuerKey) ?? []
+          )
+        );
+        return findRebalanceRouteCandidates({
+          unit,
           fromMintUrl,
           toMintUrl,
-          planSteps: runPlan?.steps ?? null,
+          planSteps: planStepsRef.current,
           isInAccount,
-          trustedMintUrls,
+          trustedMintUrls: trustedMintUrls.filter((mintUrl) => !trustedForRuns.has(mintUrl)),
           mintInfoMap,
           middlemanRouting,
-        }),
+        });
+      },
       trustedMintUrls: new Set(trustedMintUrls),
       minTransferThreshold,
       minFeeReserve: MIN_FEE_RESERVE,
@@ -306,13 +354,13 @@ export function useMintRebalanceOrchestrator({
     manager,
     unit,
     isInAccount,
-    runPlan,
     trustedMints,
     mintInfoMap,
     middlemanRouting,
     minTransferThreshold,
     lock,
     sessionSignal,
+    runTrust,
   ]);
 
   const sinkFor = useCallback(
@@ -348,9 +396,12 @@ export function useMintRebalanceOrchestrator({
         if (!giveUpRun(run)) return;
         const toast = toastFor(run.groupId);
         if (result.status === 'aborted') {
-          // The wallet changed under the run (an account switch).
+          // The wallet changed under the run (an account switch), or Cancel
+          // came while a leg was paying. A payment that was sent and has not
+          // been seen to settle is said to be pending, not cancelled.
           closeCancelled(run.groupId, run.account);
-          toast?.cancel();
+          if (result.anyPending) toast?.settleUnknown(PAYMENT_PENDING_DETAIL);
+          else toast?.cancel();
           return;
         }
         setRunStatus('finished');
@@ -383,7 +434,16 @@ export function useMintRebalanceOrchestrator({
             status === 'paymentPending'
           );
         },
-        sinkFor,
+        sinkFor: (step) => {
+          const sink = sinkFor(step);
+          return {
+            ...sink,
+            legUpdated: (legId, update) => {
+              trackPayingLeg(currentRun(), legId, update.status);
+              sink.legUpdated(legId, update);
+            },
+          };
+        },
         // Flip the toast pip to "active" before the transfer starts.
         onTransferStart: (step) => {
           if (isCurrentSession()) toastFor(currentRun().groupId)?.setActiveLeg(step.id);
@@ -413,6 +473,7 @@ export function useMintRebalanceOrchestrator({
     // and reopened): a second one would overlap coco's mint/melt services.
     const run = claimRun(() => {
       setRunPlan(snapshot);
+      planStepsRef.current = snapshot.steps;
 
       // Start a swap group for this run (used for Transactions grouping)
       swapLegIdByStepIdRef.current = {};
@@ -545,15 +606,22 @@ export function useMintRebalanceOrchestrator({
 
   const handleCancelRun = useCallback(() => {
     if (!isCurrentSession()) return;
-    // Stops scheduling new steps and UI updates; an in-flight melt continues
-    // and coco settles it.
     const run = runRef.current;
+    if (run?.payingLegId) {
+      // A payment is out and cannot be called back. Ending the run here would
+      // call it cancelled, and let another swap start, while its money moves.
+      run.stopRequested = true;
+      return;
+    }
+    // Stops scheduling new steps; a leg being prepared is cancelled unsent.
     if (run) giveUpRun(run);
     const groupId = run?.groupId ?? swapGroupRef.current?.id ?? null;
     closeCancelled(groupId, run ? run.account : swapGroupRef.current?.account);
-    // Flip the swap toast to its terminal 'cancelled' state; the runner
-    // returns early on abort, so its complete()/fail() never fires.
-    toastFor(groupId)?.cancel();
+    // End the swap toast here; the runner returns early on abort, and its
+    // report is dropped. An earlier leg of this run that was sent and has not
+    // arrived is said to be pending, as the run's own end would say it.
+    if (run?.leftUnsettled) toastFor(groupId)?.settleUnknown(PAYMENT_PENDING_DETAIL);
+    else toastFor(groupId)?.cancel();
   }, [closeCancelled, giveUpRun, isCurrentSession]);
 
   return {

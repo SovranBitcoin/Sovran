@@ -91,6 +91,65 @@ describe('createQueryCacheStore generations', () => {
     await expect(first).resolves.toBe('B');
   });
 
+  it('a joiner keeps the run alive when the caller that started it aborts', async () => {
+    const store = makeStore();
+    const a = deferred<{ data: string }>();
+    const owner = new AbortController();
+    const joiner = new AbortController();
+    let runSignal: AbortSignal | undefined;
+    const fetcher = jest.fn((ctx: { signal: AbortSignal | undefined }) => {
+      runSignal = ctx.signal;
+      return a.promise;
+    });
+    const first = store.run('k', fetcher, 'v', { signal: owner.signal });
+    const joined = store.run('k', fetcher, 'v', { signal: joiner.signal });
+    owner.abort();
+    expect(runSignal?.aborted).toBe(false);
+    a.resolve({ data: 'A' });
+    await expect(joined).resolves.toBe('A');
+    expect(store.getEntry('k')?.data).toBe('A');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await first.catch(() => {});
+  });
+
+  it('the run aborts once every caller has aborted', async () => {
+    const store = makeStore();
+    const owner = new AbortController();
+    const joiner = new AbortController();
+    let runSignal: AbortSignal | undefined;
+    const first = store.run(
+      'k',
+      (ctx) => {
+        runSignal = ctx.signal;
+        return new Promise<{ data: string }>(() => {});
+      },
+      'v',
+      { signal: owner.signal }
+    );
+    void store.run('k', () => Promise.resolve({ data: 'unused' }), 'v', { signal: joiner.signal });
+    owner.abort();
+    expect(runSignal?.aborted).toBe(false);
+    joiner.abort();
+    expect(runSignal?.aborted).toBe(true);
+    void first;
+  });
+
+  it('a caller joining a run whose callers all aborted starts a fresh run', async () => {
+    const store = makeStore();
+    const owner = new AbortController();
+    const stale = deferred<{ data: string }>();
+    const fresh = deferred<{ data: string }>();
+    const first = store.run('k', () => stale.promise, 'v', { signal: owner.signal });
+    owner.abort();
+    const next = store.run('k', () => fresh.promise, 'v', { signal: new AbortController().signal });
+    expect(next).not.toBe(first);
+    fresh.resolve({ data: 'fresh' });
+    await expect(next).resolves.toBe('fresh');
+    stale.resolve({ data: 'stale' });
+    await expect(first).rejects.toMatchObject({ name: 'SupersededError', reason: 'abort' });
+    expect(store.getEntry('k')?.data).toBe('fresh');
+  });
+
   it('partial() writes an early value under the same generation guard', async () => {
     const store = makeStore();
     const a = deferred<{ data: string }>();
@@ -110,6 +169,26 @@ describe('createQueryCacheStore generations', () => {
     expect(store.getEntry('k')).toBeUndefined();
     a.resolve({ data: 'final' });
     await expect(pending).rejects.toMatchObject({ reason: 'clear' });
+  });
+
+  it('an entry written by partial() is marked as an early value; the result is not', async () => {
+    const store = makeStore();
+    const a = deferred<{ data: string }>();
+    let partial!: (data: string) => void;
+    const pending = store.run(
+      'k',
+      (ctx) => {
+        partial = ctx.partial;
+        return a.promise;
+      },
+      'v'
+    );
+    expect(store.isPartial(store.getEntry('k'))).toBe(false);
+    partial('early');
+    expect(store.isPartial(store.getEntry('k'))).toBe(true);
+    a.resolve({ data: 'final' });
+    await pending;
+    expect(store.isPartial(store.getEntry('k'))).toBe(false);
   });
 
   it('a failed run rejects with the original error and leaves the entry untouched', async () => {

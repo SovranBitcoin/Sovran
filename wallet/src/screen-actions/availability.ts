@@ -6,9 +6,8 @@ import {
   methodContextHasSupportingMint,
   type MintMethodAmountAvailability,
 } from "../mint-capabilities";
-import { describeSendLock } from "../annotations";
+import { sendLockTakeBack } from "../annotations";
 import { isLogLevelEnabled, logger } from "../logger";
-import { LOCK_CLOCK_SKEW_MS } from "../p2pk";
 import { meltMethodForTarget } from "../melt-target";
 import { decodePaymentRequestEntryPhase } from "./paymentRequestPhase";
 import { canHandOverSendToken } from "../history/filters";
@@ -174,32 +173,25 @@ function sendTokenCancelAvailability(
     return { available: false, reason: "Missing operation ID — cannot cancel" };
   }
 
-  const lock = describeSendLock(entry, { now: ctx.now });
-  if (!lock || lock.kind === "unlocked") return { available: true };
-
-  // No refund tag and no locktime: only the recipient can ever spend it.
-  if (
-    lock.reclaim.kind === "never" ||
-    (lock.refund === null && lock.unlockAt === null)
-  ) {
+  const takeBack = sendLockTakeBack(entry, ctx.now);
+  if (takeBack === "open") return { available: true };
+  if (takeBack === "never") {
     return {
       available: false,
       reason: "Locked to the recipient — this cannot be taken back",
       reasonCode: "lock-permanent",
     };
   }
-  if (lock.unlockAt !== null && ctx.now < lock.unlockAt + LOCK_CLOCK_SKEW_MS) {
-    return {
-      available: false,
-      reason: "You can take this back once the lock opens",
-      reasonCode: "lock-active",
-      // The token's own date, not ours: the skew margin above is this
-      // wallet's caution about mint clocks, and showing it as the lock's
-      // terms would be reporting our caution as the recipient's deadline.
-      availableAt: lock.unlockAt,
-    };
-  }
-  return { available: true };
+  return {
+    available: false,
+    reason: "You can take this back once the lock opens",
+    reasonCode: "lock-active",
+    // The token's own date, not ours: the skew margin `sendLockTakeBack`
+    // waits out is this wallet's caution about mint clocks, and showing it
+    // as the lock's terms would be reporting our caution as the recipient's
+    // deadline.
+    availableAt: takeBack.opensAt,
+  };
 }
 
 function sendTokenAvailability(

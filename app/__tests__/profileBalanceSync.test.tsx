@@ -21,13 +21,20 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 let mockTotal = 0;
 let mockStatus = 'ready';
+/** Sats at mints beyond `mockTotal`, counted only when the read includes the mint. */
+let mockSatsByMint: Record<string, number> = {};
 jest.mock('wallet/react', () => ({
-  useColadaBalance: () => ({
-    status: mockStatus,
-    total: mockTotal,
-    spendable: mockTotal,
-    reserved: 0,
-  }),
+  useColadaBalance: (_unit?: string, includeMint: (mintUrl: string) => boolean = () => true) => {
+    const total =
+      mockTotal +
+      Object.entries(mockSatsByMint)
+        .filter(([mintUrl]) => includeMint(mintUrl))
+        .reduce((sum, [, sats]) => sum + sats, 0);
+    return { status: mockStatus, total, spendable: total, reserved: 0 };
+  },
+}));
+jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
+  useIsTestnutMint: () => (mintUrl: string) => mintUrl.includes('testnut'),
 }));
 
 const profile = (accountIndex: number, cachedBalanceSats?: number) => ({
@@ -45,6 +52,7 @@ function cached(accountIndex: number) {
 beforeEach(() => {
   mockTotal = 0;
   mockStatus = 'ready';
+  mockSatsByMint = {};
   useSettingsStore.setState({ mockMode: false });
   useMockDataStore.setState({ mockBalance: 0 });
   useProfileStore.setState({
@@ -60,6 +68,13 @@ test('the live balance is saved on the active profile only', () => {
   expect(cached(1)).toBe(5_000);
   expect(cached(0)).toBe(11);
   expect(cached(2)).toBe(33);
+});
+
+test('sats at a test mint are not saved as the profile balance', () => {
+  mockSatsByMint = { 'https://real.example': 1_000, 'https://testnut.example': 5_000 };
+  renderHook(() => useProfileBalanceSync(1));
+
+  expect(cached(1)).toBe(1_000);
 });
 
 test('a new balance is saved again on the same profile', () => {
@@ -116,27 +131,24 @@ test('an active index with no profile behind it writes nothing', () => {
   expect(useProfileStore.getState().profiles.map((p) => p.cachedBalanceSats)).toEqual([11, 22, 33]);
 });
 
-test('in mock mode the mock balance is saved on the real active profile', () => {
+test('in mock mode the demo balance is never saved on the real profile', () => {
   mockTotal = 1_234;
   useMockDataStore.setState({ mockBalance: 42_000 });
   useSettingsStore.setState({ mockMode: true });
   renderHook(() => useProfileBalanceSync(1));
-
-  // QUIRK (D6): mock mode writes the demo total into the real profile's saved
-  // balance, which the profile switcher then shows. A later fix should skip
-  // the sync in mock mode and change this assertion on purpose.
-  expect(cached(1)).toBe(42_000);
-});
-
-test('turning mock mode off saves the live balance again', () => {
-  mockTotal = 1_234;
-  useMockDataStore.setState({ mockBalance: 42_000 });
-  useSettingsStore.setState({ mockMode: true });
-  renderHook(() => useProfileBalanceSync(1));
-  expect(cached(1)).toBe(42_000);
+  expect(cached(1)).toBe(1_234);
 
   act(() => {
     useSettingsStore.setState({ mockMode: false });
   });
   expect(cached(1)).toBe(1_234);
+});
+
+test('in mock mode an unread balance preserves the saved one', () => {
+  mockStatus = 'loading';
+  useMockDataStore.setState({ mockBalance: 42_000 });
+  useSettingsStore.setState({ mockMode: true });
+  renderHook(() => useProfileBalanceSync(1));
+
+  expect(cached(1)).toBe(22);
 });

@@ -91,13 +91,13 @@ function AnimatedCurrencyTab({
     }
 
     const paddingH = interpolate(
-      scrollY.value,
+      scrollY.get(),
       [0, COLLAPSE_THRESHOLD],
       [LARGE_PADDING_H, SMALL_PADDING_H],
       Extrapolation.CLAMP
     );
     const paddingV = interpolate(
-      scrollY.value,
+      scrollY.get(),
       [0, COLLAPSE_THRESHOLD],
       [LARGE_PADDING_V, SMALL_PADDING_V],
       Extrapolation.CLAMP
@@ -120,14 +120,14 @@ function AnimatedCurrencyTab({
     }
 
     const size = interpolate(
-      scrollY.value,
+      scrollY.get(),
       [0, COLLAPSE_THRESHOLD],
       [LARGE_ICON_SIZE, SMALL_ICON_SIZE],
       Extrapolation.CLAMP
     );
 
     const scale = interpolate(
-      scrollY.value,
+      scrollY.get(),
       [0, COLLAPSE_THRESHOLD],
       [1, SMALL_ICON_SIZE / LARGE_ICON_SIZE],
       Extrapolation.CLAMP
@@ -149,7 +149,7 @@ function AnimatedCurrencyTab({
     }
 
     const gap = interpolate(
-      scrollY.value,
+      scrollY.get(),
       [0, COLLAPSE_THRESHOLD],
       [LARGE_GAP, SMALL_GAP],
       Extrapolation.CLAMP
@@ -230,7 +230,7 @@ export function MintCurrencyTabs({
       };
     }
 
-    const gap = interpolate(scrollY.value, [0, COLLAPSE_THRESHOLD], [10, 6], Extrapolation.CLAMP);
+    const gap = interpolate(scrollY.get(), [0, COLLAPSE_THRESHOLD], [10, 6], Extrapolation.CLAMP);
 
     return {
       gap,

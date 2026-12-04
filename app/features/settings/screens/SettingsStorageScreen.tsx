@@ -83,6 +83,7 @@ async function loadStorageSnapshotImpl(
     setCocoDbFiles: (value: string[]) => void;
     setCocoBackupFiles: (value: string[]) => void;
     setSecureStoreMeta: (value: { existing: number; total: number }) => void;
+    setHasSnapshot: (value: boolean) => void;
   }
 ): Promise<void> {
   if (refresh) {
@@ -108,6 +109,7 @@ async function loadStorageSnapshotImpl(
       existing: secureEntries.length,
       total: snapshot.secureStore.length,
     });
+    io.setHasSnapshot(true);
   } catch (snapshotError) {
     io.setError(snapshotError instanceof Error ? snapshotError.message : 'Unknown error');
   } finally {
@@ -326,6 +328,8 @@ export const SettingsStorageScreen = () => {
   const [cocoDbFiles, setCocoDbFiles] = useState<string[]>([]);
   const [cocoBackupFiles, setCocoBackupFiles] = useState<string[]>([]);
   const [secureStoreMeta, setSecureStoreMeta] = useState({ existing: 0, total: 0 });
+  // Until one snapshot lands the sections would read "nothing stored" for an unknown.
+  const [hasSnapshot, setHasSnapshot] = useState(false);
 
   // Identity contract, not an optimization: dep of the load effect below —
   // keyed on `profiles` so a plain render-scoped identity can't re-fire the
@@ -343,6 +347,7 @@ export const SettingsStorageScreen = () => {
         setCocoDbFiles,
         setCocoBackupFiles,
         setSecureStoreMeta,
+        setHasSnapshot,
       }),
     [profiles]
   );
@@ -510,50 +515,57 @@ export const SettingsStorageScreen = () => {
           </Surface>
         </View>
 
-        <GroupedInventorySection
-          title="Zustand / AsyncStorage"
-          subtitle="Persisted Zustand keys grouped by storage contract."
-          groups={[
-            { label: 'Global stores', items: [...zustandGroups.existingGlobalStoreKeys].sort() },
-            {
-              label: 'Profile-scoped keys',
-              items: [...zustandGroups.existingProfileStoreKeys].sort(),
-            },
-            {
-              label: 'Legacy bare profile keys',
-              items: [...zustandGroups.existingLegacyBareProfileKeys].sort(),
-            },
-            {
-              label: 'Uncategorized known keys',
-              items: [...zustandGroups.existingUncategorizedStoreKeys].sort(),
-            },
-          ]}
-          emptyLabel="No persisted Zustand keys found."
-        />
+        {hasSnapshot ? (
+          <>
+            <GroupedInventorySection
+              title="Zustand / AsyncStorage"
+              subtitle="Persisted Zustand keys grouped by storage contract."
+              groups={[
+                {
+                  label: 'Global stores',
+                  items: [...zustandGroups.existingGlobalStoreKeys].sort(),
+                },
+                {
+                  label: 'Profile-scoped keys',
+                  items: [...zustandGroups.existingProfileStoreKeys].sort(),
+                },
+                {
+                  label: 'Legacy bare profile keys',
+                  items: [...zustandGroups.existingLegacyBareProfileKeys].sort(),
+                },
+                {
+                  label: 'Uncategorized known keys',
+                  items: [...zustandGroups.existingUncategorizedStoreKeys].sort(),
+                },
+              ]}
+              emptyLabel="No persisted Zustand keys found."
+            />
 
-        <GroupedInventorySection
-          title="SecureStore"
-          subtitle={`${secureStoreMeta.existing} of ${secureStoreMeta.total} probed keys currently exist, grouped by key type.`}
-          groups={[
-            { label: 'Static keys', items: secureStoreGrouped.static },
-            { label: 'Migration flags', items: secureStoreGrouped.migrationFlags },
-            { label: 'Derived caches', items: secureStoreGrouped.derivedCaches },
-            { label: 'Imported nsec keys', items: secureStoreGrouped.importedNsec },
-            { label: 'Other keys', items: secureStoreGrouped.other },
-          ]}
-          emptyLabel="No probed SecureStore keys currently exist."
-        />
+            <GroupedInventorySection
+              title="SecureStore"
+              subtitle={`${secureStoreMeta.existing} of ${secureStoreMeta.total} probed keys currently exist, grouped by key type.`}
+              groups={[
+                { label: 'Static keys', items: secureStoreGrouped.static },
+                { label: 'Migration flags', items: secureStoreGrouped.migrationFlags },
+                { label: 'Derived caches', items: secureStoreGrouped.derivedCaches },
+                { label: 'Imported nsec keys', items: secureStoreGrouped.importedNsec },
+                { label: 'Other keys', items: secureStoreGrouped.other },
+              ]}
+              emptyLabel="No probed SecureStore keys currently exist."
+            />
 
-        <GroupedInventorySection
-          title="Coco SQLite Files"
-          subtitle="Existing wallet SQLite files grouped by main database files vs sidecars."
-          groups={[
-            { label: 'Main DB files', items: cocoGrouped.mainDbFiles },
-            { label: 'SQLite sidecars', items: cocoGrouped.sqliteSidecars },
-            { label: 'Pre-v2 backups (excluded from dumps)', items: cocoBackupFiles },
-          ]}
-          emptyLabel="No coco database files currently exist."
-        />
+            <GroupedInventorySection
+              title="Coco SQLite Files"
+              subtitle="Existing wallet SQLite files grouped by main database files vs sidecars."
+              groups={[
+                { label: 'Main DB files', items: cocoGrouped.mainDbFiles },
+                { label: 'SQLite sidecars', items: cocoGrouped.sqliteSidecars },
+                { label: 'Pre-v2 backups (excluded from dumps)', items: cocoBackupFiles },
+              ]}
+              emptyLabel="No coco database files currently exist."
+            />
+          </>
+        ) : null}
       </ScreenScrollView>
     </ScreenWrapper>
   );

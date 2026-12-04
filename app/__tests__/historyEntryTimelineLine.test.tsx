@@ -128,7 +128,16 @@ jest.mock('react-native-reanimated', () => {
       duration: () => entering,
       delay: () => entering,
     },
-    useSharedValue: <T,>(value: T) => ({ value }),
+    useSharedValue: <T,>(value: T) => {
+      const shared = {
+        value,
+        get: () => shared.value,
+        set: (next: T) => {
+          shared.value = next;
+        },
+      };
+      return shared;
+    },
     useAnimatedProps: <T extends object>(factory: () => T) => factory(),
     withDelay: <T,>(_delayMs: number, value: T) => value,
     withTiming: <T,>(value: T) => value,

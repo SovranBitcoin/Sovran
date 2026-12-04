@@ -31,7 +31,9 @@ import type { Manager } from '@cashu/coco-core';
 import type { GetInfoResponse } from '@cashu/cashu-ts';
 import { z } from 'zod';
 import { copyEntries, ownEntry, setOwnEntry, withOwnEntry } from '@/shared/lib/ownEntry';
+import { dataResetGeneration } from '@/shared/lib/account/dataResetFence';
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
+import { whenLoaded } from '@/shared/lib/persist/hydrationOutcome';
 import { persist, subscribeWithSelector } from 'zustand/middleware';
 
 import { auditGroupFromDiscover } from '@/features/mint/lib/auditInfo';
@@ -522,21 +524,29 @@ function fetchAndCache(
   const existing = inflight.get(key);
   if (existing) return existing;
 
+  // An answer landing before the store loaded, or after Delete All cleared
+  // storage, would write over what is saved. The generation is compared in the
+  // same step as the write, so Delete All cannot slip in between.
+  const generation = dataResetGeneration();
+  const storeLoaded = () => whenLoaded(useMintMetadataStore, { orFailed: true, timeoutMs: 10_000 });
   const p = (async () => {
     try {
       const info = await fetcher(mintUrl);
-      useMintMetadataStore.getState().setIdentity(mintUrl, info);
-      // The selector's identity refresh already paid for this round trip; let
-      // it stand as the liveness mark too, so the sweep skips this mint.
-      useMintMetadataStore.getState().setLiveness(mintUrl, 'online', 'probe');
+      if ((await storeLoaded()) && dataResetGeneration() === generation) {
+        useMintMetadataStore.getState().setIdentity(mintUrl, info);
+        // The selector's identity refresh already paid for this round trip; let
+        // it stand as the liveness mark too, so the sweep skips this mint.
+        useMintMetadataStore.getState().setLiveness(mintUrl, 'online', 'probe');
+      }
       storeLog.info('store.mint_metadata.info.fetch_success', {
         key,
         hasName: typeof info.name === 'string' && info.name.length > 0,
       });
       return info;
     } catch (err) {
-      if (!isAbortError(err))
+      if (!isAbortError(err) && (await storeLoaded()) && dataResetGeneration() === generation) {
         useMintMetadataStore.getState().setLiveness(mintUrl, 'offline', 'probe');
+      }
       storeLog.warn('store.mint_metadata.info.fetch_failed', {
         key,
         error: err instanceof Error ? err : new Error(String(err)),

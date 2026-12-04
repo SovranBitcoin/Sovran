@@ -27,18 +27,19 @@ interface Hold {
 
 let current: Hold | null = null;
 
-/** Takes the reader; returns the hold's release. */
+/** Takes the reader; returns the hold's release, which says whether the reader was still its. */
 export function holdNfcReader(
   holder: 'ambient' | 'explicit',
   onTagConnected?: () => void
-): () => void {
+): () => boolean {
   const hold: Hold = { holder, onTagConnected, read: false, writingBack: false };
   current = hold;
   nfcLog.debug('nfc.reader.held', { holder });
   return () => {
-    if (current !== hold) return;
+    if (current !== hold) return false;
     current = null;
     nfcLog.debug('nfc.reader.released', { holder });
+    return true;
   };
 }
 

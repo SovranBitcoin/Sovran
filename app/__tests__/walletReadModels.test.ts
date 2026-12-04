@@ -14,7 +14,10 @@ let mockAnnotations = createInMemoryAnnotationStore();
 const mockManager = {
   wallet: { balances: { total: jest.fn(), byMint: jest.fn(async () => ({})) } },
   history: { getPaginatedHistory: jest.fn() },
-  ops: { receive: { listInFlight: jest.fn(async () => []) } },
+  ops: {
+    send: { listPrepared: jest.fn(async () => []), listInFlight: jest.fn(async () => []) },
+    receive: { listInFlight: jest.fn(async () => []) },
+  },
   paymentRequests: { incoming: { list: jest.fn(async () => []) } },
   on: (event: string, listener: () => void) => mockListeners.set(event, listener),
   off: (event: string) => mockListeners.delete(event),
@@ -54,6 +57,8 @@ beforeEach(() => {
   mockManager.history.getPaginatedHistory.mockReset().mockResolvedValue([]);
   mockManager.wallet.balances.total.mockReset();
   mockManager.wallet.balances.byMint.mockReset().mockResolvedValue({});
+  mockManager.ops.send.listPrepared.mockReset().mockResolvedValue([]);
+  mockManager.ops.send.listInFlight.mockReset().mockResolvedValue([]);
   mockManager.ops.receive.listInFlight.mockReset().mockResolvedValue([]);
   mockManager.paymentRequests.incoming.list.mockReset().mockResolvedValue([]);
 });
@@ -100,7 +105,7 @@ test('balance event bursts coalesce into one trailing read without publishing th
     newer.resolve({ 'https://mint.example': mintBalance(200) });
   });
   expect(result.current.total).toBe(200);
-  expect(mockManager.history.getPaginatedHistory).toHaveBeenCalledTimes(2);
+  expect(mockManager.ops.send.listInFlight).toHaveBeenCalledTimes(2);
 });
 
 test('an old manager cannot publish a balance or run queued work after a profile switch', async () => {

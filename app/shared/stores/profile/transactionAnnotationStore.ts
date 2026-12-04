@@ -20,7 +20,7 @@ import { persist, subscribeWithSelector } from 'zustand/middleware';
 import { z } from 'zod';
 
 import type { AnnotationRecord, AnnotationStoreAdapter, TransactionAnnotation } from 'wallet';
-import { encodeAnnotation } from 'wallet';
+import { decodeAnnotation, encodeAnnotation } from 'wallet';
 
 import { createProfileScopedStorage } from '@/shared/lib/cashu/profileScopedStorage';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
@@ -31,12 +31,23 @@ interface TransactionAnnotationState {
   annotations: Record<string, AnnotationRecord>;
 }
 
-const AnnotationRecordSchema = z.record(z.string().max(64), z.string().max(16_384));
+/** Limit for new writes and ordinary saved values. */
+const MAX_ANNOTATION_VALUE_LENGTH = 16_384;
+
+const LEGACY_TOKEN_KEY = /^raw:cashu[AB]/;
+const TOKEN_TEXT = /^cashu[AB]/;
+
+const AnnotationRecordSchema = z.record(
+  z.string().max(64),
+  z.union([z.string().max(MAX_ANNOTATION_VALUE_LENGTH), z.string().regex(TOKEN_TEXT)])
+);
 
 const PersistedTransactionAnnotationStore = z.object({
-  // Contain malformed entries (including historical raw-token keys >256 chars)
-  // without discarding valid annotations from the same profile.
-  annotations: tolerantRecord(z.string().max(256), AnnotationRecordSchema),
+  // Before hashed keys, the key itself could be the only copy of a bearer token.
+  annotations: tolerantRecord(
+    z.union([z.string().max(256), z.string().regex(LEGACY_TOKEN_KEY)]),
+    AnnotationRecordSchema
+  ),
 });
 
 // Exported only for the dev-gated e2e state mirror; app code goes through the
@@ -63,13 +74,24 @@ export const useTransactionAnnotationStore = create<TransactionAnnotationState>(
   )
 );
 
+/**
+ * The fields of `record` the read schema keeps. A value it refuses would cost
+ * its whole record on the next launch, so that value alone is left out.
+ */
+export function keepableAnnotationFields(record: AnnotationRecord): AnnotationRecord {
+  return Object.fromEntries(
+    Object.entries(record).filter(([, value]) => value.length <= MAX_ANNOTATION_VALUE_LENGTH)
+  );
+}
+
 /** Field-level additive merge of a patch into the record at `key`. */
 function applyPatch(key: string, patch: AnnotationRecord): void {
-  if (Object.keys(patch).length === 0) return;
+  const fields = keepableAnnotationFields(patch);
+  if (Object.keys(fields).length === 0) return;
   useTransactionAnnotationStore.setState((state) => ({
     annotations: {
       ...state.annotations,
-      [key]: { ...(state.annotations[key] ?? {}), ...patch },
+      [key]: { ...(state.annotations[key] ?? {}), ...fields },
     },
   }));
 }
@@ -104,7 +126,18 @@ export function setTransactionAnnotation(key: string, patch: TransactionAnnotati
 /** Bridge a preview/raw key onto a final entry key (additive). */
 export function linkTransactionAnnotation(fromKey: string, toKey: string): void {
   const record = transactionAnnotationAdapter.get(fromKey);
-  if (record) applyPatch(toKey, record);
+  if (!record) return;
+  // Releases up to 0.1.3 saved a scanned token's text under its raw key, and a
+  // token is spendable until claimed: that text is not copied onto the
+  // transaction. `scanRaw` is a stored key and is never renamed.
+  if (
+    LEGACY_TOKEN_KEY.test(fromKey) ||
+    TOKEN_TEXT.test(record.scanRaw ?? '') ||
+    decodeAnnotation(record).scan?.optionKinds?.includes('ecashToken')
+  ) {
+    const { scanRaw: _tokenText, ...rest } = record;
+    applyPatch(toKey, rest);
+  } else applyPatch(toKey, record);
 }
 
 /**

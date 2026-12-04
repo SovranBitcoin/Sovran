@@ -9,6 +9,7 @@ jest.mock('expo-sqlite', () => ({
 
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'file:///docs/',
+  cacheDirectory: 'file:///cache/',
   deleteAsync: jest.fn().mockResolvedValue(undefined),
   copyAsync: jest.fn().mockResolvedValue(undefined),
   getInfoAsync: jest.fn().mockResolvedValue({ exists: false }),
@@ -70,11 +71,17 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
     expect(deletedPaths).toEqual(
       expect.arrayContaining([
         'file:///docs/SQLite/coco.db.pre-v2',
+        'file:///docs/SQLite/coco.db.pre-v2.partial',
         'file:///docs/SQLite/coco.db.pre-v2-wal',
         'file:///docs/SQLite/coco.db.pre-v2-shm',
+        'file:///docs/SQLite/coco.db.pre-v2-wal.unfinished',
+        'file:///docs/SQLite/coco.db.pre-v2-shm.unfinished',
         'file:///docs/SQLite/coco-2.db.pre-v2',
+        'file:///docs/SQLite/coco-2.db.pre-v2.partial',
         'file:///docs/SQLite/coco-2.db.pre-v2-wal',
         'file:///docs/SQLite/coco-2.db.pre-v2-shm',
+        'file:///docs/SQLite/coco-2.db.pre-v2-wal.unfinished',
+        'file:///docs/SQLite/coco-2.db.pre-v2-shm.unfinished',
       ])
     );
   });
@@ -93,14 +100,16 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
   it('completeReset deletes every wallet database on the phone, listed or not', async () => {
     directoryExists();
     jest.mocked(SQLite.deleteDatabaseAsync).mockClear();
-    // Account 7 has only a journal left; account 9 only a pre-v2 backup; and
-    // neither is in the account list any more.
+    // Account 7 has only a journal left; account 9 only a pre-v2 backup;
+    // account 11 only a backup that was never finished; and none is in the
+    // account list any more.
     jest
       .mocked(FileSystem.readDirectoryAsync)
       .mockResolvedValueOnce([
         'coco.db',
         'coco-7.db-wal',
         'coco-9.db.pre-v2',
+        'coco-11.db.pre-v2.partial',
         'coco-export.db',
         'cocoa.db',
         'nostr',
@@ -111,9 +120,14 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
 
     expect(FileSystem.readDirectoryAsync).toHaveBeenCalledWith('file:///docs/SQLite/');
     const deleted = jest.mocked(SQLite.deleteDatabaseAsync).mock.calls.map(([name]) => name);
-    expect(deleted.sort()).toEqual(['coco-7.db', 'coco-9.db', 'coco.db']);
+    expect(deleted.sort()).toEqual(['coco-11.db', 'coco-7.db', 'coco-9.db', 'coco.db']);
     const paths = jest.mocked(FileSystem.deleteAsync).mock.calls.map(([path]) => path);
-    expect(paths).toEqual(expect.arrayContaining(['file:///docs/SQLite/coco-9.db.pre-v2']));
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'file:///docs/SQLite/coco-9.db.pre-v2',
+        'file:///docs/SQLite/coco-11.db.pre-v2.partial',
+      ])
+    );
   });
 
   it('completeReset deletes the listed databases and then reports a directory it could not list', async () => {
@@ -142,5 +156,35 @@ describe('CocoManager pre-v2 backup lifecycle', () => {
     expect(jest.mocked(SQLite.deleteDatabaseAsync).mock.calls.map(([name]) => name)).toEqual([
       'coco.db',
     ]);
+  });
+
+  // Export database copies hold spendable proofs. Builds before the export
+  // moved to the cache left them in the documents folder, and a share sheet
+  // the app was killed under leaves one in the cache.
+  const exportCopies = [
+    'file:///docs/coco-export.db',
+    'file:///docs/coco-export.db-wal',
+    'file:///cache/coco-export.db',
+    'file:///cache/coco-export.db-wal',
+  ];
+
+  it('completeReset deletes database exports in the documents folder and the cache', async () => {
+    jest.mocked(FileSystem.deleteAsync).mockClear();
+
+    await CocoManager.completeReset([0]);
+
+    const paths = jest.mocked(FileSystem.deleteAsync).mock.calls.map(([path]) => path);
+    expect(paths.filter((path) => path.includes('coco-export'))).toEqual(exportCopies);
+  });
+
+  it('completeReset reports an export it could not delete', async () => {
+    jest
+      .mocked(FileSystem.deleteAsync)
+      .mockImplementation(async (path: string) =>
+        path === 'file:///docs/coco-export.db' ? Promise.reject(new Error('busy')) : undefined
+      );
+
+    await expect(CocoManager.completeReset([0])).rejects.toThrow('busy');
+    jest.mocked(FileSystem.deleteAsync).mockResolvedValue(undefined);
   });
 });

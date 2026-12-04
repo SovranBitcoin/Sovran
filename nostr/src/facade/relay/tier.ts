@@ -63,10 +63,10 @@ export function relayTierVerifiedBy(config: RelayTierConfig, verifier: EventVeri
         signal: request.signal,
         timeoutMs: request.timeoutMs,
       });
-      return result.match<TierOutcome<MintReviewsSummary>>(
-        (events) => answered(summarizeReviews(request.mintUrl, toFeedEvents(events))),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      // A review is its reviewer's word: one nobody signed is anyone's, under any name.
+      const events = await verifier.authentic(result.value, { kinds: [MINT_REVIEW_KIND] });
+      return answered(summarizeReviews(request.mintUrl, toFeedEvents(events)));
     },
 
     async discoverMints(request: DiscoverMintsRequest): Promise<TierOutcome<DiscoveredMint[]>> {
@@ -80,10 +80,10 @@ export function relayTierVerifiedBy(config: RelayTierConfig, verifier: EventVeri
         signal: request.signal,
         timeoutMs: request.timeoutMs,
       });
-      return result.match<TierOutcome<DiscoveredMint[]>>(
-        (events) => answered(discoverFromReviews(toFeedEvents(events))),
-        (error) => failed(error),
-      );
+      if (result.isErr()) return failed(result.error);
+      // Mints are ranked by how many people reviewed them, so each review must be signed by its reviewer.
+      const events = await verifier.authentic(result.value, { kinds: [MINT_REVIEW_KIND] });
+      return answered(discoverFromReviews(toFeedEvents(events)));
     },
 
     async getSocialGraph(request: SocialGraphRequest): Promise<TierOutcome<SocialGraph>> {

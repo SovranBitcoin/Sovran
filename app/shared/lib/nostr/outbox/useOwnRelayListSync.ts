@@ -7,7 +7,10 @@
  * answers that no list exists yet, it first-run-publishes the default
  * bootstrap set as the user's `kind:10002` so followers/outbox-aware clients
  * can discover them (`publishDefaultRelayList`), unless the person has an edit of
- * their own waiting to be published.
+ * their own waiting to be published, or the account was imported: an imported
+ * key was used in another app first, so its list may live on a relay never
+ * asked here, and defaults dated now would replace it wherever the two meet.
+ * Such an account runs on the defaults and publishes only from Network settings.
  *
  * Only an answer from every asked relay marks the account's list as discovered
  * for this session, which is what lets the follow worker read and publish
@@ -16,8 +19,9 @@
  * `SILENT_READS_BEFORE_LEFT_OUT` reads in a row; the next read goes without it
  * (`readNewestOwnEvent`), so one dead default relay cannot hold a new account
  * back. A read that failed, or that still did not finish, marks nothing and is
- * tried again on returning to the foreground, when the network comes back and
- * when a relay connects. A retry asks every relay an earlier attempt asked as well as
+ * tried again on returning to the foreground, when the network comes back,
+ * when a relay connects and when the store finishes loading; so is a first-run
+ * publish that no relay took. A retry asks every relay an earlier attempt asked as well as
  * the saved ones now: a partial answer is taken into the store, and may have
  * replaced the saved relay that holds the newer list.
  *
@@ -41,6 +45,7 @@ import {
 } from '@/shared/lib/nostr/outbox/publishOwnRelayList';
 import { useRelayListStore } from '@/shared/lib/nostr/outbox/relayListStore';
 import { seedPool } from '@/shared/lib/nostr/outbox/seedPool';
+import { useProfileStore } from '@/shared/stores/global/profileStore';
 import { useOfflineStatus } from '@/runtime/connectivity';
 
 const SYNC_DEFER_MS = 1_500;
@@ -105,20 +110,35 @@ async function syncOwnRelayList(
     // neither replaced by the defaults nor marked published unsent.
     const { hasPublished } = useRelayListStore.getState();
     if (hasPublished) return 'discovered';
+    // Never by itself for an imported account: the person publishes in Network settings.
+    const imported = useProfileStore
+      .getState()
+      .profiles.some((profile) => profile.pubkey === pubkey && profile.source === 'imported');
+    if (imported) {
+      nostrLog.info('nostr.relays.first_run_left_to_person');
+      return 'discovered';
+    }
     const published = await publishDefaultRelayList(
       client,
       pubkey,
       { status: 'read', newest: undefined, relays: read.relays, asked: read.asked },
       () => !isCancelled()
     );
-    if (published.isOk()) nostrLog.info('nostr.relays.first_run_published');
-    return 'discovered';
+    if (published.isOk()) {
+      nostrLog.info('nostr.relays.first_run_published');
+      return 'discovered';
+    }
+    // The list stays known; the next trigger reads again and publishes if
+    // the relays still hold none.
+    nostrLog.warn('nostr.relays.first_run_unpublished', { error: published.error.type });
+    return 'unanswered';
   } catch (error) {
     nostrLog.warn('nostr.relays.sync_failed', {
       error: error instanceof Error ? error.message : String(error),
     });
-    // A failure after the answer (the first-run publish) leaves it discovered.
-    return useRelayListStore.getState().discoveredFor === pubkey ? 'discovered' : 'unanswered';
+    // Tried again on the next trigger. `discoveredFor` may be an earlier
+    // client's, so it says nothing about this attempt.
+    return 'unanswered';
   }
 }
 
@@ -150,6 +170,8 @@ export function useOwnRelayListSync(
 
     const timer = setTimeout(() => void run(), SYNC_DEFER_MS);
     const offRelayConnect = client.on('relay:connect', () => again());
+    // An attempt that found the store unloaded had nothing to read from.
+    const offHydrated = useRelayListStore.persist.onFinishHydration(() => again());
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') again();
     });
@@ -161,6 +183,7 @@ export function useOwnRelayListSync(
       clearTimeout(timer);
       subscription.remove();
       offRelayConnect();
+      offHydrated();
       retry.current = () => undefined;
     };
   }, [client, pubkey]);

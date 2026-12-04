@@ -95,6 +95,7 @@ import { captureAndStoreLocation } from '@/shared/hooks/useTransactionLocation';
 import { useNearPaySessionStore } from '@/shared/stores/runtime/nearPayStore';
 import { useContactSendStore } from '@/shared/stores/runtime/contactSendStore';
 import { sendRouteOf } from '@/shared/stores/runtime/sendRoute';
+import { activeAccountKey } from '@/shared/lib/account/accountRegistry';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useNpcMintStore } from '@/shared/stores/profile/npcMintStore';
 import { getNpcAddress } from '@/shared/lib/cashu/npc';
@@ -106,6 +107,7 @@ import {
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 import {
   isSensitiveScanInput,
+  isTokenScan,
   useScanHistoryStore,
 } from '@/shared/stores/profile/scanHistoryStore';
 import {
@@ -161,6 +163,14 @@ export function createSovranNotifications(
   config?: CreateSovranNotificationsConfig
 ): NotificationHandlerMap {
   paymentLog.debug('payment.notifications.created');
+  // A first-launch provider can mount before its profile exists. Bind its
+  // callbacks when the first scan or confirm runs under that profile.
+  let account = activeAccountKey();
+  const accountChanged = () => account !== undefined && account !== activeAccountKey();
+  const linkResolvedScan = new WeakMap<
+    Parameters<NonNullable<NotificationHandlerMap['onScanResolved']>>[0],
+    (transactionId: string) => void
+  >();
   /**
    * The key of the toast a confirm of this preview started. Its later
    * callbacks carry the same preview id and no other preview's do, so they
@@ -275,6 +285,7 @@ export function createSovranNotifications(
       paramPopup('nfc-error', { title: 'NFC Read Failed', message });
     },
     onPaymentProcessing: (data) => {
+      account ??= activeAccountKey();
       // Onchain melts settle in minutes-to-hours — an amber "Sending…" toast
       // pinned from Pay until confirmation is noise. Skip the processing
       // toast; the melt-op:finalized listener's no-active fallback shows the
@@ -319,6 +330,7 @@ export function createSovranNotifications(
       if (quoteId) paymentToasts.bind(key, toastKey.melt(data.mintUrl, quoteId));
     },
     onPaymentConfirmed: (data) => {
+      if (accountChanged()) return;
       paymentLog.info('payment.confirmed', {
         variant: data.variant,
         ...mintUrlLogFields(data.mintUrl),
@@ -533,7 +545,9 @@ export function createSovranNotifications(
     onCopied: (target) => {
       copyPopup(target as Parameters<typeof copyPopup>[0]);
     },
-    onScanResolved: ({ rawInput, parsedType, intentType, source, container, optionKinds }) => {
+    onScanResolved: (resolved) => {
+      account ??= activeAccountKey();
+      const { rawInput, parsedType, intentType, source, container, optionKinds } = resolved;
       // A resolved scan is a new destination, however it arrived (typed,
       // pasted, scanned, tapped, a link). A contact picked for an earlier,
       // abandoned send is not who its token is for. A contact is armed by
@@ -566,24 +580,37 @@ export function createSovranNotifications(
       // A token pasted into Search is money typed into a search box: it is
       // claimed, never kept in plaintext scan history or annotations.
       if (source === 'search' && scanType === 'ecash') return;
-      useScanHistoryStore.getState().addScan({
-        raw: rawInput,
-        type: scanType,
-        source: scanSource,
-        inputType: parsedType,
-        container,
-        optionKinds,
-      });
-      // Annotation: stash the scan under a raw key now; bridged onto the final
-      // transaction id in onTransactionCreated (colada owns the read model).
-      setTransactionAnnotation(rawAnnotationKey(rawInput), {
+      // A token is spendable by whoever reads it until it is claimed, and a
+      // scan backed out of is never claimed: only how it arrived is kept. A
+      // scan offering a token among other options holds it too.
+      const isToken = isTokenScan({ type: scanType, optionKinds });
+      const recent = isToken
+        ? undefined
+        : useScanHistoryStore.getState().addScan({
+            raw: rawInput,
+            type: scanType,
+            source: scanSource,
+            inputType: parsedType,
+            container,
+            optionKinds,
+          });
+      // A raw key serves previews. Settlement uses this occurrence’s metadata,
+      // even when a newer scan has already replaced the preview annotation.
+      const annotation = {
         scan: {
           method: scanSource,
-          raw: rawInput,
+          raw: isToken ? undefined : rawInput,
           container,
           optionKinds,
           inputType: parsedType,
         },
+      };
+      setTransactionAnnotation(rawAnnotationKey(rawInput), annotation);
+      linkResolvedScan.set(resolved, (transactionId) => {
+        const history = useScanHistoryStore.getState();
+        if (recent && history.entries.includes(recent))
+          history.linkTransaction(rawInput, transactionId);
+        setTransactionAnnotation(`id:${transactionId}`, annotation);
       });
     },
     onNfcWriteFailed: ({ message, authored, rolledBack, stage, operationId, failed }) => {
@@ -804,8 +831,11 @@ export function createSovranNotifications(
       staticPopup('receive-mint-updated');
     },
 
-    onTransactionCreated: async ({ transactionId, rawInput }) => {
-      if (rawInput) {
+    onTransactionCreated: async ({ transactionId, rawInput, resolvedScan }) => {
+      if (accountChanged()) return;
+      if (resolvedScan) {
+        linkResolvedScan.get(resolvedScan)?.(transactionId);
+      } else if (rawInput) {
         useScanHistoryStore.getState().linkTransaction(rawInput, transactionId);
         // Bridge the scan annotation from its raw key onto the final entry id.
         linkTransactionAnnotation(rawAnnotationKey(rawInput), `id:${transactionId}`);

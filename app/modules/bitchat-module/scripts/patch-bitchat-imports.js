@@ -137,6 +137,13 @@ const LINKSTATE_REPLACEMENT =
 // (byte-identical to stock); 0xFF = sentinel + 2-byte big-endian length
 // (≤64 KB). messageID stays 1-byte. Stock misparses our >254-byte content,
 // which is acceptable (Sovran↔Sovran payments). Mirror in sync-bitchat-android.js.
+//
+// Stock writes exactly 255 bytes of content with a one-byte length, which is
+// also 0xFF. The decoder reads 0xFF as the marker when the two-byte length
+// fits the packet, as every Sovran packet's does, and otherwise as stock's 255
+// when exactly 255 bytes are left (stock writes content last). What is written
+// does not change. app/__tests__/bitchatPrivateMessageCodec.test.ts compiles
+// the patched file and runs both readings.
 const EXTENDED_PM_ENCODE_ANCHOR =
   /        guard let contentData = content\.data\(using: \.utf8\), contentData\.count <= 255 else \{ return nil \}\n        data\.append\(TLVType\.content\.rawValue\)\n        data\.append\(UInt8\(contentData\.count\)\)/;
 const EXTENDED_PM_ENCODE_REPLACEMENT =
@@ -153,7 +160,10 @@ const EXTENDED_PM_ENCODE_REPLACEMENT =
   '        }';
 const EXTENDED_PM_DECODE_ANCHOR =
   /            let length = Int\(data\[offset\]\)\n            offset \+= 1\n\n            guard offset \+ length <= data\.count else \{ return nil \}\n            let value = data\[offset\.\.<offset \+ length\]\n            offset \+= length\n\n            switch type \{\n            case \.messageID:/;
-const EXTENDED_PM_DECODE_REPLACEMENT =
+// The length read an earlier version of this script left in place. The
+// submodule is patched where it stands, so a checkout that already ran that
+// version is brought up to the current read from here.
+const EXTENDED_PM_DECODE_EARLIER_READ =
   '            // [sovran] extended length read: 0xFF sentinel → 2-byte big-endian.\n' +
   '            var length = Int(data[offset])\n' +
   '            offset += 1\n' +
@@ -161,7 +171,28 @@ const EXTENDED_PM_DECODE_REPLACEMENT =
   '                guard offset + 2 <= data.count else { return nil }\n' +
   '                length = (Int(data[offset]) << 8) | Int(data[offset + 1])\n' +
   '                offset += 2\n' +
-  '            }\n' +
+  '            }\n';
+const EXTENDED_PM_LENGTH_CHECK =
+  'if (type != .content || data.count - offset != 255) && extended <= data.count - offset - 2 {';
+const EXTENDED_PM_DECODE_READ =
+  '            // [sovran] 0xFF length: the marker for a 2-byte big-endian length when\n' +
+  '            // that length fits the packet, else stock\'s one-byte 255, which is\n' +
+  '            // the last field, so exactly 255 bytes are left.\n' +
+  '            var length = Int(data[offset])\n' +
+  '            offset += 1\n' +
+  '            if length == 0xFF {\n' +
+  '                let extended = offset + 2 <= data.count\n' +
+  '                    ? (Int(data[offset]) << 8) | Int(data[offset + 1])\n' +
+  '                    : Int.max\n' +
+  `                ${EXTENDED_PM_LENGTH_CHECK}\n` +
+  '                    length = extended\n' +
+  '                    offset += 2\n' +
+  '                } else if data.count - offset != 255 {\n' +
+  '                    return nil\n' +
+  '                }\n' +
+  '            }\n';
+const EXTENDED_PM_DECODE_REPLACEMENT =
+  EXTENDED_PM_DECODE_READ +
   '\n' +
   '            guard offset + length <= data.count else { return nil }\n' +
   '            let value = data[offset..<offset + length]\n' +
@@ -231,7 +262,11 @@ for (const file of walk(ROOT)) {
     let next = after.replace(EXTENDED_PM_ENCODE_ANCHOR, EXTENDED_PM_ENCODE_REPLACEMENT);
     if (next !== after) applied.extendedPmEncode = true;
     after = next;
-    next = after.replace(EXTENDED_PM_DECODE_ANCHOR, EXTENDED_PM_DECODE_REPLACEMENT);
+    next = after
+      .replace(EXTENDED_PM_DECODE_ANCHOR, EXTENDED_PM_DECODE_REPLACEMENT)
+      .replace(EXTENDED_PM_DECODE_EARLIER_READ, EXTENDED_PM_DECODE_READ)
+      // Earlier runs patched the vendored Swift in place.
+      .replace('if extended <= data.count - offset - 2 {', EXTENDED_PM_LENGTH_CHECK);
     if (next !== after) applied.extendedPmDecode = true;
     after = next;
   }
@@ -294,7 +329,7 @@ assertApplied(
   'EXTENDED_PM_DECODE',
   applied.extendedPmDecode,
   path.join(ROOT, 'bitchat', 'Protocols', 'Packets.swift'),
-  /\[sovran\] extended length read: 0xFF sentinel/
+  /type != \.content \|\| data\.count - offset != 255/
 );
 assertApplied(
   'FRAGMENT_CHUNK_HEADROOM',

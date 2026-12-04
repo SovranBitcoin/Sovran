@@ -27,7 +27,7 @@ import { normalizeURL } from 'nostr-tools/utils';
  * check is ours: a `relay` tag is attacker-supplied, and a gift wrap must never
  * be addressed at a non-websocket url.
  */
-function safeNormalizeRelay(url: string): string | null {
+export function normalizeDmRelay(url: string): string | null {
   try {
     const normalized = normalizeURL(url);
     const { protocol } = new URL(normalized);
@@ -64,15 +64,24 @@ function normalizeTags(input: unknown): string[][] {
  * Returns `[]` for a missing, empty or entirely unparseable list — the caller
  * must treat that as "do not send", not as "use defaults".
  */
-export function readDmRelays(event: DmRelayListEventLike | null | undefined): string[] {
+export function readDmRelays(
+  event: DmRelayListEventLike | null | undefined,
+  purpose: 'message' | 'payment' = 'message'
+): string[] {
   if (!event) return [];
   const urls = new Set<string>();
+  let firstPlain: string | undefined;
   for (const tag of normalizeTags(event.tags)) {
     if (tag[0] !== 'relay' || typeof tag[1] !== 'string') continue;
-    const url = safeNormalizeRelay(tag[1]);
+    const url = normalizeDmRelay(tag[1]);
     if (!url) continue;
+    if (purpose === 'payment' && url.startsWith('ws://')) {
+      firstPlain ??= url;
+      continue;
+    }
     urls.add(url);
     if (urls.size >= MAX_DM_RELAYS) break;
   }
-  return [...urls];
+  // The payment sender distinguishes an insecure-only inbox from an absent one.
+  return urls.size === 0 && firstPlain ? [firstPlain] : [...urls];
 }

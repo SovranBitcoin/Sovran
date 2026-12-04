@@ -296,7 +296,13 @@ function MentionSearchResults({
   onSelectResult: (result: MentionSearchResult) => void;
 }): React.ReactElement {
   const [foreground] = useThemeColor(['foreground'] as const);
-  const { results: searchResults, searchLoading, hasSearched } = useContactSearch(query);
+  const {
+    results: searchResults,
+    searchLoading,
+    hasSearched,
+    status,
+    retry,
+  } = useContactSearch(query);
   const trimmedQuery = query.trim();
   const rawResults = searchResults.filter(isMentionSearchResult);
   const resultPubkeys = rawResults.map((result) => result.pubkey);
@@ -361,6 +367,24 @@ function MentionSearchResults({
         renderContent={() => null}
       />
     );
+  } else if (results.length === 0 && status === 'error') {
+    content = (
+      <MentionEmptyState
+        icon="mdi:cloud-off-outline"
+        title="Couldn't search for people"
+        body="Check your connection and try again."
+        foreground={foreground}
+        action={
+          <Button
+            text="Try again"
+            variant="secondary"
+            size="compact"
+            testID="send-memo-mention-retry"
+            onPress={retry}
+          />
+        }
+      />
+    );
   } else if (results.length === 0) {
     content = (
       <MentionEmptyState
@@ -411,11 +435,13 @@ function MentionEmptyState({
   title,
   body,
   foreground,
+  action,
 }: {
   icon: string;
   title: string;
   body: string;
   foreground: string;
+  action?: React.ReactNode;
 }): React.ReactElement {
   return (
     <View style={styles.mentionEmpty}>
@@ -426,6 +452,7 @@ function MentionEmptyState({
       <Text size={14} style={{ color: withAlpha(foreground, 0.5), textAlign: 'center' }}>
         {body}
       </Text>
+      {action}
     </View>
   );
 }

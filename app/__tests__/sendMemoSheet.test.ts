@@ -1,6 +1,9 @@
 /**
  * @jest-environment node
  */
+import React from 'react';
+import TestRenderer from 'react-test-renderer';
+import { useContactSearch } from '@/features/payments/hooks/useContactSearch';
 
 jest.mock('react-native-web/dist/exports/Keyboard', () => ({
   __esModule: true,
@@ -11,6 +14,11 @@ jest.mock('react-native-web/dist/exports/Keyboard', () => ({
     removeAllListeners: jest.fn(),
     removeListener: jest.fn(),
   },
+}));
+// The web TextInput reaches for `document`; the sheet only needs it to mount.
+jest.mock('react-native-web/dist/exports/TextInput', () => ({
+  __esModule: true,
+  default: 'TextInput',
 }));
 jest.mock('@shopify/flash-list', () => ({ FlashList: 'FlashList' }));
 jest.mock('@/shared/lib/color', () => ({
@@ -38,6 +46,7 @@ jest.mock('@/shared/ui/composed/ContactRow', () => ({
   nostrIdentity: jest.fn((pubkey, profile, opts) => ({ kind: 'nostr', pubkey, profile, ...opts })),
 }));
 jest.mock('@/shared/ui/primitives/Pressable', () => ({ Pressable: 'Pressable' }));
+jest.mock('@/shared/ui/primitives/Button', () => ({ Button: 'Button' }));
 jest.mock('@/shared/ui/primitives/Text', () => ({ Text: 'Text' }));
 jest.mock('@/shared/ui/primitives/View/View', () => ({ View: 'View' }));
 jest.mock('@/shared/hooks/useThemeColor', () => ({
@@ -116,5 +125,38 @@ describe('send memo mention panel sizing', () => {
         chromeHeight: 88,
       })
     ).toBe(300);
+  });
+});
+
+describe('send memo mention search', () => {
+  // A failed people search is a failure with a retry, never "No one matches".
+  it('shows a failed search as failed and retries it', () => {
+    const retry = jest.fn();
+    jest.mocked(useContactSearch).mockReturnValue({
+      results: [],
+      searchLoading: false,
+      hasSearched: true,
+      status: 'error',
+      retry,
+    } as unknown as ReturnType<typeof useContactSearch>);
+    const { SendMemoContent } = require('@/shared/lib/popup/popups/sendMemoSheet') as {
+      SendMemoContent: React.ComponentType<{ payload: { memo?: string }; close: () => void }>;
+    };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    TestRenderer.act(() => {
+      renderer = TestRenderer.create(
+        React.createElement(SendMemoContent, { payload: { memo: '@ali' }, close: jest.fn() })
+      );
+    });
+    const json = JSON.stringify(renderer.toJSON());
+    expect(json).not.toContain('No one matches');
+    expect(json).toContain("Couldn't search");
+    TestRenderer.act(() => {
+      renderer.root.findByProps({ testID: 'send-memo-mention-retry' }).props.onPress();
+    });
+    expect(retry).toHaveBeenCalledTimes(1);
+    TestRenderer.act(() => {
+      renderer.unmount();
+    });
   });
 });

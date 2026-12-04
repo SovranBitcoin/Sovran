@@ -102,6 +102,10 @@ jest.mock('@/shared/lib/popup/popups/nfcTapSheet', () => {
     },
   };
 });
+const mockGeneralErrorPopup = jest.fn();
+jest.mock('@/shared/lib/popup/popups/generalError', () => ({
+  generalErrorPopup: () => mockGeneralErrorPopup(),
+}));
 jest.mock('@/shared/lib/popup/popups/sendMemoSheet', () => ({ SendMemoContent: () => null }));
 jest.mock('@/shared/ui/composed/ToastHost', () => ({ ToastHost: () => null }));
 jest.mock('@/shared/ui/composed/TouchIndicator', () => ({
@@ -281,6 +285,22 @@ describe('PopupHost presentation', () => {
       await pressed;
     });
     expect(usePopupStore.getState().isOpen).toBe(false);
+  });
+
+  it('reports a button action that rejects after its sheet closed as the error popup', async () => {
+    const r = mountHost();
+    const onPress = jest.fn(() => Promise.reject(new Error('mint unreachable')));
+    // Popups reach the store through the bridge's sheet config, which allows async actions.
+    const redeem = { text: 'Redeem', testID: 'failing-action', onPress };
+    act(() => usePopupStore.getState().open({ message: 'Redeem', buttons: [redeem] }));
+    const button = r.root.findAll(
+      (node) => node.props.testID === 'failing-action' && typeof node.props.onPress === 'function'
+    )[0]!;
+    await act(async () => {
+      await button.props.onPress();
+    });
+    expect(usePopupStore.getState().isOpen).toBe(false);
+    expect(mockGeneralErrorPopup).toHaveBeenCalledTimes(1);
   });
 
   it('dismisses from the scrim', () => {

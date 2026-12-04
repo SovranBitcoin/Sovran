@@ -97,19 +97,19 @@ afterEach(() => {
 
 it('does not expose partial bytes at the canonical path; publishes only verified completion', async () => {
   const { promise } = await start();
-  expect(destination).not.toBe(getWallpaperUri('fixture'));
+  expect(destination).not.toBe(getWallpaperUri('fixture')!);
   files.set(destination, 20);
-  expect(files.has(getWallpaperUri('fixture'))).toBe(false);
+  expect(files.has(getWallpaperUri('fixture')!)).toBe(false);
   respond(4096);
-  await expect(promise).resolves.toBe(getWallpaperUri('fixture'));
-  expect(files.get(getWallpaperUri('fixture'))).toBe(4096);
+  await expect(promise).resolves.toBe(getWallpaperUri('fixture')!);
+  expect(files.get(getWallpaperUri('fixture')!)).toBe(4096);
   expect(cancel).toHaveBeenCalledTimes(1);
 });
 
 it.each(['network', 'http', 'truncated'])(
   'preserves the prior wallpaper after %s failure',
   async (failure) => {
-    const canonical = getWallpaperUri('fixture');
+    const canonical = getWallpaperUri('fixture')!;
     files.set(canonical, 8192);
     const { promise } = await start();
     if (failure === 'network') reject(new Error('offline'));
@@ -142,12 +142,12 @@ it('times out, cancels, suppresses late progress, and isolates a retry from a la
   oldFinish({ status: 200, uri: oldPath, headers: {}, mimeType: 'image/png' });
   await Promise.resolve();
   await Promise.resolve();
-  expect(files.get(getWallpaperUri('fixture'))).toBe(4096);
+  expect(files.get(getWallpaperUri('fixture')!)).toBe(4096);
   expect(files.has(oldPath)).toBe(false);
 });
 
 it('restores the prior image if iOS promotion deletes the target then fails', async () => {
-  const canonical = getWallpaperUri('fixture');
+  const canonical = getWallpaperUri('fixture')!;
   files.set(canonical, 8192);
   jest.mocked(FileSystem.moveAsync).mockImplementationOnce(async ({ to }) => {
     files.delete(to);
@@ -160,7 +160,7 @@ it('restores the prior image if iOS promotion deletes the target then fails', as
 });
 
 it('keeps a restoration backup if the native filesystem also rejects restoration', async () => {
-  const canonical = getWallpaperUri('fixture');
+  const canonical = getWallpaperUri('fixture')!;
   files.set(canonical, 8192);
   jest
     .mocked(FileSystem.moveAsync)
@@ -190,3 +190,56 @@ it('does not delete a live staging file during orphan cleanup', async () => {
   respond(4096);
   await promise;
 });
+
+it('does not delete a wallpaper published after the store listed what it tracks', async () => {
+  // The store lists its wallpapers, then a download publishes before the
+  // store records it.
+  const tracked = new Set<string>();
+  const { promise } = await start('published');
+  respond(4096);
+  await promise;
+  jest.mocked(FileSystem.readDirectoryAsync).mockResolvedValue(['published.png']);
+
+  await cleanupOrphanedFiles(tracked);
+
+  expect(files.get(getWallpaperUri('published')!)).toBe(4096);
+});
+
+it('does not delete a wallpaper while its publication is still finishing', async () => {
+  // A replacement: the new file is moved into place, then the copy of the old
+  // one is deleted. Cleanup runs during that delete.
+  const canonical = getWallpaperUri('replaced')!;
+  files.set(canonical, 8192);
+  let releaseBackup = () => {};
+  jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri) => {
+    if (uri.endsWith('.backup')) await new Promise<void>((resolve) => (releaseBackup = resolve));
+    files.delete(uri);
+  });
+  const { promise } = await start('replaced');
+  respond(4096);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(files.get(canonical)).toBe(4096);
+  jest.mocked(FileSystem.readDirectoryAsync).mockResolvedValue(['replaced.png']);
+
+  await cleanupOrphanedFiles(new Set());
+
+  expect(files.get(canonical)).toBe(4096);
+  releaseBackup();
+  await expect(promise).resolves.toBe(canonical);
+});
+
+it.each(['../outside', 'nested/name', '..', '', '.hidden'])(
+  'refuses a theme name that is not a plain file name (%j) before writing anything',
+  async (themeName) => {
+    const { result } = await start(themeName);
+    await expect(result).resolves.toEqual({ error: expect.any(Error) });
+    expect(FileSystem.createDownloadResumable).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['../outside', 'nested/name', '.hidden'])(
+  'gives no wallpaper path for a name that is not a plain file name (%j)',
+  (themeName) => {
+    expect(getWallpaperUri(themeName)).toBeNull();
+  }
+);

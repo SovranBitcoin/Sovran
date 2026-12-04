@@ -28,17 +28,23 @@ function readHealth(client: NostrClient): Record<string, RelayHealth> {
   return next;
 }
 
+const NO_RELAYS: Record<string, RelayHealth> = {};
+
 /** Returns a `url → health` map for the current pool relays. */
 export function useRelayHealth(): Record<string, RelayHealth> {
   const { client } = useNostrClient();
-  const [health, setHealth] = useState<Record<string, RelayHealth>>({});
+  // Kept with the client it came from: a gone or replaced client shows nothing of the old one.
+  const [health, setHealth] = useState<{
+    client: NostrClient;
+    relays: Record<string, RelayHealth>;
+  } | null>(null);
 
   useEffect(() => {
     if (!client) return;
-    const read = () => setHealth(readHealth(client));
+    const read = () => setHealth({ client, relays: readHealth(client) });
     read();
     return client.on('relay:status', read);
   }, [client]);
 
-  return health;
+  return health && health.client === client ? health.relays : NO_RELAYS;
 }

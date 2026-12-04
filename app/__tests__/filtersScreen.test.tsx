@@ -4,12 +4,13 @@ import { FiltersScreen } from '@/features/transactions/screens/FiltersScreen';
 import { PillTabs } from '@/shared/ui/composed/PillTabs';
 import { CapsuleButtonFlat } from '@/shared/ui/composed/CapsuleButton/CapsuleButton.flat';
 import { CapsuleButtonBlur } from '@/shared/ui/composed/CapsuleButton/CapsuleButton.blur';
+import type { HistoryEntry } from '@cashu/coco-core';
+import { failNextPage, setPagedHistory } from './helpers/pagedHistory';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mockDismissTo = jest.fn();
 let mockParams: Record<string, string> = {};
 let mockAvailableUnits = ['sat', 'usd'];
-let mockHistory: unknown[] = [];
 const TESTNUT = 'https://testnut.example';
 
 // Expo's node preset rewrites FlatList to this web host. Layout is outside this test.
@@ -43,14 +44,15 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
   guardedRouter: { dismissTo: (...args: unknown[]) => mockDismissTo(...args) },
 }));
 jest.mock('@/shared/lib/nav/useRouteParams', () => ({ useRouteParams: () => mockParams }));
+const REAL_MINT = { mintUrl: 'https://mint.example', mintInfo: { name: 'Example Mint' } };
+let mockTrustedMints = [REAL_MINT];
 jest.mock('@cashu/coco-react', () => ({
-  useMints: () => ({
-    trustedMints: [{ mintUrl: 'https://mint.example', mintInfo: { name: 'Example Mint' } }],
-  }),
+  useMints: () => ({ trustedMints: mockTrustedMints }),
 }));
-jest.mock('@/features/transactions/hooks/useHistoryWithMelts', () => ({
-  useHistoryWithMelts: () => ({ history: mockHistory }),
-}));
+jest.mock(
+  '@/features/transactions/hooks/useHistoryWithMelts',
+  () => jest.requireActual('./helpers/pagedHistory').pagedHistoryModule
+);
 jest.mock('@/shared/stores/global/mintTestnutStore', () => ({
   useIsTestnutMint: () => (mintUrl: string) => mintUrl === 'https://testnut.example',
 }));
@@ -157,7 +159,8 @@ async function press(testID: string) {
 beforeEach(() => {
   mockParams = {};
   mockAvailableUnits = ['sat', 'usd'];
-  mockHistory = [];
+  mockTrustedMints = [REAL_MINT];
+  setPagedHistory([]);
   mockDismissTo.mockClear();
 });
 afterEach(() => {
@@ -285,7 +288,7 @@ it('counts a test account the way the transaction list scopes it', async () => {
   // A testnut mint keeps its proofs in unit `sat`; the TSAT account is that mint's side
   // of the split, as the list's `belongsToAccount` scope decides.
   mockAvailableUnits = ['sat', 'tsat'];
-  mockHistory = [
+  setPagedHistory([
     { id: 'test', type: 'receive', unit: 'sat', mintUrl: TESTNUT, amount: 21, createdAt: 1 },
     {
       id: 'real',
@@ -295,7 +298,7 @@ it('counts a test account the way the transaction list scopes it', async () => {
       amount: 5,
       createdAt: 2,
     },
-  ];
+  ] as unknown as HistoryEntry[]);
   act(() => {
     renderer = TestRenderer.create(<FiltersScreen />);
   });
@@ -304,6 +307,83 @@ it('counts a test account the way the transaction list scopes it', async () => {
   expect(control('filters-apply').props.accessibilityLabel).toBe('Apply filters, 1 results');
   await press('filter-currency-all');
   expect(control('filters-apply').props.accessibilityLabel).toBe('Apply filters, 2 results');
+});
+
+it('offers the mints of the chosen account, and drops a mint filter the new currency cannot have', async () => {
+  mockAvailableUnits = ['sat', 'tsat'];
+  mockTrustedMints = [REAL_MINT, { mintUrl: TESTNUT, mintInfo: { name: 'Test Mint' } }];
+  const offered = () =>
+    renderer.root
+      .findAll(
+        (node) =>
+          typeof node.type === 'string' && String(node.props.testID).startsWith('filter-mint-')
+      )
+      .map((node) => String(node.props.testID).slice('filter-mint-'.length));
+  act(() => {
+    renderer = TestRenderer.create(<FiltersScreen />);
+  });
+  expect(offered()).toEqual(['all', REAL_MINT.mintUrl]);
+  await press('filter-currency-tsat');
+  expect(offered()).toEqual(['all', TESTNUT]);
+
+  await press(`filter-mint-${TESTNUT}`);
+  await press('filter-currency-all');
+  expect(offered()).toEqual(['all', REAL_MINT.mintUrl, TESTNUT]);
+  expect(control(`filter-mint-${TESTNUT}`).props.accessibilityState.checked).toBe(true);
+
+  await press('filter-currency-sat');
+  expect(offered()).toEqual(['all', REAL_MINT.mintUrl]);
+  expect(control('filter-mint-all').props.accessibilityState.checked).toBe(true);
+  await press('filters-apply');
+  expect(mockDismissTo.mock.calls[0][0].params).toMatchObject({
+    filterCurrency: 'sat',
+    filterMintUrl: 'all',
+  });
+});
+
+it('keeps a mint filter that arrived with another account’s currency in sight', () => {
+  mockTrustedMints = [REAL_MINT, { mintUrl: TESTNUT, mintInfo: { name: 'Test Mint' } }];
+  mockParams = { currency: 'sat', mintUrl: TESTNUT };
+  act(() => {
+    renderer = TestRenderer.create(<FiltersScreen />);
+  });
+  expect(control(`filter-mint-${TESTNUT}`).props.accessibilityState.checked).toBe(true);
+});
+
+it('counts every page of history, not only the newest 100 entries', async () => {
+  setPagedHistory(
+    Array.from({ length: 150 }, (_, i) => ({
+      id: `entry-${i}`,
+      type: 'receive',
+      unit: 'sat',
+      mintUrl: 'https://mint.example',
+      amount: 1,
+      createdAt: 1000 - i,
+    })) as unknown as HistoryEntry[]
+  );
+  await act(async () => {
+    renderer = TestRenderer.create(<FiltersScreen />);
+  });
+  expect(control('filters-apply').props.accessibilityLabel).toBe('Apply filters, 150 results');
+});
+
+it('announces no count while part of history could not be read', async () => {
+  setPagedHistory(
+    Array.from({ length: 700 }, (_, i) => ({
+      id: `entry-${i}`,
+      type: 'receive',
+      unit: 'sat',
+      mintUrl: 'https://mint.example',
+      amount: 1,
+      createdAt: 1000 - i,
+    })) as unknown as HistoryEntry[]
+  );
+  failNextPage();
+  await act(async () => {
+    renderer = TestRenderer.create(<FiltersScreen />);
+  });
+  // 500 of 700 are loaded: "500 results" would be a wrong count said as fact.
+  expect(control('filters-apply').props.accessibilityLabel).toBe('Apply filters');
 });
 
 it('keeps plain PillTabs labels and values compatible with existing callers', async () => {

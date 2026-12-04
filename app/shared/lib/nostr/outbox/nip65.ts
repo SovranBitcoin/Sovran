@@ -32,7 +32,9 @@ function normalizeTags(input: unknown): string[][] {
 
 /**
  * Parses a `kind:10002` event into deduped relay entries. Later tags for the
- * same url win (last-writer-wins within one event). Unparseable urls drop.
+ * same url win (last-writer-wins within one event). Unparseable urls drop. A
+ * marker that is neither `read` nor `write` gives an entry that is neither,
+ * which the settings editor shows as off; it never replaces an earlier entry.
  */
 export function parseRelayList(event: RelayListEventLike): RelayListEntry[] {
   const byUrl = new Map<string, RelayListEntry>();
@@ -43,6 +45,8 @@ export function parseRelayList(event: RelayListEventLike): RelayListEntry[] {
     const marker = tag[2];
     const read = marker === undefined || marker === '' || marker === 'read';
     const write = marker === undefined || marker === '' || marker === 'write';
+    // An unknown marker says nothing: it must not turn off a relay already listed.
+    if (!read && !write && byUrl.has(url)) continue;
     byUrl.set(url, { url, read, write });
   }
   return [...byUrl.values()];

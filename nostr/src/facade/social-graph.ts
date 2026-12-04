@@ -88,12 +88,13 @@ function latestByKind(
   return latest;
 }
 
+/** Each `p` value once, in list order: a list naming someone twice follows them once. */
 function pTagValues(event: NaggFeedEvent): string[] {
-  const out: string[] = [];
+  const out = new Set<string>();
   for (const tag of event.tags) {
-    if (tag[0] === 'p' && typeof tag[1] === 'string') out.push(tag[1]);
+    if (tag[0] === 'p' && typeof tag[1] === 'string') out.add(tag[1]);
   }
-  return out;
+  return [...out];
 }
 
 function parseRelayList(event: NaggFeedEvent): RelayListEntry[] {

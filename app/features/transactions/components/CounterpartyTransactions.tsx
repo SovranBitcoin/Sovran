@@ -22,7 +22,8 @@ import { useNostrProfileMetadata } from '@/shared/hooks/useNostrProfileMetadata'
 import { resolveIdentityName } from '@/shared/lib/identity';
 import { alpha, fontSize, spacing } from '@/shared/styles/tokens';
 
-import { useHistoryWithMelts } from '../hooks/useHistoryWithMelts';
+import { useCompleteHistory } from '../hooks/useCompleteHistory';
+import { HistoryLoadRetry } from './HistoryLoadRetry';
 import { Transactions } from './Transactions';
 
 const RULE_GRADIENT_START = { x: 0, y: 0 };
@@ -38,7 +39,7 @@ interface CounterpartyTransactionsProps {
 
 export function CounterpartyTransactions({ pubkey, excludeId }: CounterpartyTransactionsProps) {
   const foreground = useThemeColor('foreground');
-  const { history } = useHistoryWithMelts();
+  const { history, coverage, retry } = useCompleteHistory();
   const { metadata } = useNostrProfileMetadata(pubkey);
   const name = resolveIdentityName({ pubkey, nostrProfile: metadata });
   const ruleStrong = withAlpha(foreground, alpha.soft);
@@ -51,7 +52,8 @@ export function CounterpartyTransactions({ pubkey, excludeId }: CounterpartyTran
     [history, pubkey, excludeId]
   );
 
-  if (related.length === 0) return null;
+  const failed = coverage === 'failed';
+  if (related.length === 0 && !failed) return null;
 
   return (
     <VStack gap={spacing.sm} style={styles.container}>
@@ -77,6 +79,13 @@ export function CounterpartyTransactions({ pubkey, excludeId }: CounterpartyTran
         </View>
       </HStack>
       <Transactions account={ALL_UNITS_ACCOUNT} showMore embedded tab="All" history={related} />
+      {failed ? (
+        <HistoryLoadRetry
+          title="Couldn't load older payments"
+          onRetry={() => void retry()}
+          testID="counterparty-load-retry"
+        />
+      ) : null}
     </VStack>
   );
 }

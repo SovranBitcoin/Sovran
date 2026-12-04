@@ -176,7 +176,7 @@ describe('AppGate locked recovery', () => {
   });
 
   it('requires two confirmations before requesting a full reset', async () => {
-    jest.mocked(deleteAllProfiles).mockResolvedValue(true);
+    jest.mocked(deleteAllProfiles).mockResolvedValue('deleted');
     const screen = render(
       <AppGate>{React.createElement('View', { testID: 'wallet-content' })}</AppGate>
     );
@@ -188,6 +188,70 @@ describe('AppGate locked recovery', () => {
     const second = jest.mocked(actionMenuPopup).mock.calls.at(-1)![0];
     await act(() => second.buttons![0].onPress!(jest.fn()));
     expect(deleteAllProfiles).toHaveBeenCalledTimes(1);
+  });
+
+  /** Press through both confirmations of Start fresh; the deletion is left running. */
+  async function startFresh(screen: ReturnType<typeof render>) {
+    fireEvent.press(screen.getByTestId('secure-locked-fresh'));
+    await act(() =>
+      jest.mocked(actionMenuPopup).mock.calls.at(-1)![0].buttons![0].onPress!(jest.fn())
+    );
+    const confirm = jest.mocked(actionMenuPopup).mock.calls.at(-1)![0].buttons![0];
+    await act(async () => void confirm.onPress!(jest.fn()));
+  }
+
+  it('asks once more when a damaged record stops the reset, saying what may be left, then deletes what can be found', async () => {
+    jest
+      .mocked(deleteAllProfiles)
+      .mockResolvedValueOnce('damaged')
+      .mockResolvedValueOnce('deleted');
+    const screen = render(
+      <AppGate>{React.createElement('View', { testID: 'wallet-content' })}</AppGate>
+    );
+    await startFresh(screen);
+
+    expect(deleteAllProfiles).toHaveBeenCalledTimes(1);
+    expect(deleteAllProfiles).toHaveBeenLastCalledWith();
+    const again = jest.mocked(actionMenuPopup).mock.calls.at(-1)![0];
+    const button = again.buttons![0];
+    expect(button.testID).toBe('secure-fresh-delete-anyway');
+    expect(button.description).toContain('Nothing was deleted');
+    expect(button.description).toContain('may stay in this phone');
+
+    await act(() => button.onPress!(jest.fn()));
+
+    expect(deleteAllProfiles).toHaveBeenCalledTimes(2);
+    expect(deleteAllProfiles).toHaveBeenLastCalledWith({ pastDamagedRecords: true });
+    expect(screen.queryByText('Reset could not finish. Try again before continuing.')).toBeNull();
+  });
+
+  it('deletes nothing more when the second question is dismissed', async () => {
+    jest.mocked(deleteAllProfiles).mockResolvedValueOnce('damaged');
+    const screen = render(
+      <AppGate>{React.createElement('View', { testID: 'wallet-content' })}</AppGate>
+    );
+    await startFresh(screen);
+
+    await act(async () => jest.mocked(actionMenuPopup).mock.calls.at(-1)![0].onDismiss!());
+
+    expect(deleteAllProfiles).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Reset could not finish. Try again before continuing.')).toBeNull();
+  });
+
+  it('asks nothing more when the reset fails for a passing reason', async () => {
+    jest.mocked(deleteAllProfiles).mockResolvedValueOnce('failed');
+    const screen = render(
+      <AppGate>{React.createElement('View', { testID: 'wallet-content' })}</AppGate>
+    );
+    await startFresh(screen);
+
+    expect(jest.mocked(actionMenuPopup).mock.calls.at(-1)![0].title).toBe(
+      'Delete local data and start fresh?'
+    );
+    expect(deleteAllProfiles).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText('Reset could not finish. Try again before continuing.')
+    ).toBeOnTheScreen();
   });
 });
 

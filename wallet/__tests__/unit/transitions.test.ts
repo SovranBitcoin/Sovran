@@ -44,7 +44,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { PaymentRequest } from '@cashu/cashu-ts';
+import { PaymentRequest, PaymentRequestTransportType } from '@cashu/cashu-ts';
 import {
   transition,
   type TransitionResult,
@@ -1704,6 +1704,82 @@ describe('payment-request mint preference transitions', () => {
   });
 });
 
+
+describe('a payment request option that locks its payment and names its payee', () => {
+  const KEY = `02${'11'.repeat(32)}`;
+  // A NIP-17 inbox, as cashu.me and Minibits encode it.
+  const NPROFILE =
+    'nprofile1qyvhwumn8ghj7un9d3shjtndd9hxjcnfw3ejucmpwd5qz9nhwden5te0wfjkccte9ec8y6tdv9kzumn9wsq3gamnwvaz7tmjv4kxz7fwv3sk6atn9e5k7qpq0elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qc8vd3u';
+  const encoded = new PaymentRequest(
+    [{ type: PaymentRequestTransportType.NOSTR, target: NPROFILE, tags: [['n', '17']] }],
+    'locked',
+    undefined,
+    'sat',
+    [MINT1],
+    undefined,
+    false,
+    { kind: 'P2PK', data: KEY, tags: [] }
+  ).toEncodedRequest();
+  const parsed = parsePaymentInput(encoded, defaultDetectors);
+  const scanned = tx('idle', idle, { type: 'EXECUTE', input: encoded });
+
+  it('records the lock and the payee when chosen from a list, as when scanned alone', () => {
+    // Chosen from a BIP-321 list, the amount screen must say the same as for
+    // the request scanned on its own: locked ecash, to this payee.
+    expect(scanned.context.paymentRequestLockPubkey).toBe(KEY);
+    expect(scanned.context.recipientPubkey).toMatch(/^[0-9a-f]{64}$/);
+
+    const chosen = tx(
+      'chooseOption',
+      { ...idle, parsed },
+      { type: 'OPTION_CHOSEN', option: parsed.options[0] }
+    );
+    expect(chosen.context.paymentRequestLockPubkey).toBe(KEY);
+    expect(chosen.context.recipientPubkey).toBe(scanned.context.recipientPubkey);
+    expect(chosen.data).toMatchObject({
+      constraints: {
+        paymentRequestLockPubkey: KEY,
+        recipientPubkey: scanned.context.recipientPubkey,
+      },
+    });
+  });
+
+  it('forgets that lock and payee when another option is chosen instead', () => {
+    const lightning = {
+      kind: 'lightningAddress' as const,
+      value: 'user@example.com',
+      source: 'bip321' as const,
+    };
+    const both = { ...parsed, options: [parsed.options[0], lightning] };
+    const chosen = tx(
+      'chooseOption',
+      { ...idle, parsed: both },
+      { type: 'OPTION_CHOSEN', option: parsed.options[0] }
+    );
+    const switched = tx(
+      'chooseFallbackOption',
+      { ...chosen.context, parsed: both },
+      { type: 'OPTION_CHOSEN', option: lightning }
+    );
+    expect(switched.context.paymentRequestLockPubkey).toBeUndefined();
+    expect(switched.context.recipientPubkey).toBeUndefined();
+  });
+
+  it('keeps a payee the flow started with when an option names none', () => {
+    const seeded = 'ab'.repeat(32);
+    const lightning = {
+      kind: 'lightningAddress' as const,
+      value: 'user@example.com',
+      source: 'bip321' as const,
+    };
+    const result = tx(
+      'chooseOption',
+      { ...idle, parsed: { ...parsed, options: [lightning] }, recipientPubkey: seeded },
+      { type: 'OPTION_CHOSEN', option: lightning }
+    );
+    expect(result.context.recipientPubkey).toBe(seeded);
+  });
+});
 
 it('uses preferred mint ranking for OPTION_CHOSEN and amountless entry', () => {
   const wallet = { ...WALLETS.default, trustedMintUrls: [MINT1, MINT2],

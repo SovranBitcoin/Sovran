@@ -20,8 +20,15 @@ function useHandleCameraPermission() {
 
     log.info('camera.permission.requesting', { canAskAgain: permission.canAskAgain });
     if (permission.canAskAgain) {
-      const res = await requestPermission();
-      if (res.granted) {
+      // A request that throws gave no access either: it is told like a
+      // refusal, since both callers drop this promise.
+      const res = await requestPermission().catch((error: unknown) => {
+        log.warn('camera.permission.request_failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      });
+      if (res?.granted) {
         log.info('camera.permission.granted');
         paramPopup('camera-permission', 'granted');
         return true;

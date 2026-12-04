@@ -141,9 +141,10 @@ describe('deep links', () => {
     const received: Received[] = [];
     const handlers = makeFactory('first', received);
     const onBeforeScan = jest.fn();
-    await mount({ handlers, deepLinks: { url: `cashu:${TOKEN}`, onBeforeScan } });
-    await update({ handlers, deepLinks: { url: `cashu:${TOKEN}`, onBeforeScan } });
-    await update({ handlers, deepLinks: { url: `cashu:${TOKEN}`, onBeforeScan } });
+    const url = `cashu:${TOKEN}`;
+    await mount({ handlers, deepLinks: { url, onBeforeScan } });
+    await update({ handlers, deepLinks: { url, onBeforeScan } });
+    await update({ handlers, deepLinks: { url, onBeforeScan } });
 
     expect(onBeforeScan).toHaveBeenCalledTimes(1);
     expect(received).toHaveLength(1);

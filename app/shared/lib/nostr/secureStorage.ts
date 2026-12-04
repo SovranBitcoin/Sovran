@@ -149,30 +149,28 @@ async function secureDelete(key: string, op: string): Promise<boolean> {
 // same baseline and lose entries on the round-trip through SecureStore.
 let keyIndexQueue: Promise<void> = Promise.resolve();
 
-async function readKeyIndex(strict = false): Promise<string[]> {
-  const raw = strict
-    ? await readSensitiveValue(STORAGE_KEYS.KEY_INDEX)
-    : await secureGet(STORAGE_KEYS.KEY_INDEX, 'index_read');
-  if (!raw) return [];
+/** The saved list of key names, or null when it is not one. */
+function parseKeyIndex(raw: string): string[] | null {
   try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      if (strict && parsed.some((key) => typeof key !== 'string'))
-        throw new Error('Invalid secure key index');
-      return parsed.filter((k): k is string => typeof k === 'string');
-    }
-    if (strict) throw new Error('Invalid secure key index');
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.every((key) => typeof key === 'string') ? parsed : null;
   } catch {
-    if (strict) throw new Error('Secure key index is unreadable');
-    // Corrupt index — start fresh. Callers still supply their own key list,
-    // so the worst case is one cycle of stale residuals.
+    return null;
   }
-  return [];
+}
+
+/** Throws when the keychain does not answer, and when the list reads but is not one. */
+async function readKeyIndex(): Promise<string[]> {
+  const raw = await readSensitiveValue(STORAGE_KEYS.KEY_INDEX);
+  if (raw === null) return [];
+  const index = parseKeyIndex(raw);
+  if (!index) throw new Error('Secure key index is unreadable');
+  return index;
 }
 
 async function rememberKey(key: string): Promise<void> {
   const next = keyIndexQueue.then(async () => {
-    const existing = await readKeyIndex(true);
+    const existing = await readKeyIndex();
     if (existing.includes(key)) return;
     existing.push(key);
     await SecureStore.setItemAsync(
@@ -545,15 +543,57 @@ export async function clearAllSecureData(
   profilePubkeys: readonly string[] = []
 ): Promise<boolean> {
   const clear = await prepareSecureDataReset(accountIndexes, importedPubkeys, profilePubkeys);
+  if (clear === 'damaged') throw new Error('A saved secure record is damaged');
   return clear();
 }
 
-/** Read every deletion manifest before the caller destroys any wallet database. */
+/** A vault's chunk counts, or null when its manifest reads but does not parse. */
+function parseVaultManifest(raw: string): readonly [number, number] | null {
+  try {
+    return SecureVaultManifest.parse(JSON.parse(raw)).slots;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The chunks of a vault whose manifest cannot say how many there are: each
+ * slot from 0 up to the first one missing. A vault writes its chunks in that
+ * order, and `clear` below deletes them from the end, so the run is unbroken.
+ */
+async function probeVaultChunks(manifestKey: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const slot of [0, 1]) {
+    // No further than a manifest could count.
+    for (let index = 0; index < 100_000; index++) {
+      const key = secureVaultChunkKey(manifestKey, slot, index);
+      if ((await readSensitiveValue(key)) === null) break;
+      found.push(key);
+    }
+  }
+  return found;
+}
+
+/**
+ * Read every deletion manifest before the caller destroys any wallet database.
+ *
+ * `'damaged'` when the key list or a vault manifest reads but does not parse:
+ * nothing can then prove what else is saved, and nothing is deleted. A
+ * keychain that does not answer throws instead; that passes, and a retry is
+ * the answer to it.
+ *
+ * `pastDamage` is the person's second confirmation after that refusal. A
+ * damaged list then gives up whatever key names are still legible in it, with
+ * every vault these profiles could have (`vaultNames`), and a damaged manifest
+ * has its chunks probed. A key only the damaged record named stays behind, and
+ * the screen that asks has to say so (ADR 0020).
+ */
 export async function prepareSecureDataReset(
   accountIndexes: number[],
   importedPubkeys: string[] = [],
-  profilePubkeys: readonly string[] = []
-): Promise<() => Promise<boolean>> {
+  profilePubkeys: readonly string[] = [],
+  pastDamage?: { vaultNames: readonly string[] }
+): Promise<(() => Promise<boolean>) | 'damaged'> {
   await keyIndexQueue;
   const callerKeys: string[] = [
     STORAGE_KEYS.USER_MNEMONIC,
@@ -578,25 +618,48 @@ export async function prepareSecureDataReset(
 
   // Union with the bookkeeping index so orphaned keys (drift between
   // profileStore and SecureStore) get deleted alongside the caller-supplied
-  // list. Belt-and-braces: if the index is empty (older install) the caller
+  // list. Belt-and-braces: if the index is absent (older install) the caller
   // list still wipes the well-known keys.
-  const indexed = await readKeyIndex(true);
+  const rawIndex = await readSensitiveValue(STORAGE_KEYS.KEY_INDEX);
+  let indexed = rawIndex === null ? [] : parseKeyIndex(rawIndex);
+  if (!indexed) {
+    if (!pastDamage) return 'damaged';
+    indexed = [
+      ...Array.from(rawIndex!.matchAll(/"([A-Za-z0-9._-]+)"/g), (match) => match[1]),
+      ...profilePubkeys
+        .filter(isNostrPubkeyHex)
+        .flatMap((pubkey) =>
+          pastDamage.vaultNames.map((name) => secureVaultManifestKey(pubkey, name))
+        ),
+    ];
+  }
   const allKeys = Array.from(new Set([...callerKeys, ...indexed]));
 
   const chunkKeys: string[] = [];
+  const probedChunkKeys: string[] = [];
   for (const key of allKeys) {
     if (!key.startsWith('routstr_v1_') || !key.endsWith('_manifest')) continue;
     const raw = await readSensitiveValue(key);
     if (raw === null) continue;
-    const manifest = SecureVaultManifest.parse(JSON.parse(raw));
-    for (let slot = 0; slot < manifest.slots.length; slot++) {
-      for (let index = 0; index < manifest.slots[slot]; index++) {
+    const slots = parseVaultManifest(raw);
+    if (!slots) {
+      if (!pastDamage) return 'damaged';
+      probedChunkKeys.push(...(await probeVaultChunks(key)));
+      continue;
+    }
+    for (let slot = 0; slot < slots.length; slot++) {
+      for (let index = 0; index < slots[slot]; index++) {
         chunkKeys.push(secureVaultChunkKey(key, slot, index));
       }
     }
   }
 
   return async () => {
+    // Last first and one at a time: a deletion that fails leaves a run the
+    // next probe finds whole.
+    for (const key of probedChunkKeys.reverse()) {
+      if (!(await secureDelete(key, 'clear_recovery_chunk'))) return false;
+    }
     // Keep manifests until all their chunks are gone, so a failed wipe is retryable.
     const chunks = await Promise.all(
       chunkKeys.map((key) => secureDelete(key, 'clear_recovery_chunk'))
@@ -859,7 +922,7 @@ export async function prepareProfileSecureRemoval(
   assertAccountIndex(accountIndex);
   assertPubkeyHex(pubkey);
   await keyIndexQueue;
-  const indexed = await readKeyIndex(true);
+  const indexed = await readKeyIndex();
   const keys = new Set([
     derivedKeysKey(accountIndex),
     cashuMnemonicKey(accountIndex),
@@ -900,8 +963,14 @@ export async function prepareProfileSecureRemoval(
       )
         throw new Error('Corrupt account recovery record');
       // Retained alternate generations may also contain bearer proofs. Never guess spentness.
-      if (value !== '' && !empty(JSON.parse(value)))
+      if (value !== '') {
+        try {
+          if (empty(JSON.parse(value))) continue;
+        } catch {
+          // A damaged migration archive may contain credentials. Suppress parser excerpts.
+        }
         throw new Error('Account recovery requires review');
+      }
     }
     keys.add(key);
   }

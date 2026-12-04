@@ -343,4 +343,27 @@ describe('logger redaction safety (audit 56.json F-001 / F-008 / F-012)', () => 
     expect(summary).toBeDefined();
     expect(summary?.params?._suppressed).toBe(3);
   });
+
+  it('a dedup summary keeps the level and context of the entry it repeats', () => {
+    const root = createLogger({
+      level: 'debug',
+      async: false,
+      transports: [],
+      pretty: false,
+      dedupWindowMs: 1000,
+    });
+    const cashu = root.child({ module: 'cashu' });
+    const nostr = root.child({ module: 'nostr' });
+    cashu.debug('evt');
+    cashu.debug('evt');
+    // A warn skips dedup, so it must not become the repeated entry.
+    nostr.warn('other.warning');
+    cashu.debug('different.event');
+    const summary = root
+      .getRecentLogs()
+      .find((e) => e.event === 'evt' && e.params?._suppressed !== undefined);
+    expect(summary?.level).toBe('debug');
+    expect(summary?.ctx?.module).toBe('cashu');
+    expect(summary?.params?._suppressed).toBe(1);
+  });
 });

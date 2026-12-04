@@ -7354,6 +7354,14 @@ exports[`persisted schema drift swap-transactions-store schema matches the golde
                 "maxLength": 512,
                 "type": "string",
               },
+              "trustedForRun": {
+                "items": {
+                  "maxLength": 2048,
+                  "type": "string",
+                },
+                "maxItems": 64,
+                "type": "array",
+              },
               "unit": {
                 "maxLength": 16,
                 "type": "string",
@@ -7540,6 +7548,14 @@ exports[`persisted schema drift swap-transactions-store schema matches the golde
                 "maxLength": 512,
                 "type": "string",
               },
+              "trustedForRun": {
+                "items": {
+                  "maxLength": 2048,
+                  "type": "string",
+                },
+                "maxItems": 64,
+                "type": "array",
+              },
               "unit": {
                 "maxLength": 16,
                 "type": "string",
@@ -7680,8 +7696,16 @@ exports[`persisted schema drift transaction-annotation-store schema matches the 
         "annotations": {
           "additionalProperties": {
             "additionalProperties": {
-              "maxLength": 16384,
-              "type": "string",
+              "anyOf": [
+                {
+                  "maxLength": 16384,
+                  "type": "string",
+                },
+                {
+                  "pattern": "^cashu[AB]",
+                  "type": "string",
+                },
+              ],
             },
             "propertyNames": {
               "maxLength": 64,
@@ -7695,12 +7719,28 @@ exports[`persisted schema drift transaction-annotation-store schema matches the 
           },
           "tolerantKey": {
             "input": {
-              "maxLength": 256,
-              "type": "string",
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string",
+                },
+                {
+                  "pattern": "^raw:cashu[AB]",
+                  "type": "string",
+                },
+              ],
             },
             "output": {
-              "maxLength": 256,
-              "type": "string",
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string",
+                },
+                {
+                  "pattern": "^raw:cashu[AB]",
+                  "type": "string",
+                },
+              ],
             },
           },
           "type": "object",

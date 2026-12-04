@@ -4,8 +4,9 @@
  * Characterization of `createPubkeyScopedCache`, the two-tier cache behind the
  * decrypted NIP-17 and NIP-04 message caches: what a hydrate adopts, when
  * entries reach storage, which entries an overflow evicts, what a failed save
- * does, and how account removal waits for saves in flight. The real factory
- * runs against an in-memory AsyncStorage; timers are faked.
+ * does, how account removal waits for saves in flight, and that ecash anyone
+ * could spend never reaches storage. The real factory runs against an
+ * in-memory AsyncStorage; timers are faked.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -15,6 +16,7 @@ import {
   removePlaintextCaches,
 } from '@/shared/lib/cache/createPubkeyScopedCache';
 import type { Logger } from '@/shared/lib/logger';
+import { accountHolders } from '@/shared/lib/account/accountRegistry';
 
 const mockDisk = new Map<string, string>();
 
@@ -46,6 +48,7 @@ function makeCache(extra: { maxEntries?: number; maxNegEntries?: number; neg?: b
   });
   return {
     cache,
+    holder: () => accountHolders.find((h) => h.name === `plaintext-cache:${prefix}`)!,
     key: (scope: string) => `${prefix}:${scope}`,
     negKey: (scope: string) => `${prefix}-neg:${scope}`,
   };
@@ -56,10 +59,12 @@ const onDisk = (key: string) => JSON.parse(mockDisk.get(key) ?? 'null');
 beforeEach(() => {
   jest.useFakeTimers({ now: 1_000_000 });
   mockDisk.clear();
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async (key) => mockDisk.get(key) ?? null);
   jest
     .mocked(AsyncStorage.setItem)
     .mockImplementation(async (key, value) => void mockDisk.set(key, value));
   jest.mocked(AsyncStorage.setItem).mockClear();
+  jest.mocked(AsyncStorage.removeItem).mockImplementation(async (key) => void mockDisk.delete(key));
 });
 
 afterEach(() => {
@@ -138,6 +143,48 @@ test('a second hydrate of a loaded scope does not read storage again', async () 
   expect(jest.mocked(AsyncStorage.getItem).mock.calls.length).toBe(reads);
 });
 
+test('a put on a scope nobody loaded is saved together with what was already there', async () => {
+  const { cache, key } = makeCache();
+  const saved = { old: { value: 'saved earlier', cachedAt: 5 } };
+  mockDisk.set(key(ALICE), JSON.stringify(saved));
+  cache.put(ALICE, 'new', 'just decrypted');
+
+  await jest.advanceTimersByTimeAsync(1000);
+
+  expect(onDisk(key(ALICE))).toEqual({
+    ...saved,
+    new: { value: 'just decrypted', cachedAt: 1_000_000 },
+  });
+});
+
+test('a save never writes over a saved blob that could not be read', async () => {
+  const { cache, key } = makeCache();
+  const saved = { old: { value: 'saved earlier', cachedAt: 5 } };
+  mockDisk.set(key(ALICE), JSON.stringify(saved));
+  let busy = true;
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async (k) => {
+    if (busy && k === key(ALICE)) throw new Error('storage busy');
+    return mockDisk.get(k) ?? null;
+  });
+
+  await cache.hydrate(ALICE);
+  cache.put(ALICE, 'first', 'one');
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(cache.get(ALICE, 'first')).toBe('one');
+  expect(onDisk(key(ALICE))).toEqual(saved);
+
+  // The next save reads again; once that works, old and new are saved together.
+  busy = false;
+  cache.put(ALICE, 'second', 'two');
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(cache.get(ALICE, 'old')).toBe('saved earlier');
+  expect(onDisk(key(ALICE))).toEqual({
+    ...saved,
+    first: { value: 'one', cachedAt: 1_000_000 },
+    second: { value: 'two', cachedAt: 1_001_000 },
+  });
+});
+
 test('going one over the cap evicts the oldest tenth of the cap', async () => {
   const { cache } = makeCache({ maxEntries: 20 });
   for (let i = 0; i < 20; i += 1) {
@@ -203,6 +250,21 @@ test('without a negative prefix failed keys are never remembered', () => {
   expect(cache.isKnownFailed(ALICE, 'bad')).toBe(false);
 });
 
+test('a switch saves what was decrypted in the last debounce window before dropping it', async () => {
+  const { cache, holder, key, negKey } = makeCache();
+  cache.put(ALICE, 'event-1', 'just decrypted');
+  cache.markFailed(ALICE, 'bad-1');
+
+  await holder().dispose();
+
+  expect(onDisk(key(ALICE))).toEqual({
+    'event-1': { value: 'just decrypted', cachedAt: 1_000_000 },
+  });
+  expect(onDisk(negKey(ALICE))).toEqual({ 'bad-1': 1_000_000 });
+  expect(holder().inspect!()).toBe(true);
+  expect(cache.get(ALICE, 'event-1')).toBeUndefined();
+});
+
 test('clear empties memory, cancels the pending save and removes both blobs', async () => {
   const { cache, key, negKey } = makeCache();
   mockDisk.set(key(ALICE), JSON.stringify({ old: { value: 'x', cachedAt: 1 } }));
@@ -250,4 +312,98 @@ test('removing an account waits for a save in flight, then deletes only that acc
   expect(mockDisk.has(negKey(ALICE))).toBe(false);
   expect(onDisk(key(BOB))).toEqual({ 'event-b': { value: 'bob', cachedAt: 1_000_000 } });
   expect(cache.get(ALICE, 'event-a')).toBeUndefined();
+});
+
+const TOKEN = 'cashuBo2F0gaJhaUgA1234567890abcdef';
+
+test.each([
+  ['a message that is a token', TOKEN],
+  ['a token inside a sentence', `here you go: ${TOKEN} enjoy`],
+  ['a token glued to the word before it', `tok_${TOKEN}`],
+  ['a token whose prefix changed case', `CASHUB${TOKEN.slice(6)}`],
+  ['an older cashuA token', 'cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8v'],
+  ['a payment-request reply carrying proofs', '{"id":"1","mint":"https://m","proofs":[]}'],
+  // JSON may spell any character as an escape; a reader that parses it sees the plain word.
+  ['a reply whose proofs key is spelled with an escape', '{"mint":"https://m","pr\\u006fofs":[]}'],
+  ['a token spelled with an escape inside JSON', `{"memo":"cashu\\u0042${TOKEN.slice(6)}"}`],
+  [
+    'a reply carried as a string inside JSON',
+    '{"data":"{\\"mint\\":\\"https://m\\",\\"proofs\\":[]}"}',
+  ],
+  [
+    'JSON nested too deep to look through',
+    `${'['.repeat(100_000)}{"pr\\u006fofs":[]}${']'.repeat(100_000)}`,
+  ],
+])('%s stays in memory and is never saved', async (_name, message) => {
+  const { cache, key } = makeCache();
+  cache.put(ALICE, 'plain', 'see you at noon');
+  cache.put(ALICE, 'money', message);
+
+  await jest.advanceTimersByTimeAsync(1000);
+
+  expect(cache.get(ALICE, 'money')).toBe(message);
+  expect(Object.keys(onDisk(key(ALICE)))).toEqual(['plain']);
+  expect([...mockDisk.values()].join()).not.toContain(message);
+});
+
+test('a token anywhere inside a saved object keeps the whole entry off storage', async () => {
+  prefixCount += 1;
+  const prefix = `test-cache-${prefixCount}`;
+  const cache = createPubkeyScopedCache<{ content: string; tags: string[][] }>({
+    storagePrefix: prefix,
+    log: log as unknown as Logger,
+    validate: (value: unknown): value is { content: string; tags: string[][] } => !!value,
+  });
+  cache.put(ALICE, 'tagged', {
+    content: 'thanks',
+    tags: [
+      ['p', BOB],
+      ['token', TOKEN],
+    ],
+  });
+  cache.put(ALICE, 'plain', { content: 'thanks', tags: [['p', BOB]] });
+
+  await jest.advanceTimersByTimeAsync(1000);
+
+  expect(Object.keys(onDisk(`${prefix}:${ALICE}`))).toEqual(['plain']);
+});
+
+test('hydrate does not adopt a saved entry that holds a token', async () => {
+  const { cache, key } = makeCache();
+  mockDisk.set(
+    key(ALICE),
+    JSON.stringify({
+      plain: { value: 'hello', cachedAt: 5 },
+      money: { value: TOKEN, cachedAt: 5 },
+    })
+  );
+  await cache.hydrate(ALICE);
+
+  expect(cache.get(ALICE, 'plain')).toBe('hello');
+  expect(cache.get(ALICE, 'money')).toBeUndefined();
+
+  // The copy an earlier release saved is not erased on load. It goes with the
+  // next save, which the message itself causes when it is decrypted again.
+  expect(mockDisk.get(key(ALICE))).toContain(TOKEN);
+  cache.put(ALICE, 'money', TOKEN);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(mockDisk.get(key(ALICE))).not.toContain(TOKEN);
+  expect(Object.keys(onDisk(key(ALICE)))).toEqual(['plain']);
+});
+
+test('removing an account still clears the other caches when one of them fails', async () => {
+  const first = makeCache();
+  const second = makeCache();
+  mockDisk.set(first.key(ALICE), JSON.stringify({ a: { value: 'first', cachedAt: 1 } }));
+  mockDisk.set(second.key(ALICE), JSON.stringify({ b: { value: 'second', cachedAt: 1 } }));
+  jest.mocked(AsyncStorage.removeItem).mockImplementation(async (k) => {
+    if (k === first.key(ALICE)) throw new Error('storage busy');
+    mockDisk.delete(k);
+  });
+
+  await expect(removePlaintextCaches(ALICE)).rejects.toThrow('storage busy');
+
+  expect(mockDisk.has(second.key(ALICE))).toBe(false);
+  // The failure is reported, so account removal stops and a retry clears the rest.
+  expect(mockDisk.has(first.key(ALICE))).toBe(true);
 });

@@ -83,6 +83,9 @@ export function isQuoteExpiryElapsed(
 type Flights = Map<string, Promise<ReusableMintQuote>>;
 let inFlight = new WeakMap<Manager, Flights>();
 
+/** The flights that are rotations, so a second rotation can join the first. */
+const rotations = new WeakSet<Promise<ReusableMintQuote>>();
+
 function flightsFor(manager: Manager): Flights {
   let flights = inFlight.get(manager);
   if (!flights) {
@@ -165,11 +168,16 @@ export async function rotateReusableMintQuote(
 ): Promise<ReusableMintQuote> {
   const key = reusableQuoteKey(input);
   // Let any in-flight ensure settle first so its callers keep a consistent
-  // quote, then rotate — the rotation task owns the slot afterwards.
-  const pending = flightsFor(manager).get(key);
-  if (pending) await pending.catch(() => undefined);
-  // Looked up after the wait: a dispose in between replaces the map.
-  const flights = flightsFor(manager);
+  // quote, then rotate — the rotation task owns the slot afterwards. The slot
+  // is read again after every wait (a dispose in between replaces the map): a
+  // rotation that started meanwhile is the fresh quote this caller wants, and
+  // a second create would leave the slot and the identity store disagreeing.
+  let flights = flightsFor(manager);
+  for (let pending = flights.get(key); pending; pending = flights.get(key)) {
+    if (rotations.has(pending)) return pending;
+    await pending.catch(() => undefined);
+    flights = flightsFor(manager);
+  }
 
   const unit = input.unit.trim().toLowerCase();
   const task = (async () => {
@@ -189,6 +197,7 @@ export async function rotateReusableMintQuote(
     });
     return created;
   })();
+  rotations.add(task);
   flights.set(key, task);
   try {
     return await task;

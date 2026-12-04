@@ -30,6 +30,14 @@ describe('socialGraphFromEvents — relay floor parse', () => {
     ]);
   });
 
+  test('a pubkey listed twice is one follow, and one mute', () => {
+    const contacts = signed(me, 3, '', 200, [['p', F1], ['p', F2], ['p', F1]]);
+    const mutes = signed(me, 10_000, '', 200, [['p', M1], ['p', M1]]);
+    const graph = socialGraphFromEvents(ME, [contacts, mutes]);
+    expect(graph.follows).toEqual([F1, F2]);
+    expect(graph.mutes).toEqual([M1]);
+  });
+
   test('a newer kind-3 replaces an older one (LWW)', () => {
     const older = { id: '9'.repeat(64), pubkey: ME, kind: 3, content: '', tags: [['p', F1]] as string[][], created_at: 100 };
     const graph = socialGraphFromEvents(ME, [older, CONTACTS]);

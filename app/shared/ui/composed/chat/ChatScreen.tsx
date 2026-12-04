@@ -131,7 +131,7 @@ export function ChatScreen({
   //     keyboard-height blur band that persists after dismissal. Giving
   //     the wrapper a solid backing matches the AiChatScreen condition.
   //
-  // `keyboardHeight.value` is negative when the keyboard is shown (RNKC
+  // `keyboardHeight` is negative when the keyboard is shown (RNKC
   // convention: negative = up). The composer is handled by
   // `KeyboardStickyView`, so this style only drives the list lift.
   //
@@ -144,7 +144,7 @@ export function ChatScreen({
   // little perf (re-layout per frame) but chat content is light.
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const listKeyboardLiftStyle = useAnimatedStyle(() => ({
-    top: keyboardHeight.value,
+    top: keyboardHeight.get(),
   }));
 
   const groupingMap = useMessageGrouping(messages);
@@ -160,10 +160,13 @@ export function ChatScreen({
     const text = draft.trim();
     if (!text) return;
     setDraft('');
-    void dispatchSend(text).catch(() => {
-      // Errors already logged by dispatchSend; consumer's onSend is
-      // expected to surface user-visible feedback (popups/banners).
-    });
+    // A send dropped (another is still in flight) or rejected gives the text
+    // back, unless the person has already started typing something new.
+    // Errors are already logged by dispatchSend.
+    const restore = () => setDraft((current) => current || draft);
+    void dispatchSend(text).then((sent) => {
+      if (!sent) restore();
+    }, restore);
   }, [draft, dispatchSend]);
 
   const renderItem = useCallback(

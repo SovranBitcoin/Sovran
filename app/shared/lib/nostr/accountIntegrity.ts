@@ -89,13 +89,27 @@ export function useIntegrityFailures(): readonly AccountIntegrityResult[] {
  * true once the JS stretch made it; a native one is trusted until it disagrees.
  */
 let root: { phrase: string; seed: Uint8Array; byReference: boolean } | null = null;
+/** Bumped by the account reset, so a stretch it overtook is not cached again. */
+let rootGeneration = 0;
 
-async function rootSeedOf(phrase: string, byReference: boolean): Promise<Uint8Array> {
-  if (root?.phrase === phrase && (root.byReference || !byReference)) return root.seed;
+/**
+ * A copy: the account reset zeroes the cached seed, and a check may still be
+ * using it. `generation` is taken when the check starts, before its first
+ * await, so no stretch of a check the reset overtook is cached again.
+ */
+async function rootSeedOf(
+  phrase: string,
+  byReference: boolean,
+  generation: number
+): Promise<{ seed: Uint8Array; byReference: boolean }> {
+  if (root?.phrase === phrase && (root.byReference || !byReference)) {
+    return { seed: root.seed.slice(), byReference: root.byReference };
+  }
   const native = byReference ? null : await stretchPhraseNative(phrase);
   // No native stretch: one pause on the JS thread, once per launch.
-  root = { phrase, seed: native ?? stretchPhraseJs(phrase), byReference: !native };
-  return root.seed;
+  const seed = native ?? stretchPhraseJs(phrase);
+  if (generation === rootGeneration) root = { phrase, seed, byReference: !native };
+  return { seed: seed.slice(), byReference: !native };
 }
 
 registerAccountScoped(
@@ -105,6 +119,7 @@ registerAccountScoped(
     publishFailures();
     root?.seed.fill(0);
     root = null;
+    rootGeneration += 1;
   },
   () => failures.size === 0 && root === null
 );
@@ -135,6 +150,7 @@ export async function verifyStoredAccount(
   row: IntegrityRow,
   options: VerifyOptions
 ): Promise<AccountIntegrityResult | null> {
+  const generation = rootGeneration;
   const phrase = options.phrase ?? (await retrieveMnemonic());
   if (!phrase) return null;
   const stored =
@@ -147,8 +163,12 @@ export async function verifyStoredAccount(
 
   let usedNative = false;
   const run = async (byReference: boolean) => {
-    const rootSeed = await rootSeedOf(phrase, byReference);
-    usedNative ||= !root?.byReference;
+    const { seed: rootSeed, byReference: rootByReference } = await rootSeedOf(
+      phrase,
+      byReference,
+      generation
+    );
+    usedNative ||= !rootByReference;
     let expectedWalletSeed: Uint8Array | null = null;
     let walletPhrase: string | null = null;
     try {
@@ -183,17 +203,27 @@ export async function verifyStoredAccount(
  * Whether the phrase derives `pubkey` at `accountIndex`: asked before a row
  * labelled imported is treated as derived, and before a new derived row is saved.
  */
-export async function phraseDerivesAccount(
+export function phraseDerivesAccount(
   phrase: string,
   accountIndex: number,
   pubkey: string
 ): Promise<boolean> {
+  return derivesAccount(phrase, accountIndex, pubkey, rootGeneration);
+}
+
+async function derivesAccount(
+  phrase: string,
+  accountIndex: number,
+  pubkey: string,
+  generation: number
+): Promise<boolean> {
   try {
-    if (phraseDerivesPubkey(await rootSeedOf(phrase, false), accountIndex, pubkey)) return true;
+    const first = await rootSeedOf(phrase, false, generation);
+    if (phraseDerivesPubkey(first.seed, accountIndex, pubkey)) return true;
     // A no from the native stretch is confirmed, as a mismatch is.
     return (
-      !root?.byReference &&
-      phraseDerivesPubkey(await rootSeedOf(phrase, true), accountIndex, pubkey)
+      !first.byReference &&
+      phraseDerivesPubkey((await rootSeedOf(phrase, true, generation)).seed, accountIndex, pubkey)
     );
   } catch {
     return false;
@@ -205,8 +235,9 @@ export async function storedPhraseDerivesAccount(
   accountIndex: number,
   pubkey: string
 ): Promise<boolean> {
+  const generation = rootGeneration;
   const phrase = await retrieveMnemonic();
-  return !!phrase && phraseDerivesAccount(phrase, accountIndex, pubkey);
+  return !!phrase && derivesAccount(phrase, accountIndex, pubkey, generation);
 }
 
 /**

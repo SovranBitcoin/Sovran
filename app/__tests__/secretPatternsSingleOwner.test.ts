@@ -53,6 +53,26 @@ describe('secret patterns — one owner, union of the old copies', () => {
     jest.restoreAllMocks();
   });
 
+  // A proof secret or private key: Coco's proof-state errors quote the secret.
+  // The storage dump keeps 64-hex runs (stored pubkeys and event ids).
+  it('logger and coco logger redact an embedded 64-hex run', () => {
+    const hex = 'ab'.repeat(32);
+    expect(redactKnownSecretSubstrings(`failed for ${hex} at mint`)).toBe(
+      'failed for <REDACTED:hex32> at mint'
+    );
+    const info = jest.spyOn(cashuLog, 'info').mockImplementation(() => {});
+    jest.spyOn(cashuLog, 'isLevelEnabled').mockReturnValue(true);
+    new CocoCoreLogger('test').info(`Proof with secret not found: ${hex}`, {
+      note: `failed for ${hex} at mint`,
+    });
+    expect(info).toHaveBeenCalledWith('coco.test.proof_with_secret_not_found_redactedhex32', {
+      note: 'failed for <REDACTED:hex32> at mint',
+    });
+    jest.restoreAllMocks();
+    const out = redactStorageDump({ store: { note: `followed ${hex}` } });
+    expect((out.store as { note: string }).note).toBe(`followed ${hex}`);
+  });
+
   it('classifies whole-string secrets the coco logger used to classify itself', () => {
     expect(secretStringKind(NSEC)).toBe('nsec');
     expect(secretStringKind(CASHU_TOKEN)).toBe('cashu_token');

@@ -22,6 +22,8 @@ const MIN_WALLPAPER_BYTES = 1024;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 let downloadSequence = 0;
 const activeDownloadFiles = new Set<string>();
+/** Wallpapers published since launch: the store may not have recorded them yet. */
+const publishedFiles = new Set<string>();
 const publishing = new Map<string, Promise<void>>();
 
 async function removeDownloadFile(uri: string): Promise<void> {
@@ -72,6 +74,9 @@ async function ensureWallpaperDir(): Promise<void> {
   }
 }
 
+/** A theme name usable as a file name in wallpapers/. */
+const SAFE_THEME_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
 /**
  * Download a wallpaper image from a URL and save it locally.
  * Returns the local file:// URI.
@@ -84,10 +89,13 @@ export async function downloadWallpaper(
   if (!url) {
     throw new Error(`No download URL for wallpaper "${themeName}"`);
   }
+  const localUri = getWallpaperUri(themeName);
+  if (!localUri) {
+    throw new Error(`Unsafe wallpaper theme name "${themeName}"`);
+  }
 
   await ensureWallpaperDir();
 
-  const localUri = getWallpaperUri(themeName);
   const stagingUri = `${WALLPAPER_DIR}.download-${Date.now()}-${++downloadSequence}.png`;
   activeDownloadFiles.add(stagingUri);
   let acceptingProgress = true;
@@ -136,6 +144,7 @@ export async function downloadWallpaper(
     }
 
     await publishWallpaper(stagingUri, localUri);
+    publishedFiles.add(localUri);
     activeDownloadFiles.delete(stagingUri);
     log.info('wallpaper.download.complete', { themeName, uri: localUri, status, bytes });
     return localUri;
@@ -184,15 +193,17 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  */
 export async function isWallpaperDownloaded(themeName: string): Promise<boolean> {
   const uri = getWallpaperUri(themeName);
+  if (!uri) return false;
   const info = await FileSystem.getInfoAsync(uri);
   return info.exists;
 }
 
 /**
- * Get the expected local URI for a wallpaper.
+ * Get the expected local URI for a wallpaper, or null for a name that is not
+ * a plain file name (no separators, no dot files): it never names a path.
  */
-export function getWallpaperUri(themeName: string): string {
-  return `${WALLPAPER_DIR}${themeName}.png`;
+export function getWallpaperUri(themeName: string): string | null {
+  return SAFE_THEME_NAME.test(themeName) ? `${WALLPAPER_DIR}${themeName}.png` : null;
 }
 
 /**
@@ -206,11 +217,20 @@ export async function cleanupOrphanedFiles(trackedThemeNames: Set<string>): Prom
 
   for (const file of files) {
     // Live staging files belong to native writers; failed restoration backups
-    // must remain available even after a restart.
-    if (activeDownloadFiles.has(`${WALLPAPER_DIR}${file}`) || file.endsWith('.backup')) continue;
+    // must remain available even after a restart; a file being published, or
+    // published since launch, may be one the store has not recorded yet.
+    const uri = `${WALLPAPER_DIR}${file}`;
+    if (
+      activeDownloadFiles.has(uri) ||
+      publishing.has(uri) ||
+      publishedFiles.has(uri) ||
+      file.endsWith('.backup')
+    ) {
+      continue;
+    }
     const themeName = file.replace(/\.[^.]+$/, '');
     if (!trackedThemeNames.has(themeName)) {
-      await FileSystem.deleteAsync(`${WALLPAPER_DIR}${file}`, { idempotent: true });
+      await FileSystem.deleteAsync(uri, { idempotent: true });
       cleaned.push(file);
     }
   }

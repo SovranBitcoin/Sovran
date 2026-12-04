@@ -1,6 +1,6 @@
 import type { HistoryEntry, SendHistoryEntry } from "@cashu/coco-core";
 
-import { getOnchainMelt } from "../annotations/selectors";
+import { getOnchainMelt, sendLockTakeBack } from "../annotations/selectors";
 import { isTerminalFailureState } from "./states";
 import {
   getHistoryEntryOnchainMeltAddress,
@@ -26,7 +26,7 @@ const CANCELLABLE_SEND_STATES = new Set(["pending", "prepared"]);
  * This is about MONEY, not about buttons: a locked send is still reserved even
  * though nobody can cancel it, so the balance breakdown must keep counting it.
  * `isCancellablePendingEcash` is the narrower question of whether an action can
- * be offered, and the two used to be the same predicate.
+ * be offered.
  */
 export function isReservedPendingEcash(
   entry: HistoryEntry,
@@ -35,10 +35,21 @@ export function isReservedPendingEcash(
   return entry.type === "send" && CANCELLABLE_SEND_STATES.has(state);
 }
 
+/**
+ * A reserved send whose take-back can be offered: the row's swipe and "cancel
+ * all". Not a send that left locked to its recipient, which Coco refuses to
+ * take back (`sendLockTakeBack`, the send's own screen's rule). One still
+ * `prepared` never left: its cancel is local, whatever the lock says.
+ */
 export function isCancellablePendingEcash(
   entry: HistoryEntry,
+  now: number = Date.now(),
 ): entry is SendHistoryEntry {
-  return isReservedPendingEcash(entry);
+  return (
+    isReservedPendingEcash(entry) &&
+    (String(entry.state) === "prepared" ||
+      sendLockTakeBack(entry, now) === "open")
+  );
 }
 
 /**
@@ -244,7 +255,7 @@ export function isPendingTransaction(
   // (e.g. a P2PK token accepted while the mint was unreachable). It is not
   // yet in spendable balance, so it belongs in the pending section.
   return (
-    isCancellablePendingEcash(historyEntry) ||
+    isReservedPendingEcash(historyEntry) ||
     (historyEntry.type === "receive" && isReceiveTokenPending(historyEntry))
   );
 }

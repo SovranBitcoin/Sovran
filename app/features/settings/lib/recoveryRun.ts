@@ -308,10 +308,6 @@ async function recover(
   const t0 = performance.now();
   let allMintUrls = knownMintUrls;
   const probeMintUrls: string[] = [];
-  // Probing calls addMint({ trusted: true }) on EVERY candidate, so the
-  // misses must be untrusted too — they are not in `allMintUrls`, so the
-  // discovered-but-empty cleanup below cannot see them.
-  const probeMissUrls: string[] = [];
 
   const manager = CocoManager.getInstance();
   // Pending mint operations are read before anything is restored: only those
@@ -344,7 +340,6 @@ async function recover(
         )
       );
       probeMintUrls.push(...hits.filter((url): url is string => url != null));
-      probeMissUrls.push(...slice.filter((url) => !hits.includes(url)));
       await yieldToEventLoop();
     }
     cashuLog.info('recovery.probe.done', {
@@ -641,19 +636,14 @@ async function recover(
 
   // Untrust discovered mints that returned no funds; one that timed out
   // may yet, and is left trusted until its late result decides it, and one
-  // whose balance could not be read may hold funds and is left trusted. `wallet.restore`
-  // calls `mintService.addMintByUrl(url, { trusted: true })` for every
-  // probed URL (see ../coco/packages/core/api/WalletApi.ts), which would
-  // otherwise leave attacker-supplied URLs from the audit API permanently
-  // in the trusted-mints set used by the routing surface.
-  const untrustUrls = [
-    ...new Set([
-      ...rows()
-        .filter((r) => r.isDiscovered && knownEmpty(r))
-        .map((r) => r.mint),
-      ...probeMissUrls,
-    ]),
-  ].filter((url) => !knownMintUrls.includes(url));
+  // whose balance could not be read may hold funds and is left trusted. The
+  // restore above trusts every discovered mint it walks (probing trusts
+  // none), which would otherwise leave attacker-supplied URLs from the audit
+  // API permanently in the trusted-mints set used by the routing surface.
+  const untrustUrls = rows()
+    .filter((r) => r.isDiscovered && knownEmpty(r))
+    .map((r) => r.mint)
+    .filter((url) => !knownMintUrls.includes(url));
   if (untrustUrls.length > 0) {
     dispatch({ type: 'labelled', label: `Tidying up ${untrustUrls.length} probed mints` });
     await Promise.all(
@@ -667,16 +657,16 @@ async function recover(
     });
   }
 
-  // Clean up stuck pending mint operations from before the restore.
-  // These were queued (typically by NPC sync) when the wallet's
-  // deterministic counter was out of sync with the mint, so their
-  // outputData was generated against a counter the mint had already
-  // signed. They will fail forever with `outputs already signed` and
-  // re-loop via the operation watcher. Dropping one is non-destructive only
-  // where the proofs were recovered above: so only an operation that was
-  // pending before the run, on a mint this run restored. The others (a mint
-  // that failed, timed out or was skipped, and anything that appeared during
-  // the run) are kept for the next run.
+  // Drop pending mint operations from before the restore that can never
+  // mint. They were queued (typically by NPC sync) while the wallet's
+  // deterministic counter was behind the mint, so their outputs are ones the
+  // mint had already signed, and it refuses them. Left alone, Coco finds
+  // those outputs among the restored proofs, marks the operation finished and
+  // never mints its invoice; dropped, the invoice is minted by a new operation.
+  // Only an operation that was pending before the run, on a mint this run
+  // restored, is offered to the seam, and the seam drops it only if one of its
+  // outputs is now a stored proof and it is not a rebalance swap's receiving
+  // side. Every other operation is kept: a healthy one mints as usual.
   try {
     const restored = new Set(
       rows()
@@ -684,29 +674,37 @@ async function recover(
         .map((r) => r.mint)
     );
     const pendingOps = await manager.ops.mint.listPending();
-    const stale = pendingOps.filter((op) => pendingBefore.has(op.id) && restored.has(op.mintUrl));
-    if (stale.length > 0) {
-      dispatch({ type: 'labelled', label: `Clearing ${stale.length} stale operations` });
+    const candidates = pendingOps.filter(
+      (op) => pendingBefore.has(op.id) && restored.has(op.mintUrl)
+    );
+    const dropped: string[] = [];
+    if (candidates.length > 0) {
+      dispatch({ type: 'labelled', label: 'Checking pending operations' });
       // Coco doesn't expose a public abandon API for pending operations,
-      // so go through the typed seam in shared/lib/cashu/managerInternals.
-      for (const op of stale) {
+      // so go through the typed seam in shared/lib/cashu/managerInternals,
+      // which decides and deletes in one transaction.
+      for (const op of candidates) {
         if (!isCurrentAccount()) return { kind: 'stopped' };
-        await trackRecoveryMutation(deleteMintOperation(manager, op.id)).catch((e) =>
-          cashuLog.warn('recovery.cleanup.delete_failed', {
-            operationId: op.id,
-            ...mintUrlLogFields(op.mintUrl),
-            error: redactError(e),
-          })
+        const wasDropped = await trackRecoveryMutation(deleteMintOperation(manager, op.id)).catch(
+          (e) => {
+            cashuLog.warn('recovery.cleanup.delete_failed', {
+              operationId: op.id,
+              ...mintUrlLogFields(op.mintUrl),
+              error: redactError(e),
+            });
+            return false;
+          }
         );
+        if (wasDropped) dropped.push(op.id);
       }
       cashuLog.info('recovery.cleanup.dropped_stuck_pending_ops', {
-        count: stale.length,
-        operationIds: stale.map((o) => o.id),
+        count: dropped.length,
+        operationIds: dropped,
       });
     }
-    if (stale.length < pendingOps.length) {
+    if (dropped.length < pendingOps.length) {
       cashuLog.info('recovery.cleanup.kept_pending_ops', {
-        count: pendingOps.length - stale.length,
+        count: pendingOps.length - dropped.length,
       });
     }
   } catch (cleanupErr) {

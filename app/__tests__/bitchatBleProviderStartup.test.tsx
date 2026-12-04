@@ -32,6 +32,12 @@ jest.mock('@/features/nearPay/hooks/useNutDropAutoRedeem', () => ({
   useNutDropAutoRedeem: jest.fn(),
 }));
 
+// Which token-only DMs the chat hides is covered by
+// bitchatTokenDmQueuedOrShown.test.tsx; its key and queue are out of scope here.
+jest.mock('@/shared/providers/NostrKeysProvider', () => ({
+  useNostrKeysContext: () => ({ keys: null }),
+}));
+jest.mock('@/features/nearPay/lib/nutDropDm', () => ({ readNutDropDm: () => null }));
 const mockAppendIncoming = jest.fn();
 const mockApplyDeliveryStatus = jest.fn();
 

@@ -3,29 +3,15 @@ import { useWallpaperStore } from '@/shared/stores/global/wallpaperStore';
 import { fetchWallpaperCatalog } from '@/shared/lib/apiClient';
 import { PUBLIC_KEYS } from '@/shared/lib/constants';
 import { isLikelyHttpUrl } from '@/shared/lib/url';
+import { isCompletePalette } from '@/shared/lib/downloadedThemeRegistry';
 import type { ThemePalette } from '@/themes';
 
 // The schema validates `palette` as a string-keyed record of hex colours; the
 // theme engine reads every shade, so an entry must carry all of them.
-const THEME_SHADES: Record<keyof ThemePalette, true> = {
-  0: true,
-  50: true,
-  100: true,
-  200: true,
-  300: true,
-  400: true,
-  500: true,
-  600: true,
-  700: true,
-  800: true,
-  900: true,
-  950: true,
-};
-
 function hasEveryShade<T extends { palette: Record<string, string> }>(
   wallpaper: T
 ): wallpaper is T & { palette: ThemePalette } {
-  return Object.keys(THEME_SHADES).every((shade) => Object.hasOwn(wallpaper.palette, shade));
+  return isCompletePalette(wallpaper.palette);
 }
 
 /**

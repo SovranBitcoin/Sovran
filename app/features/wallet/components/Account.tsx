@@ -112,7 +112,7 @@ export function Account({ minHeight }: AccountProps): React.ReactElement {
   const pagerKey = availableUnits.join('|');
   useEffect(() => {
     pagerPositionRef.current = pageIndexRef.current;
-    carouselX.value = pageIndexRef.current;
+    carouselX.set(pageIndexRef.current);
   }, [pagerKey, pageIndexRef]);
 
   const maxPageIndex = availableUnits.length - 1;
@@ -123,7 +123,7 @@ export function Account({ minHeight }: AccountProps): React.ReactElement {
         // Clamp iOS edge-bounce overshoot so layer 0 / layer N never fade
         // toward an empty backdrop.
         const x = event.position + event.offset;
-        carouselX.value = x < 0 ? 0 : x > maxPageIndex ? maxPageIndex : x;
+        carouselX.set(x < 0 ? 0 : x > maxPageIndex ? maxPageIndex : x);
       },
     },
     [maxPageIndex]
@@ -194,7 +194,7 @@ export function Account({ minHeight }: AccountProps): React.ReactElement {
       const position = pagerPositionRef.current;
       // Defensive snap: the final native scroll event should land exactly on
       // the page, but a truncated stream must not leave a hidden layer up.
-      carouselX.value = position;
+      carouselX.set(position);
       const nextUnit = availableUnits[position];
       if (!nextUnit || nextUnit === unit) return;
       walletLog.info('wallet.account.carousel_selected', { from: unit, to: nextUnit, position });

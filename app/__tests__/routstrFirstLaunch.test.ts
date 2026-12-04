@@ -170,6 +170,50 @@ describe('a new install', () => {
   });
 });
 
+describe('a reinstall that kept the keychain and nothing else', () => {
+  const issuers = (state: { legacyAccounts: Record<string, { nodeBaseUrl?: string | null }> }) =>
+    Object.entries(state.legacyAccounts).map(([key, account]) => account.nodeBaseUrl ?? key);
+
+  /** Save a key, then drop everything but the keychain, as an iOS reinstall does. */
+  async function reinstallHolding(state: Record<string, unknown>) {
+    const first = await coldStart();
+    await first.addAccountZero();
+    first.store.setState(state);
+    await settle();
+    mockAsync.clear();
+    const next = await coldStart();
+    await next.addAccountZero();
+    return next;
+  }
+
+  it('loads the key from the vault without filing it under the 0.1.3 default node', async () => {
+    const { store, problems } = await reinstallHolding({ apiKey: FUNDED_KEY });
+
+    expect(store.getState().apiKey).toBe(FUNDED_KEY);
+    // Which node issued it was in the plain copy. It is unknown, not guessed.
+    expect(issuers(store.getState())).toEqual(['unknown']);
+    expect(problems).toEqual([]);
+  });
+
+  it('keeps the key under the node its archive names, and adds no second node', async () => {
+    const { store, problems } = await reinstallHolding({
+      apiKey: FUNDED_KEY,
+      legacyAccounts: {
+        'https://node.example': {
+          apiKey: FUNDED_KEY,
+          nodeBaseUrl: 'https://node.example',
+          lastKnownBalanceMsats: 7,
+          archivedAt: 1,
+          reclaimedAt: null,
+        },
+      },
+    });
+
+    expect(issuers(store.getState())).toEqual(['https://node.example']);
+    expect(problems).toEqual([]);
+  });
+});
+
 describe('an install from before accounts existed', () => {
   beforeEach(() => {
     mockAsync.set('routstr-store', PRE_ACCOUNT_BLOB);

@@ -100,3 +100,22 @@ it('drops the splash on release only when this flow was holding it', async () =>
   await lock.release();
   expect(cancelResetStages).toHaveBeenCalledTimes(1);
 });
+
+it('a second release of an old lock leaves a newer flow’s lock and splash alone', async () => {
+  const cancelResetStages = jest.fn();
+  registerTransitionControls({ resetStages: jest.fn(), cancelResetStages });
+  const first = acquireTransition()!;
+  first.holdSplash();
+  await first.release();
+  cancelResetStages.mockClear();
+
+  const second = acquireTransition()!;
+  second.holdSplash();
+  await first.release();
+
+  expect(isTransitionInFlight()).toBe(true);
+  expect(acquireTransition()).toBeNull();
+  expect(cancelResetStages).not.toHaveBeenCalled();
+  await second.release();
+  expect(isTransitionInFlight()).toBe(false);
+});

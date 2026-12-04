@@ -27,6 +27,8 @@ import { popup } from '@/shared/lib/popup/popups/engine';
 jest.mock('@/shared/lib/popup/popups/engine', () => ({ popup: jest.fn() }));
 // The fixture palettes are empty; registering one is the wallpaper store's own concern.
 jest.mock('@/shared/lib/downloadedThemeRegistry', () => ({
+  canRegisterDownloadedTheme: jest.fn(() => true),
+  isThemeRegistered: jest.fn(() => true),
   registerDownloadedTheme: jest.fn(() => true),
   unregisterDownloadedTheme: jest.fn(),
 }));

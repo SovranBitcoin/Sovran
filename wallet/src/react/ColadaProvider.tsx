@@ -17,6 +17,7 @@ import React, {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -64,7 +65,12 @@ export type { ScreenActionsBridge } from "../screen-actions/types";
 const DEEP_LINK_HOST_MAX_LENGTH = 16384;
 
 export interface DeepLinkConfig {
-  /** Current deep link URL (reactive). E.g. from expo-linking's useURL(). */
+  /**
+   * The link to scan now (reactive), scanned once each time it is handed
+   * over. The host must not hand a new provider a link an earlier one
+   * scanned unless the person opened it again: expo-linking's `useURL()`
+   * does, reading the launch link again on every mount.
+   */
   url: string | null | undefined;
   /** Additional URI schemes to accept beyond 'cashu'. */
   customSchemes?: string[];
@@ -512,11 +518,19 @@ export function ColadaProvider({
   // dep list is honest instead of silenced.
   const deepLinksRef = useLatestRef(deepLinks);
 
+  // The link this provider was last handed, scanned or not.
+  const lastDeepLinkRef = useRef<string | null>(null);
+
   // Deep link processing
   useEffect(() => {
     const deepLinks = deepLinksRef.current;
     const url = deepLinks?.url;
     if (!url || !machine.scan) return;
+
+    // Handed back after the host withheld it (no keys yet), it is the same
+    // opening. Opened again, it follows another link here.
+    if (lastDeepLinkRef.current === url) return;
+    lastDeepLinkRef.current = url;
 
     // Extract scheme and host from scheme://host or scheme:host
     const match = url.match(/^([a-zA-Z][a-zA-Z0-9+\-.]*):(?:\/\/)?([^/?#]+)/);

@@ -76,7 +76,8 @@ export function useMintChangeRevisions(mintUrl: string | undefined) {
   const revisions = useMemo<MintChangeRevision[]>(() => {
     const entries = historyEntries(entry);
     if (entries.length === 0) return [];
-    // The current capability map names the unit a limit change leaves out.
+    // The capability map names the unit a limit change leaves out; each
+    // revision's own is walked back from this current one.
     const nuts = entry?.baseline?.nuts as NutsMap;
     return buildMintChangeListItems(entries, () => nuts)[0]?.revisions ?? [];
   }, [entry]);

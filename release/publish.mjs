@@ -1,7 +1,7 @@
 import { writeFileSync, chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { config, check, request, required, sha256, command, temporary, published, download } from './core.mjs';
+import { config, check, identifier, request, required, sha256, command, temporary, published, download } from './core.mjs';
 import { generatedApk, verifyApk } from './android.mjs';
 
 export async function githubRelease(ledger) {
@@ -11,7 +11,11 @@ export async function githubRelease(ledger) {
   const ref = await gh.optional(`git/ref/tags/${tag}`);
   if (ref) check(ref.object.type === 'commit' && ref.object.sha === state.sourceSha, 'Existing tag does not point to release SHA');
   let release = await gh.optional(`releases/tags/${tag}`);
-  if (!release) release = await gh.api('releases', { method: 'POST', body: { tag_name: tag, target_commitish: state.sourceSha, name: `Sovran ${state.version}`, draft: true, prerelease: false, body: `Sovran ${state.version}\n\nSource: ${state.sourceSha}\n\nStore availability is tracked separately at https://sovran.money/download.\n\nAPK SHA-256: ${state.apk.sha256}\nAndroid signing certificate SHA-256: ${state.apk.certificateSha256}` } });
+  // The tag lookup answers for a published release only. The draft a failed
+  // run left is in the list; without it every rerun would start another draft.
+  const drafts = release ? [] : (await gh.pages('releases')).filter((r) => r.draft && r.tag_name === tag && r.target_commitish === state.sourceSha);
+  check(drafts.length <= 1, 'Several draft GitHub releases for this tag; delete all but one');
+  release ??= drafts[0] ?? await gh.api('releases', { method: 'POST', body: { tag_name: tag, target_commitish: state.sourceSha, name: `Sovran ${state.version}`, draft: true, prerelease: false, body: `Sovran ${state.version}\n\nSource: ${state.sourceSha}\n\nStore availability is tracked separately at https://sovran.money/download.\n\nAPK SHA-256: ${state.apk.sha256}\nAndroid signing certificate SHA-256: ${state.apk.certificateSha256}` } });
   check(release.target_commitish === state.sourceSha && !release.prerelease, 'Existing GitHub release identity differs');
   const name = `sovran-${state.version}.apk`;
   const sums = Buffer.from(`${state.apk.sha256}  ${name}\n`);
@@ -20,8 +24,12 @@ export async function githubRelease(ledger) {
   for (const item of [{ name, digest: state.apk.sha256 }, { name: 'SHA256SUMS', digest: sha256(sums) }]) {
     const matches = assets.filter((a) => a.name === item.name);
     check(matches.length <= 1, 'Duplicate GitHub release assets');
-    if (matches.length) { check(matches[0].state === 'uploaded' && matches[0].digest === `sha256:${item.digest}`, 'Existing GitHub asset hash differs or upload is incomplete'); continue; }
+    // An upload that died leaves a stub that keeps its name taken. A draft is
+    // not public yet, so the stub is removed and the asset uploaded again.
+    const stub = release.draft && matches[0] && matches[0].state !== 'uploaded' ? matches[0] : null;
+    if (matches.length && !stub) { check(matches[0].state === 'uploaded' && matches[0].digest === `sha256:${item.digest}`, 'Existing GitHub asset hash differs or upload is incomplete'); continue; }
     check(release.draft, 'Published GitHub release is missing required asset');
+    if (stub) await gh.api(`releases/assets/${identifier(String(stub.id))}`, { method: 'DELETE' });
     const bytes = item.name === name ? (await generatedApk(state)).bytes : sums;
     await request(`https://uploads.github.com/repos/${config.repository}/releases/${release.id}/assets?name=${encodeURIComponent(item.name)}`, { hosts: ['uploads.github.com'], token: gh.token, method: 'POST', bytes, type: 'application/octet-stream' });
   }
@@ -93,6 +101,13 @@ export async function zapstoreRelease(ledger, { pool: createPool = (SimplePool) 
     const apkPath = path.join(dir, 'sovran.apk'); writeFileSync(apkPath, bytes, { mode: 0o600 });
     const currentApps = await query({ kinds: [32267], '#d': [config.bundleId] });
     const currentApp = currentApps.sort((a, b) => b.created_at - a.created_at)[0];
+    // The listing is one replaceable event: signing it from the defaults below
+    // erases its text and images. channels.zapstore carries over from the last
+    // release, so an empty answer then is a relay fault, not a first listing.
+    // Its absence proves nothing (the record can be lost or start late), so a
+    // first listing also needs zapstoreFirstListing set in config.json.
+    check(currentApp || !state.channels.zapstore, 'Zapstore relay returned no listing for an app already published there; retry before replacing it');
+    check(currentApp || config.zapstoreFirstListing === true, 'Zapstore relay returned no listing and a first listing is not allowed; retry, or allow it in config for an app never published there');
     const settings = { repository: `https://github.com/${config.repository}`, release_source: apkPath, pubkey: npub, name: 'Sovran', summary: 'Bitcoin and Nostr wallet', description: 'Sovran is a Bitcoin and Nostr wallet.', website: config.website, metadata_sources: [] };
     if (currentApp) {
       settings.description = currentApp.content;

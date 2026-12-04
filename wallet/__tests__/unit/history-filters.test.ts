@@ -227,4 +227,53 @@ describe("reserved vs cancellable pending sends", () => {
       isReservedPendingEcash(pendingSend),
     );
   });
+
+  // Locked to the recipient's key with no refund path: only they can spend it.
+  const lockedSecret = JSON.stringify([
+    "P2PK",
+    { nonce: "ab".repeat(16), data: `02${"11".repeat(32)}`, tags: [] },
+  ]);
+  const lockedSend = (state: string) =>
+    ({
+      type: "send",
+      state,
+      operationId: "op-locked",
+      token: { proofs: [{ secret: lockedSecret }] },
+    }) as never;
+
+  it("does not offer to cancel a locked send that has left, and still counts it", () => {
+    // Coco refuses to take it back, so a swipe or "Cancel pending" would be
+    // offering a failure. Its money is still gone and it is still pending.
+    expect(isCancellablePendingEcash(lockedSend("pending"))).toBe(false);
+    expect(isReservedPendingEcash(lockedSend("pending"))).toBe(true);
+    expect(bucketTransaction(lockedSend("pending"))).toBe("pending");
+  });
+
+  it("does not offer to cancel a locked send whose refund date has passed", () => {
+    // Its token says our key may spend it now, but Coco takes no locked send
+    // back (`canReclaim = false`), which the reclaim gate says for every lock.
+    const refundable = JSON.stringify([
+      "P2PK",
+      {
+        nonce: "ab".repeat(16),
+        data: `02${"11".repeat(32)}`,
+        tags: [
+          ["locktime", "1700000000"],
+          ["refund", `02${"22".repeat(32)}`],
+        ],
+      },
+    ]);
+    const send = {
+      type: "send",
+      state: "pending",
+      operationId: "op-refundable",
+      token: { proofs: [{ secret: refundable }] },
+    } as never;
+    expect(isCancellablePendingEcash(send, 1800000000000)).toBe(false);
+  });
+
+  it("still cancels a locked send that never left", () => {
+    // Nothing was swapped: the cancel is local and works whatever the lock says.
+    expect(isCancellablePendingEcash(lockedSend("prepared"))).toBe(true);
+  });
 });

@@ -646,6 +646,14 @@ export function shouldApplyEntryUpdate(
     // creq-based correlation (like the melt preview's meltQuoteId) is NOT
     // possible here: coco's send rows don't carry the request string, so
     // strict matching would drop the preview's own post-confirm updates.
+    // What can be told apart is a send made before this preview opened: that
+    // is another payment of the same size (an earlier token redeemed just
+    // now), since the preview's own Pay can only come after it.
+    const openedAt = getNumberField(currentEntry, "createdAt");
+    const madeAt = getNumberField(updatedEntry, "createdAt");
+    if (openedAt !== undefined && madeAt !== undefined && madeAt < openedAt) {
+      return false;
+    }
     const cm = getStringField(currentEntry, "mintUrl");
     const um = getStringField(updatedEntry, "mintUrl");
     const ca = getNumberField(currentEntry, "amount");
@@ -833,13 +841,14 @@ export function decorateEntry(
   }
 
   let p2pkPubkey: FormattedString | null = null;
-  const meta = raw.metadata as Record<string, string> | undefined;
-  if (meta?.p2pkPubkey) {
-    p2pkPubkey = new FormattedString(meta.p2pkPubkey, "middle", language);
-  } else if (token && (token as { proofs?: unknown[] }).proofs) {
-    const extracted = extractP2PKPubkey(
-      (token as { proofs: { secret: string }[] }).proofs,
-    );
+  // Saved data: read the lock only from fields of the shape it was written in.
+  const savedPubkey = (raw.metadata as Record<string, unknown> | undefined)
+    ?.p2pkPubkey;
+  const proofs = (token as { proofs?: unknown } | null | undefined)?.proofs;
+  if (typeof savedPubkey === "string" && savedPubkey) {
+    p2pkPubkey = new FormattedString(savedPubkey, "middle", language);
+  } else if (Array.isArray(proofs)) {
+    const extracted = extractP2PKPubkey(proofs as { secret: string }[]);
     if (extracted) {
       p2pkPubkey = new FormattedString(extracted, "middle", language);
     }
@@ -869,10 +878,15 @@ export function decorateEntry(
 
   let contact: { method: string; info: FormattedString }[] | undefined;
   if (Array.isArray(raw.contact)) {
-    contact = (raw.contact as { method: string; info: string }[]).map((c) => ({
-      method: c.method,
-      info: new FormattedString(c.info, "middle", language),
-    }));
+    // The mint's own NUT-06 data: an entry that is not a method and an info
+    // string is no contact.
+    contact = (raw.contact as unknown[]).flatMap((c) => {
+      if (typeof c !== "object" || c === null) return [];
+      const { method, info } = c as { method?: unknown; info?: unknown };
+      return typeof method === "string" && typeof info === "string"
+        ? [{ method, info: new FormattedString(info, "middle", language) }]
+        : [];
+    });
   }
 
   return {

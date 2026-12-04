@@ -17,6 +17,7 @@ const emptyLineup = () => {
 const mockMemory: Record<string, string> = {};
 
 jest.mock('@/shared/lib/routstr/securePersistence', () => ({
+  RoutstrCredentialConflictError: class extends Error {},
   createRoutstrPersistence: () =>
     jest.requireMock('@/shared/lib/cashu/profileScopedStorage').createProfileScopedStorage(),
 }));

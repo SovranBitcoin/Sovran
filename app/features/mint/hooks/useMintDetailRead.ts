@@ -229,9 +229,9 @@ export function useMintDetailRead(
         : 'empty';
 
   const retry = useCallback(() => {
-    if (identityError) retryMintInfoFetch();
+    if (identityError) retryMintInfoFetch(mintUrl);
     setAttempt((n) => n + 1);
-  }, [identityError]);
+  }, [identityError, mintUrl]);
 
   return {
     identity,

@@ -1,6 +1,5 @@
 import type { NostrClient } from 'nostr/client';
 import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
-import { verifyEvent } from 'nostr-tools/pure';
 import { facade, type NaggProfilesEnvelope } from 'nostr';
 import { activePubkey } from '@/shared/stores/global/profileStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
@@ -61,16 +60,16 @@ export async function refreshVertex(
       : `${input.kind}:${input.target ?? ''}`;
   const seen = attempted.get(scope) ?? new Set<string>();
   if (seen.has(key)) return null;
-  if (!budget.getState().reserve()) return null;
+  // Built before reserving so a request with no subject spends no credit.
+  const request = facade.buildVertexRequest(input);
+  if (!request || !budget.getState().reserve()) return null;
   seen.add(key);
   attempted.set(scope, seen);
-  const signed = await signVertexRequest(facade.buildVertexRequest(input), input.client);
+  const signed = await signVertexRequest(request, input.client);
   if (signed.isErr() || signed.value.pubkey !== owner || !stillCurrent()) return null;
 
   nostrLog.info('nostr.vertex.client_request', { kind: input.kind, reason: 'stale' });
-  const send: DirectVertexSender =
-    input.send ??
-    ((signedEvent, opts) => facade.sendDirectVertexRequest(signedEvent, { ...opts, verifyEvent }));
+  const send: DirectVertexSender = input.send ?? facade.sendDirectVertexRequest;
   const response = await send(signed.value, { signal: input.signal, timeoutMs: 15_000 });
   if (!response.ok) {
     if (response.reason === 'insufficient_credits' && budget.getState().block()) {

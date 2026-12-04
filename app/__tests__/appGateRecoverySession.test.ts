@@ -160,9 +160,25 @@ it('discards only the unused onboarding profile projection before replacing the 
   expect(useSettingsStore.persist.getOptions().storage!.setItem).toHaveBeenCalled();
 });
 
+it('refuses at a damaged key list or vault manifest, saying so, with databases and keys intact', async () => {
+  useProfileStore.setState({
+    activeAccountIndex: 0,
+    profiles: [{ accountIndex: 0, pubkey: 'a'.repeat(64), addedAt: 1 }],
+  });
+  jest.mocked(prepareSecureDataReset).mockResolvedValueOnce('damaged');
+
+  await expect(deleteAllProfiles()).resolves.toBe('damaged');
+
+  expect(prepareSecureDataReset).toHaveBeenCalledWith([0], [], ['a'.repeat(64)]);
+  expect(CocoManager.completeReset).not.toHaveBeenCalled();
+  expect(clearAllSecureData).not.toHaveBeenCalled();
+  expect(AsyncStorage.clear).not.toHaveBeenCalled();
+  expect(restartApp).not.toHaveBeenCalled();
+});
+
 it('leaves databases and keys intact when reset enumeration fails', async () => {
   jest.mocked(prepareSecureDataReset).mockRejectedValueOnce(new Error('index unreadable'));
-  await expect(deleteAllProfiles()).resolves.toBe(false);
+  await expect(deleteAllProfiles()).resolves.toBe('failed');
   expect(CocoManager.completeReset).not.toHaveBeenCalled();
   expect(clearAllSecureData).not.toHaveBeenCalled();
   expect(AsyncStorage.clear).not.toHaveBeenCalled();
@@ -233,7 +249,7 @@ it('clears secure data and preferences before restarting fresh', async () => {
   jest.mocked(CocoManager.completeReset).mockImplementationOnce(async () => {
     recordedAtReset = useProfileStore.getState().profiles.map((p) => p.walletDatabaseCreated);
   });
-  await expect(deleteAllProfiles()).resolves.toBe(true);
+  await expect(deleteAllProfiles()).resolves.toBe('deleted');
   expect(CocoManager.completeReset).toHaveBeenCalledWith([0, 3]);
   expect(recordedAtReset).toEqual([false, false]);
   expect(clearAllSecureData).toHaveBeenCalled();

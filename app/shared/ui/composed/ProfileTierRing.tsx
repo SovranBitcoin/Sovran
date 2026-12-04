@@ -99,21 +99,23 @@ export function ProfileTierRing({ tier, seed, size, background, children }: Prof
   const animate = !!tier && !reducedMotion;
   useEffect(() => {
     if (!tier) {
-      appear.value = 0;
-      clock.value = 0;
+      appear.set(0);
+      clock.set(0);
       return;
     }
     if (!animate) {
-      appear.value = 1;
-      clock.value = 0;
+      appear.set(1);
+      clock.set(0);
       return;
     }
-    appear.value = 0;
-    appear.value = withTiming(1, { duration: INTRO_MS * 0.7, easing: Easing.out(Easing.cubic) });
-    clock.value = -INTRO_LOOP;
-    clock.value = withSequence(
-      withTiming(0, { duration: INTRO_MS, easing: Easing.out(Easing.cubic) }),
-      withRepeat(withTiming(1, { duration: LOOP_MS, easing: Easing.linear }), -1, false)
+    appear.set(0);
+    appear.set(withTiming(1, { duration: INTRO_MS * 0.7, easing: Easing.out(Easing.cubic) }));
+    clock.set(-INTRO_LOOP);
+    clock.set(
+      withSequence(
+        withTiming(0, { duration: INTRO_MS, easing: Easing.out(Easing.cubic) }),
+        withRepeat(withTiming(1, { duration: LOOP_MS, easing: Easing.linear }), -1, false)
+      )
     );
     return () => {
       cancelAnimation(clock);
@@ -122,12 +124,12 @@ export function ProfileTierRing({ tier, seed, size, background, children }: Prof
   }, [animate, appear, clock, seed, tier]);
 
   const entrance = useAnimatedStyle(() => ({
-    opacity: appear.value,
-    transform: [{ scale: 0.9 + 0.1 * appear.value }],
+    opacity: appear.get(),
+    transform: [{ scale: 0.9 + 0.1 * appear.get() }],
   }));
 
   const filmSpin = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${clock.value * 360}deg` }],
+    transform: [{ rotate: `${clock.get() * 360}deg` }],
   }));
 
   const labelFrom = polar(center, center, labelRadius, LABEL_ANGLE + LABEL_SPAN / 2);

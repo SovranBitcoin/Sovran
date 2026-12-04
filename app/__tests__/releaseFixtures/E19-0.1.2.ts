@@ -1206,7 +1206,9 @@ export const fixture: ReleaseFixture = {
         store: 'data-migration-store',
         accountIndex: 0,
         path: ['level'],
-        equals: 1,
+        // The disk holds 1. This build has a second step (it blanks saved
+        // private-key text), so the import is not run again and the level ends at 2.
+        equals: 2,
       },
       {
         what: 'whether a sent token of account 0 could reach its mint',
@@ -1491,7 +1493,9 @@ export const fixture: ReleaseFixture = {
         store: 'data-migration-store',
         accountIndex: 1,
         path: ['level'],
-        equals: 1,
+        // The disk holds 1. This build has a second step (it blanks saved
+        // private-key text), so the import is not run again and the level ends at 2.
+        equals: 2,
       },
       {
         what: 'the Routstr key of account 1',
@@ -1570,7 +1574,9 @@ export const fixture: ReleaseFixture = {
         store: 'data-migration-store',
         accountIndex: IMP_INDEX,
         path: ['level'],
-        equals: 1,
+        // The disk holds 1. This build has a second step (it blanks saved
+        // private-key text), so the import is not run again and the level ends at 2.
+        equals: 2,
       },
       {
         what: 'who the imported account follows',

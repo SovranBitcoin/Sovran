@@ -20,6 +20,7 @@ jest.mock('@/shared/stores/global/profileStore', () => ({
 }));
 
 jest.mock('@/shared/lib/routstr/securePersistence', () => ({
+  RoutstrCredentialConflictError: class extends Error {},
   createRoutstrPersistence: () =>
     jest.requireMock('@/shared/lib/cashu/profileScopedStorage').createProfileScopedStorage(),
 }));

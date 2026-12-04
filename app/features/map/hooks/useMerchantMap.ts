@@ -31,13 +31,19 @@ type UseMerchantMapOptions = {
   initial: MapCamera;
 };
 
-type UseMerchantMap = Pick<ReturnType<typeof useMapCamera>, 'mapRef' | 'handleCameraChange'> & {
+type UseMerchantMap = Pick<
+  ReturnType<typeof useMapCamera>,
+  'mapRef' | 'handleCameraChange' | 'hasLeftOpeningView'
+> & {
   markers: RenderedMarker[];
   visibleCount: number;
   totalCount: number;
   /** The places are loading, or the first index for them is being built. */
   loading: boolean;
+  /** Loading failed and no saved places are left to show. */
   error: string | null;
+  /** A refresh failed; the saved places stay on the map. */
+  refreshFailed: boolean;
   /** Clear the error and load the places again. */
   retry: () => void;
   /** Move the camera and show the pins for it at once. */
@@ -174,7 +180,7 @@ export function useMerchantMap({
     (lat: number, lon: number, zoom: number) => latestUpdate.current(lat, lon, zoom),
     [latestUpdate]
   );
-  const { mapRef, getCamera, setCamera, handleCameraChange } = useMapCamera({
+  const { mapRef, getCamera, hasLeftOpeningView, setCamera, handleCameraChange } = useMapCamera({
     initial,
     aspectRatio,
     onCameraSettle,
@@ -304,11 +310,13 @@ export function useMerchantMap({
   return {
     mapRef,
     handleCameraChange,
+    hasLeftOpeningView,
     markers,
     visibleCount,
     totalCount: filteredPoints.length,
     loading: storeLoading || !isClusteringReady,
-    error,
+    error: places.length > 0 ? null : error,
+    refreshFailed: places.length > 0 && !!error,
     retry,
     moveTo,
     zoomBy,

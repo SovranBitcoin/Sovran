@@ -123,6 +123,29 @@ describe("capability map outsideAccount", () => {
     });
   });
 
+  // One pick per rail is shared by every account, so a stored pick can sit on
+  // the other side of the split from the account that is now active.
+  it("sets aside an explicit pick from the other side of the split", () => {
+    const ctx = {
+      trustedMintUrls: [TESTNUT, REAL],
+      mintMethodCapabilities: deriveMintMethodCapabilityMapFromTrustedMints(
+        [
+          { mintUrl: TESTNUT, mintInfo: info, outsideAccount: true },
+          { mintUrl: REAL, mintInfo: info },
+        ],
+        "usd",
+      ),
+    };
+    expect(resolveReceiveMethodMint(ctx, TESTNUT, requirement)).toEqual({
+      mintUrl: REAL,
+      source: "auto",
+    });
+    expect(resolveReceiveMethodMint(ctx, REAL, requirement)).toEqual({
+      mintUrl: REAL,
+      source: "explicit",
+    });
+  });
+
   it("still serves the mints inside the account", () => {
     const ctx = {
       trustedMintUrls: [TESTNUT, REAL],

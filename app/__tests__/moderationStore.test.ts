@@ -70,14 +70,27 @@ describe('moderation persistence and optimistic reconciliation', () => {
     store.receiveMuteList(remote([], 30));
     expect(useFeedIgnoreStore.getState().ignoredPubkeys).toEqual([]);
   });
-  it('rejects oversized imports and additions without silently unblocking anyone', () => {
+  it('caps an oversized import without silently unblocking anyone, and rejects additions', () => {
     const people = Array.from({ length: 5000 }, (_, i) => i.toString(16).padStart(64, '0'));
     const store = useFeedIgnoreStore.getState();
     store.receiveMuteList(remote(people));
     const before = useFeedIgnoreStore.getState();
-    expect(() => store.receiveMuteList(remote(people.concat(person), 20))).toThrow();
-    expect(useFeedIgnoreStore.getState()).toBe(before);
+    store.receiveMuteList(remote([person].concat(people), 20));
+    expect(useFeedIgnoreStore.getState().ignoredPubkeys).toEqual(people);
+    expect(useFeedIgnoreStore.getState().muteList?.createdAt).toBe(20);
+    const capped = useFeedIgnoreStore.getState();
     expect(() => store.ignorePubkey(person)).toThrow();
-    expect(useFeedIgnoreStore.getState()).toBe(before);
+    expect(useFeedIgnoreStore.getState()).toBe(capped);
+    expect(before.ignoredPubkeys).toEqual(people);
+  });
+  it('applies the first 5000 people of a first list that holds more', () => {
+    const people = Array.from({ length: 5001 }, (_, i) => i.toString(16).padStart(64, '0'));
+    useFeedIgnoreStore.getState().receiveMuteList(remote(people));
+    const state = useFeedIgnoreStore.getState();
+    expect(state.ignoredPubkeys).toEqual(people.slice(0, 5000));
+    const projection = useFeedIgnoreStore.persist.getOptions().partialize!(state);
+    expect(PersistedFeedIgnoreStore.safeParse(JSON.parse(JSON.stringify(projection))).success).toBe(
+      true
+    );
   });
 });

@@ -273,3 +273,26 @@ describe('forgetting', () => {
     expect(parsed.profiles[0].walletDatabaseCreated).toBeUndefined();
   });
 });
+
+describe('forgetting over a profile list that was turned down', () => {
+  const unreadable = JSON.stringify({
+    state: { activeAccountIndex: 0, profiles: 'gone' },
+    version: 2,
+  });
+
+  beforeEach(async () => {
+    await startWith({});
+    await AsyncStorage.setItem('profile-store', unreadable);
+    await useProfileStore.persist.rehydrate();
+  });
+
+  it('sets the saved list aside before writing over it', async () => {
+    expect(useProfileStore.getState().profiles).toEqual([]);
+
+    await forgetWalletDatabases([0]);
+
+    expect(await AsyncStorage.getItem('profile-store:unreadable')).toBe(unreadable);
+    const saved = JSON.parse((await AsyncStorage.getItem('profile-store'))!);
+    expect(saved).toEqual({ state: { activeAccountIndex: 0, profiles: [] }, version: 2 });
+  });
+});

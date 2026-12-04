@@ -164,7 +164,11 @@ function getOrchestrator(): MeshRedeemOrchestrator {
         ).text,
       });
     },
-    onRedeemed: (tokenHash, entry, historyEntryId) => {
+    onRedeemed: (tokenHash, entry, historyEntryId, alreadyReceived) => {
+      // The wallet already held this token (a receive the app was killed or
+      // switched away in, or one made by hand). No wallet event will finish
+      // the toast this run started, and the money is not news: close it.
+      if (alreadyReceived) paymentToasts.dismiss(toastKey.redeem(tokenHash));
       if (!historyEntryId) return;
       // `source` and `senderPubkey` are app-side fields of the stored entry;
       // the orchestrator's entry type only carries what it needs to redeem.

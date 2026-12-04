@@ -6,18 +6,19 @@ import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
  * Publishes to each target relay individually (so failures are per-relay, not
  * all-or-nothing), retries only the relays that failed with exponential
  * backoff, dedupes concurrent publishes of the same signed event, and reports a
- * structured {@link PublishResult}.
+ * structured {@link PublishResult}. A relay that answers `OK false` refused
+ * the event and is not asked again, unless NIP-01's prefix says "not now".
  *
  * `client.publishToRelay(url, event, timeoutMs)` resolves on the relay's
  * `["OK", id, true]` frame and rejects on rejection, error or timeout, which
  * gives genuine per-relay outcomes and resolve-on-first-accept.
  *
- * Three resolve modes, one engine: `first-ok` and `all-settled` resolve only
- * once the fan-out is done; `optimistic` resolves the instant the first relay
- * accepts and finishes the fan-out (plus recipient/outbox relays) in the
- * background — see {@link runOptimistic}.
+ * Three resolve modes, one engine: `all-settled` resolves once the fan-out is
+ * done; `first-ok` on the first accept, with no retry after it; `optimistic`
+ * resolves on the first accept and finishes the fan-out (plus recipient/outbox
+ * relays) in the background — see {@link runOptimistic}.
  */
-import { tryNormalizeRelayUrl, type NostrClient } from 'nostr/client';
+import { RelayRefusedError, tryNormalizeRelayUrl, type NostrClient } from 'nostr/client';
 import type { VerifiedEvent } from 'nostr-tools/pure';
 import { ResultAsync, err, ok, type Result } from 'neverthrow';
 
@@ -36,14 +37,19 @@ import type {
 } from '@/shared/lib/nostr/publish/types';
 
 /**
- * In-flight publishes keyed by signed event id — joins duplicate calls. For
- * `optimistic` publishes the entry is held until the BACKGROUND fan-out
- * finishes (not just first-accept), so a duplicate during the background window
- * still joins instead of starting a second fan-out.
+ * In-flight publishes keyed by signed event id — joins duplicate calls. The
+ * entry is held until the fan-out FINISHES, not just until the caller has its
+ * answer (`optimistic` and `first-ok` both answer on the first accept), so a
+ * duplicate in that window joins instead of starting a second fan-out, which
+ * would cancel the sends the relays have not answered yet.
  */
 const inFlight = new Map<string, Promise<Result<PublishResult, PublishError>>>();
 
+/** Bumped by the account switch: a run started before it stops at its next step. */
+let generation = 0;
+
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const noop = (): void => {};
 
 type AcceptResult = Extract<PublishRelayResult, { ok: true }>;
 
@@ -84,9 +90,23 @@ async function publishOne(
     return { url, ok: true, durationMs: Date.now() - start };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const reason: 'timeout' | 'error' = /timeout|timed out/i.test(message) ? 'timeout' : 'error';
+    const reason =
+      error instanceof RelayRefusedError
+        ? 'rejected'
+        : /timeout|timed out/i.test(message)
+          ? 'timeout'
+          : 'error';
     return { url, ok: false, reason, message, durationMs: Date.now() - start };
   }
+}
+
+/** NIP-01 refusal prefixes that mean "not now" rather than "no". */
+const PASSING_REFUSAL = /^(rate-limited|error):/;
+
+/** A relay that read the event and refused it will refuse it again: only other failures are retried. */
+function worthRetrying(result: PublishRelayResult): boolean {
+  if (result.ok) return false;
+  return result.reason !== 'rejected' || PASSING_REFUSAL.test(result.message ?? '');
 }
 
 /**
@@ -110,7 +130,7 @@ async function publishRound(
   );
   return {
     results: settled.map((s) => s.result),
-    failed: settled.filter((s) => !s.result.ok).map((s) => s.relay),
+    failed: settled.filter((s) => worthRetrying(s.result)).map((s) => s.relay),
   };
 }
 
@@ -124,6 +144,20 @@ interface FanOutHooks {
    * (the optimistic mode uses this to bail after a fully-failed first round).
    */
   onRoundSettled?: (attempt: number, anyAccepted: boolean) => boolean;
+  /** True once the account that started this publish has been switched away. */
+  stale: () => boolean;
+}
+
+/** Streams one outcome to the caller; their callback can neither throw into the engine nor reach a newer account. */
+function reportRelayResult(hooks: FanOutHooks, result: PublishRelayResult): void {
+  if (!hooks.onRelayResult || hooks.stale()) return;
+  try {
+    hooks.onRelayResult(result);
+  } catch (error) {
+    nostrLog.warn('nostr.publish.on_relay_result_threw', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**
@@ -142,7 +176,7 @@ async function fanOut(
 ): Promise<void> {
   let pending = relays;
   for (let attempt = 0; attempt <= policy.attempts; attempt += 1) {
-    if (pending.length === 0) break;
+    if (pending.length === 0 || hooks.stale()) break;
 
     const { results, failed } = await publishRound(
       client,
@@ -154,8 +188,8 @@ async function fanOut(
     const isLast = attempt === policy.attempts;
     for (const result of results) {
       finalByUrl.set(result.url, result);
-      // Accepts stream immediately; failures only once they're terminal (last round).
-      if (result.ok || isLast) hooks.onRelayResult?.(result);
+      // Accepts stream immediately; failures only once they're terminal.
+      if (result.ok || isLast || !worthRetrying(result)) reportRelayResult(hooks, result);
     }
 
     const anyAccepted = [...finalByUrl.values()].some((r) => r.ok);
@@ -187,7 +221,8 @@ function runOptimistic(
   eventId: string,
   timeoutMs: number,
   policy: RetryPolicy,
-  opts: PublishOptions
+  opts: PublishOptions,
+  stale: () => boolean
 ): PublishRun {
   let settle!: (result: Result<PublishResult, PublishError>) => void;
   const assured = new Promise<Result<PublishResult, PublishError>>((resolve) => {
@@ -220,6 +255,7 @@ function runOptimistic(
         resolveOn: 'all-settled',
         onAccept,
         onRelayResult: opts.onRelayResult,
+        stale,
         onRoundSettled: (attempt, anyAccepted) => {
           if (attempt === 0 && !anyAccepted) {
             // Nothing accepted on the first attempt: surface the failure now so
@@ -253,6 +289,7 @@ function runOptimistic(
           await fanOut(client, extra, event, timeoutMs, policy, finalByUrl, {
             resolveOn: 'all-settled',
             onRelayResult: opts.onRelayResult,
+            stale,
           });
         }
       }
@@ -278,42 +315,61 @@ function runOptimistic(
   return { assured, done };
 }
 
-/** Runs `first-ok` / `all-settled`: a single fan-out, resolved once it's done. */
-async function runBlocking(
+/**
+ * Runs `first-ok` / `all-settled`: a single fan-out. `all-settled` resolves once
+ * it is done; `first-ok` on the first accept, so a silent relay in the same
+ * round does not hold the caller for its whole timeout (`done` still waits for
+ * that round).
+ */
+function runBlocking(
   client: NostrClient,
   event: VerifiedEvent,
   eventId: string,
   timeoutMs: number,
   policy: RetryPolicy,
-  opts: PublishOptions
-): Promise<Result<PublishResult, PublishError>> {
+  opts: PublishOptions,
+  stale: () => boolean
+): PublishRun {
   const relays = targetRelays(client, opts.relays);
   if (relays.length === 0) {
     nostrLog.warn('nostr.publish.no_relays', { kind: event.kind });
-    return err({ type: 'no-relays' });
+    return { assured: Promise.resolve(err({ type: 'no-relays' })), done: Promise.resolve() };
   }
 
   const finalByUrl = new Map<string, PublishRelayResult>();
-  await fanOut(client, relays, event, timeoutMs, policy, finalByUrl, {
-    resolveOn: opts.resolveOn === 'first-ok' ? 'first-ok' : 'all-settled',
+  const resolveOn = opts.resolveOn === 'first-ok' ? 'first-ok' : 'all-settled';
+  let firstAccept: (result: AcceptResult) => void = () => {};
+  const accepted = new Promise<AcceptResult>((resolve) => {
+    firstAccept = resolve;
+  });
+  const fannedOut = fanOut(client, relays, event, timeoutMs, policy, finalByUrl, {
+    resolveOn,
+    onAccept: resolveOn === 'first-ok' ? firstAccept : undefined,
     onRelayResult: opts.onRelayResult,
-  });
+    stale,
+  }).then(() => null);
 
-  const result = buildPublishResult(eventId, [...finalByUrl.values()]);
-  if (!result.anyAccepted) {
-    nostrLog.error('nostr.publish.all_failed', {
+  const assured = (async (): Promise<Result<PublishResult, PublishError>> => {
+    const winner =
+      resolveOn === 'first-ok' ? await Promise.race([fannedOut, accepted]) : await fannedOut;
+
+    const result = buildPublishResult(eventId, winner ? [winner] : [...finalByUrl.values()]);
+    if (!result.anyAccepted) {
+      nostrLog.error('nostr.publish.all_failed', {
+        kind: event.kind,
+        relayCount: result.relayResults.length,
+      });
+      return err({ type: 'all-failed', relayResults: result.relayResults });
+    }
+
+    nostrLog.info('nostr.publish.ok', {
       kind: event.kind,
-      relayCount: result.relayResults.length,
+      accepted: result.accepted.length,
+      failed: result.failed.length,
     });
-    return err({ type: 'all-failed', relayResults: result.relayResults });
-  }
-
-  nostrLog.info('nostr.publish.ok', {
-    kind: event.kind,
-    accepted: result.accepted.length,
-    failed: result.failed.length,
-  });
-  return ok(result);
+    return ok(result);
+  })();
+  return { assured, done: fannedOut.then(noop, noop) };
 }
 
 function isSigned(event: PublishOptions['event']): event is VerifiedEvent {
@@ -348,23 +404,20 @@ async function runPublish(opts: PublishOptions): Promise<Result<PublishResult, P
   const existing = inFlight.get(eventId);
   if (existing) return existing;
 
-  if (resolveOn === 'optimistic') {
-    // `assured` resolves on first accept; the dedup entry is held until the
-    // background fan-out finishes. `done` settles its own errors internally
-    // (see runOptimistic), so it never rejects — just clean up when it's done.
-    const { assured, done } = runOptimistic(client, event, eventId, timeoutMs, policy, opts);
-    inFlight.set(eventId, assured);
-    void done.finally(() => inFlight.delete(eventId));
-    return assured;
-  }
+  const startedIn = generation;
+  const stale = () => generation !== startedIn;
+  // A run from before an account switch must not remove a newer run's entry.
+  const forget = (entry: Promise<unknown>) => {
+    if (inFlight.get(eventId) === entry) inFlight.delete(eventId);
+  };
 
-  const run = runBlocking(client, event, eventId, timeoutMs, policy, opts);
-  inFlight.set(eventId, run);
-  try {
-    return await run;
-  } finally {
-    inFlight.delete(eventId);
-  }
+  // `assured` may resolve on the first accept; the dedup entry is held until
+  // the whole fan-out finishes. `done` never rejects — just clean up after it.
+  const run = resolveOn === 'optimistic' ? runOptimistic : runBlocking;
+  const { assured, done } = run(client, event, eventId, timeoutMs, policy, opts, stale);
+  inFlight.set(eventId, assured);
+  void done.finally(() => forget(assured));
+  return assured;
 }
 
 /**
@@ -381,6 +434,7 @@ export function publishEvent(opts: PublishOptions): ResultAsync<PublishResult, P
 registerAccountScoped(
   'nostr.publish-in-flight',
   () => {
+    generation += 1;
     inFlight.clear();
   },
   () => inFlight.size === 0

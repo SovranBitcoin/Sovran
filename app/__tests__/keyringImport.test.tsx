@@ -162,18 +162,34 @@ describe('keyring import', () => {
     );
   });
 
-  it('writes nothing for an invalid key, sets an error, and closes the sheet anyway', async () => {
+  it('writes nothing for an invalid key and keeps the sheet open on the error', async () => {
     await mount();
 
     const helpers = await openImportAndSubmit('not a key');
 
     expect(mockKeyring.addKeyPair).not.toHaveBeenCalled();
     expect(helpers.setError).toHaveBeenCalledWith('Enter nsec or 64-character hex key.');
-    // QUIRK: the `finally` closes the sheet right after the error is set, so the person never
-    // sees why nothing was imported (settings-onboarding-routes D4). A fix that keeps the sheet
-    // open on invalid input should change this assertion on purpose.
-    expect(helpers.close).toHaveBeenCalledTimes(1);
+    expect(helpers.close).not.toHaveBeenCalled();
     expect(mockedStaticPopup).not.toHaveBeenCalled();
+
+    // The person can correct the key in the same sheet.
+    const retry = { setError: jest.fn(), close: jest.fn() };
+    await act(async () => lastMenu().primaryAction.onPress({ key: SECRET_HEX }, retry));
+    expect(mockKeyring.addKeyPair).toHaveBeenCalledTimes(1);
+    expect(retry.close).toHaveBeenCalledTimes(1);
+    expect(mockedMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a new import sheet after an invalid key is dismissed', async () => {
+    await mount();
+    await openImportAndSubmit('not a key');
+
+    await act(async () => press('keyring-import-trigger'));
+    expect(mockedMenu).toHaveBeenCalledTimes(1);
+
+    await act(async () => lastMenu().onDismiss());
+    await act(async () => press('keyring-import-trigger'));
+    expect(mockedMenu).toHaveBeenCalledTimes(2);
   });
 
   it('shows the failure popup and closes the sheet when the keyring refuses the key', async () => {
@@ -231,5 +247,58 @@ describe('keyring import', () => {
     expect(mockedStaticPopup).toHaveBeenCalledWith('key-imported', {
       text: 'Your active Nostr key is already available for P2PK-locked ecash.',
     });
+  });
+});
+
+describe('keyring load', () => {
+  const texts = () =>
+    renderer.root
+      .findAll((n) => typeof n.props.children === 'string')
+      .map((n) => n.props.children as string);
+
+  // A failed read is never "you have no keys": it says so and offers a retry.
+  it('shows a failed first load as failed with a retry, not as an empty keyring', async () => {
+    mockKeyring.getAllKeyPairs.mockRejectedValueOnce(new Error('secure store locked'));
+    await mount();
+    expect(texts().some((t) => t.startsWith('Generate or import a key'))).toBe(false);
+    expect(texts()).toContain("Couldn't load your keys");
+
+    mockKeyring.getAllKeyPairs.mockResolvedValueOnce([
+      { publicKeyHex: CURRENT_P2PK, secretKey: new Uint8Array(32) },
+    ]);
+    await act(async () => press('keyring-load-retry'));
+    expect(mockKeyring.getAllKeyPairs).toHaveBeenCalledTimes(2);
+    expect(texts()).not.toContain("Couldn't load your keys");
+  });
+
+  // After a key is added the list is read again. If that read fails, the rows
+  // on screen are the old ones: they stay, and the list says it is not current.
+  it('says a failed reload failed, with a retry, beside the keys already listed', async () => {
+    mockKeyring.getAllKeyPairs.mockResolvedValueOnce([
+      { publicKeyHex: CURRENT_P2PK, secretKey: new Uint8Array(32) },
+    ]);
+    await mount();
+    const titles = () =>
+      renderer.root
+        .findAll((n) => typeof n.props.title === 'string')
+        .map((n) => n.props.title as string);
+    expect(titles()).toContain('Your Keys (1)');
+
+    mockKeyring.getAllKeyPairs.mockRejectedValueOnce(new Error('secure store locked'));
+    await openImportAndSubmit(SECRET_HEX);
+
+    expect(texts()).toContain("Couldn't load your keys");
+    expect(titles()).not.toContain('Your Keys (1)');
+    expect(
+      renderer.root.findAll((n) => n.props.keypair?.publicKeyHex === CURRENT_P2PK)
+    ).not.toEqual([]);
+
+    mockKeyring.getAllKeyPairs.mockResolvedValueOnce([
+      { publicKeyHex: CURRENT_P2PK, secretKey: new Uint8Array(32) },
+      { publicKeyHex: `02${'ab'.repeat(32)}`, secretKey: new Uint8Array(32) },
+    ]);
+    await act(async () => press('keyring-load-retry'));
+    expect(texts()).not.toContain("Couldn't load your keys");
+    expect(titles()).toContain('Your Keys (2)');
   });
 });

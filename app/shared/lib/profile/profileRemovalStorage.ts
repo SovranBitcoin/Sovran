@@ -1,12 +1,12 @@
+import { sqliteFiles, numberedJournalSuffixes } from '@/shared/platform/walletDatabaseFiles';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 import { z } from 'zod';
 import { persistRegistry } from '@/shared/lib/persist/persistConfig';
-import { unreadableKey } from '@/shared/lib/persist/preserveUnreadable';
+import { unreadableKeys } from '@/shared/lib/persist/preserveUnreadable';
 import { withSkippedPersistWrites } from '@/shared/lib/persist/profileWriteBarrier';
-import { sdkRecoveryVaultNames } from '@/shared/lib/routstr/sdk/driver';
-import { NEARBY_PAYMENT_JOURNAL_KEY } from '@/features/nearPay/lib/nearbyPaymentStorage';
+import { profileVaultNames } from '@/shared/lib/profile/profileVaultNames';
 import { assertRoutstrStorageEmptyForRemoval } from '@/shared/lib/routstr/securePersistence';
 import { prepareProfileSecureRemoval } from '@/shared/lib/nostr/secureStorage';
 import { clearLegacyBunkerSecrets } from '@/shared/lib/profile/legacyNip46Cleanup';
@@ -120,7 +120,16 @@ async function inspectWallet(
   if (persistRegistry.some((entry) => entry.capturedOwner === profile.pubkey)) return 'unreadable';
   const name = walletName(profile.accountIndex);
   const path = pathFor(name);
-  for (const suffix of ['.pre-v2', '.pre-v2-wal', '.pre-v2-shm', '.pre-v2-journal']) {
+  if (numberedJournalSuffixes(await sqliteFiles(), name).length) return 'unreadable';
+  for (const suffix of [
+    '.pre-v2',
+    '.pre-v2.partial',
+    '.pre-v2-wal',
+    '.pre-v2-shm',
+    '.pre-v2-wal.unfinished',
+    '.pre-v2-shm.unfinished',
+    '.pre-v2-journal',
+  ]) {
     if ((await FileSystem.getInfoAsync(`${path}${suffix}`)).exists) return 'unreadable';
   }
   if (!(await FileSystem.getInfoAsync(path)).exists) {
@@ -217,11 +226,7 @@ async function inspectWallet(
   if (!securePlans.has(profile.pubkey))
     securePlans.set(
       profile.pubkey,
-      await prepareProfileSecureRemoval(profile.accountIndex, profile.pubkey, [
-        ...persistedStoreKeys('profile'),
-        ...sdkRecoveryVaultNames(),
-        NEARBY_PAYMENT_JOURNAL_KEY,
-      ])
+      await prepareProfileSecureRemoval(profile.accountIndex, profile.pubkey, profileVaultNames())
     );
   return 'empty';
 }
@@ -232,9 +237,13 @@ async function deleteFiles(name: string): Promise<void> {
     '-wal',
     '-shm',
     '.pre-v2',
+    '.pre-v2.partial',
     '.pre-v2-wal',
     '.pre-v2-shm',
+    '.pre-v2-wal.unfinished',
+    '.pre-v2-shm.unfinished',
     '.pre-v2-journal',
+    ...(name.startsWith('coco') ? numberedJournalSuffixes(await sqliteFiles(), name) : []),
     '',
   ]) {
     const path = `${pathFor(name)}${suffix}`;
@@ -268,8 +277,7 @@ export async function deleteNostrCaches(accountIndexes: readonly number[]): Prom
 async function nostrCachesOnDisk(): Promise<string[]> {
   // No directory yet means no databases. One that is there and cannot be
   // listed throws: the caller must not take that for "nothing left".
-  if (!(await FileSystem.getInfoAsync(pathFor(''))).exists) return [];
-  const files = await FileSystem.readDirectoryAsync(pathFor(''));
+  const files = await sqliteFiles();
   const names = new Set<string>();
   for (const file of files) {
     const name = /^(nostr(?:-\d+)?)(?:-journal|-wal|-shm)?$/.exec(file)?.[1];
@@ -313,8 +321,8 @@ export const profileRemovalPorts: RemovalPorts = {
     );
     const scoped = persistedStoreKeys('profile').flatMap((name) => [
       `${name}:profile:${profile.pubkey}`,
-      // A blob the store could not load, kept beside it.
-      `${unreadableKey(name)}:profile:${profile.pubkey}`,
+      // Blobs the store could not load, kept beside it.
+      ...unreadableKeys(name).map((side) => `${side}:profile:${profile.pubkey}`),
     ]);
     // Include retired query-cache blobs using registry metadata, even if never mounted.
     for (const entry of declaredStores) {

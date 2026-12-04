@@ -1,3 +1,6 @@
+/** In 0.1.3 (store version 1), a null provider meant this issuing node. */
+export const RELEASED_DEFAULT_NODE = 'https://api.routstr.com';
+
 /** Trailing slashes and a trailing `/v1` are noise — two spellings of one node
  *  must not render as two rows, or select as two different providers. */
 export function normalizeNodeUrl(url: string): string {

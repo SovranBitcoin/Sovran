@@ -28,6 +28,7 @@ import {
   cameraPermissionView,
   useCameraPermissionGate,
 } from '@/features/camera/hooks/useHandleCameraPermission';
+import { log } from '@/shared/lib/logger';
 import { paramPopup } from '@/shared/lib/popup';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,6 +55,7 @@ beforeEach(() => {
   mockRequest.mockReset();
   mockGet.mockReset().mockImplementation(async () => mockPermission.current);
   jest.mocked(paramPopup).mockReset();
+  jest.mocked(log.warn).mockReset();
   appStateListeners = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
     appStateListeners.push(listener as (state: AppStateStatus) => void);
@@ -117,6 +119,36 @@ describe('useCameraPermissionGate', () => {
     await act(async () => Promise.resolve());
     expect(mockRequest).not.toHaveBeenCalled();
     expect(paramPopup).toHaveBeenCalledWith('camera-permission', 'blocked');
+    expect(gate.view).toBe('required');
+    act(() => tree.unmount());
+  });
+});
+
+describe('a permission request that itself fails', () => {
+  it('on open: says access was not given and settles on "required"', async () => {
+    mockRequest.mockRejectedValue(new Error('permission module unavailable'));
+    mockPermission.current = { granted: false, canAskAgain: true };
+    const tree = mount();
+    await act(async () => Promise.resolve());
+
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(paramPopup).toHaveBeenCalledWith('camera-permission', 'denied');
+    expect(log.warn).toHaveBeenCalledWith('camera.permission.request_failed', {
+      error: 'permission module unavailable',
+    });
+    expect(gate.view).toBe('required');
+    act(() => tree.unmount());
+  });
+
+  it('on a retry: says so again instead of doing nothing', async () => {
+    askOnOpen = false;
+    mockRequest.mockRejectedValue(new Error('permission module unavailable'));
+    mockPermission.current = { granted: false, canAskAgain: true };
+    const tree = mount();
+
+    await act(async () => gate.requestPermission());
+
+    expect(paramPopup).toHaveBeenCalledWith('camera-permission', 'denied');
     expect(gate.view).toBe('required');
     act(() => tree.unmount());
   });

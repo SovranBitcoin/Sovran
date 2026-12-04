@@ -49,8 +49,8 @@ jest.mock('@/shared/stores/profile/transactionAnnotationStore', () => ({
 }));
 jest.mock('@/features/mint/components/rebalance', () => ({
   MIN_FEE_RESERVE: 5,
-  buildSwapGraph: jest.fn(),
-  pickIntermediaryPath: jest.fn(),
+  buildSwapGraph: jest.fn(() => new Map()),
+  pickIntermediaryPath: jest.fn(() => ({ path: null, reason: '' })),
   addLocalHistoryEdges: jest.fn(),
   getLocalCandidatesForDestination: () => [],
   releaseTrustWindow: async () => ({ stranded: [], untrustErrors: [] }),
@@ -156,10 +156,14 @@ beforeEach(() => {
   useSwapTransactionsStore.setState({ groups: {}, quoteIdToGroup: {} });
   useSwapStatusStore.getState().clear();
 });
-afterEach(() => {
+afterEach(async () => {
   // A run still going holds its group for the process; end it with the test.
+  // One stopped while a leg was paying ends once that payment has settled.
   for (const result of mounted) act(() => result.current.handleCancelRun());
   for (const resolve of pendingWaitResolvers.splice(0)) resolve();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1000);
+  });
   mounted = [];
   jest.clearAllTimers();
   jest.useRealTimers();
@@ -187,7 +191,8 @@ it('ends the group, its leg, the toast and the screen as finished after a retry 
   const groupId = result.current.swapGroupId!;
   const group = () => useSwapTransactionsStore.getState().groups[groupId];
   expect(group().state).toBe('cancelled');
-  expect(useSwapStatusStore.getState().active?.state).toBe('cancelled');
+  // Step 2 was sent and had not arrived when the run ended: pending, not cancelled.
+  expect(useSwapStatusStore.getState().active?.state).toBe('unsettled');
 
   // The retry: the swap now completes.
   swapOutcomeState = 'completed';

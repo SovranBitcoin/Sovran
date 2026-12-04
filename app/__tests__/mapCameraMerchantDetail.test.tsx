@@ -314,6 +314,60 @@ describe('the map camera', () => {
     });
     expect(interactionTasks).toHaveLength(1);
   });
+
+  it('a settle reports where the camera is, after a far pan and a quick return near the last query', () => {
+    const { pan, settle, onCameraSettle } = mountCamera(2);
+    pan(10, 20, 10);
+    settle();
+    pan(14, 25, 10);
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    // Back within the last query's bucket: skipped, but the far pan's timer is still armed.
+    pan(10.01, 20.01, 10);
+    settle();
+    expect(onCameraSettle.mock.calls.at(-1)).toEqual([10.01, 20.01, 10]);
+  });
+
+  it('tells whether the camera has left its opening view, beyond the map’s own rounding', () => {
+    const { result, pan } = mountCamera();
+    expect(result.current.hasLeftOpeningView()).toBe(false);
+    // iOS reports the opening view back a little off what was asked.
+    pan(10.2, 20.3, 4.9);
+    expect(result.current.hasLeftOpeningView()).toBe(false);
+    pan(12, 20, 5);
+    expect(result.current.hasLeftOpeningView()).toBe(true);
+    act(() => result.current.setCamera({ lat: 10, lon: 20, zoom: 6 }));
+    expect(result.current.hasLeftOpeningView()).toBe(true);
+  });
+
+  it('stays off its opening view once it has left, even back at the opening view', () => {
+    const { result, pan } = mountCamera();
+    pan(12, 20, 5);
+    pan(10, 20, 5);
+    expect(result.current.hasLeftOpeningView()).toBe(true);
+  });
+
+  it('counts a small pan after the map’s own opening report as leaving, a repeat of it not', () => {
+    const { result, pan } = mountCamera();
+    pan(10.2, 20.3, 4.9);
+    pan(10.2, 20.3, 4.9);
+    expect(result.current.hasLeftOpeningView()).toBe(false);
+    pan(10.5, 20.3, 4.9);
+    expect(result.current.hasLeftOpeningView()).toBe(true);
+  });
+
+  it('a queued settle reports where the camera is when it runs', () => {
+    const { pan, onCameraSettle } = mountCamera();
+    pan(11, 21, 6);
+    act(() => {
+      jest.advanceTimersByTime(250);
+    });
+    // Moved on while the settle waited for interactions to finish.
+    pan(30, 40, 8);
+    runInteractions();
+    expect(onCameraSettle.mock.calls).toEqual([[30, 40, 8]]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -424,6 +478,18 @@ describe('the merchant detail', () => {
 
     expect(mockStore.fetchPlaceDetails).toHaveBeenCalledTimes(2);
     expect(texts()).toContain('Corner Cafe');
+  });
+
+  // The request's own 15 s timeout is a failure, not the screen leaving.
+  it('a timed-out fetch offers the retry, not a dead end', async () => {
+    mockStore.fetchPlaceDetails.mockRejectedValueOnce(
+      Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    );
+    await renderDetail();
+    expect(renderer.root.findByType('EmptyState' as never).props.title).toBe(
+      "Couldn't load this merchant"
+    );
+    expect(texts()).not.toContain('No merchant data available');
   });
 
   it('with no place id shows that there is no merchant data and fetches nothing', async () => {

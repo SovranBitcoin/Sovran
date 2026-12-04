@@ -7,8 +7,9 @@ import { useBalanceContext } from '@cashu/coco-react';
 import { useMintManagement } from '@/features/mint';
 import { getMintDisplayName } from '@/shared/lib/url';
 import { amountToNumber } from 'wallet/amount';
-import { pickPreferredCandidate, toRealUnit } from 'wallet';
+import { isTestnutUnit, pickPreferredCandidate, toRealUnit } from 'wallet';
 import { walletLog, mintUrlLogFields } from '@/shared/lib/logger';
+import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useDefaultMintSetupStore } from '@/shared/stores/runtime/defaultMintSetupStore';
 
@@ -64,8 +65,16 @@ export function useMintSelector({
   const { mints, isLoading: isMintsLoading } = useMintManagement();
   const { balances: liveBalances } = useBalanceContext();
 
-  const storedSelectedMint = useMintStore((state) => state.selectedMint);
+  const savedMint = useMintStore((state) => state.selectedMint);
   const recentMints = useMintStore((state) => state.recentMints);
+  // Callers pass the mint unit (`sat`) on a test account too, so the side of
+  // the testnut split is the active account's.
+  const testnutAccount = useMintStore((state) => isTestnutUnit(state.activeUnit));
+  const isTestnutMint = useIsTestnutMint();
+  // A unit switch that finds no mint on the new side leaves the old side's
+  // mint saved. It is not this account's, so it is treated as not there.
+  const storedSelectedMint =
+    savedMint && isTestnutMint(savedMint) === testnutAccount ? savedMint : undefined;
   const mockMode = useSettingsStore((state) => state.mockMode);
   const defaultMintsSettled = useDefaultMintSetupStore((state) => state.settled);
   const realUnit = toRealUnit(unit);
@@ -74,19 +83,23 @@ export function useMintSelector({
       ? getMockMintBalance(url, unit)
       : amountToNumber(liveBalances.byMintAndUnit?.[url]?.[realUnit]?.total);
 
-  // If the caller didn't pin a mint and the stored selection is missing or no
-  // longer trusted, show the last mint picked that still is, else the
-  // highest-balance trusted mint, rather than an empty "no current mint" pill.
+  // If the caller didn't pin a mint and the stored selection is missing, no
+  // longer trusted or the other account's, show the last mint picked that
+  // still fits, else the highest-balance trusted mint, rather than an empty
+  // "no current mint" pill. Only the active account's mints stand in: a test
+  // mint's sats are not the real account's balance, nor the reverse.
   const fallbackMintUrl = useMemo(() => {
     if (selectedMintUrl !== undefined || mints.length === 0) return undefined;
     if (storedSelectedMint && mints.some((m) => m.mintUrl === storedSelectedMint)) return undefined;
     return pickPreferredCandidate(
-      mints.map((m) => ({
-        mintUrl: m.mintUrl,
-        balance: mockMode
-          ? getMockMintBalance(m.mintUrl, unit)
-          : amountToNumber(liveBalances.byMintAndUnit?.[m.mintUrl]?.[realUnit]?.total),
-      })),
+      mints
+        .filter((m) => isTestnutMint(m.mintUrl) === testnutAccount)
+        .map((m) => ({
+          mintUrl: m.mintUrl,
+          balance: mockMode
+            ? getMockMintBalance(m.mintUrl, unit)
+            : amountToNumber(liveBalances.byMintAndUnit?.[m.mintUrl]?.[realUnit]?.total),
+        })),
       undefined,
       recentMints
     )?.mintUrl;
@@ -99,6 +112,8 @@ export function useMintSelector({
     unit,
     liveBalances,
     realUnit,
+    isTestnutMint,
+    testnutAccount,
   ]);
 
   const mintUrl =

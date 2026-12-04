@@ -221,3 +221,64 @@ it('a cluster tap zooms one past its expansion zoom; a merchant tap opens its pa
     params: { placeId: '42' },
   });
 });
+
+describe('the location found on opening', () => {
+  const location = jest.requireMock<{
+    requestForegroundPermissionsAsync: jest.Mock;
+    getCurrentPositionAsync: jest.Mock;
+  }>('expo-location');
+  let arrive: () => void;
+  beforeEach(() => {
+    location.requestForegroundPermissionsAsync.mockResolvedValueOnce({ status: 'granted' });
+    location.getCurrentPositionAsync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          arrive = () => resolve({ coords: { latitude: 51, longitude: 0 } });
+        })
+    );
+  });
+  const movedToLocation = () =>
+    mockSetCameraPosition.mock.calls.some(
+      ([move]) => move.coordinates.latitude === 51 && move.zoom === 12
+    );
+
+  it('moves the camera when the map still shows the opening view', async () => {
+    await open();
+    // The map's own report of the opening view, a little off what was asked.
+    act(() => {
+      mapView().props.onCameraMove({ coordinates: { latitude: 48.1, longitude: 10.2 }, zoom: 3.9 });
+    });
+    await act(async () => arrive());
+    expect(movedToLocation()).toBe(true);
+  });
+
+  it('leaves the camera where the person panned it', async () => {
+    await open();
+    act(() => {
+      mapView().props.onCameraMove({ coordinates: { latitude: 40, longitude: -3 }, zoom: 9 });
+    });
+    await act(async () => arrive());
+    expect(movedToLocation()).toBe(false);
+  });
+
+  it('leaves the camera where the person panned it, after panning away and back', async () => {
+    await open();
+    act(() => {
+      mapView().props.onCameraMove({ coordinates: { latitude: 40, longitude: -3 }, zoom: 9 });
+    });
+    act(() => {
+      mapView().props.onCameraMove({ coordinates: { latitude: 48, longitude: 10 }, zoom: 4 });
+    });
+    await act(async () => arrive());
+    expect(movedToLocation()).toBe(false);
+  });
+
+  it('does nothing once the screen has gone', async () => {
+    await open();
+    act(() => renderer.unmount());
+    const queries = mockGetClusters.mock.calls.length;
+    await act(async () => arrive());
+    // No pins are worked out for a camera nobody is looking at.
+    expect(mockGetClusters.mock.calls.length).toBe(queries);
+  });
+});

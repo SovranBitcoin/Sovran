@@ -97,6 +97,9 @@ function command(action: Promise<void>, onFailed: () => void, onDone?: () => voi
         radio.settle?.();
       }, reportRadio);
     })
+    // A callback that threw must not leave the command counted as in flight:
+    // nothing would start again before the app is restarted.
+    .catch(reportRadio)
     .then(() => {
       radio.inFlight -= 1;
       radio.joiningPublic = false;
@@ -128,10 +131,11 @@ function tearDown(): void {
       () => {
         pending = false;
         if (repeat) return attempt();
-        holds();
-        appStates.remove();
+        // Free the radio first, so a listener that cannot be removed does not hold it.
         radio.teardown = null;
         radio.mesh = null;
+        holds();
+        appStates.remove();
       }
     );
   };
@@ -139,7 +143,8 @@ function tearDown(): void {
   const again = () => (pending ? void (repeat = true) : attempt());
   const teardown = { failures: 0, again };
   const changed = () => {
-    if (pending) return;
+    // A finished stop whose listeners could not be removed has nothing to stop.
+    if (pending || radio.teardown !== teardown) return;
     teardown.failures = 0;
     attempt();
   };
@@ -268,7 +273,12 @@ export function useNearbyDiscovery(): void {
           peer?.nostrPubkeyHex
         )
         .then(pump)
-        .catch(() => undefined);
+        .catch((error: unknown) =>
+          // Not taken in: not ours, not for a request or mint we know, or no room.
+          bitchatLog.warn('bitchat.payment.ingest_failed', {
+            error: error instanceof Error ? error.name : 'unknown',
+          })
+        );
     });
     const foreground = AppState.addEventListener('change', (state) => {
       if (state === 'active') pump();

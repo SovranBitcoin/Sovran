@@ -273,6 +273,20 @@ describe('multi-auditor merging and fault tolerance', () => {
     expect(merged[1].hasAudit).toBe(true);
   });
 
+  it('lists only the units an auditor named, and assumes sat when none did', () => {
+    const merged = mergeAuditorEntries([
+      { source: 'nip87', mintUrl: 'https://usd-only.example' },
+      { source: 'mintradar', mintUrl: 'https://usd-only.example', supportedUnits: ['USD'] },
+      { source: 'nip87', mintUrl: 'https://unknown-units.example' },
+      { source: 'imf-gg', mintUrl: 'https://unknown-units.example', supportedUnits: [] },
+    ]);
+    const units = Object.fromEntries(merged.map((row) => [row.mintUrl, row.supportedUnits]));
+    expect(units).toEqual({
+      'https://usd-only.example': ['usd'],
+      'https://unknown-units.example': ['sat'],
+    });
+  });
+
   it("never pairs one auditor's counts with another's", () => {
     // One directory knows 10 melts and 90 errors, another 200 mints. Blended,
     // they read as 70% success, which neither auditor reported.

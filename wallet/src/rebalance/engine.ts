@@ -14,6 +14,7 @@
 
 import type { MintSwapOperation } from '@cashu/coco-core';
 
+import { mintIssuerKey } from '../core/mintIssuerKey';
 import { amountToNumber } from '../amount';
 import { logger as packageLogger, mintUrlFields, errField } from '../logger';
 import {
@@ -55,8 +56,6 @@ const NEXT_TRANSFER_PAUSE_MS = 500;
 interface TransferRun extends RebalanceRunActivity {
   step: RebalanceTransfer;
   sink: RebalanceEventSink;
-  /** Mints holding a swap whose source outcome is unknown. */
-  unsettledMints: Set<string>;
 }
 
 type SwapLegResult =
@@ -86,8 +85,9 @@ export interface RebalanceEngine {
   ): Promise<RebalanceRunResult>;
   /**
    * Trust the untrusted intermediaries of `chainPath` for the duration of
-   * `run`, then untrust them whatever happens. Balances left on them are
-   * reported on `warnLegId`.
+   * `run`, then untrust them however it ended, except one a swap is still
+   * unfinished at and all of them once the session has closed. Balances left
+   * on them are reported on `warnLegId`.
    */
   withTemporaryTrust<T>(
     chainPath: readonly string[],
@@ -116,15 +116,32 @@ function isDebitCapError(err: unknown): boolean {
   return err instanceof Error && err.name === 'MintSwapDebitCapError';
 }
 
+/** Whether the swap's source was paid, or may yet be: its money is not known to be back. */
+function sourceMayHavePaid(op: MintSwapOperation): boolean {
+  return (
+    op.state === 'completed' ||
+    op.state === 'destination_funded' ||
+    op.state === 'destination_pending' ||
+    op.state === 'source_pending' ||
+    op.state === 'needs_attention'
+  );
+}
+
 function isArrivingAtMint(op: MintSwapOperation, mintUrl: string): boolean {
   return (
-    op.destinationMintUrl === mintUrl &&
+    op.destinationMintUrl === mintIssuerKey(mintUrl) &&
     (op.state === 'destination_funded' || op.state === 'destination_pending')
   );
 }
 
+/** Whether the swap goes to or from the mint: unfinished, it may yet put money there. */
+function touchesMint(op: MintSwapOperation, mintUrl: string): boolean {
+  return op.destinationMintUrl === mintUrl || op.sourceMintUrl === mintUrl;
+}
+
 export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceEngine {
   const { wallet, lock, minTransferThreshold, minFeeReserve, sessionSignal } = config;
+  const trustedMintUrls = new Set(Array.from(config.trustedMintUrls, mintIssuerKey));
   const clock = config.clock ?? defaultRebalanceClock;
   const log = config.logger ?? packageLogger;
   const debug = (entry: Record<string, unknown>) => log.debug('mint.rebalance.step', entry);
@@ -163,11 +180,26 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     }
   }
 
+  /**
+   * Cancel a swap whose payment was never authorized; false when Coco did not
+   * cancel it. Nothing else moves a prepared swap on, so one that stays keeps
+   * its source ecash reserved: a cancel that fails is logged, not hidden.
+   */
+  async function cancelUnsent(operationId: string): Promise<boolean> {
+    try {
+      const { state } = await wallet.mintSwap.cancel(operationId);
+      return state === 'cancelled' || state === 'failed';
+    } catch (error) {
+      log.warn('mint.rebalance.cancel_prepared_failed', { operationId, error: errField(error) });
+      return false;
+    }
+  }
+
   async function trustIntermediaries(chainPath: readonly string[]): Promise<string[]> {
     const temporarilyTrusted: string[] = [];
-    for (const url of chainPath.slice(1, -1)) {
+    for (const url of new Set(chainPath.slice(1, -1).map(mintIssuerKey))) {
       if (sessionSignal?.aborted) break;
-      if (config.trustedMintUrls.has(url)) continue;
+      if (trustedMintUrls.has(url)) continue;
       try {
         await wallet.trustMint(url);
         temporarilyTrusted.push(url);
@@ -183,16 +215,22 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     report: { sink: Pick<RebalanceEventSink, 'legUpdated'>; warnLegId?: string }
   ): Promise<void> {
     if (temporarilyTrusted.length === 0 || sessionSignal?.aborted) return;
-    // Keep any intermediary trusted while a funded Coco mintSwap is still arriving at it.
-    let activeSwaps: MintSwapOperation[] = [];
+    // Keep any intermediary trusted while a Coco mintSwap to or from it is unfinished
+    // (Coco finishes it later whatever the trust, and its money may land there), and
+    // all of them when the swaps cannot be listed. The wallet releases those later.
+    let activeSwaps: MintSwapOperation[];
     try {
       activeSwaps = await wallet.mintSwap.listActive();
-    } catch {
-      activeSwaps = [];
+    } catch (error) {
+      log.warn('mint.rebalance.trust_kept_swaps_unlisted', {
+        count: temporarilyTrusted.length,
+        error: errField(error),
+      });
+      return;
     }
     if (sessionSignal?.aborted) return;
     const releasable = temporarilyTrusted.filter(
-      (url) => !activeSwaps.some((op) => isArrivingAtMint(op, url))
+      (url) => !activeSwaps.some((op) => touchesMint(op, url))
     );
     const { stranded, untrustErrors } = await wallet.releaseTrust(releasable);
     for (const { url, error } of untrustErrors) {
@@ -254,7 +292,7 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
 
     const balances = await wallet.balancesByMint();
     if (sessionSignal?.aborted) return { kind: 'aborted' };
-    const sourceBalance = toWholeSats(balances[fromMintUrl] ?? 0) ?? 0;
+    const sourceBalance = toWholeSats(balances[mintIssuerKey(fromMintUrl)] ?? 0) ?? 0;
     const worstCaseInputFee = await readWorstCaseInputFee(fromMintUrl);
     const feeHeadroom =
       worstCaseInputFee !== null
@@ -357,37 +395,39 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     sink.legUpdated(legId, { status: 'invoiceReady', operationId: prepared.id });
 
     if (!isActive()) {
-      await wallet.mintSwap.cancel(prepared.id).catch(() => undefined);
+      await cancelUnsent(prepared.id);
       return { kind: 'aborted' };
     }
 
-    // 2. Authorize payment ONCE via Coco ops.mintSwap.execute
+    // 2. Authorize payment ONCE via Coco ops.mintSwap.execute. From here the
+    // payment may have been sent: a session that closes ends the watching, and
+    // the swap is reported as last seen, never as aborted. Coco is not asked
+    // again once the session has closed.
     sink.legUpdated(legId, { status: 'melting', operationId: prepared.id });
     let op: MintSwapOperation | null;
     let executeError: unknown;
     try {
       op = await wallet.mintSwap.execute(prepared.id);
     } catch (err) {
-      if (sessionSignal?.aborted) return { kind: 'aborted' };
       executeError = err;
-      op = await wallet.mintSwap.get(prepared.id).catch((lookupError: unknown) => {
-        debug({ event: 'execute_outcome_unknown', legId, error: errField(lookupError) });
-        return null;
-      });
+      op = sessionSignal?.aborted
+        ? null
+        : await wallet.mintSwap.get(prepared.id).catch((lookupError: unknown) => {
+            debug({ event: 'execute_outcome_unknown', legId, error: errField(lookupError) });
+            return null;
+          });
       if (!op) {
-        run.unsettledMints.add(fromMintUrl);
         sink.legUpdated(legId, { status: 'paymentPending', operationId: prepared.id });
         return { kind: 'pending', operationId: prepared.id };
       }
     }
 
-    if (sessionSignal?.aborted) return { kind: 'aborted' };
-
     // 3. Observe durable outcome if Coco left the swap in flight
     if (
-      op.state === 'source_pending' ||
-      op.state === 'destination_funded' ||
-      op.state === 'destination_pending'
+      !sessionSignal?.aborted &&
+      (op.state === 'source_pending' ||
+        op.state === 'destination_funded' ||
+        op.state === 'destination_pending')
     ) {
       if (op.state === 'destination_funded' || op.state === 'destination_pending') {
         sink.legUpdated(legId, { status: 'verifying' });
@@ -400,13 +440,15 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
         });
         op = outcome.operation;
       } catch (err) {
-        if (sessionSignal?.aborted) return { kind: 'aborted' };
         debug({ event: 'wait_outcome_error', legId, error: errField(err) });
-        op = (await wallet.mintSwap.get(op.id).catch(() => null)) ?? op;
+        if (!sessionSignal?.aborted) {
+          op = (await wallet.mintSwap.get(op.id).catch(() => null)) ?? op;
+        }
       }
     }
 
-    if (sessionSignal?.aborted) return { kind: 'aborted' };
+    // Nothing was paid: a closed session reports no failure and routes nowhere else.
+    if (sessionSignal?.aborted && !sourceMayHavePaid(op)) return { kind: 'aborted' };
     switch (op.state) {
       case 'completed':
         sink.legUpdated(legId, { status: 'done', error: null });
@@ -419,7 +461,6 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
 
       case 'source_pending':
       case 'needs_attention':
-        run.unsettledMints.add(fromMintUrl);
         sink.legUpdated(legId, { status: 'paymentPending' });
         return { kind: 'pending', operationId: op.id };
 
@@ -448,6 +489,13 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
       }
 
       default:
+        // Execute handed the swap back unauthorized (Coco could not reach the mint).
+        if (!(await cancelUnsent(op.id))) {
+          // Its ecash is still reserved, and a failed leg is never looked at
+          // again: pending leaves it for the reconciler, which cancels it.
+          sink.legUpdated(legId, { status: 'paymentPending' });
+          return { kind: 'pending', operationId: op.id };
+        }
         throw executeError ?? new Error(`Unexpected mint swap state: ${op.state}`);
     }
   }
@@ -560,13 +608,14 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
       });
       const result = await runChain(run, { route, chainId, hopLegIds, transferAmount });
       await releaseTrust(temporarilyTrusted, { sink, warnLegId: result.finalHopLegId ?? id });
-      if (!run.isActive()) return { status: 'aborted' };
 
+      // What a hop's payment came to is reported even to a run that was stopped.
       if (result.status === 'complete') return { status: 'done' };
       if (result.status === 'settling') return { status: 'settling' };
       if (result.status === 'pending') {
         return { status: 'pending', operationId: result.operationId };
       }
+      if (!run.isActive()) return { status: 'aborted' };
       if (result.error !== undefined) lastError = result.error;
       if (result.sentHops > 0) {
         sink.legUpdated(id, { status: 'failed', error: lastError });
@@ -634,12 +683,13 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     options: RebalanceRunActivity & { sink: RebalanceEventSink }
   ): Promise<RebalanceTransferOutcome> {
     if (!mayOpenLeg(options)) return { status: 'aborted' };
-    if (!(await lock.acquire())) {
+    if (!(await lock.acquire({ isWanted: options.isActive }))) {
+      if (!options.isActive()) return { status: 'aborted' };
       log.warn('mint.rebalance.lock_failed', { stepId: step.id });
       return { status: 'busy' };
     }
     try {
-      return await transfer({ step, ...options, unsettledMints: new Set() });
+      return await transfer({ step, ...options });
     } finally {
       lock.release();
     }
@@ -658,10 +708,10 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
     let anyPending = false;
     try {
       for (const step of steps) {
-        if (!mayOpenLeg(callbacks)) return { status: 'aborted' };
+        if (!mayOpenLeg(callbacks)) return { status: 'aborted', anyPending };
         if (callbacks.isSettled(step.id)) continue;
         const arriving = await stillArriving(step.fromMintUrl);
-        if (sessionSignal?.aborted) return { status: 'aborted' };
+        if (sessionSignal?.aborted) return { status: 'aborted', anyPending };
         if (arriving) {
           anyPending = true;
           log.info('swap.leg.held', { stepId: step.id });
@@ -686,7 +736,7 @@ export function createRebalanceEngine(config: RebalanceEngineConfig): RebalanceE
           await clock.sleep(NEXT_TRANSFER_PAUSE_MS);
         }
       }
-      if (!callbacks.isActive()) return { status: 'aborted' };
+      if (!callbacks.isActive()) return { status: 'aborted', anyPending };
       return { status: 'finished', anyFailed, anyPending };
     } finally {
       log.info('swap.batch.complete', {

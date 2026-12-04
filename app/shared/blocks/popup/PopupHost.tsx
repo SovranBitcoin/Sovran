@@ -22,6 +22,7 @@ import {
 import { useSingleFlight } from '@/shared/hooks/useSingleFlight';
 import { alpha } from '@/shared/styles/tokens';
 import { ActionMenuSheetContent } from '@/shared/lib/popup/popups/actionMenuSheet';
+import { generalErrorPopup } from '@/shared/lib/popup/popups/generalError';
 import { NfcTapContent } from '@/shared/lib/popup/popups/nfcTapSheet';
 import { SendMemoContent } from '@/shared/lib/popup/popups/sendMemoSheet';
 import type {
@@ -107,7 +108,8 @@ function StandardContent({
 // Each sheet button owns a single-flight slot (a component, for the hook): a
 // fast double-tap would otherwise navigate twice and double-stack the route.
 // Close (scoped to this sheet) before the action so a slow one never holds it
-// up.
+// up; so a failure, which lands after the close, reaches the person as the
+// error popup.
 type SheetActionButtonProps = {
   button: { text: string; onPress?: () => void | Promise<void>; testID?: string };
   variant: 'primary' | 'tertiary';
@@ -117,7 +119,15 @@ type SheetActionButtonProps = {
 function SheetActionButton({ button, variant, close }: SheetActionButtonProps) {
   const handlePress = useSingleFlight(async () => {
     close();
-    if (button.onPress) await button.onPress();
+    try {
+      if (button.onPress) await button.onPress();
+    } catch (error) {
+      popupHostLog.error('popupHost.button_action_failed', {
+        testID: button.testID,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      generalErrorPopup();
+    }
   });
 
   return (

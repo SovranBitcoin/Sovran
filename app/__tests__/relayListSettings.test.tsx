@@ -393,6 +393,25 @@ it('keeps a failed publication draft in memory, then rereads and requires review
   expect(mockPublish).toHaveBeenCalledTimes(1);
 });
 
+it('says a list the relays took was published when it could not be recorded here', async () => {
+  mockHeld.set(MINE, [remote([['r', MINE]])]);
+  mount();
+  await start();
+  fireEvent.press(screen.getByRole('button', { name: 'Review changes' }));
+  mockPublish.mockImplementationOnce(({ relays }: { relays: string[] }) => {
+    // The saved list changes during the send, as when a sync brings in a list.
+    useRelayListStore.setState({ entries: [mine, { url: OLD, read: true, write: true }] });
+    return okAsync({ accepted: relays.map((url) => ({ url, ok: true })) });
+  });
+  fireEvent.press(screen.getByRole('button', { name: 'Publish relay list' }));
+  expect(
+    await screen.findByText('Published, but your list changed meanwhile. Review again.')
+  ).toBeOnTheScreen();
+  expect(screen.queryByText(/^Could not publish/)).not.toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Read latest list' })).toBeOnTheScreen();
+  expect(store().updatedAt).toBe(100);
+});
+
 it('cancels without saving, then reads the new base on re-entry', async () => {
   mockHeld.set(MINE, [
     remote([
@@ -447,6 +466,42 @@ it('edits permissions only in memory and refuses a draft with no write relay', a
   expect(screen.queryByRole('button', { name: 'Publish relay list' })).not.toBeOnTheScreen();
   expect(store().entries).toEqual([mine]);
   expect(mockPublish).not.toHaveBeenCalled();
+});
+
+describe('the 64-relay limit of the draft', () => {
+  const relay = (i: number) => `wss://relay${i}.example.com/`;
+  const holding = (count: number) =>
+    mockHeld.set(MINE, [remote(Array.from({ length: count }, (_, i) => ['r', relay(i)]))]);
+  const addRelay = (url: string) => {
+    fireEvent.changeText(screen.getByLabelText('Relay URL'), url);
+    fireEvent.press(screen.getByRole('button', { name: 'Add relay' }));
+  };
+  const LIMIT = 'You can keep up to 64 relays. Remove one to add another.';
+
+  it('adds the 64th relay and refuses a 65th distinct one, saying why', async () => {
+    holding(63);
+    mount();
+    await start();
+    addRelay(relay(63));
+    expect(screen.getByTestId(`settings-network-relay-row-${relay(63)}`)).toBeOnTheScreen();
+    addRelay(relay(64));
+    expect(screen.getByText(LIMIT)).toBeOnTheScreen();
+    expect(screen.queryByTestId(`settings-network-relay-row-${relay(64)}`)).not.toBeOnTheScreen();
+  });
+
+  it('keeps a longer published list whole, and takes a new relay once it is back under the limit', async () => {
+    holding(65);
+    mount();
+    await start();
+    expect(screen.getByTestId(`settings-network-relay-row-${relay(64)}`)).toBeOnTheScreen();
+    choose(relay(0), 'remove');
+    addRelay(relay(99));
+    expect(screen.getByText(LIMIT)).toBeOnTheScreen();
+    choose(relay(1), 'remove');
+    addRelay(relay(99));
+    expect(screen.getByTestId(`settings-network-relay-row-${relay(99)}`)).toBeOnTheScreen();
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
 });
 
 it('drops repeated publish taps while one publication is in progress', async () => {

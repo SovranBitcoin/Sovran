@@ -1,3 +1,4 @@
+import { deleteAllDamagedCopy as damagedCopy } from 'copy/prompts';
 import { ActionMenuHost } from './popup/ActionMenuHost';
 import { deleteAllProfiles } from '@/shared/lib/profile/profileSessionOrchestrator';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -50,6 +51,34 @@ export function confirmStartFresh(onDelete: () => void | Promise<void>): void {
   });
 }
 
+/**
+ * Delete All, as "Start fresh" runs it. A damaged record refuses the first
+ * try and deletes nothing; this then asks once more, saying what may be left
+ * behind, before deleting what can still be named.
+ */
+async function startFresh(): Promise<'deleted' | 'failed' | 'cancelled'> {
+  const result = await deleteAllProfiles();
+  if (result !== 'damaged') return result;
+  return new Promise((resolve) => {
+    actionMenuPopup({
+      title: damagedCopy.title,
+      onDismiss: () => resolve('cancelled'),
+      buttons: [
+        {
+          text: damagedCopy.confirm,
+          description: `${damagedCopy.refused} ${damagedCopy.again}`,
+          variant: 'dangerous',
+          testID: 'secure-fresh-delete-anyway',
+          onPress: async () => {
+            const outcome = await deleteAllProfiles({ pastDamagedRecords: true });
+            resolve(outcome === 'deleted' ? 'deleted' : 'failed');
+          },
+        },
+      ],
+    });
+  });
+}
+
 /** Also rendered at the key-provider boundary: downstream providers need usable keys. */
 export function KeyRecoveryScreen({ locked = true }: { locked?: boolean }) {
   // Shown in place of the app, so the boot splash must not wait for the wallet home.
@@ -84,7 +113,7 @@ export function KeyRecoveryScreen({ locked = true }: { locked?: boolean }) {
         onRecover={recoverPhrase ? openMnemonicRecovery : openNsecRecovery}
         onStartFresh={() =>
           confirmStartFresh(async () => {
-            setFailed(!(await deleteAllProfiles()));
+            setFailed((await startFresh()) === 'failed');
           })
         }
       />

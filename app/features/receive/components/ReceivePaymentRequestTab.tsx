@@ -4,9 +4,9 @@
  * carrying the wallet's trusted mints and a Nostr transport (NIP-17); the
  * durable coco operation behind it claims incoming payloads automatically
  * via the registered nostr transport plugin. Every visit mints a FRESH
- * request (the previous op is cancelled, so exactly one stays active) —
- * rotation costs nothing at any mint, so the manual New-request segment
- * needs no cooldown.
+ * request (the previous op is cancelled once its replacement exists, so
+ * exactly one stays active) — rotation costs nothing at any mint, so the
+ * manual New-request segment needs no cooldown, only one rotation at a time.
  *
  * Mints never advertise NUT-18 (it's wallet-to-wallet), so availability is
  * simply "any trusted mint exists".
@@ -25,6 +25,7 @@ import { describeWalletFailure } from '@/shared/lib/errors';
 import { CreqCustomizationCard } from '@/features/receive/components/CreqCustomizationCard';
 import { ReceiveRailPlaceholder } from '@/features/receive/components/ReceiveRailPlaceholder';
 import { ActionSegmentsCard } from '@/shared/ui/composed/ActionSegmentsCard';
+import { Notice } from '@/shared/ui/composed/Notice';
 import { Button } from '@/shared/ui/primitives/Button';
 import { Text } from '@/shared/ui/primitives/Text';
 import { View } from '@/shared/ui/primitives/View/View';
@@ -91,10 +92,16 @@ export const ReceivePaymentRequestTab = memo(function ReceivePaymentRequestTab({
     if (!request) setRevealPending(true);
   }, [request]);
 
-  const handleNewRequest = useCallback(async () => {
+  // One rotation at a time: a second tap would retire the request the first
+  // tap has only just made. The hook reports a failure through `error`.
+  const [rotating, setRotating] = useState(false);
+  const handleNewRequest = useCallback(() => {
+    if (rotating) return;
+    setRotating(true);
     paymentLog.info('receive.creq.rotate_requested', { source: 'button' });
-    await rotate();
-  }, [rotate]);
+    const done = () => setRotating(false);
+    void rotate().then(done, done);
+  }, [rotate, rotating]);
 
   // "View all": push the payment-requests list into this same (receive-flow)
   // stack so a paid single-use request can open its transaction to the side.
@@ -139,11 +146,12 @@ export const ReceivePaymentRequestTab = memo(function ReceivePaymentRequestTab({
   }
 
   // A request already shown stays up while it re-resolves (a P2PK or mint
-  // toggle re-encodes the same operation); a failure shows only without one.
+  // toggle re-encodes the same operation) and when a new one could not be
+  // made: it is still live, so the failure is said beside it, below.
   if (!request && error) {
     return renderEmptyState(
       `Could not load the payment request. ${describeWalletFailure(error)}`,
-      cta('Try again', 'receive-creq-retry', () => void handleNewRequest())
+      cta('Try again', 'receive-creq-retry', handleNewRequest)
     );
   }
 
@@ -166,6 +174,14 @@ export const ReceivePaymentRequestTab = memo(function ReceivePaymentRequestTab({
         unit={unit}
         reveal={revealPending}
       />
+      {error ? (
+        <Notice
+          status="warning"
+          description={`Could not update the payment request. ${describeWalletFailure(error)}`}
+          className="mx-4 mt-3"
+          testID="receive-creq-error"
+        />
+      ) : null}
       {/* Same 12px offset the QR speed controls use; the Section below
           brings its own py-3, keeping the gaps symmetric. */}
       <View style={{ marginTop: 12 }}>
@@ -174,8 +190,9 @@ export const ReceivePaymentRequestTab = memo(function ReceivePaymentRequestTab({
             {
               icon: 'mdi:refresh',
               label: 'New request',
-              onPress: () => void handleNewRequest(),
+              onPress: handleNewRequest,
               testID: 'receive-creq-new-request',
+              dimmed: rotating,
             },
             {
               icon: 'fluent:list-16-filled',

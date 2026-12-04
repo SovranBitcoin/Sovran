@@ -370,7 +370,9 @@ describe('createAndSwitchProfile — capacity', () => {
 });
 
 describe('deleteAllProfiles — a wipe that does not finish', () => {
-  function mockSecureReset(prepare: () => Promise<() => Promise<boolean>>) {
+  function mockSecureReset(
+    prepare: (...args: unknown[]) => Promise<(() => Promise<boolean>) | 'damaged'>
+  ) {
     jest.doMock('@/shared/lib/nostr/secureStorage', () => ({
       ...jest.requireActual('@/shared/lib/nostr/secureStorage'),
       prepareSecureDataReset: jest.fn(prepare),
@@ -388,11 +390,58 @@ describe('deleteAllProfiles — a wipe that does not finish', () => {
     const { Alert } = require('react-native');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 
-    expect(await deleteAllProfiles()).toBe(false);
+    expect(await deleteAllProfiles()).toBe('failed');
 
     expect(alert).not.toHaveBeenCalled();
     // Nothing was erased, so the lock is released and the app carries on.
     expect(await switchToExistingProfile({ accountIndex: 1 })).toBe(true);
+  });
+
+  it('gives the app back, having erased nothing, when a damaged record stops it', async () => {
+    mockSecureReset(async () => 'damaged');
+    const { deleteAllProfiles, switchToExistingProfile, useProfileStore, AsyncStorage } = setup();
+    const clear = jest.spyOn(AsyncStorage, 'clear');
+
+    expect(await deleteAllProfiles()).toBe('damaged');
+
+    expect(clear).not.toHaveBeenCalled();
+    expect(useProfileStore.getState().profiles).toHaveLength(2);
+    expect(await switchToExistingProfile({ accountIndex: 1 })).toBe(true);
+  });
+
+  it('asked again past a damaged record, wipes with every vault name an account could have', async () => {
+    const prepare = jest.fn(
+      async (..._args: unknown[]) =>
+        async () =>
+          true
+    );
+    mockSecureReset(prepare);
+    const { deleteAllProfiles, mockRestart, AsyncStorage } = setup();
+    mockRestart.mockReturnValue(true);
+    const clear = jest.spyOn(AsyncStorage, 'clear');
+
+    expect(await deleteAllProfiles({ pastDamagedRecords: true })).toBe('deleted');
+
+    const pastDamage = prepare.mock.calls[0][3] as { vaultNames: string[] };
+    expect(pastDamage.vaultNames).toEqual(
+      expect.arrayContaining(['routstr-store', 'nearby-payment-journal'])
+    );
+    expect(clear).toHaveBeenCalled();
+  });
+
+  it('asks for no way past damage unless told to', async () => {
+    const prepare = jest.fn(
+      async (..._args: unknown[]) =>
+        async () =>
+          true
+    );
+    mockSecureReset(prepare);
+    const { deleteAllProfiles, mockRestart } = setup();
+    mockRestart.mockReturnValue(true);
+
+    expect(await deleteAllProfiles()).toBe('deleted');
+
+    expect(prepare.mock.calls[0]).toHaveLength(3);
   });
 
   it('holds the app once erasing has started', async () => {
@@ -410,7 +459,7 @@ describe('deleteAllProfiles — a wipe that does not finish', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 
     // The wallet databases are gone and secure storage did not clear.
-    expect(await deleteAllProfiles()).toBe(false);
+    expect(await deleteAllProfiles()).toBe('failed');
 
     // Preferences are not erased and the app is not restarted into a wallet
     // whose keys are still there but whose databases are not.
@@ -435,7 +484,7 @@ describe('deleteAllProfiles — a wipe that does not finish', () => {
       atClear = dataResetGeneration();
     });
 
-    expect(await deleteAllProfiles()).toBe(true);
+    expect(await deleteAllProfiles()).toBe('deleted');
     expect(atClear).toBe(before + 1);
   });
 
@@ -446,7 +495,7 @@ describe('deleteAllProfiles — a wipe that does not finish', () => {
     const { Alert } = require('react-native');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 
-    expect(await deleteAllProfiles()).toBe(true);
+    expect(await deleteAllProfiles()).toBe('deleted');
 
     expect(alert).toHaveBeenCalledWith('Restart Required', expect.any(String), expect.any(Array));
     expect(await switchToExistingProfile({ accountIndex: 0 })).toBe(false);
@@ -561,7 +610,7 @@ describe('a recent transition from another runtime', () => {
           }),
         delete: () => deleteAllProfiles(),
       }[flow];
-      expect(await run()).toBe(false);
+      expect(await run()).toBe(flow === 'delete' ? 'failed' : false);
 
       expect(resetStages).not.toHaveBeenCalled();
       expect(mockRestart).not.toHaveBeenCalled();

@@ -144,12 +144,7 @@ jest.mock('@/shared/stores/runtime/clearPaymentContext', () => ({
       .useNearPaySessionStore.getState()
       .clear(),
 }));
-jest.mock('@/features/nearPay/lib/startNearPaySend', () => ({
-  notifyNoSharedMint: jest.fn(),
-  notifyNutDropNeedsBitcoinAccount: jest.fn(),
-  notifyNutDropPeerNotReady: jest.fn(),
-  notifyNearbyNeedsConnection: jest.fn(),
-}));
+jest.mock('@/shared/lib/popup/popups/acknowledgeSheet', () => ({ acknowledgeSheet: jest.fn() }));
 jest.mock('@/runtime/WalletProjection', () => ({
   useWalletContext: () => ({}),
   useWalletContextWithOverride: () => ({ proofAmounts: {} }),

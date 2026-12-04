@@ -28,39 +28,62 @@ interface MintWithInfo {
  * the mint-metadata store so the data is available to enrichment callbacks.
  */
 export function useMintProfiles(mints: MintWithInfo[]): void {
-  const inflightRef = useRef(new Set<string>());
+  // One fetch per mint, kept across list changes while the mint is still
+  // listed with the same operator: a list change used to cancel it and then
+  // skip the mint as in flight.
+  const inflightRef = useRef(new Map<string, { pubkey: string; controller: AbortController }>());
 
   useEffect(() => {
+    const inflight = inflightRef.current;
     const { isStale } = useMintMetadataStore.getState();
-    const controller = new AbortController();
+    const listed = new Set<string>();
     for (const mint of mints) {
       const pubkey = extractMintNostrPubkey(mint.mintInfo);
       if (!pubkey) continue;
 
       const key = normalizeMintUrlKey(mint.url);
-      if (!isStale(key, 'social') || inflightRef.current.has(key)) continue;
+      if (listed.has(key)) continue;
+      listed.add(key);
+      const running = inflight.get(key);
+      if (running?.pubkey === pubkey) continue;
+      // The mint now names another operator: the old one's answer is not this mint's.
+      running?.controller.abort();
+      inflight.delete(key);
+      if (!isStale(key, 'social')) continue;
 
-      inflightRef.current.add(key);
-      fetchNostrProfile(pubkey, { signal: controller.signal }).then(
-        (result) => {
-          inflightRef.current.delete(key);
-          if (controller.signal.aborted) return;
-          if (result.isOk()) {
-            const { followers, score } = result.value;
-            cashuLog.debug('mint.profile.resolved', {
-              ...mintUrlLogFields(key),
-              pubkeyLength: pubkey.length,
-              followers,
-              reputation: typeof score === 'number' ? Math.round(score) : null,
-            });
-            useMintMetadataStore.getState().setSocial(mint.url, followers, score);
-          }
-        },
-        () => {
-          inflightRef.current.delete(key);
+      const controller = new AbortController();
+      inflight.set(key, { pubkey, controller });
+      const done = () => {
+        if (inflight.get(key)?.controller === controller) inflight.delete(key);
+      };
+      fetchNostrProfile(pubkey, { signal: controller.signal }).then((result) => {
+        done();
+        if (controller.signal.aborted) return;
+        if (result.isOk()) {
+          const { followers, score } = result.value;
+          cashuLog.debug('mint.profile.resolved', {
+            ...mintUrlLogFields(key),
+            pubkeyLength: pubkey.length,
+            followers,
+            reputation: typeof score === 'number' ? Math.round(score) : null,
+          });
+          useMintMetadataStore.getState().setSocial(mint.url, followers, score);
         }
-      );
+      }, done);
     }
-    return () => controller.abort();
+    // A mint no longer listed: its answer is no longer wanted.
+    for (const [key, running] of inflight) {
+      if (listed.has(key)) continue;
+      running.controller.abort();
+      inflight.delete(key);
+    }
   }, [mints]);
+
+  useEffect(() => {
+    const inflight = inflightRef.current;
+    return () => {
+      for (const running of inflight.values()) running.controller.abort();
+      inflight.clear();
+    };
+  }, []);
 }

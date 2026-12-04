@@ -311,9 +311,9 @@ export type DestinationAction =
   | 'sendPaymentRequest' // fulfill a creq
   | 'meltInvoice' // pay a bolt11
   | 'meltBolt12' // pay a bolt12 offer
-  | 'meltLnurl' // pay an lnurlp endpoint
+  | 'meltLnurl' // pay an lnurlp endpoint or a lightning address
   | 'meltOnchain' // pay a btc address
-  | 'startContactSend' // person: app resolves profile, then contact send
+  | 'startContactSend' // npub: app resolves profile, then contact send
   | 'lockEcash' // lock-key: straight to amount entry with a required lock
   | 'chooseOption' // multi-option: defer to the existing chooser
   | 'openMint' // open mint info

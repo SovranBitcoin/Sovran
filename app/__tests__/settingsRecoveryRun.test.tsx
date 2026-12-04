@@ -53,7 +53,7 @@ jest.mock('@/shared/lib/cashu/managerInternals', () => ({
   ...jest.requireActual<typeof import('@/shared/lib/cashu/managerInternals')>(
     '@/shared/lib/cashu/managerInternals'
   ),
-  deleteMintOperation: jest.fn(async () => undefined),
+  deleteMintOperation: jest.fn(async () => true),
   restoreKeysetForMint: (...args: unknown[]) => mockRestoreKeyset(...args),
   probeMintForHistory: jest.fn(async () => false),
 }));
@@ -349,9 +349,8 @@ describe('a search across discovered mints', () => {
     await swipe(renderer);
 
     expect(mockAddMint.mock.calls.map((call) => call[0])).toEqual([MINT_A, HIT_EMPTY, HIT_FUNDED]);
-    expect(mockUntrustMint.mock.calls.map((call) => call[0]).sort()).toEqual(
-      [HIT_EMPTY, MISS].sort()
-    );
+    // The miss was only asked, never trusted (probeMintForHistoryTrust.test.ts).
+    expect(mockUntrustMint.mock.calls.map((call) => call[0])).toEqual([HIT_EMPTY]);
     expect(texts(renderer)).toContain('Recovery Complete');
     // Gate mode keeps its own UI: no popup over the wallet that mounts next.
     expect(paramPopup).not.toHaveBeenCalled();
@@ -380,6 +379,37 @@ describe('a search across discovered mints', () => {
     // The restore may have saved ecash there: an unread balance is not an empty mint.
     expect(mockAddMint.mock.calls.map((call) => call[0])).toEqual([UNREAD]);
     expect(mockUntrustMint).not.toHaveBeenCalled();
+  });
+});
+
+describe('the retry swipe while the mint list reloads', () => {
+  it('waits on "Loading mint list…" instead of taking a swipe it would drop', async () => {
+    mockMints = [{ mintUrl: MINT_A, mintInfo: { name: 'Mint A' } }];
+    jest.mocked(discoverMints).mockResolvedValue(ok({ mints: [] }) as never);
+    mockAddMint.mockRejectedValue(new Error('unreachable'));
+    const renderer = await mount();
+    await act(async () => {
+      byTestId(renderer, 'recovery-search-all-toggle')[0]!.props.onSelectedChange(true);
+    });
+    await swipe(renderer);
+    expect(texts(renderer)).toContain('Recovery Failed');
+
+    // The wallet reloads its mint list after the run, which restarts the search.
+    let finishSearch!: () => void;
+    jest.mocked(discoverMints).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSearch = () => resolve(ok({ mints: [] }) as never);
+        })
+    );
+    mockMints = [...mockMints];
+    await act(async () => renderer.update(<SettingsRecoveryScreen />));
+
+    expect(byTestId(renderer, 'recovery-swipe')).toHaveLength(0);
+    expect(texts(renderer)).toContain('Loading mint list…');
+
+    await act(async () => finishSearch());
+    expect(byTestId(renderer, 'recovery-swipe')).toHaveLength(1);
   });
 });
 
@@ -505,11 +535,9 @@ describe('stopping a run', () => {
     );
     expect(mockAddMint).not.toHaveBeenCalled();
     expect(texts(renderer)).toContain('Recovery stopped');
-    // Every probed mint is untrusted again, the one that held history among them:
-    // it was never restored, so no funds were found there.
-    expect(mockUntrustMint.mock.calls.map((call) => call[0]).sort()).toEqual(
-      candidates.slice(0, 4).sort()
-    );
+    // Probing trusted none of them. The one that held history was never
+    // restored, so no funds were found there and it is untrusted to be sure.
+    expect(mockUntrustMint.mock.calls.map((call) => call[0])).toEqual([candidates[0]]);
   });
 });
 
@@ -563,6 +591,29 @@ describe('the end of a run', () => {
     expect(jest.mocked(deleteMintOperation).mock.calls.map((call) => call[1])).toEqual([
       'op-before',
     ]);
+  });
+
+  it('reports as dropped only the operations that were, not one kept or one that failed', async () => {
+    mockListPending.mockResolvedValue([
+      { id: 'op-dropped', mintUrl: MINT_A },
+      { id: 'op-moved-on', mintUrl: MINT_A },
+      { id: 'op-failed', mintUrl: MINT_A },
+    ]);
+    jest
+      .mocked(deleteMintOperation)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('busy'));
+    const renderer = await mount();
+
+    await swipe(renderer);
+
+    expect(texts(renderer)).toContain('Recovery Complete');
+    expect(cashuLog.info).toHaveBeenCalledWith('recovery.cleanup.kept_pending_ops', { count: 2 });
+    expect(cashuLog.info).toHaveBeenCalledWith('recovery.cleanup.dropped_stuck_pending_ops', {
+      count: 1,
+      operationIds: ['op-dropped'],
+    });
   });
 
   it('carries on when the pending operations cannot be listed, or one cannot be deleted', async () => {

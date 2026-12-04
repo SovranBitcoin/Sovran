@@ -78,6 +78,7 @@ describe('rebalanceRunState', () => {
         chainId: 'chain-1',
         chainPath: ['mint-a', 'mint-b', 'mint-c'],
         chainHopIndex: 0,
+        directOnly: true,
       },
       {
         id: 'id:reroute-original-1',
@@ -87,6 +88,7 @@ describe('rebalanceRunState', () => {
         chainId: 'chain-1',
         chainPath: ['mint-a', 'mint-b', 'mint-c'],
         chainHopIndex: 1,
+        directOnly: true,
       },
     ]);
   });

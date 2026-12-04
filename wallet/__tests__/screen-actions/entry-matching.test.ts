@@ -309,6 +309,14 @@ describe('shouldApplyEntryUpdate — send preview fallback', () => {
     expect(shouldApplyEntryUpdate(makePreview(), makeReal({ mintUrl: MINT2 }))).toBe(false);
   });
 
+  it('does NOT adopt a send that was made before the preview opened', () => {
+    // An earlier send of the same size at the same mint (redeemed just now,
+    // say) is another payment: this preview's own Pay can only come later.
+    const preview = makePreview({ createdAt: 1711500000000 });
+    expect(shouldApplyEntryUpdate(preview, makeReal({ createdAt: 1711499990000 }))).toBe(false);
+    expect(shouldApplyEntryUpdate(preview, makeReal({ createdAt: 1711500005000 }))).toBe(true);
+  });
+
   it('does NOT match preview with different amount', () => {
     expect(shouldApplyEntryUpdate(makePreview(), makeReal({ amount: 300 }))).toBe(false);
   });

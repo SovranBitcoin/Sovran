@@ -9,7 +9,10 @@ import {
   type RoutstrRecoveryStatus,
 } from '@/shared/lib/routstr/recovery';
 import { selectActivePubkey, useProfileStore } from '@/shared/stores/global/profileStore';
-import { useRoutstrStore } from '@/shared/stores/profile/routstrStore';
+import {
+  keepBothRoutstrCredentialCopies,
+  useRoutstrStore,
+} from '@/shared/stores/profile/routstrStore';
 
 /**
  * What the recovery screen shows for Routstr money outside the wallet.
@@ -22,6 +25,9 @@ import { useRoutstrStore } from '@/shared/stores/profile/routstrStore';
  * - `unresolved`: a pass ran and kept rows: offline, unknown node, spent replay.
  * - `settled`: a pass ran and nothing is left. Its message stands alone, not in
  *   the row with the action.
+ * - `conflict`: the account's plain copy and keychain copy of its credentials
+ *   differ, so the store did not load and its rows cannot be counted or
+ *   collected. Shown before anything else, with Fix in place of Collect.
  */
 type RoutstrRecoveryCard =
   | { kind: 'hidden' }
@@ -29,7 +35,12 @@ type RoutstrRecoveryCard =
   | { kind: 'pending' }
   | { kind: 'collecting' }
   | { kind: 'unresolved'; message: string }
-  | { kind: 'settled'; message: string };
+  | { kind: 'settled'; message: string }
+  | { kind: 'conflict'; message: string; fixing: boolean };
+
+const COPIES_DISAGREE =
+  "This account's AI credentials are saved in two copies that don't match. Fix keeps everything from both.";
+const FIX_FAILED = "Couldn't fix the AI credentials. Both copies are kept — try again later.";
 
 const FAILED: RoutstrRecoveryStatus = {
   kind: 'unresolved',
@@ -51,9 +62,23 @@ async function runCollect(signal: AbortSignal): Promise<RoutstrRecoveryStatus | 
   }
 }
 
+/** One fix. False when the keychain could not be written or the copies still differ. */
+async function runFix(): Promise<boolean> {
+  try {
+    await keepBothRoutstrCredentialCopies();
+    return !useRoutstrStore.getState().credentialCopiesDisagree;
+  } catch (error) {
+    cashuLog.warn('recovery.ai_fix.failed', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return false;
+  }
+}
+
 export function useRoutstrRecoveryCard(enabled: boolean): {
   card: RoutstrRecoveryCard;
   collect: () => Promise<void>;
+  fix: () => Promise<void>;
 } {
   const pubkey = useProfileStore(selectActivePubkey);
   const storeTotal = useRoutstrStore((s) => storeRecoveryCounts(s).total);
@@ -62,6 +87,10 @@ export function useRoutstrRecoveryCard(enabled: boolean): {
   const [collecting, setCollecting] = useState(false);
   const [readCount, setReadCount] = useState(0);
   const passRef = useRef<AbortController | null>(null);
+  const copiesDisagree = useRoutstrStore((s) => s.credentialCopiesDisagree);
+  const [fixing, setFixing] = useState(false);
+  const [fixFailed, setFixFailed] = useState(false);
+  const fixRef = useRef(false);
 
   // A different account starts from nothing: its own records, no old answer,
   // and any pass still running for the previous one is stopped.
@@ -90,36 +119,59 @@ export function useRoutstrRecoveryCard(enabled: boolean): {
       setStatus(null);
       setCollecting(false);
       setSdkTotal(null);
+      setFixFailed(false);
     },
     [pubkey]
   );
 
+  const fix = async () => {
+    // The ref, as in `collect`: two presses can land before the render that shows it.
+    if (!enabled || fixRef.current) return;
+    fixRef.current = true;
+    setFixing(true);
+    setFixFailed(false);
+    const fixed = await runFix();
+    fixRef.current = false;
+    setFixing(false);
+    setFixFailed(!fixed);
+  };
+
   const collect = async () => {
-    if (!enabled || collecting) return;
-    passRef.current?.abort();
+    // The ref, not `collecting`: two presses can land before the render that
+    // shows it. A second pass that stopped the first would join its sweep and
+    // report the rows that sweep never reached as settled.
+    if (!enabled || passRef.current) return;
     const controller = new AbortController();
     passRef.current = controller;
     setCollecting(true);
     setStatus(null);
     const next = await runCollect(controller.signal);
+    // Stopped by an account change, which has already cleared the ref.
     if (next === null) return;
+    passRef.current = null;
     setStatus(next);
     setCollecting(false);
     setReadCount((n) => n + 1);
   };
 
-  const card = toCard({ enabled, collecting, status, storeTotal, sdkTotal });
-  return { card, collect };
+  const conflict = copiesDisagree || fixing ? { fixing, failed: fixFailed } : null;
+  const card = toCard({ enabled, conflict, collecting, status, storeTotal, sdkTotal });
+  return { card, collect, fix };
 }
 
 function toCard(input: {
   enabled: boolean;
+  conflict: { fixing: boolean; failed: boolean } | null;
   collecting: boolean;
   status: RoutstrRecoveryStatus | null;
   storeTotal: number;
   sdkTotal: number | null;
 }): RoutstrRecoveryCard {
   if (!input.enabled) return { kind: 'hidden' };
+  if (input.conflict) {
+    const message = input.conflict.failed ? FIX_FAILED : COPIES_DISAGREE;
+    return { kind: 'conflict', message, fixing: input.conflict.fixing };
+  }
   if (input.collecting) return { kind: 'collecting' };
   if (input.status) return input.status;
   if (input.sdkTotal === null)

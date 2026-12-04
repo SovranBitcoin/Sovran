@@ -375,6 +375,9 @@ class NearbyPayments {
       }
       if (!this.isCurrent()) return;
       // A peer id says nothing on another mesh, or after another handshake.
+      // Sent on every attempt, acknowledged before or not: the native ACK can
+      // come before the recipient has saved the payment (the wire contract in
+      // the module README), so `bleAccepted` is a record and never a gate.
       const bluetooth = isVerifiedWalletNearby(delivery.peerID, delivery.pubkey)
         ? sendWithBluetoothAck(
             delivery.peerID,

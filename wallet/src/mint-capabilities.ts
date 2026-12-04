@@ -95,12 +95,33 @@ function readCapability(
     };
   }
 
-  const minAmount = readAmountBound(match.min_amount ?? match.minAmount);
-  const maxAmount = readAmountBound(match.max_amount ?? match.maxAmount);
+  // Read as the melt offers read them: a zero maximum is a limit that refuses
+  // every amount, and a limit that is stated but cannot be read is not "no
+  // limit". The method is then not supported, so nothing is received or paid
+  // on a guess: an onchain deposit below the real minimum may never be credited.
+  const statedMin = readStatedLimit(match.min_amount ?? match.minAmount);
+  const statedMax = readStatedLimit(match.max_amount ?? match.maxAmount);
+  if (statedMin === undefined || statedMax === undefined) {
+    return {
+      ...base,
+      supported: false,
+      reason: `NUT-${nut} method ${method} states an amount limit that cannot be read`,
+    };
+  }
+  // A minimum past every payable amount admits nothing.
+  if (statedMin === Number.POSITIVE_INFINITY) {
+    return {
+      ...base,
+      supported: false,
+      reason: `NUT-${nut} method ${method} states a minimum above every payable amount`,
+    };
+  }
+  // A maximum past every payable amount limits nothing, and a zero minimum floors nothing.
+  const maxAmount = finiteLimit(statedMax);
   return {
     ...base,
     supported: true,
-    ...(minAmount != null ? { minAmount } : {}),
+    ...(statedMin ? { minAmount: statedMin } : {}),
     ...(maxAmount != null ? { maxAmount } : {}),
   };
 }
@@ -136,8 +157,8 @@ export function meltMethodOffersFromInfo(
 }
 
 /**
- * A NUT-05 `min_amount` / `max_amount` exactly as the mint states it
- * (`<int|null>`, `nuts/05.md:266`): null when it states none (null or
+ * A NUT-04/05 `min_amount` / `max_amount` exactly as the mint states it
+ * (`<int|null>`, `nuts/04.md:181`, `nuts/05.md:266`): null when it states none (null or
  * absent), the number when it states one, zero included (a maximum of zero
  * melts nothing), and undefined when what it states is not a non-negative
  * whole number.
@@ -154,6 +175,10 @@ function readStatedLimit(value: unknown): number | null | undefined {
   return units > BigInt(Number.MAX_SAFE_INTEGER)
     ? Number.POSITIVE_INFINITY
     : Number(units);
+}
+
+function finiteLimit(limit: number | null | undefined): number | null {
+  return typeof limit === "number" && Number.isFinite(limit) ? limit : null;
 }
 
 /**
@@ -181,23 +206,6 @@ function wholeUnits(value: unknown): bigint | null {
   } catch {
     return null;
   }
-}
-
-/**
- * NUT-04/05 amount bounds are optional and UNTRUSTED mint input. cashu-ts types
- * them `AmountLike` (number, bigint, numeric string or an `Amount`), so every
- * one of those forms is a bound: reading numbers only would drop the minimum
- * and offer a rail below it.
- *
- * A bound is a count of minor units, so only a safe positive INTEGER is one.
- * Anything else reads as "no bound advertised" rather than a number the caller
- * would compare an amount against — `Number` alone would accept `"0x10"` as 16,
- * `"12.5"` as a fractional sat, and integers past `MAX_SAFE_INTEGER` that no
- * longer compare correctly.
- */
-function readAmountBound(value: unknown): number | null {
-  const amount = amountLikeToNumber(value);
-  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
 /** An `AmountLike` as a number; NaN for anything that is not one. */
@@ -414,8 +422,10 @@ interface ReceiveMethodMintResolution {
  * Resolve the mint backing a standing receive rail (Bolt12 offer / Onchain
  * address). Policy: an EXPLICIT user pick is honored while that mint is
  * still trusted (even if it stopped advertising the method — the rail shows
- * its unsupported state rather than silently moving the user's choice);
- * otherwise AUTO-pick the first trusted mint supporting the method. The
+ * its unsupported state rather than silently moving the user's choice) and
+ * belongs to the active account: one pick is shared by every account, so a
+ * pick across the testnut split is set aside, never left to back the rail.
+ * Otherwise AUTO-pick the first trusted mint supporting the method. The
  * auto pick is derived, never persisted — untrusting that mint self-heals
  * to the next supporting one. The rails never fall back to the preferred
  * or npub.cash mints; the four selections are independent.
@@ -425,7 +435,7 @@ export function resolveReceiveMethodMint(
   explicitMintUrl: string | undefined,
   requirement: MintMethodRequirement,
 ): ReceiveMethodMintResolution {
-  if (explicitMintUrl && ctx.trustedMintUrls.includes(explicitMintUrl)) {
+  if (explicitMintUrl && accountMintUrls(ctx).includes(explicitMintUrl)) {
     return { mintUrl: explicitMintUrl, source: "explicit" };
   }
   const auto = ctx.trustedMintUrls.find((mintUrl) => {

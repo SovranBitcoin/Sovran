@@ -313,7 +313,7 @@ export function buildNostrDataLayer(): facade.NostrDataLayer | null {
     const sameAccount = memo.pubkey === pubkey;
     memo.teardownPersistence(sameAccount ? 'write' : 'drop');
     if (!sameAccount) {
-      memo.layer.cache.clear();
+      memo.layer.cache.dispose();
       log.info('nostr.facade.profile_switch_cleared');
     }
   }
@@ -337,7 +337,7 @@ registerAccountScoped(
   () => {
     if (!memo) return;
     memo.teardownPersistence('write');
-    memo.layer.cache.clear();
+    memo.layer.cache.dispose();
     memo = null;
     registerNostrDataLayer(null);
   },

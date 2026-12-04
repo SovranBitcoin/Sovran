@@ -466,7 +466,7 @@ describe('own-content-store: an own note longer than the 0.1.3 content limit', (
  * `setFromRelay` :87-92 assigns a relay's list whole. `partialize` :121-126,
  * version 1. 0.1.3 read limit :51, which rejected the whole configuration.
  * Repaired: a list of any length is read, and stays editable; adding a 65th
- * distinct relay from Settings is refused (`relayListStoreAddLimit.test.ts`).
+ * distinct relay in Network settings is refused (`relayListSettings.test.tsx`).
  */
 describe('nostr-relay-list-store: a relay list longer than 64', () => {
   const KEY = accountKey('nostr-relay-list-store', A0);
@@ -501,7 +501,7 @@ describe('nostr-relay-list-store: a relay list longer than 64', () => {
     expect(run.defaultedRows).not.toContain('nostr-relay-list-store (account 0)');
     expect(run.disk.asyncStorage[sideKey('nostr-relay-list-store', A0)]).toBeUndefined();
 
-    // Editing that list without losing the rest: `relayListStoreAddLimit.test.ts`.
+    // Editing that list without losing the rest: `relayListSettings.test.tsx`.
   });
 
   it('keeps the relay configuration at exactly 64 relays', async () => {

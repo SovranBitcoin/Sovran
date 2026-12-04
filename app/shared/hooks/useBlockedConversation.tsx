@@ -1,5 +1,5 @@
 import { Text } from '@/shared/ui/primitives/Text';
-import { useFeedIgnoreStore } from '@/shared/stores/profile/ignoreStore';
+import { normalizeIgnoreHex, useFeedIgnoreStore } from '@/shared/stores/profile/ignoreStore';
 
 /**
  * How the person's blocks and DM word filter (`wordFilter`, for `ModeratedDmBubble`) apply to one
@@ -7,16 +7,17 @@ import { useFeedIgnoreStore } from '@/shared/stores/profile/ignoreStore';
  * composer, `banner` says how to unblock, and `guardSend` drops a send that lands after the block.
  */
 export function useBlockedConversation(pubkey: string | undefined) {
-  const blocked = useFeedIgnoreStore((s) => !!pubkey && s.ignoredPubkeys.includes(pubkey));
+  // Blocks are saved lowercase; a route can carry the key in capitals.
+  const key = normalizeIgnoreHex(pubkey);
+  const isBlocked = (ignored: readonly string[]) => !!key && ignored.includes(key);
+  const blocked = useFeedIgnoreStore((s) => isBlocked(s.ignoredPubkeys));
   return {
     blocked,
     banner: blocked ? (
       <Text>This person is blocked. Open “Block or report” to unblock them.</Text>
     ) : undefined,
     guardSend: (send: (text: string) => unknown) => (text: string) =>
-      pubkey && useFeedIgnoreStore.getState().ignoredPubkeys.includes(pubkey)
-        ? undefined
-        : send(text),
+      isBlocked(useFeedIgnoreStore.getState().ignoredPubkeys) ? undefined : send(text),
     wordFilter: {
       enabled: useFeedIgnoreStore((s) => s.dmFilterEnabled),
       words: useFeedIgnoreStore((s) => s.dmFilterWords),

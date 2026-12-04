@@ -171,11 +171,33 @@ export function resolveAllTiers<T>(
       );
     };
 
-    const settleOne = (tier: NostrTier, outcome: TierOutcome<T>, durationMs: number): void => {
+    /** The caller's update hook; a throw there must not stop this read from settling. */
+    const notifyUpdate = (): void => {
+      try {
+        options.onUpdate?.(envelope());
+      } catch (thrown) {
+        nostrLog.warn('nostr.tier.aggregate.update_threw', { ...ctx, message: String(thrown) });
+      }
+    };
+
+    const settleOne = (tier: NostrTier, settled: TierOutcome<T>, durationMs: number): void => {
       if (!pending.has(tier)) return; // the per-source timeout already recorded this one
       pending.delete(tier);
+      let outcome = settled;
+      let answeredCount = 0;
       if (outcome.kind === 'answered') {
-        const answeredCount = options.count(outcome.value);
+        // The caller's merge runs after the tier left `pending`: a throw there
+        // counts as this tier failing, or the read would never settle.
+        try {
+          answeredCount = options.count(outcome.value);
+          const next = options.merge(acc, outcome.value, tier);
+          items = options.count(next);
+          acc = next;
+        } catch (thrown) {
+          outcome = { kind: 'failed', error: { type: 'network', message: String(thrown), cause: thrown } };
+        }
+      }
+      if (outcome.kind === 'answered') {
         nostrLog.info('nostr.tier.aggregate.source', {
           ...ctx,
           tier,
@@ -183,8 +205,6 @@ export function resolveAllTiers<T>(
           durationMs,
           count: answeredCount,
         });
-        acc = options.merge(acc, outcome.value, tier);
-        items = options.count(acc);
         sources.push(tier);
         if (best === null || tierRank(tier) < tierRank(best)) best = tier;
         if (painted) {
@@ -222,12 +242,12 @@ export function resolveAllTiers<T>(
           finishPaint('allSettled');
           return;
         }
-        options.onUpdate?.(envelope()); // final tick, complete = true
+        notifyUpdate(); // final tick, complete = true
         return;
       }
 
       if (painted) {
-        options.onUpdate?.(envelope());
+        notifyUpdate();
         return;
       }
       if (!requireAll && sources.length > 0 && (items >= minItems || capExpired)) {

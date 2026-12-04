@@ -144,22 +144,31 @@ export function DetailsTable({ items }: { items: readonly DetailsSheetItem[] }) 
  * itself, since the app's toasts sit beneath a system sheet.
  */
 export function DetailsSheetContent({ onClose, items }: DetailsSheetContentProps) {
-  const [copiedAll, setCopiedAll] = useState(false);
+  // The outcome of the last Copy all, shown on the button for a moment. A new
+  // object per attempt, so a repeated outcome restarts the moment.
+  const [copyAllResult, setCopyAllResult] = useState<{ outcome: 'copied' | 'failed' } | null>(null);
   useEffect(() => {
-    if (!copiedAll) return;
-    const timer = setTimeout(() => setCopiedAll(false), COPIED_MS);
+    if (!copyAllResult) return;
+    const timer = setTimeout(() => setCopyAllResult(null), COPIED_MS);
     return () => clearTimeout(timer);
-  }, [copiedAll]);
+  }, [copyAllResult]);
 
   const copyable = items
     .filter((entry) => !entry.bearer)
     .map((entry) => ({ title: entry.title, text: copyTextOf(entry) }))
     .filter((row) => row.text !== null && row.text.length > 0);
 
+  // A failure is drawn on the button too: the error toast would sit beneath
+  // this system sheet.
   const copyAll = async () => {
-    await Clipboard.setStringAsync(copyable.map((row) => `${row.title}: ${row.text}`).join('\n'));
+    try {
+      await Clipboard.setStringAsync(copyable.map((row) => `${row.title}: ${row.text}`).join('\n'));
+    } catch {
+      setCopyAllResult({ outcome: 'failed' });
+      return;
+    }
     void EnhancedHaptics.copyHaptic();
-    setCopiedAll(true);
+    setCopyAllResult({ outcome: 'copied' });
   };
 
   return (
@@ -170,7 +179,12 @@ export function DetailsSheetContent({ onClose, items }: DetailsSheetContentProps
           <ButtonHandler
             buttons={[
               {
-                text: copiedAll ? 'Copied' : 'Copy all',
+                text:
+                  copyAllResult?.outcome === 'copied'
+                    ? 'Copied'
+                    : copyAllResult?.outcome === 'failed'
+                      ? 'Copy failed'
+                      : 'Copy all',
                 variant: 'secondary',
                 testID: 'details-sheet-copy-all',
                 onPress: copyAll,

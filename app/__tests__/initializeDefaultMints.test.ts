@@ -1,13 +1,35 @@
 import { initializeDefaultMints } from '@/shared/lib/cashu/initializeDefaultMints';
+import { markHydrationFailed, markHydrationStarted } from '@/shared/lib/persist/hydrationOutcome';
 import { useDefaultMintSetupStore } from '@/shared/stores/runtime/defaultMintSetupStore';
 
 const mockSelection: { selectedMint?: string } = {};
 const mockSetSelectedMint = jest.fn((url: string) => {
   mockSelection.selectedMint = url;
 });
+/** The mint store's read of its saved row: finished unless a test holds it back. */
+const mockSaved = { loaded: true, onLoaded: new Set<() => void>() };
 jest.mock('@/shared/stores/profile/mintStore', () => ({
-  useMintStore: { getState: () => ({ ...mockSelection, setSelectedMint: mockSetSelectedMint }) },
+  useMintStore: {
+    getState: () => ({ ...mockSelection, setSelectedMint: mockSetSelectedMint }),
+    persist: {
+      hasHydrated: () => mockSaved.loaded,
+      onFinishHydration: (listener: () => void) => {
+        mockSaved.onLoaded.add(listener);
+        return () => mockSaved.onLoaded.delete(listener);
+      },
+      getOptions: () => ({ name: 'mint-store' }),
+    },
+  },
 }));
+/** The saved row arrives, holding `selectedMint` when the person had chosen one. */
+function finishLoading(selectedMint?: string) {
+  mockSelection.selectedMint = selectedMint;
+  mockSaved.loaded = true;
+  for (const listener of [...mockSaved.onLoaded]) listener();
+}
+const flush = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+};
 jest.mock('@/shared/lib/logger', () => ({
   log: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
   mintUrlLogFields: () => ({}),
@@ -35,6 +57,9 @@ function manager() {
 
 beforeEach(() => {
   mockSelection.selectedMint = undefined;
+  mockSaved.loaded = true;
+  mockSaved.onLoaded.clear();
+  markHydrationStarted('mint-store');
   mockSetSelectedMint.mockClear();
   useDefaultMintSetupStore.setState({ settled: false });
 });
@@ -67,9 +92,10 @@ it('continues after an unavailable mint and selects the first default that is tr
     const done = initializeDefaultMints(client, () => true);
     await jest.runAllTimersAsync();
     await done;
+    // Every default is tried at once; Minibits is then tried a second time.
     expect(client.mint.addMint.mock.calls.map(([url]) => url)).toEqual([
-      MINIBITS,
       ...EXPECTED_MINTS,
+      MINIBITS,
     ]);
     // Minibits never became trusted, so it is never selected; the next
     // default that is trusted is, rather than leaving the wallet without one.
@@ -145,4 +171,87 @@ it('settles without a selection when no default could be trusted', async () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('adds the defaults side by side, so one that never answers holds back none of the others', async () => {
+  jest.useFakeTimers();
+  try {
+    const client = manager();
+    const add = client.mint.addMint.getMockImplementation()!;
+    client.mint.addMint.mockImplementation((url, options) =>
+      url === MINIBITS ? new Promise<void>(() => {}) : add(url, options)
+    );
+    const finished = jest.fn();
+    void initializeDefaultMints(client, () => true).then(finished);
+
+    // No time has passed: the other three are already asked and trusted.
+    await flush();
+    expect(client.mint.addMint.mock.calls.map(([url]) => url)).toEqual(EXPECTED_MINTS);
+
+    // One mint's two bounded attempts (10 s, 0.75 s apart) is the whole wait.
+    await jest.advanceTimersByTimeAsync(20_750);
+    expect(finished).toHaveBeenCalled();
+    expect(mockSetSelectedMint).toHaveBeenCalledWith(EXPECTED_MINTS[1]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+describe('a saved mint choice that has not loaded yet', () => {
+  it('is waited for and kept', async () => {
+    mockSaved.loaded = false;
+    const finished = jest.fn();
+    void initializeDefaultMints(manager(), () => true).then(finished);
+    await flush();
+
+    expect(mockSetSelectedMint).not.toHaveBeenCalled();
+    expect(useDefaultMintSetupStore.getState().settled).toBe(false);
+
+    finishLoading('https://chosen.example');
+    await flush();
+
+    expect(finished).toHaveBeenCalled();
+    expect(mockSetSelectedMint).not.toHaveBeenCalled();
+    expect(mockSelection.selectedMint).toBe('https://chosen.example');
+    expect(useDefaultMintSetupStore.getState().settled).toBe(true);
+  });
+
+  it('gives way to a default when the saved data holds no choice', async () => {
+    mockSaved.loaded = false;
+    const done = initializeDefaultMints(manager(), () => true);
+    await flush();
+    finishLoading();
+    await done;
+
+    expect(mockSetSelectedMint).toHaveBeenCalledWith(MINIBITS);
+  });
+
+  it('is not written over when the saved data cannot be read', async () => {
+    mockSaved.loaded = false;
+    const done = initializeDefaultMints(manager(), () => true);
+    await flush();
+    markHydrationFailed('mint-store');
+    await done;
+
+    expect(mockSetSelectedMint).not.toHaveBeenCalled();
+    expect(useDefaultMintSetupStore.getState().settled).toBe(true);
+  });
+
+  it('stops being waited for after 10 s, without a pick, so startup carries on', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSaved.loaded = false;
+      const finished = jest.fn();
+      void initializeDefaultMints(manager(), () => true).then(finished);
+      await jest.advanceTimersByTimeAsync(9_999);
+      expect(finished).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(finished).toHaveBeenCalled();
+      expect(mockSetSelectedMint).not.toHaveBeenCalled();
+      expect(useDefaultMintSetupStore.getState().settled).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

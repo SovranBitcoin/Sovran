@@ -65,7 +65,15 @@ Each group ends in one of these, recorded in `legacy-ecash-store`:
 
 A receive is recorded as started, and that record confirmed on disk, before the mint
 is asked to swap. If the app dies in between, the next launch reads Coco's own
-operation record and counts the value once.
+operation record and counts the value once. While that record says the receive is
+still under way, the group stays open and no attempt is counted, because its value
+may already be in the wallet. A record that cannot be saved ends the pass, and is
+not an attempt either: it says nothing about the mint.
+
+The five attempts are tries at a mint. A pass does not start while the phone itself has
+no network, so a launch without one asks no mint and counts nothing (the owner's decision
+of 2026-12-03). On an attached network that reports no internet, the claim waits for a
+reachability probe before starting. A mint that does not answer an online phone still counts.
 
 Lightning receives the old app never recorded as paid are looked up at the mint. Both
 stored shapes are read: `quote` on the transaction up to 0.0.12, `mintQuote.quote` after.
@@ -74,8 +82,21 @@ past its expiry, or the mint says in so many words that it has no such quote (nu
 code 0, "quote not found"; cdk: code 50000, "Unknown quote"). Neither mint has an error
 code of its own for that, and cdk uses 50000 for unrelated failures too, so the wording
 is matched exactly and anything else is not an answer. An unanswered lookup is retried on
-the same schedule as a group and then recorded as unresolved. A paid and unminted quote
-is recorded but not minted (follow-up F97). Both keep the row.
+the same schedule as a group and then recorded as unresolved, which keeps the row.
+
+A paid and unminted quote is the person's money and is minted for them (the owner's
+decision of 2026-12-03). The mint's own answer about the quote is handed to Coco
+(`quotes.mint.import`), whose processor mints it through its ordinary mint operation,
+then or on the next start. This happens only when the mint is trusted and the open
+account matches the old profile's public key, with the same lowest-account fallback as
+old proofs. The invoice amount and unit must match the transaction. Partial or
+contradictory mint accounting keeps the row. For Nutshell 0.16's paid quote response,
+the reader supplies the amount and unit from the old transaction.
+A mint that is not trusted is asked nothing more and is never trusted automatically.
+Once the mint has reported payment, only confirmed issuance ends the matter.
+A later unknown or expired response keeps the identifier available for the next due pass. After five attempts on the same schedule
+the quote is left as paid and unminted. Until it ends, the row is kept. Tried against a
+public test mint on 2026-12-03, from this machine and not yet on a phone (follow-up F97).
 
 ## Removing the row
 

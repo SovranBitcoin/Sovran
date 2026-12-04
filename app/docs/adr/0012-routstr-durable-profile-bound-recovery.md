@@ -6,6 +6,16 @@ Status: Accepted; funded native verification outstanding.
 Supersedes the storage, automatic failover and unconditional recovery claims in
 [Pay Routstr per request](2026-09-24-routstr-pay-per-request.md).
 
+Amended 2026-12-03 (owner decision): a plain copy and a secure copy that hold
+different credentials are never joined automatically. The load still refuses,
+the recovery screen then shows a Fix, and only that tap joins them: every
+credential and recovery token of both is kept, each under the provider its own
+copy records. The secure copy records no provider for its live credential, so
+that one becomes a recovery record under the provider a record already names
+for it, or under none, and is sent nowhere. A record only one copy marks as
+collected stays to be asked again. The secure copy is written and verified
+before the plain copy is cleared.
+
 ## Decision
 
 Pay-per-request reduces hosted balances; it does not eliminate money in flight.

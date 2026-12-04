@@ -51,8 +51,12 @@ export interface RebalanceWalletPort {
   worstCaseInputFee(mintUrl: string): Promise<number>;
   /** Coco's native single-hop mint-to-mint swap API. */
   mintSwap: RebalanceMintSwapApi;
+  /** Rejects when the mint was not trusted. */
   trustMint(mintUrl: string): Promise<void>;
-  /** Untrust every URL; report those still holding a balance. */
+  /**
+   * Untrust the URLs and report those still holding a balance. A mint whose
+   * balance could not be read is left trusted.
+   */
   releaseTrust(mintUrls: readonly string[]): Promise<{
     stranded: StrandedMintBalance[];
     untrustErrors: { url: string; error: unknown }[];
@@ -137,7 +141,7 @@ export type RebalanceTransferOutcome =
    */
   | { status: 'settling' }
   | { status: 'failed'; error: unknown }
-  /** Run cancelled or superseded; nothing further was published. */
+  /** Run cancelled or superseded before this transfer's payment was authorized: nothing was sent. */
   | { status: 'aborted' }
   /** Another transfer held the execution lock past its deadline. */
   | { status: 'busy' };
@@ -148,7 +152,11 @@ export interface RebalanceClock {
 }
 
 export interface RebalanceLock {
-  acquire(maxWaitMs?: number): Promise<boolean>;
+  /**
+   * Resolves true once the lock is taken. False when `maxWaitMs` passed, or
+   * `isWanted` said the caller no longer wants it: the lock is then not taken.
+   */
+  acquire(options?: { maxWaitMs?: number; isWanted?: () => boolean }): Promise<boolean>;
   release(): void;
 }
 
@@ -188,5 +196,7 @@ export interface RebalanceRunCallbacks extends RebalanceRunActivity {
   onTransferSettled?(step: RebalanceTransfer, outcome: RebalanceTransferOutcome): void;
 }
 
+/** `anyPending`: a transfer of this run was sent and has not been seen to settle. */
 export type RebalanceRunResult =
-  { status: 'aborted' } | { status: 'finished'; anyFailed: boolean; anyPending: boolean };
+  | { status: 'aborted'; anyPending: boolean }
+  | { status: 'finished'; anyFailed: boolean; anyPending: boolean };

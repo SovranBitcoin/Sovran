@@ -54,7 +54,7 @@ import { actionMenuPopup, paramPopup, popup } from '@/shared/lib/popup';
 import { nostrLog } from '@/shared/lib/logger';
 import { isNostrPubkeyHex } from '@/shared/lib/protocolIds';
 
-const ImageUrlSchema = z.url().refine((value) => new URL(value).protocol === 'https:');
+const ImageUrlSchema = z.url({ protocol: /^https$/ });
 const textValue = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 /** The editable kind-0 fields, as the editor holds them (empty = absent). */
@@ -311,10 +311,11 @@ function ProfileEditor({
     const asset = picked.value.assets[0];
     setUpload({ uri: asset.uri, progress: 0 });
     nostrLog.info('nostr.media.avatar.upload', { phase: 'start' });
+    const server = getMediaServer();
     const result = await uploadMedia({
       client,
       asset: { ...asset, mimeType: asset.mimeType ?? 'image/jpeg' },
-      server: getMediaServer(),
+      server,
       forceImageReencode: true,
       signal: current.signal,
       onProgress: (progress) => {
@@ -330,7 +331,7 @@ function ProfileEditor({
     }
     useOwnedMediaStore
       .getState()
-      .recordBlobs(extractOwnedBlobsFromDescriptors([result.value]), undefined, 'avatar');
+      .recordBlobs(extractOwnedBlobsFromDescriptors([result.value], server), undefined, 'avatar');
     setPicture(result.value.url);
     nostrLog.info('nostr.media.avatar.upload', { phase: 'ok' });
   };
@@ -402,7 +403,9 @@ function ProfileEditor({
     });
   }
   // Sanity checks run on every keystroke; Save stays disabled until each
-  // address parses. Normalised values (lowercase) are what gets published.
+  // changed address parses. A value another client published is left as it
+  // was rather than blocking an edit elsewhere. Normalised values (lowercase)
+  // are what gets published.
   const checks: Record<'lud16' | 'nip05' | 'about', ProfileFieldCheck> = {
     lud16: checkLud16(lud16),
     nip05: checkNip05(nip05),
@@ -410,7 +413,9 @@ function ProfileEditor({
   };
   const needsVerification =
     !!nip05.trim() && nip05 !== base.nip05 && nip05Check.state.status !== 'verified';
-  const invalid = Object.values(checks).some((check) => !check.ok);
+  const invalid = (Object.keys(checks) as (keyof typeof checks)[]).some(
+    (field) => !checks[field].ok && draft[field] !== base[field]
+  );
   const npub = nip19.npubEncode(pubkey);
   const npcAddress = getNpcAddress(undefined, npub);
   const save = useSingleFlight(async () => {

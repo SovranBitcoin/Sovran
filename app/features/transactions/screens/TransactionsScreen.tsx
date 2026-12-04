@@ -25,27 +25,21 @@ import {
 import { MonthSelector } from '@/features/transactions/components/MonthSelector';
 import type { MonthItem } from '@/features/transactions/lib/months';
 import { HistoryEntry, SendHistoryEntry } from '@cashu/coco-core';
-import { useHistoryWithMelts } from '@/features/transactions/hooks/useHistoryWithMelts';
+import { useCompleteHistory } from '@/features/transactions/hooks/useCompleteHistory';
 import { Screen } from '@/shared/ui/composed/Screen';
 import { BottomButtons } from '@/shared/ui/composed/BottomButtons';
 import { ButtonHandler } from '@/shared/ui/composed/ButtonHandler';
 import { paramPopup, staticPopup } from '@/shared/lib/popup';
 import { log, useLifecycleLogger, mintUrlLogFields } from '@/shared/lib/logger';
 import { useManager } from '@cashu/coco-react';
-import { attemptRollback } from '@/shared/lib/cashu/utils';
-import { useRollbackStore } from '@/shared/stores/runtime/rollbackStore';
 import { useOfflineStatus } from '@/runtime/connectivity';
 import { belongsToAccount } from '@/shared/lib/cashu/accountScope';
 import { useIsTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { cancellableSendsNow, matchesTransactionFilters } from 'wallet';
-import { pendingSweepOf } from '../lib/pendingSweep';
+import { pendingSweepOf, reclaimPendingSend } from '../lib/pendingSweep';
 import type { TransactionFilters } from '../components/TransactionsFilterContext';
 
 const MONTH_SELECTOR_HEIGHT = 48;
-
-// Most wallets fit in one read. The rest is read right after it, so every month
-// is offered and the list stops changing before anyone can tap a date.
-const HISTORY_PAGE_SIZE = 500;
 
 interface TransactionsScreenProps {
   /** The filters chosen in the filter flow; `status` picks the tab. */
@@ -71,17 +65,7 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
   const [visiblePendingEcash, setVisiblePendingEcash] = useState<SendHistoryEntry[]>([]);
   const [isSweeping, setIsSweeping] = useState(false);
 
-  const reclaimOne = async (operationId: string): Promise<boolean> => {
-    const { start, succeed, fail } = useRollbackStore.getState();
-    start(operationId);
-    const ok = await attemptRollback(manager, operationId);
-    if (ok) succeed(operationId);
-    else fail(operationId);
-    return ok;
-  };
-
   const handleCancelOne = async (entry: SendHistoryEntry) => {
-    if (useRollbackStore.getState().inFlight.has(entry.operationId)) return;
     if (cancellableSendsNow([entry], isOffline).length === 0) {
       staticPopup('cancel-transaction-offline');
       return;
@@ -90,7 +74,7 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
       operationId: entry.operationId,
       ...mintUrlLogFields(entry.mintUrl),
     });
-    await reclaimOne(entry.operationId);
+    await reclaimPendingSend(manager, entry.operationId);
   };
 
   // What "cancel all" will take back right now, and what its button says.
@@ -105,32 +89,23 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
     let success = 0;
     let failed = 0;
     for (const tx of targets) {
-      const ok = await reclaimOne(tx.operationId);
+      // Null: the row's own cancel is taking it back, and counts for neither.
+      const ok = await reclaimPendingSend(manager, tx.operationId);
       if (ok) success++;
-      else failed++;
+      else if (ok === false) failed++;
     }
 
     setIsSweeping(false);
     log.info('transactions.pending.sweep.visible.complete', { success, failed });
 
-    if (failed === 0) {
+    if (failed > 0) {
+      paramPopup('rollback-partial', { success, failed, total: success + failed });
+    } else if (success > 0) {
       paramPopup('rollback-success', { count: success });
-    } else {
-      paramPopup('rollback-partial', { success, failed, total: targets.length });
     }
   };
 
-  const { history, isFetching, loadMore, hasMore } = useHistoryWithMelts(HISTORY_PAGE_SIZE);
-
-  // Read on until it is all here. A page that brought nothing (a failed read)
-  // is not asked for again from here; reaching the end of the list retries it.
-  const requestedAtRef = useRef(0);
-  useEffect(() => {
-    if (isFetching || !hasMore || history.length <= requestedAtRef.current) return;
-    requestedAtRef.current = history.length;
-    log.info('transactions.history.load_more', { loaded: history.length });
-    void loadMore();
-  }, [isFetching, hasMore, loadMore, history.length]);
+  const { history, isFetching, loadFailed, loadMore, refresh, hasMore } = useCompleteHistory();
 
   // No month in the key: the active month changes as the user scrolls, and a
   // remount on every month change would reset the scroll position it tracks.
@@ -223,6 +198,8 @@ export function TransactionsScreen({ filters, onTransactionPress }: Transactions
         showMore={false}
         history={filteredByTypeHistory}
         isFetching={isFetching}
+        loadFailed={loadFailed}
+        onRetry={() => void refresh()}
         hasMore={hasMore}
         filter={direction}
         type={paymentType}

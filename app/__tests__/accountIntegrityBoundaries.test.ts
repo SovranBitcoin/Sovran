@@ -57,6 +57,8 @@ const mockStretch = {
   js: [] as string[],
   nativeBroken: false,
   nativeMissing: false,
+  /** Runs as a native stretch starts, while the check is waiting on it. */
+  onNative: undefined as ((phrase: string) => void) | undefined,
 };
 jest.mock('@/shared/lib/nostr/phraseStretch', () => {
   const stretch = (phrase: string) =>
@@ -67,6 +69,7 @@ jest.mock('@/shared/lib/nostr/phraseStretch', () => {
     );
   return {
     stretchPhraseNative: async (phrase: string) => {
+      mockStretch.onNative?.(phrase);
       if (mockStretch.nativeMissing) return null;
       mockStretch.native.push(phrase);
       return mockStretch.nativeBroken ? new Uint8Array(64).fill(7) : stretch(phrase);
@@ -222,7 +225,13 @@ function damageRow(accountIndex: number, pubkey: string) {
 }
 
 beforeEach(async () => {
-  Object.assign(mockStretch, { native: [], js: [], nativeBroken: false, nativeMissing: false });
+  Object.assign(mockStretch, {
+    native: [],
+    js: [],
+    nativeBroken: false,
+    nativeMissing: false,
+    onNative: undefined,
+  });
   m = freshModules();
   install013();
   // Let the profile store's own save of the fixture land before counting writes.
@@ -422,6 +431,40 @@ describe('changing the active account', () => {
       true
     );
     expect(m.restartApp).toHaveBeenCalled();
+  });
+});
+
+describe('a check the account reset overtakes', () => {
+  const integrityHolder = () =>
+    (
+      require('@/shared/lib/account/accountRegistry') as typeof import('@/shared/lib/account/accountRegistry')
+    ).accountHolders.find((holder) => holder.name === 'nostr.integrity')!;
+
+  it('leaves no root seed behind when the reset lands during its stretch', async () => {
+    mockStretch.onNative = (phrase) => {
+      if (phrase === ROOT) void integrityHolder().dispose();
+    };
+    await m.verifyStoredAccount(row(0), { thorough: true });
+    expect(integrityHolder().inspect!()).toBe(true);
+  });
+
+  it('leaves no root seed behind when its reference retry runs after the reset', async () => {
+    // The broken native stretch forces the mismatch retry, which starts after the reset.
+    mockStretch.nativeBroken = true;
+    mockStretch.onNative = (phrase) => {
+      if (phrase === ROOT) void integrityHolder().dispose();
+    };
+    expect(await m.verifyStoredAccount(row(0), { thorough: true })).toMatchObject({ ok: true });
+    expect(mockStretch.js).toContain(ROOT);
+    expect(integrityHolder().inspect!()).toBe(true);
+  });
+
+  it('still passes a healthy account when the reset zeroes the cached root mid-check', async () => {
+    mockStretch.nativeMissing = true;
+    mockStretch.onNative = (phrase) => {
+      if (phrase !== ROOT) void integrityHolder().dispose();
+    };
+    expect(await m.verifyStoredAccount(row(0), { thorough: true })).toMatchObject({ ok: true });
   });
 });
 

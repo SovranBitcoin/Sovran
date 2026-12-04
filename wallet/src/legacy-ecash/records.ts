@@ -97,7 +97,11 @@ const LEGACY_QUOTE_STATUSES = [
   "open",
   /** Never paid, already minted, or the mint has no such quote. */
   "nothing-to-claim",
-  /** The mint holds a paid invoice whose ecash was never minted. */
+  /**
+   * The mint holds a paid invoice whose ecash was never minted. At a trusted
+   * mint the wallet is handed the quote to mint; the mint's word that it has
+   * issued moves this to `nothing-to-claim`. Left alone after five attempts.
+   */
   "paid-unclaimed",
   /** The mint never gave an answer that settles it. Keeps the old row. */
   "unresolved",

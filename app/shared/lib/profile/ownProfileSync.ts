@@ -35,12 +35,17 @@ export async function syncOwnProfiles(signal?: AbortSignal): Promise<void> {
       const remote = result.value;
       synced += 1;
 
-      const displayName = remote.displayName ?? remote.name ?? undefined;
-      const picture = remote.picture ?? undefined;
-      metadataEntries[profile.pubkey] = { displayName, name: remote.name ?? undefined, picture };
-
-      // Keep the account switcher's cached label/picture fresh.
-      useProfileStore.getState().updateProfileMetadata(profile.accountIndex, displayName, picture);
+      // fetchNostrProfile fills a missing field with '': that is no name, not an empty one.
+      const displayName = remote.displayName || remote.name || undefined;
+      const picture = remote.picture || undefined;
+      // A stats-only or empty answer says nothing about the name: keep the saved label.
+      if (displayName !== undefined || picture !== undefined) {
+        metadataEntries[profile.pubkey] = { displayName, name: remote.name || undefined, picture };
+        // Keep the account switcher's cached label/picture fresh.
+        useProfileStore
+          .getState()
+          .updateProfileMetadata(profile.accountIndex, displayName, picture);
+      }
 
       // Cache follower/following counts for the profile header.
       if (typeof remote.followers === 'number' && typeof remote.follows === 'number') {

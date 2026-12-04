@@ -10,6 +10,9 @@ describe('isKnownTestnutHost', () => {
     'testnut.cashu.space',
     'https://nofees.testnut.cashu.space/path',
     'http://fake.thesimplekid.dev',
+    // A fully-qualified name: the trailing dot is the DNS root, the same host.
+    'https://testnut.cashu.space.',
+    'https://nofees.testnut.cashu.space./path',
   ])('recognises %s', (mintUrl) => {
     expect(isKnownTestnutHost(mintUrl)).toBe(true);
   });

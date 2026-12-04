@@ -10,6 +10,26 @@ const nullableNumber = z
     typeof v === "number" && Number.isFinite(v) ? v : null,
   );
 
+/**
+ * The kind-0 text fields Sovran reads, with the longest value kept for each;
+ * a longer one reads as absent. One table for the nagg and relay paths.
+ */
+const PROFILE_TEXT_MAX = {
+  name: 256,
+  displayName: 256,
+  picture: 2048,
+  banner: 2048,
+  nip05: 256,
+  lud16: 256,
+  /** Legacy LNURL-pay (`lnurl1…`) payment target; `lud16` wins when both are set. */
+  lud06: 2048,
+  website: 2048,
+  about: 4096,
+} as const;
+
+const profileText = (max: number) =>
+  z.string().max(max).optional().catch(undefined);
+
 /** Mint / provider URL lists; a real operator runs a handful, so 64 is generous. */
 const stringList = z
   .array(z.string().max(512))
@@ -25,51 +45,50 @@ const stringList = z
  * ANY route is the figure every surface shows.
  *
  * Tolerant per field: a route that omits a block (a mint-only deployment
- * has no `firstEventAt`) still parses, and a field nagg adds later passes.
+ * has no `firstEventAt`) still parses, a profile field that is null, the
+ * wrong type or over its ceiling reads as absent, and a field nagg adds later
+ * is dropped rather than carried uncapped.
  */
 
-export const NaggIdentitySchema = z
-  .object({
-    pubkey: NostrHexId,
-    npub: z.string().max(128).nullish(),
-    profile: z
-      .object({
-        name: z.string().max(256).optional(),
-        displayName: z.string().max(256).optional(),
-        picture: z.string().max(2048).optional(),
-        banner: z.string().max(2048).optional(),
-        about: z.string().max(4096).optional(),
-        nip05: z.string().max(256).optional(),
-        nip05Valid: z.boolean().optional(),
-        website: z.string().max(2048).optional(),
-        lud16: z.string().max(256).optional(),
-        lud06: z.string().max(2048).optional(),
-      })
-      .passthrough()
-      .nullish(),
-    reach: z
-      .object({
-        followers: nullableNumber,
-        follows: nullableNumber,
-        source: z.enum(["graph", "vertex", "relays"]).nullish(),
-      })
-      .nullish()
-      .transform((v) => v ?? { followers: null, follows: null, source: null }),
-    vertex: z
-      .object({
-        rank: nullableNumber,
-        score: nullableNumber,
-        fetchedAt: nullableNumber,
-      })
-      .nullish()
-      .transform((v) => v ?? { rank: null, score: null, fetchedAt: null }),
-    operates: z
-      .object({ mints: stringList, aiProviders: stringList })
-      .nullish()
-      .transform((v) => v ?? { mints: [], aiProviders: [] }),
-    firstEventAt: nullableNumber,
-  })
-  .passthrough();
+export const NaggIdentitySchema = z.object({
+  pubkey: NostrHexId,
+  npub: z.string().max(128).nullish(),
+  profile: z
+    .object({
+      name: profileText(PROFILE_TEXT_MAX.name),
+      displayName: profileText(PROFILE_TEXT_MAX.displayName),
+      picture: profileText(PROFILE_TEXT_MAX.picture),
+      banner: profileText(PROFILE_TEXT_MAX.banner),
+      about: profileText(PROFILE_TEXT_MAX.about),
+      nip05: profileText(PROFILE_TEXT_MAX.nip05),
+      nip05Valid: z.boolean().optional().catch(undefined),
+      website: profileText(PROFILE_TEXT_MAX.website),
+      lud16: profileText(PROFILE_TEXT_MAX.lud16),
+      lud06: profileText(PROFILE_TEXT_MAX.lud06),
+    })
+    .nullish(),
+  reach: z
+    .object({
+      followers: nullableNumber,
+      follows: nullableNumber,
+      source: z.enum(["graph", "vertex", "relays"]).nullish(),
+    })
+    .nullish()
+    .transform((v) => v ?? { followers: null, follows: null, source: null }),
+  vertex: z
+    .object({
+      rank: nullableNumber,
+      score: nullableNumber,
+      fetchedAt: nullableNumber,
+    })
+    .nullish()
+    .transform((v) => v ?? { rank: null, score: null, fetchedAt: null }),
+  operates: z
+    .object({ mints: stringList, aiProviders: stringList })
+    .nullish()
+    .transform((v) => v ?? { mints: [], aiProviders: [] }),
+  firstEventAt: nullableNumber,
+});
 
 /**
  * Keyed by hex pubkey. One malformed entry (a bad key, an oversized field)
@@ -78,7 +97,7 @@ export const NaggIdentitySchema = z
  * no route names more pubkeys than that.
  */
 export const NaggIdentitiesSchema = z
-  .record(z.string().max(64), NaggIdentitySchema.optional().catch(undefined))
+  .record(z.string(), NaggIdentitySchema.optional().catch(undefined))
   .nullish()
   .transform((v): Record<string, NaggIdentity> => {
     const out: Record<string, NaggIdentity> = {};
@@ -135,21 +154,13 @@ export function aggregateValue(
 }
 
 export type ProfileMetadata = {
-  name?: string;
-  displayName?: string;
-  picture?: string;
-  banner?: string;
-  nip05?: string;
-  lud16?: string;
-  /** Legacy LNURL-pay (`lnurl1…`) payment target; `lud16` wins when both are set. */
-  lud06?: string;
-  website?: string;
-  about?: string;
+  -readonly [K in keyof typeof PROFILE_TEXT_MAX]?: string;
 };
 
 /**
  * Parse a kind-0 event's `content` JSON into ProfileMetadata. Tolerant: unknown
- * fields ignored, `display_name`/`displayName` both accepted, null on bad JSON.
+ * fields ignored, a field over its `PROFILE_TEXT_MAX` ceiling read as absent,
+ * `display_name`/`displayName` both accepted, null on bad JSON.
  */
 export function parseProfileMetadata(content: string): ProfileMetadata | null {
   let json: unknown;
@@ -160,18 +171,21 @@ export function parseProfileMetadata(content: string): ProfileMetadata | null {
   }
   if (typeof json !== "object" || json === null) return null;
   const o = json as Record<string, unknown>;
-  const str = (v: unknown): string | undefined =>
-    typeof v === "string" && v ? v : undefined;
+  const str = (v: unknown, key: keyof ProfileMetadata): string | undefined =>
+    typeof v === "string" && v && v.length <= PROFILE_TEXT_MAX[key]
+      ? v
+      : undefined;
   const metadata: ProfileMetadata = {
-    name: str(o.name),
-    displayName: str(o.display_name) ?? str(o.displayName),
-    picture: str(o.picture),
-    banner: str(o.banner),
-    nip05: str(o.nip05),
-    lud16: str(o.lud16),
-    lud06: str(o.lud06),
-    website: str(o.website),
-    about: str(o.about),
+    name: str(o.name, "name"),
+    displayName:
+      str(o.display_name, "displayName") ?? str(o.displayName, "displayName"),
+    picture: str(o.picture, "picture"),
+    banner: str(o.banner, "banner"),
+    nip05: str(o.nip05, "nip05"),
+    lud16: str(o.lud16, "lud16"),
+    lud06: str(o.lud06, "lud06"),
+    website: str(o.website, "website"),
+    about: str(o.about, "about"),
   };
   // Drop a profile that carried nothing useful.
   return Object.values(metadata).some((v) => v !== undefined) ? metadata : null;

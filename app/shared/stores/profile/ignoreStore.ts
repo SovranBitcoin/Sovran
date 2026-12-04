@@ -16,6 +16,14 @@ import {
 
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const MAX_IGNORED_PUBKEYS = 5_000;
+
+/** Blocking one more person needs someone unblocked first. */
+export class BlockListFullError extends Error {
+  override name = 'BlockListFullError';
+  constructor() {
+    super('Block list is full');
+  }
+}
 const MAX_IGNORED_EVENT_IDS = 10_000;
 
 type FeedIgnoreState = {
@@ -122,6 +130,13 @@ export const useFeedIgnoreStore = create<FeedIgnoreStore>({
           blockOverrides,
           MAX_IGNORED_PUBKEYS
         );
+        if (ignoredPubkeys.length >= MAX_IGNORED_PUBKEYS) {
+          const applied = new Set(ignoredPubkeys);
+          const left = mutedValues(list, 'p').filter(
+            (key) => !applied.has(key) && blockOverrides[key] !== false
+          ).length;
+          if (left > 0) storeLog.info('feed.ignore.mute_list_capped', { left });
+        }
         const previousEvents = new Set(mutedValues(current.muteList, 'e'));
         set({
           muteList: list,
@@ -143,7 +158,7 @@ export const useFeedIgnoreStore = create<FeedIgnoreStore>({
           !get().ignoredPubkeys.includes(key) &&
           get().ignoredPubkeys.length >= MAX_IGNORED_PUBKEYS
         )
-          throw new Error('Block list is full');
+          throw new BlockListFullError();
         const ignoredPubkeys = addHex(get().ignoredPubkeys, pubkey, MAX_IGNORED_PUBKEYS);
         storeLog.info('feed.ignore.pubkey', {
           pubkey: normalizeIgnoreHex(pubkey)?.slice(0, 8),

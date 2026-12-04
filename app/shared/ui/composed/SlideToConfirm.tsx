@@ -74,29 +74,29 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
-      if (!isComplete.value) runOnJS(startHaptic)();
+      if (!isComplete.get()) runOnJS(startHaptic)();
     })
     .onUpdate((event) => {
-      if (isComplete.value) return;
-      translateX.value = Math.max(0, Math.min(event.translationX, maxTranslate));
+      if (isComplete.get()) return;
+      translateX.set(Math.max(0, Math.min(event.translationX, maxTranslate)));
     })
     .onEnd(() => {
-      if (isComplete.value) return;
-      if (translateX.value > maxTranslate * COMPLETE_THRESHOLD) {
-        translateX.value = withSpring(maxTranslate, SPRING);
-        isComplete.value = true;
+      if (isComplete.get()) return;
+      if (translateX.get() > maxTranslate * COMPLETE_THRESHOLD) {
+        translateX.set(withSpring(maxTranslate, SPRING));
+        isComplete.set(true);
         runOnJS(handleComplete)();
       } else {
-        translateX.value = withSpring(0, SPRING);
+        translateX.set(withSpring(0, SPRING));
       }
     });
 
   const thumbAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: translateX.value }],
+    transform: [{ translateX: translateX.get() }],
   }));
 
   const textAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(translateX.value, [0, maxTranslate * 0.5], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(translateX.get(), [0, maxTranslate * 0.5], [1, 0], Extrapolation.CLAMP),
   }));
 
   return (

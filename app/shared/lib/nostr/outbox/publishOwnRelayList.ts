@@ -79,6 +79,8 @@ type RelayListPublishError =
   | { type: 'no-write-relay' }
   | { type: 'waiting' }
   | { type: 'changed' }
+  /** The relays took the list, but it was not recorded here: the saved list or the signer changed. */
+  | { type: 'unrecorded' }
   | { type: 'failed'; cause?: unknown };
 type PublishResult = Result<{ accepted: number }, RelayListPublishError>;
 
@@ -236,9 +238,10 @@ export async function beginRelayListEdit(
                   return err({ type: 'changed' });
                 }
                 const published = await publishToRelaysRead(client, event, afterSign.relays);
-                scope.check();
-                if (!valid()) return err({ type: 'failed' });
+                // No relay took it: failed, whatever else changed during the send.
                 if (published.isErr()) return err({ type: 'failed', cause: published.error });
+                scope.check();
+                if (!valid()) return err({ type: 'unrecorded' });
                 useRelayListStore.getState().markPublished(event.created_at, [...proposal]);
                 scope.check();
                 if (client.signer !== signer) return err({ type: 'failed' });

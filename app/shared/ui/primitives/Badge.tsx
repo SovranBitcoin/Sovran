@@ -69,11 +69,11 @@ function Badge({ className, variant, icon, size = 12, color, children }: BadgePr
       {/* Render icon if provided */}
       {icon && <Icon name={icon} size={size} color={textColor} />}
       {/* Render text content if provided */}
-      {children && (
+      {children ? (
         <Text size={size} bold color={textColor}>
           {children}
         </Text>
-      )}
+      ) : null}
     </HStack>
   );
 }

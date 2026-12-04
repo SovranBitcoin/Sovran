@@ -1,5 +1,6 @@
 import type { RelaySubscriptionHandlers } from 'nostr/client';
 import {
+  BlockListFullError,
   decodeMuteList,
   publishReport,
   setPersonBlocked,
@@ -33,7 +34,9 @@ const mockProfile = {
 const mockListeners = new Set<(state: typeof mockProfile) => void>();
 /** Whether this session's relay-list sync has found the account's relays. */
 let mockDiscovered = true;
-const mockPublish = jest.fn(async (..._args: unknown[]) => ({ isErr: () => false }));
+const mockPublish = jest.fn(async (..._args: unknown[]): Promise<{ isErr: () => boolean }> => ({
+  isErr: () => false,
+}));
 
 jest.mock('nostr-tools/pure', () =>
   jest.requireActual('./helpers/fakeNostrClient').pureTrustingFakeEvents()
@@ -174,6 +177,41 @@ it('creates the first encrypted block list without a second confirmation after r
   expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({});
 });
 
+it.each([true, false])(
+  'leaves a failed change (%s) local until that contact is retried',
+  async (blocked) => {
+    const other = 'e'.repeat(64);
+    const { client } = setup([event({ content: JSON.stringify(blocked ? [] : [['p', target]]) })]);
+    mockPublish.mockImplementationOnce(async () => ({ isErr: () => true }));
+    await expect(setPersonBlocked(client, own, target, blocked)).rejects.toThrow(
+      'No relay accepted'
+    );
+    await setPersonBlocked(client, own, other, true);
+    const publishedPeople = (call: number) =>
+      JSON.parse((mockPublish.mock.calls[call][0] as { event: { content: string } }).event.content);
+    expect(publishedPeople(1)).toEqual(
+      blocked
+        ? [['p', other]]
+        : [
+            ['p', target],
+            ['p', other],
+          ]
+    );
+    expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({ [target]: blocked });
+    expect(useFeedIgnoreStore.getState().ignoredPubkeys.includes(target)).toBe(blocked);
+    await setPersonBlocked(client, own, target, blocked);
+    expect(publishedPeople(2)).toEqual(
+      blocked
+        ? [
+            ['p', other],
+            ['p', target],
+          ]
+        : [['p', other]]
+    );
+    expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({});
+  }
+);
+
 it('keeps a first block local when configured relays have not confirmed an empty list', async () => {
   jest.useFakeTimers();
   // Only another relay answers: this one never confirms the list is empty.
@@ -289,7 +327,7 @@ it('ignores reads after switching away and back, while allowing ordinary profile
   expect(useFeedIgnoreStore.getState().ignoredPubkeys).toEqual([target]);
 });
 
-it('does not overwrite a newer list learned while the signer was open', async () => {
+it('does not overwrite a newer list learned while the signer was open, and builds on it once', async () => {
   const { client, signer } = setup([event()]);
   signer.encrypt.mockImplementationOnce((_peer: string, content: string) => {
     useFeedIgnoreStore.getState().receiveMuteList({
@@ -300,9 +338,46 @@ it('does not overwrite a newer list learned while the signer was open', async ()
     });
     return content;
   });
+  await setPersonBlocked(client, own, target, true);
+  expect(mockPublish).toHaveBeenCalledTimes(1);
+  const [{ event: sent }] = mockPublish.mock.calls[0] as [{ event: { tags: string[][] } }];
+  expect(sent.tags).toContainEqual(['t', 'preserve']);
+  expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({});
+});
+
+it('keeps the block on this device when the list changes on the second try as well', async () => {
+  const { client, signer } = setup([event()]);
+  let createdAt = 20;
+  signer.encrypt.mockImplementation((_peer: string, content: string) => {
+    useFeedIgnoreStore.getState().receiveMuteList({
+      id: 'e'.repeat(64),
+      createdAt: createdAt++,
+      tags: [],
+      privateTags: [],
+    });
+    return content;
+  });
   await expect(setPersonBlocked(client, own, target, true)).rejects.toThrow('Mute list changed');
   expect(mockPublish).not.toHaveBeenCalled();
   expect(useFeedIgnoreStore.getState().blockOverrides[target]).toBe(true);
+});
+
+it('reports an unreadable private list with one fixed message, never the decrypted text', async () => {
+  const { client } = setup();
+  const read = decodeMuteList(client, event({ content: '{"secret": "do not show' }), own);
+  await expect(read).rejects.toThrow(/^Unreadable mute list$/);
+  const shapeWrong = decodeMuteList(client, event({ content: '[1, 2]' }), own);
+  await expect(shapeWrong).rejects.toThrow(/^Unreadable mute list$/);
+});
+
+it('rejects a block past the list limit with a full-list error', async () => {
+  const { client } = setup();
+  const full = Array.from({ length: 5_000 }, (_, i) => i.toString(16).padStart(64, '0'));
+  useFeedIgnoreStore.setState({ ignoredPubkeys: full });
+  await expect(setPersonBlocked(client, own, target, true)).rejects.toBeInstanceOf(
+    BlockListFullError
+  );
+  expect(mockPublish).not.toHaveBeenCalled();
 });
 
 it('dates a replacement mute list now, or one second past a base dated ahead of this clock', async () => {
@@ -335,6 +410,39 @@ it('refuses a mute list whose signer was replaced before signing, after asking t
   expect(signer.sign).not.toHaveBeenCalled();
   expect(replacement.sign).not.toHaveBeenCalled();
   expect(mockPublish).not.toHaveBeenCalled();
+});
+
+it('records nothing when the signer was replaced while the relays took the list', async () => {
+  const { client } = setup();
+  mockPublish.mockImplementationOnce(async () => {
+    client.signer = fakeSigner(own);
+    return { isErr: () => false };
+  });
+  await expect(setPersonBlocked(client, own, target, true)).rejects.toThrow(
+    'Account signer changed'
+  );
+  // Blocked on this device, and still waiting to be sent: a retry sends it.
+  expect(useFeedIgnoreStore.getState()).toMatchObject({
+    ignoredPubkeys: [target],
+    blockOverrides: { [target]: true },
+    muteList: null,
+  });
+  await setPersonBlocked(client, own, target, true);
+  expect(mockPublish).toHaveBeenCalledTimes(2);
+  expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({});
+});
+
+it('sends a block no relay took again when it is asked for again', async () => {
+  const { client } = setup();
+  mockPublish.mockImplementationOnce(async () => ({ isErr: () => true }));
+  await expect(setPersonBlocked(client, own, target, true)).rejects.toThrow('No relay accepted');
+  expect(useFeedIgnoreStore.getState().blockOverrides).toEqual({ [target]: true });
+  await setPersonBlocked(client, own, target, true);
+  expect(mockPublish).toHaveBeenCalledTimes(2);
+  expect(useFeedIgnoreStore.getState()).toMatchObject({
+    ignoredPubkeys: [target],
+    blockOverrides: {},
+  });
 });
 
 it('publishes a report as a kind 1984 with empty content, and refuses one whose signer changed while signing', async () => {

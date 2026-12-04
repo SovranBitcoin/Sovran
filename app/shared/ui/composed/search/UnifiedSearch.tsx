@@ -45,6 +45,7 @@ export function UnifiedSearch({
           items={aggregates.items}
           status={aggregates.peopleStatus}
           onRetry={aggregates.retryPeople}
+          onRetryMints={aggregates.retryMints}
           searchQuery={searchQuery}
           remoteQueryLength={aggregates.remoteQueryLength}
         />

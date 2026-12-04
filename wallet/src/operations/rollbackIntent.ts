@@ -20,7 +20,10 @@
 /** `user`: the person asked for it. `internal`: the app did, unprompted. */
 type RollbackIntent = "user" | "internal";
 
-const intents = new Map<string, RollbackIntent>();
+// A list: two calls for one operation can overlap (the app taking a send back
+// when the person presses Cancel on it). Coco runs one and refuses the other
+// at once, and the refused call must not take the running one's record away.
+const intents = new Map<string, { intent: RollbackIntent }[]>();
 
 /**
  * Run `rollback`, this session's cancel or reclaim of `operationId`, recorded
@@ -31,11 +34,15 @@ export async function withRollbackIntent<T>(
   intent: RollbackIntent,
   rollback: () => Promise<T>,
 ): Promise<T> {
-  intents.set(operationId, intent);
+  const record = { intent };
+  intents.set(operationId, [...(intents.get(operationId) ?? []), record]);
   try {
     return await rollback();
   } finally {
-    intents.delete(operationId);
+    // Only this call's record, if no event used it up.
+    const others = (intents.get(operationId) ?? []).filter((r) => r !== record);
+    if (others.length > 0) intents.set(operationId, others);
+    else intents.delete(operationId);
   }
 }
 
@@ -46,7 +53,7 @@ export async function withRollbackIntent<T>(
 export function takeRollbackIntent(
   operationId: string,
 ): RollbackIntent | undefined {
-  const intent = intents.get(operationId);
+  const intent = intents.get(operationId)?.[0]?.intent;
   intents.delete(operationId);
   return intent;
 }

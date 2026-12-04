@@ -7,6 +7,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import * as nip04 from 'nostr-tools/nip04';
 import { decryptDmEnvelopes } from '@/features/payments/data/dmDecryptPipeline';
 import type { DmEnvelope } from '@/features/payments/data/dmEnvelopeTypes';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { nip04Cache } from '@/shared/lib/nostr/nip04Cache';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -138,5 +139,29 @@ describe('decryptDmEnvelopes — NIP-04 (kind 4)', () => {
     const out = decryptDmEnvelopes([env], viewerPk, viewerSk);
     expect(out).toHaveLength(1);
     expect(out[0].createdAtSec).toBe(1_700_000_000);
+  });
+
+  it('never saves a token sent in a DM, received or sent, to storage', async () => {
+    // Drops the save the tests above left waiting on a real timer.
+    await nip04Cache.clear(viewerPk);
+    jest.useFakeTimers();
+    try {
+      const token = 'cashuBo2F0gaJhaUgA1234567890abcdef';
+      const out = decryptDmEnvelopes(
+        [receivedDm(token), sentDm(`for you ${token}`), receivedDm('lunch at noon?')],
+        viewerPk,
+        viewerSk
+      );
+      // Still readable in this session.
+      expect(out.map((dm) => dm.content)).toEqual([token, `for you ${token}`, 'lunch at noon?']);
+
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      const saved = await AsyncStorage.getItem(`nip04-cache:v1:${viewerPk}`);
+      expect(saved).toContain('lunch at noon?');
+      expect(saved).not.toContain('cashuB');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

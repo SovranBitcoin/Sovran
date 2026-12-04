@@ -46,20 +46,26 @@ test('legal pages share a static shell, readable prose column, and complete sect
   }
 });
 test('all static routes and JSON revisions are built', () => {
-  for (const path of ['index.html', 'download/index.html', 'faq/index.html', 'releases/index.html', 'roadmap/index.html', 'terms/index.html', 'privacy/index.html', '404.html', 'health', 'build.json', 'legal/documents.json']) expect(existsSync(new URL(`dist/${path}`, site))).toBe(true);
+  for (const path of ['index.html', 'download/index.html', 'faq/index.html', 'terms/index.html', 'privacy/index.html', '404.html', 'health', 'build.json', 'legal/documents.json']) expect(existsSync(new URL(`dist/${path}`, site))).toBe(true);
+  for (const removed of ['releases/index.html', 'roadmap/index.html']) expect(existsSync(new URL(`dist/${removed}`, site))).toBe(false);
   expect(JSON.parse(read('dist/build.json')).revisions.terms).toMatch(/^[a-f0-9]{64}$/);
   expect(JSON.parse(read('dist/build.json')).revisions.privacy).toMatch(/^[a-f0-9]{64}$/);
   expect(JSON.parse(read('dist/build.json')).analytics).toBe('withheld');
 });
-test('HTML starts with all five channels disabled and without store links', () => {
-  for (const path of ['index.html', 'download/index.html']) {
-    const html = read(`dist/${path}`);
-    for (const channel of ['appStore', 'freedomStore', 'googlePlay', 'githubApk', 'zapstore']) expect(html).toContain(`data-channel="${channel}"`);
+test('HTML starts with channels disabled and without store links', () => {
+  const home = read('dist/index.html');
+  for (const channel of ['appStore', 'googlePlay']) expect(home).toContain(`data-channel="${channel}"`);
+  for (const secondary of ['freedomStore', 'githubApk', 'zapstore']) expect(home).not.toContain(`data-channel="${secondary}"`);
+  const download = read('dist/download/index.html');
+  for (const channel of ['appStore', 'freedomStore', 'googlePlay', 'githubApk', 'zapstore']) expect(download).toContain(`data-channel="${channel}"`);
+  expect(download).toContain('Not verified');
+  expect(download).toContain('aria-label="iOS downloads"');
+  expect(download).toContain('aria-label="Android downloads"');
+  for (const [html, expectedCount] of [[home, 2], [download, 5]] as const) {
     expect(html).not.toMatch(/href="https:\/\/(apps\.apple|play\.google|zapstore|freedomstore)/);
     expect(html).not.toContain('http-equiv="refresh"');
-    expect(html).toContain('Not verified');
     const badges = [...html.matchAll(/<a\b[^>]*\bdata-action\b[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0]);
-    expect(badges).toHaveLength(5);
+    expect(badges).toHaveLength(expectedCount);
     for (const badge of badges) {
       expect(badge).not.toMatch(/\bhref=/);
       expect(badge).toContain('aria-disabled="true"');
@@ -67,14 +73,12 @@ test('HTML starts with all five channels disabled and without store links', () =
       expect(badge).toContain('<svg');
       expect(badge).not.toContain('className');
     }
-    expect(html).toContain('aria-label="iOS downloads"');
-    expect(html).toContain('aria-label="Android downloads"');
     expect(html).toContain('Checking availability...');
   }
   // The home page keeps the live check in compact form; the QR card stays on /download.
-  expect(read('dist/download/index.html')).toContain('src="/downloads/download-qr.svg"');
-  expect(read('dist/index.html')).not.toContain('download-qr');
-  expect(read('dist/index.html')).toContain('class="downloads downloads-compact"');
+  expect(download).toContain('src="/downloads/download-qr.svg"');
+  expect(home).not.toContain('download-qr');
+  expect(home).toContain('class="downloads downloads-compact"');
 });
 test('no bundled channel snapshot, media endpoint dependency, analytics, private env, or React', () => {
   expect(existsSync(new URL('dist/releases/channels.json', site))).toBe(false);
@@ -85,21 +89,19 @@ test('no bundled channel snapshot, media endpoint dependency, analytics, private
   }
   expect(JSON.parse(read('package.json')).dependencies).toEqual({ astro: '5.18.2' });
 });
-test('the home hero ships only pre-cropped phone exports; capture sources stay in the build stage', () => {
+test('the home hero ships only phone exports; capture sources stay in the build stage', () => {
   const html = read('dist/index.html');
   const images = [...html.matchAll(/(?:src|srcset)="([^"]+)"/g)].flatMap(match => match[1].split(', ').map(entry => entry.split(' ')[0]));
   expect(new Set(images.filter(src => src.startsWith('/hero/')))).toEqual(new Set(['/hero/wallet-600.avif', '/hero/wallet-900.avif', '/hero/wallet-600.webp', '/hero/wallet-900.webp']));
   for (const width of [600, 900]) for (const format of ['avif', 'webp']) expect(existsSync(new URL(`dist/hero/wallet-${width}.${format}`, site))).toBe(true);
-  // scripts/hero-image.mjs crops 2310 of the capture's 2868 rows, above its tab bar.
-  expect(html).toMatch(/<img src="\/hero\/wallet-600\.webp" width="600" height="1050" alt="[^"]{20,}"/);
-  expect(read('scripts/hero-image.mjs')).toContain('cropHeight: 2310');
+  expect(html).toMatch(/<img src="\/hero\/wallet-600\.webp" width="600" height="1299" alt="[^"]{20,}"/);
   expect(readdirSync(new URL('dist/_astro/', site)).filter(file => /\.(png|webp|avif|jpe?g)$/.test(file))).toEqual([]);
   expect(read('Dockerfile').split('FROM nginx:')[1]).not.toContain('COPY press/');
 });
-test('home is one screen: hero, proof line, footer; FAQ caveats live on /faq', () => {
+test('home is one screen: hero and footer; FAQ caveats live on /faq', () => {
   const html = read('dist/index.html');
   const sections = [...html.matchAll(/<section id="([^"]+)"/g)].map(match => match[1]);
-  expect(sections).toEqual(['hero', 'proof']);
+  expect(sections).toEqual(['hero']);
   expect(html).toContain('data-scene="hero"');
   expect(html.match(/<h1\b/g)).toHaveLength(1);
   expect(html).toContain('id="download"');
@@ -107,7 +109,8 @@ test('home is one screen: hero, proof line, footer; FAQ caveats live on /faq', (
   expect(html).toContain('MPL-2.0');
   expect(html).toContain(escape(siteCopy.risk));
   expect(html).toMatch(/<header\b[\s\S]*<main id="main">[\s\S]*<footer\b/);
-  for (const href of ['/download', '/releases', '/roadmap', '/faq', '/terms', '/privacy', 'https://github.com/SovranBitcoin/Sovran']) expect(html).toContain(`href="${href}"`);
+  for (const href of ['/download', '/faq', '/terms', '/privacy', 'https://github.com/SovranBitcoin/Sovran']) expect(html).toContain(`href="${href}"`);
+  for (const removed of ['/releases', '/roadmap']) expect(html).not.toContain(`href="${removed}"`);
   expect(html).not.toMatch(/<details\b|<summary\b/);
   const faq = read('dist/faq/index.html');
   for (const item of siteCopy.faq) {

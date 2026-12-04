@@ -25,10 +25,13 @@ import type { Manager } from "@cashu/coco-core";
 import { createDefaultOperations } from "../../src/operations/defaultOperations";
 import {
   failedOperationOf,
+  markNeverSent,
+  PaymentRequestRepeatError,
   PaymentRequestUndeliveredError,
   PaymentSupersededError,
 } from "../../src/errors";
 
+import { decodePaymentRequestInfo } from "../../src/payment-request";
 import { defaultDetectors } from "../../src/detectors";
 
 // Changed 2026-11-29 with the owner's approval: the Nostr recipients these
@@ -505,6 +508,11 @@ describe("executePaymentRequest — Nostr transport", () => {
     expect(typeof result.historyEntry).toBe("string");
   });
 
+  // Changed on 2026-12-03 by the owner's decision: a delivery failure used to
+  // take the ecash back whatever it was. It is now taken back only when the
+  // sender marks the message as never sent, so the three tests below that
+  // exercise the take-back reject with a marked error. Their assertions about
+  // the take-back itself did not change.
   it("names the operation when delivery fails and the ecash cannot be taken back", async () => {
     const mockManager = createMockManager();
     mockManager.ops.send.get = vi.fn().mockResolvedValue({ id: "op-1", state: "pending" });
@@ -517,7 +525,7 @@ describe("executePaymentRequest — Nostr transport", () => {
     });
     const ops = createDefaultOperations({
       getManager: () => mockManager as unknown as Manager,
-      sendNostrDM: vi.fn().mockRejectedValue(new Error("relay down")),
+      sendNostrDM: vi.fn().mockRejectedValue(markNeverSent(new Error("relay down"))),
     });
 
     const failure = await ops
@@ -525,6 +533,248 @@ describe("executePaymentRequest — Nostr transport", () => {
       .catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(PaymentRequestUndeliveredError);
     expect(failure).toMatchObject({ operationId: "op-1", message: "relay down" });
+  });
+
+  // Coco resolves a reclaim without swapping when fees would consume the send
+  // (`skippedForFees`): no proofs are saved and none are marked spent, so the
+  // token a relay may hold is still spendable.
+  it.each([
+    { name: "is not called returned when the take-back resolved without a swap", swapped: false },
+    { name: "is called returned when the mint swapped it back", swapped: true },
+  ])("ecash that failed to deliver $name", async ({ swapped }) => {
+    const listeners = new Map<string, Set<(event: unknown) => void>>();
+    const mockManager = createMockManager() as ReturnType<typeof createMockManager> & {
+      on: (event: string, cb: (event: unknown) => void) => () => void;
+    };
+    mockManager.on = (event, cb) => {
+      const set = listeners.get(event) ?? new Set();
+      listeners.set(event, set.add(cb));
+      return () => set.delete(cb);
+    };
+    const emit = (event: string, payload: unknown) =>
+      listeners.get(event)?.forEach((cb) => cb(payload));
+    mockManager.ops.send.get = vi.fn().mockResolvedValue({
+      id: "op-1",
+      state: "pending",
+      mintUrl: MINT1,
+      needsSwap: false,
+      inputProofSecrets: ["def"],
+    });
+    mockManager.ops.send.reclaim = vi.fn(async () => {
+      if (!swapped) return;
+      emit("proofs:saved", { mintUrl: MINT1, proofs: [{ secret: "reclaimed-1" }] });
+      emit("proofs:state-changed", { mintUrl: MINT1, secrets: ["def"], state: "spent" });
+    });
+    mockGetPRInfo.mockReturnValue({
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target: "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu" }],
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      sendNostrDM: vi.fn().mockRejectedValue(markNeverSent(new Error("relay down"))),
+    });
+
+    const outcome = await ops
+      .executePaymentRequest!({ mintUrl: MINT1, paymentRequest: "creqABC", amount: 100, unit: "sat" })
+      .catch((e: unknown) => e);
+
+    expect(mockManager.ops.send.reclaim).toHaveBeenCalledWith("op-1");
+    if (swapped) {
+      expect(outcome).toMatchObject({ rolledBack: true, errorMessage: "relay down" });
+    } else {
+      expect(outcome).toBeInstanceOf(PaymentRequestUndeliveredError);
+      expect(outcome).toMatchObject({ operationId: "op-1" });
+    }
+    expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
+  });
+
+  describe("a message that may have reached a relay", () => {
+    const TARGET = "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqq60rzu";
+    const OTHER_TARGET = "nprofile1qqsvvprlj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaeg6hkryv";
+    const pay = (ops: ReturnType<typeof createDefaultOperations>, paymentRequest = "creqABC") =>
+      ops
+        .executePaymentRequest!({ mintUrl: MINT1, paymentRequest, amount: 100, unit: "sat" })
+        .catch((e: unknown) => e);
+    const requestInfo = (requestId: string | undefined, target = TARGET) => ({
+      ...(requestId ? { requestId } : {}),
+      mints: [MINT1],
+      amount: 100,
+      unit: "sat",
+      transports: [{ type: "nostr", target }],
+    });
+    /** A wallet whose first message gets no answer and whose later ones arrive. */
+    function heldSend(state: () => string) {
+      const mockManager = createMockManager();
+      mockManager.ops.send.get = vi.fn(async () => ({ id: "op-1", state: state() }));
+      const sendNostrDM = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("publish timed out"))
+        .mockResolvedValue(undefined);
+      const ops = createDefaultOperations({
+        getManager: () => mockManager as unknown as Manager,
+        sendNostrDM,
+      });
+      return { mockManager, sendNostrDM, ops };
+    }
+
+    it("leaves the send pending instead of taking the ecash back", async () => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { mockManager, ops } = heldSend(() => "pending");
+
+      const outcome = await pay(ops);
+
+      expect(outcome).toBeInstanceOf(PaymentRequestUndeliveredError);
+      expect(outcome).toMatchObject({ operationId: "op-1" });
+      expect(failedOperationOf(outcome)).toEqual({ mintUrl: MINT1, operationId: "op-1" });
+      expect(mockManager.ops.send.reclaim).not.toHaveBeenCalled();
+      expect(mockManager.ops.send.cancel).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: "a request with an id", requestId: "bill-1" },
+      { name: "a request with no id, read again from the same code", requestId: undefined },
+    ])("does not pay $name again while that send is unresolved", async ({ requestId }) => {
+      mockGetPRInfo.mockReturnValue(requestInfo(requestId));
+      const { mockManager, sendNostrDM, ops } = heldSend(() => "pending");
+      await pay(ops);
+
+      const second = await pay(ops);
+
+      expect(second).toBeInstanceOf(PaymentRequestRepeatError);
+      expect((second as Error).message).toContain("still unconfirmed");
+      expect(mockManager.ops.send.prepare).toHaveBeenCalledTimes(1);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks another payment when reclaim fees left the original proofs live", async () => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { mockManager, sendNostrDM, ops } = heldSend(() => "pending");
+      expect(await pay(ops)).toBeInstanceOf(PaymentRequestUndeliveredError);
+      mockManager.ops.send.get = vi.fn().mockResolvedValue({
+        state: "rolled_back",
+        token: { proofs: [{ secret: "synthetic" }] },
+      });
+
+      expect(await pay(ops)).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { reclaimed: ["first"], complete: false },
+      { reclaimed: ["first", "unrelated"], complete: false },
+      { reclaimed: ["first", "first"], complete: false },
+      { reclaimed: ["second", "first"], complete: true },
+    ])("checks the original token against reclaim inputs $reclaimed", async ({ reclaimed, complete }) => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { mockManager, sendNostrDM, ops } = heldSend(() => "pending");
+      expect(await pay(ops)).toBeInstanceOf(PaymentRequestUndeliveredError);
+      mockManager.ops.send.get = vi.fn().mockResolvedValue({
+        state: "rolled_back",
+        token: { proofs: [{ secret: "first" }, { secret: "second" }] },
+        reclaimData: { inputProofSecrets: reclaimed },
+      });
+
+      const result = await pay(ops);
+      if (complete) expect(result).toHaveProperty("historyEntry");
+      else expect(result).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(mockManager.ops.send.prepare).toHaveBeenCalledTimes(complete ? 2 : 1);
+      expect(sendNostrDM).toHaveBeenCalledTimes(complete ? 2 : 1);
+    });
+
+    it("blocks a fresh scan after a relay accepted a single-use bill", async () => {
+      const request = new PaymentRequest(
+        [{ type: PaymentRequestTransportType.NOSTR, target: TARGET }],
+        "Bill-A", 100, "sat", [MINT1], undefined, true,
+      ).toEncodedCreqA();
+      mockGetPRInfo.mockImplementation(decodePaymentRequestInfo);
+      const { ops, sendNostrDM } = heldSend(() => "pending");
+      sendNostrDM.mockReset().mockResolvedValue(undefined);
+      expect(await pay(ops, request)).toMatchObject({ historyEntry: expect.any(String) });
+      expect(await pay(ops, request)).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks the other Bech32m spelling of an unresolved ID-less bill", async () => {
+      const request = new PaymentRequest(
+        [{ type: PaymentRequestTransportType.NOSTR, target: TARGET }],
+        undefined, 100, "sat", [MINT1],
+      ).toEncodedCreqB();
+      mockGetPRInfo.mockImplementation(decodePaymentRequestInfo);
+      const { ops, sendNostrDM } = heldSend(() => "pending");
+      expect(await pay(ops, request.toUpperCase())).toBeInstanceOf(PaymentRequestUndeliveredError);
+      expect(await pay(ops, request.toLowerCase())).toBeInstanceOf(PaymentRequestRepeatError);
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["rolled_back", "finalized"])(
+      "pays the request again once the held send is %s",
+      async (settled) => {
+        mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+        let state = "pending";
+        const { sendNostrDM, ops } = heldSend(() => state);
+        await pay(ops);
+        state = settled;
+
+        const second = await pay(ops);
+
+        expect(second).toMatchObject({ historyEntry: expect.any(String) });
+        expect(sendNostrDM).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("does not pay a single-use request again once the held send was claimed", async () => {
+      const singleUse = new PaymentRequest(
+        [{ type: PaymentRequestTransportType.NOSTR, target: TARGET, tags: [["n", "17"]] }],
+        "bill-1", 100, "sat", [MINT1], undefined, true,
+      ).toEncodedRequest();
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      let state = "pending";
+      const { sendNostrDM, ops } = heldSend(() => state);
+      await pay(ops, singleUse);
+      state = "finalized";
+
+      const second = await pay(ops, singleUse);
+
+      expect(second).toBeInstanceOf(PaymentRequestRepeatError);
+      expect((second as Error).message).toContain("already been paid");
+      expect(sendNostrDM).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { name: "another bill of the same payee", next: requestInfo("bill-2") },
+      { name: "a distinct case-sensitive id", next: requestInfo("Bill-1") },
+      { name: "the same id from another payee", next: requestInfo("bill-1", OTHER_TARGET) },
+    ])("still pays $name", async ({ next }) => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const { sendNostrDM, ops } = heldSend(() => "pending");
+      await pay(ops);
+      mockGetPRInfo.mockReturnValue(next);
+
+      const second = await pay(ops);
+
+      expect(second).toMatchObject({ historyEntry: expect.any(String) });
+      expect(sendNostrDM).toHaveBeenCalledTimes(2);
+    });
+
+    it("pays again after a message that never left was taken back", async () => {
+      mockGetPRInfo.mockReturnValue(requestInfo("bill-1"));
+      const mockManager = createMockManager();
+      mockManager.ops.send.get = vi.fn().mockResolvedValue({ id: "op-1", state: "prepared" });
+      const sendNostrDM = vi
+        .fn()
+        .mockRejectedValueOnce(markNeverSent(new Error("no relay took it")))
+        .mockResolvedValue(undefined);
+      const ops = createDefaultOperations({
+        getManager: () => mockManager as unknown as Manager,
+        sendNostrDM,
+      });
+
+      expect(await pay(ops)).toMatchObject({ rolledBack: true });
+      expect(await pay(ops)).toMatchObject({ historyEntry: expect.any(String) });
+      expect(sendNostrDM).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("cancels the prepared send and sends nothing when the token cannot be made", async () => {
@@ -1467,6 +1717,60 @@ describe("createPaymentRequestReceive — single-use invariant", () => {
 });
 
 // ---------------------------------------------------------------------------
+// createPaymentRequestReceive — the allow-list stops at the testnut split
+// ---------------------------------------------------------------------------
+
+describe("createPaymentRequestReceive — testnut split", () => {
+  const TESTNUT = "https://testnut.example";
+
+  function setup(trusted: string[], testnutAccount: boolean) {
+    const create = vi.fn().mockImplementation(async (input) => ({
+      id: "pr-op-1",
+      encodedRequest: "creqAbc",
+      mints: input.mints,
+      unit: input.unit,
+    }));
+    const mockManager = createMockManager({
+      mint: {
+        getAllTrustedMints: vi
+          .fn()
+          .mockResolvedValue(trusted.map((mintUrl) => ({ mintUrl }))),
+      },
+      paymentRequests: { incoming: { create } },
+    });
+    const ops = createDefaultOperations({
+      getManager: () => mockManager as unknown as Manager,
+      isTestnutMint: (mintUrl) => mintUrl === TESTNUT,
+      isTestnutAccount: () => testnutAccount,
+    });
+    return { create, ops };
+  }
+
+  it("names only the active account's mints", async () => {
+    const real = setup([MINT1, TESTNUT], false);
+    await real.ops.createPaymentRequestReceive!({ amount: 100, unit: "sat" });
+    expect(real.create.mock.calls[0][0].mints).toEqual([MINT1]);
+
+    const test = setup([MINT1, TESTNUT], true);
+    await test.ops.createPaymentRequestReceive!({ amount: 100, unit: "sat" });
+    expect(test.create.mock.calls[0][0].mints).toEqual([TESTNUT]);
+  });
+
+  // Coco encodes an empty list as "any mint", and a NUT-18 payer reads no list
+  // the same way: a real sat request would then take test ecash.
+  it.each([
+    ["a real account whose only mint is a testnut", [TESTNUT], false],
+    ["a test account whose only mint is real", [MINT1], true],
+  ])("creates no request for %s", async (_name, trusted, testnutAccount) => {
+    const { create, ops } = setup(trusted, testnutAccount);
+    await expect(
+      ops.createPaymentRequestReceive!({ amount: 100, unit: "sat" }),
+    ).rejects.toThrow("No trusted mints");
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // quoteMelt + executeMelt pre-created quote reuse (BTC-05)
 // ---------------------------------------------------------------------------
 
@@ -2132,6 +2436,27 @@ describe("rollbackSend", () => {
     expect(manager.ops.send.reclaim).not.toHaveBeenCalled();
   });
 
+  // Coco also ends a reclaim it skipped (fees would consume the send) as
+  // rolled back, storing no reclaim: asked again, that is still not taken back.
+  it("cannot tell for a rolled-back send whose token left and whose reclaim swapped nothing", async () => {
+    const { result } = rollback(async () => ({
+      id: "op-1",
+      state: "rolled_back",
+      token: { mint: MINT1, proofs: [] },
+    }));
+    await expect(result).resolves.toEqual({ kind: "unknown", reason: "notInvalidated" });
+  });
+
+  it("reports a rolled-back send whose reclaim Coco stored as reclaimed", async () => {
+    const { result } = rollback(async () => ({
+      id: "op-1",
+      state: "rolled_back",
+      token: { mint: MINT1, proofs: [] },
+      reclaimData: { inputProofSecrets: ["token-1"], outputData: {} },
+    }));
+    await expect(result).resolves.toEqual({ kind: "reclaimed" });
+  });
+
   it.each(["prepared", "init"])("reports a %s send as never executed", async (state) => {
     const { result } = rollback(async () => ({ id: "op-1", state }));
     await expect(result).resolves.toEqual({ kind: "neverExecuted" });
@@ -2258,6 +2583,62 @@ describe("rollbackSend", () => {
       reason: "notInvalidated",
     });
     expect(stateListeners.size).toBe(0);
+  });
+
+  // A send that swapped first: its token's proofs are not its inputs, so what
+  // its reclaim spent is read from the reclaim Coco stored on the operation.
+  function swapSendReclaim(args: {
+    /** The operation as Coco stores it once `reclaim` has returned. */
+    after: Record<string, unknown>;
+    spent: string[];
+  }) {
+    type Listener = (event: never) => void;
+    const listeners = new Map<string, Set<Listener>>();
+    const emit = (event: string, payload: unknown) =>
+      listeners.get(event)?.forEach((cb) => cb(payload as never));
+    const manager = createMockManager() as ReturnType<typeof createMockManager> & {
+      on: (event: string, cb: Listener) => () => void;
+    };
+    manager.on = (event, cb) => {
+      const set = listeners.get(event) ?? new Set<Listener>();
+      listeners.set(event, set.add(cb));
+      return () => set.delete(cb);
+    };
+    const pending = {
+      id: "op-1",
+      state: "pending",
+      mintUrl: MINT1,
+      needsSwap: true,
+      inputProofSecrets: ["input-1"],
+    };
+    let reclaimed = false;
+    manager.ops.send.get = vi.fn(async () =>
+      reclaimed ? { ...pending, state: "rolled_back", ...args.after } : pending,
+    );
+    manager.ops.send.reclaim = vi.fn(async () => {
+      emit("proofs:saved", { mintUrl: MINT1, proofs: [{ secret: "saved-1", amount: 99 }] });
+      emit("proofs:state-changed", { mintUrl: MINT1, secrets: args.spent, state: "spent" });
+      reclaimed = true;
+    });
+    return createDefaultOperations({ getManager: () => manager as unknown as Manager });
+  }
+
+  it("does not count another payment's proofs at the same mint as a swap send's reclaim", async () => {
+    // Coco skipped the swap (fees consume the amount) and stored no reclaim,
+    // while a receive and a spend of something else landed at the same mint.
+    const ops = swapSendReclaim({ after: {}, spent: ["someone-elses"] });
+    await expect(ops.rollbackSend!("op-1")).resolves.toEqual({
+      kind: "unknown",
+      reason: "notInvalidated",
+    });
+  });
+
+  it("reports a swap send reclaimed when the proofs its own reclaim swapped were spent", async () => {
+    const ops = swapSendReclaim({
+      after: { reclaimData: { inputProofSecrets: ["token-1"], outputData: {} } },
+      spent: ["token-1"],
+    });
+    await expect(ops.rollbackSend!("op-1")).resolves.toEqual({ kind: "reclaimed" });
   });
 });
 

@@ -51,8 +51,7 @@ jest.mock('@/features/mint/hooks/useDebouncedMintValidation', () => ({
   useDebouncedMintValidation: () => ({
     url: '',
     setUrl: jest.fn(),
-    validationState: { isLoading: false, isValid: null },
-    mintInfo: null,
+    validation: { status: 'idle' },
   }),
 }));
 jest.mock('@/shared/hooks/useHeaderSearch', () => ({

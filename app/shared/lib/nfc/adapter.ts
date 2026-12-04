@@ -15,7 +15,7 @@ import type { NfcIOAdapter } from 'wallet';
 import { NfcError } from './errors';
 import { SELECT_NDEF, readBinary, MAX_CHUNK_SIZE } from './constants';
 import { sendApdu, getStatusMessage, selectNdefApp } from './apdu';
-import { decodeNdefText } from './ndef';
+import { buildTextNdef, decodeNdefText } from './ndef';
 import { isNfcSupported, isNfcEnabled } from './status';
 import { writeNdefTextRecord } from './write';
 import { acquireSession, releaseSession } from './session';
@@ -116,6 +116,8 @@ export function createNfcAdapter(): NfcIOAdapter {
       nfcLog.info('nfc.adapter.write_start', { tokenLength: token.length });
 
       try {
+        // Throws NDEF_TOO_LARGE before any command is sent.
+        buildTextNdef(token);
         const r = await sendApdu(SELECT_NDEF, 'SELECT NDEF (write)');
         if (!r.ok) {
           throw new NfcError(

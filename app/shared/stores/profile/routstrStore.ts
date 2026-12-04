@@ -1,23 +1,17 @@
 import { defineStore as create } from '@/shared/lib/persist/defineStore';
 import { persist, type PersistOptions, type StateStorage } from 'zustand/middleware';
 import { z } from 'zod';
-import { createRoutstrPersistence } from '@/shared/lib/routstr/securePersistence';
+import {
+  RoutstrCredentialConflictError,
+  createRoutstrPersistence,
+} from '@/shared/lib/routstr/securePersistence';
+import { withSkippedPersistWrites } from '@/shared/lib/persist/profileWriteBarrier';
 import { mintLocalId } from '@/shared/lib/id';
 import { storeLog } from '@/shared/lib/logger';
 import { PersistedLineupSchema, type PersistedLineup } from '@/shared/lib/routstr/lineup';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { tolerantRecord, tolerantArray } from '@/shared/lib/persist/tolerant';
-import { normalizeNodeUrl } from '@/shared/lib/routstr/providers';
-
-/**
- * The node a version-1 blob was talking to whenever its `nodeBaseUrl` was
- * `null`. Version 1 is the shape 0.1.3 shipped, and in that build `null` was
- * not "no provider": it was the built-in default, and every key minted under
- * it was issued by this node. The default has since been removed, so the fact
- * has to be written down while the blob can still be told apart from a later
- * one — see `migrate`.
- */
-const RELEASED_DEFAULT_NODE = 'https://api.routstr.com';
+import { normalizeNodeUrl, RELEASED_DEFAULT_NODE } from '@/shared/lib/routstr/providers';
 
 export interface RoutstrMessage {
   id: string;
@@ -148,6 +142,12 @@ interface RoutstrState {
   nodeBaseUrl: string | null;
   sessions: RoutstrSession[];
   currentSessionId: string | null;
+  /**
+   * The last load was refused because the plain copy and the keychain copy
+   * hold different keys. Never saved. The recovery screen offers a Fix while
+   * it is set; see `keepBothRoutstrCredentialCopies`.
+   */
+  credentialCopiesDisagree: boolean;
 }
 
 interface CuratedModelsState {
@@ -233,17 +233,6 @@ const PersistedRoutstrMessages = tolerantArray(
 );
 
 /**
- * Archived credentials, bounded to what the schema accepts.
- *
- * The ceiling is applied here, like `boundedSessions`, so the blob is trimmed
- * at the one point where store state becomes persisted state rather than at
- * each writer. Eviction is deliberately NOT least-recently-used: a row is a
- * candidate only once it has been reclaimed, because the alternative is
- * deleting the one string that can reach a user's money. If every row is still
- * unreclaimed the record is left over its ceiling — an oversized blob is
- * recoverable; a deleted key is not.
- */
-/**
  * Keep the directory bounded, dropping the least recently seen first.
  *
  * Plain recency is right here in a way it is not for `legacyAccounts`: a
@@ -268,19 +257,6 @@ function boundedClaims(
   return Object.fromEntries(
     entries.sort(([a], [b]) => (seenAt[b] ?? 0) - (seenAt[a] ?? 0)).slice(0, MAX_KNOWN_PROVIDERS)
   );
-}
-
-function boundedAccounts(accounts: Record<string, RoutstrAccount>): Record<string, RoutstrAccount> {
-  const entries = Object.entries(accounts);
-  if (entries.length <= MAX_ARCHIVED_ACCOUNTS) return accounts;
-  const reclaimed = entries
-    .filter(([, a]) => a.reclaimedAt != null)
-    .sort((a, b) => (a[1].reclaimedAt ?? 0) - (b[1].reclaimedAt ?? 0));
-  const dropCount = Math.min(entries.length - MAX_ARCHIVED_ACCOUNTS, reclaimed.length);
-  if (dropCount === 0) return accounts;
-  const dropped = new Set(reclaimed.slice(0, dropCount).map(([key]) => key));
-  storeLog.debug('store.routstr.accounts_evicted', { dropped: dropped.size });
-  return Object.fromEntries(entries.filter(([key]) => !dropped.has(key)));
 }
 
 /**
@@ -555,8 +531,6 @@ const PersistedProviderRecord = z.looseObject({
 
 type ProviderRecord = z.infer<typeof PersistedProviderRecord>;
 
-const MAX_ARCHIVED_ACCOUNTS = 32;
-
 const PersistedRoutstrAccount = z.looseObject({
   apiKey: z.string().max(8192),
   nodeBaseUrl: z.string().max(512).nullable().default(null).catch(null),
@@ -620,13 +594,32 @@ const PersistedRoutstrStore = z.object({
     .catch(null),
 });
 
-const acceptedLoad = saveOnlyAfterAcceptedLoad(
-  createRoutstrPersistence({
-    // On a first launch the store loads before account 0 has its row and finds
-    // nothing. This is the same reload an account switch does.
-    onFirstAccount: () => void useRoutstrStore.persist.rehydrate(),
-  })
-);
+const persistence = createRoutstrPersistence({
+  // On a first launch the store loads before account 0 has its row and finds
+  // nothing. This is the same reload an account switch does.
+  onFirstAccount: () => void useRoutstrStore.persist.rehydrate(),
+});
+const acceptedLoad = saveOnlyAfterAcceptedLoad(persistence);
+
+/** Record whether the latest load found the two copies disagreeing. Not a change to save. */
+function noteCredentialCopies(disagree: boolean): void {
+  if (useRoutstrStore.getState().credentialCopiesDisagree === disagree) return;
+  withSkippedPersistWrites(() => useRoutstrStore.setState({ credentialCopiesDisagree: disagree }));
+}
+
+/**
+ * The Fix on the recovery screen, for an AI wallet whose plain copy and
+ * keychain copy hold different keys. Keeps every key and recovery token from
+ * both, each under the node its own copy names, then loads the store again.
+ * Runs only on a tap, never on load (ADR 0012): it rewrites saved
+ * credentials. Throws when the keychain cannot be written; both copies are
+ * then as they were.
+ */
+export async function keepBothRoutstrCredentialCopies(): Promise<void> {
+  await persistence.keepBothCopies('routstr-store');
+  storeLog.info('store.routstr.credential_copies_joined');
+  await useRoutstrStore.persist.rehydrate();
+}
 
 export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', scope: 'profile' })(
   persist(
@@ -647,6 +640,7 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
       legacyAccounts: {},
       sessions: [],
       currentSessionId: null,
+      credentialCopiesDisagree: false,
 
       markAccountReclaimed: (nodeBaseUrl) => {
         set((state) => {
@@ -770,7 +764,7 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
         currentSessionId: state.currentSessionId,
         lastKnownLineup: state.lastKnownLineup,
         nodeBaseUrl: state.nodeBaseUrl,
-        legacyAccounts: boundedAccounts(state.legacyAccounts),
+        legacyAccounts: state.legacyAccounts,
         providerClaims: boundedClaims(state.providerClaims, state.providerSeenAt),
         providerSeenAt: state.providerSeenAt,
         userNodeBaseUrl: state.userNodeBaseUrl,
@@ -781,7 +775,10 @@ export const useRoutstrStore = create<RoutstrStore>({ name: 'routstr-store', sco
         curatedModels: state.curatedModels,
       }),
       afterHydrate: (state, error) => {
-        if (error) acceptedLoad.loadFailed();
+        if (error) {
+          acceptedLoad.loadFailed();
+          noteCredentialCopies(error instanceof RoutstrCredentialConflictError);
+        }
         if (!state) return;
         state.nodeBaseUrl = state.nodeBaseUrl ?? state.lastKnownLineup?.nodeBaseUrl ?? null;
         // A pinned provider wins over whatever the last lineup left behind —
@@ -840,5 +837,7 @@ if (schemaMerge) {
 // the store holds after the load. Otherwise a key paid for in that window
 // would live in memory only, until some later change happened to save it.
 useRoutstrStore.persist.onFinishHydration(() => {
+  // A load that finished read both copies, so they agree.
+  noteCredentialCopies(false);
   if (acceptedLoad.takeSaveOwed()) useRoutstrStore.setState({});
 });

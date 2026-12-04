@@ -25,7 +25,7 @@ const IGNORED_DIRS = new Set([
   "build",
 ]);
 
-const APP_NON_RUNTIME_DIRS = new Set(["scripts", "codereview", "e2e"]);
+const APP_NON_RUNTIME_ENTRIES = new Set(["scripts", "codereview", "e2e", "expo-env.d.ts"]);
 
 function walkRuntimeSource(dir, out = [], extraIgnored = new Set()) {
   if (!existsSync(dir)) return out;
@@ -78,7 +78,7 @@ function collectMetrics() {
   const appFiles = walkRuntimeSource(
     join(ROOT, "app"),
     [],
-    APP_NON_RUNTIME_DIRS,
+    APP_NON_RUNTIME_ENTRIES,
   );
   const walletFiles = walkRuntimeSource(join(ROOT, "wallet/src"));
   const nostrFiles = walkRuntimeSource(join(ROOT, "nostr/src"));

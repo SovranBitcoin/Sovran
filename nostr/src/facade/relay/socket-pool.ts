@@ -5,6 +5,7 @@ import {
   type WebSocketLike,
 } from '../websocket';
 import { parseWireFrame } from '../wire-frame';
+import { nostrLog } from '../../log';
 
 // ---------------------------------------------------------------------------
 // One connection per relay, shared by every subscription to it (NIP-01).
@@ -96,7 +97,14 @@ export function createRelaySocketPool(config: {
     closeWebSocket(pooled.socket);
     const handlers = [...pooled.subscriptions.values()].map((entry) => entry.handler);
     pooled.subscriptions.clear();
-    for (const handler of handlers) handler.onClosed();
+    for (const handler of handlers) {
+      // Every subscription must hear it, even after one handler throws.
+      try {
+        handler.onClosed();
+      } catch (thrown) {
+        nostrLog.warn('nostr.relay.on_closed_threw', { message: String(thrown) });
+      }
+    }
   }
 
   function closeWhenIdle(url: string, pooled: PooledSocket): void {

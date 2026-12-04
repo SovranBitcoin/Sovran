@@ -189,6 +189,7 @@ it('surfaces a failed identity read and routes retry to the bridge', () => {
   expect(result.current.identityError).toBe('The mint did not respond.');
   act(() => result.current.retry());
   expect(retryMintInfoFetch).toHaveBeenCalledTimes(1);
+  expect(retryMintInfoFetch).toHaveBeenCalledWith(MINT);
 });
 
 it('resolves the operator from discovery when the NUT-06 contact is a placeholder', async () => {

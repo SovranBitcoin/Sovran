@@ -93,4 +93,37 @@ describe('writeNdefTextRecord', () => {
     const wide = mockSendApdu.mock.calls.map(([command]) => command).slice(1, -1);
     for (const command of wide) expect(command.slice(5).length).toBeLessThanOrEqual(MAX_CHUNK_SIZE);
   });
+
+  it('refuses a text too large for a tag before any command is sent', async () => {
+    await expect(writeNdefTextRecord('x'.repeat(70_000))).rejects.toMatchObject({
+      name: 'NfcError',
+      code: 'NDEF_TOO_LARGE',
+    });
+    expect(mockSendApdu).not.toHaveBeenCalled();
+  });
+});
+
+describe('buildTextNdef', () => {
+  // The file is the 2-byte NLEN, a 7-byte record header, the status byte and 'en', then the text.
+  const LARGEST_TEXT = 0xffff - 12;
+
+  it('builds the largest record a tag can address, with its true length', () => {
+    const ndef = buildTextNdef('x'.repeat(LARGEST_TEXT));
+
+    expect(ndef).toHaveLength(0xffff);
+    expect((ndef[0] << 8) | ndef[1]).toBe(ndef.length - 2);
+  });
+
+  it.each([LARGEST_TEXT + 1, 70_000])(
+    'throws for a %i-byte text, whose length would wrap',
+    (bytes) => {
+      let thrown: unknown;
+      try {
+        buildTextNdef('x'.repeat(bytes));
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({ name: 'NfcError', code: 'NDEF_TOO_LARGE' });
+    }
+  );
 });

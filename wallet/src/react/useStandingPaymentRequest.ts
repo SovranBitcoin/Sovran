@@ -21,7 +21,8 @@ export interface UseStandingPaymentRequestResult {
   isLoading: boolean;
   /** Why the last load failed; `authored` says whether the message can be shown as is. */
   error: FailureText | null;
-  /** Cancel the current request and mint a fresh one (new request id). */
+  /** Mint a fresh request (new request id), then cancel the one it replaces.
+   *  When that fails the current request stays live and `error` says why. */
   rotate: () => Promise<void>;
 }
 
@@ -197,7 +198,15 @@ export function useStandingPaymentRequest(
       );
       if (cancelled || !mountedRef.current) return;
       if (outcome.ok) setRequest(outcome.request);
-      else setError(outcome.failure);
+      else {
+        setError(outcome.failure);
+        // Another request is recorded now, so the one on screen was retired:
+        // it must not stay up for a payer to scan.
+        const recorded = identityStoreRef.current.get(
+          standingPaymentRequestKey(unit, purpose),
+        );
+        if (recorded && recorded !== operationIdRef.current) setRequest(null);
+      }
       setIsLoading(false);
     })().catch(() => {
       // Restores the guarantee the old `try/finally` gave: whatever went wrong
@@ -221,6 +230,24 @@ export function useStandingPaymentRequest(
     freshOnMount,
   ]);
 
+  // Bumped when the input the request is resolved for changes, and on
+  // unmount, so a rotation still in flight can tell its result is stale.
+  const inputEpochRef = useRef(0);
+  useEffect(
+    () => () => {
+      inputEpochRef.current += 1;
+    },
+    [
+      manager,
+      unit,
+      purpose,
+      mintsKey,
+      lockP2pkPubkey,
+      mintsPreferred,
+      displayMintsKey,
+    ],
+  );
+
   // External rotations land in the identity store — re-resolve.
   useEffect(() => {
     if (!unit) return;
@@ -242,6 +269,7 @@ export function useStandingPaymentRequest(
   // even where the compiler is not running (Jest), not only once compiled.
   const rotate = useCallback(async () => {
     if (!unit) return;
+    const epoch = inputEpochRef.current;
     const outcome = await rotateStandingRequest(
       manager,
       {
@@ -254,9 +282,10 @@ export function useStandingPaymentRequest(
       },
       identityStoreRef.current,
     );
-    if (!mountedRef.current) return;
+    if (epoch !== inputEpochRef.current) return;
+    // A failed rotation retired nothing, so the request on screen stays.
     if (outcome.ok) setRequest(outcome.request);
-    else setError(outcome.failure);
+    setError(outcome.ok ? null : outcome.failure);
   }, [
     manager,
     unit,
@@ -266,7 +295,7 @@ export function useStandingPaymentRequest(
     mintsRef,
     displayMintsRef,
     identityStoreRef,
-    mountedRef,
+    inputEpochRef,
   ]);
 
   // Auto-rotation when a payment lands on the CURRENT standing request is driven

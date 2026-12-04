@@ -29,5 +29,6 @@ export {
   getPaymentRequest,
   getZap,
   describeSendLock,
+  sendLockTakeBack,
   isP2PKLocked,
 } from "./selectors";

@@ -1,5 +1,16 @@
 /** @jest-environment node */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  INDEX_TO_PUBKEY_STORE_KEYS,
+  NOW_GLOBAL_STORE_KEYS,
+} from '@/shared/lib/migrations/legacyStoreKeys';
+import * as SecureStore from 'expo-secure-store';
+import { createSecureVault } from '@/shared/lib/persist/secureVault';
+import {
+  prepareProfileSecureRemoval,
+  prepareSecureDataReset,
+} from '@/shared/lib/nostr/secureStorage';
+import { profileVaultNames } from '@/shared/lib/profile/profileVaultNames';
 import { runGlobalMigrations } from '@/shared/lib/migrations/globalMigrations';
 
 /**
@@ -10,6 +21,16 @@ import { runGlobalMigrations } from '@/shared/lib/migrations/globalMigrations';
  */
 type StorageMap = Record<string, string>;
 let mockStorage: StorageMap = {};
+const mockSecure = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async (key: string) => mockSecure.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => {
+    mockSecure.set(key, value);
+  }),
+  deleteItemAsync: jest.fn(async (key: string) => {
+    mockSecure.delete(key);
+  }),
+}));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(async (key: string) => mockStorage[key] ?? null),
   setItem: jest.fn(async (key: string, value: string) => {
@@ -20,7 +41,10 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   }),
 }));
 jest.mock('@/shared/lib/logger', () => ({
+  ...jest.requireActual('@/shared/lib/logger'),
   log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  nostrLog: { info: jest.fn(), warn: jest.fn() },
+  storeLog: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 
 const COMPLETED_KEY = 'global-migrations-completed';
@@ -80,6 +104,7 @@ function currentInstall(): StorageMap {
 }
 
 beforeEach(() => {
+  mockSecure.clear();
   jest.mocked(AsyncStorage.getItem).mockImplementation(async (key) => mockStorage[key] ?? null);
   jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
     mockStorage[key] = value;
@@ -115,6 +140,304 @@ it('stops and reports when a copy fails halfway, then finishes on a retry', asyn
   expect(mockStorage[`mint-store:profile:${pubkey1}`]).toBe(blob({ mints: ['https://mint.one'] }));
   expect(mockStorage['mint-store']).toBeUndefined();
   expect(mockStorage['routstr-store']).toBeUndefined();
+});
+
+it.each([
+  ['dropped', () => {}],
+  ['damaged', (key: string, value: string) => void (mockStorage[key] = value.slice(0, 5))],
+])(
+  'stops and keeps the source when a copy is %s without an error, then finishes on a retry',
+  async (_how, badWrite) => {
+    mockStorage = indexKeyedInstall();
+    let writes = 0;
+    jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+      writes += 1;
+      if (writes === 2) badWrite(key, value);
+      else mockStorage[key] = value;
+    });
+
+    await expect(runGlobalMigrations()).rejects.toThrow();
+
+    expect(mockStorage[COMPLETED_KEY]).toBeUndefined();
+    expect(mockStorage['routstr-store']).toBe(blob({ balance: 21 }));
+    // The bad copy is taken back, or the retry would take it for the account's data.
+    expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBeUndefined();
+
+    jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+      mockStorage[key] = value;
+    });
+    await expect(runGlobalMigrations()).resolves.toBeUndefined();
+
+    expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBe(blob({ balance: 21 }));
+    expect(mockStorage['routstr-store']).toBeUndefined();
+  }
+);
+
+it('keeps the source when the copy an earlier try left behind is damaged', async () => {
+  // The copy landed cut short and could not be taken back either: the removal
+  // failed too. The retry finds a row at the new key that is neither the
+  // source nor anything a store could have saved.
+  mockStorage = indexKeyedInstall();
+  const copyKey = `routstr-store:profile:${pubkey0}`;
+  let writes = 0;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    writes += 1;
+    mockStorage[key] = writes === 2 ? value.slice(0, 5) : value;
+  });
+  const remove = jest.mocked(AsyncStorage.removeItem);
+  const removeAsUsual = remove.getMockImplementation();
+  remove.mockImplementation(async (key) => {
+    if (key === copyKey) throw new Error('storage busy');
+    delete mockStorage[key];
+  });
+  await expect(runGlobalMigrations()).rejects.toThrow('storage busy');
+  remove.mockImplementation(removeAsUsual);
+  const damaged = blob({ balance: 21 }).slice(0, 5);
+  expect(mockStorage[copyKey]).toBe(damaged);
+
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    mockStorage[key] = value;
+  });
+  await expect(runGlobalMigrations()).rejects.toThrow('routstr-store');
+  expect(mockStorage[COMPLETED_KEY]).toBeUndefined();
+
+  // The only whole copy is still on the phone, and nothing was written over.
+  expect(mockStorage['routstr-store']).toBe(blob({ balance: 21 }));
+  expect(mockStorage[copyKey]).toBe(damaged);
+  // A store that did copy whole is moved as before.
+  expect(mockStorage['mint-store']).toBeUndefined();
+  expect(mockStorage[`mint-store:profile:${pubkey0}`]).toBe(blob({ mints: ['https://mint.zero'] }));
+});
+
+it('removes the source when the copy an earlier try left behind is whole', async () => {
+  // Stopped after the copy was confirmed and before its source was removed.
+  mockStorage = {
+    ...indexKeyedInstall(),
+    [`routstr-store:profile:${pubkey0}`]: blob({ balance: 21 }),
+  };
+
+  await expect(runGlobalMigrations()).resolves.toBeUndefined();
+
+  expect(mockStorage['routstr-store']).toBeUndefined();
+  expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBe(blob({ balance: 21 }));
+});
+
+it.each(['[]', '{}', blob({ balance: 34 }, 1)])(
+  'retains both versions of a nonzero account row when the destination differs: %s',
+  async (existing) => {
+    const source = blob({ apiKey: 'synthetic-credit-key', recoveryTokens: ['synthetic-token'] });
+    const oldKey = 'routstr-store:profile:1';
+    const newKey = `routstr-store:profile:${pubkey1}`;
+    mockStorage = { ...indexKeyedInstall(), [oldKey]: source, [newKey]: existing };
+    await runGlobalMigrations();
+    expect(mockStorage[oldKey]).toBe(source);
+    expect(mockStorage[newKey]).toBe(existing);
+  }
+);
+
+it('finishes an ordinary migration when two old account indexes share a public key', async () => {
+  const first = blob({ balance: 21 });
+  const second = blob({ balance: 34 });
+  const liveKey = `routstr-store:profile:${pubkey1}`;
+  mockStorage = {
+    'profile-store': blob({
+      profiles: [
+        { accountIndex: 1, pubkey: pubkey1 },
+        { accountIndex: 2, pubkey: pubkey1 },
+      ],
+    }),
+    'routstr-store:profile:1': first,
+    'routstr-store:profile:2': second,
+  };
+
+  await runGlobalMigrations();
+
+  expect(mockStorage[liveKey]).toBe(first);
+  expect(mockStorage['routstr-store:profile:1']).toBeUndefined();
+  expect(mockStorage['routstr-store:profile:2']).toBe(second);
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).toContain('index-to-pubkey-keys-v2');
+});
+
+it('leaves an old index row in place when two public keys claim it', async () => {
+  const source = blob({ balance: 21 });
+  mockStorage = {
+    'profile-store': blob({
+      profiles: [
+        { accountIndex: 1, pubkey: pubkey0 },
+        { accountIndex: 1, pubkey: pubkey1 },
+      ],
+    }),
+    'routstr-store:profile:1': source,
+  };
+
+  await runGlobalMigrations();
+
+  expect(mockStorage['routstr-store:profile:1']).toBe(source);
+  expect(mockStorage[`routstr-store:profile:${pubkey0}`]).toBeUndefined();
+  expect(mockStorage[`routstr-store:profile:${pubkey1}`]).toBeUndefined();
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).not.toContain('index-to-pubkey-keys-v2');
+
+  mockStorage['profile-store'] = blob({ profiles: [{ accountIndex: 1, pubkey: pubkey1 }] });
+  await runGlobalMigrations();
+  expect(mockStorage[`routstr-store:profile:${pubkey1}`]).toBe(source);
+  expect(mockStorage['routstr-store:profile:1']).toBeUndefined();
+  expect(JSON.parse(mockStorage[COMPLETED_KEY])).toContain('index-to-pubkey-keys-v2');
+});
+
+describe('recovering a damaged legacy destination', () => {
+  const oldKey = 'routstr-store:profile:1';
+  const newKey = `routstr-store:profile:${pubkey1}`;
+  const name = 'index-to-pubkey-damaged:routstr-store';
+  const source = blob({ apiKey: 'synthetic-credit-key' });
+  const damaged = '{"state":{"apiKey":"synthetic older credential';
+  const archive = () => createSecureVault(pubkey1, name);
+
+  beforeEach(() => {
+    mockStorage = { ...indexKeyedInstall(), [oldKey]: source, [newKey]: damaged };
+  });
+
+  it('restores the intact bytes, preserving the old destination under its owner and deletion rules', async () => {
+    await runGlobalMigrations();
+    expect(mockStorage[newKey]).toBe(source);
+    expect(mockStorage[oldKey]).toBeUndefined();
+    expect(await archive().read()).toBe(damaged);
+    expect(await createSecureVault(pubkey0, name).read()).toBeNull();
+    expect(await createSecureVault(pubkey1, 'routstr-store').read()).toBeNull();
+    expect(JSON.parse(mockStorage[COMPLETED_KEY])).toContain('index-to-pubkey-keys-v2');
+    const names = profileVaultNames();
+    expect(names).toContain(name);
+    mockSecure.delete('secure_key_index');
+    await expect(prepareProfileSecureRemoval(1, pubkey1, names)).rejects.toThrow(
+      'Account recovery requires review'
+    );
+    mockSecure.set('secure_key_index', '{');
+    expect(await prepareSecureDataReset([1], [], [pubkey1])).toBe('damaged');
+    const reset = await prepareSecureDataReset([1], [], [pubkey1], { vaultNames: names });
+    if (reset === 'damaged') throw new Error('expected confirmed reset');
+    expect(await reset()).toBe(true);
+    expect(mockSecure.size).toBe(0);
+  });
+
+  it('recovers a bare row only when the stored phrase confirms account zero', async () => {
+    // Public NIP-06 test vector.
+    const owner = '17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917';
+    const live = `routstr-store:profile:${owner}`;
+    mockStorage = {
+      'profile-store': blob({ profiles: [{ accountIndex: 0, pubkey: owner }] }),
+      'routstr-store': source,
+      [live]: damaged,
+    };
+    await expect(runGlobalMigrations()).rejects.toThrow();
+    expect(mockStorage['routstr-store']).toBe(source);
+    expect(mockStorage[live]).toBe(damaged);
+    mockSecure.set(
+      'user_mnemonic',
+      'leader monkey parrot ring guide accident before fence cannon height naive bean'
+    );
+    await runGlobalMigrations();
+    expect(mockStorage['routstr-store']).toBeUndefined();
+    expect(mockStorage[live]).toBe(source);
+    expect(await createSecureVault(owner, name).read()).toBe(damaged);
+  });
+
+  it.each([
+    'chunk write',
+    'vault readback',
+    'replacement write',
+    'replacement readback',
+    'source removal',
+  ])('retries after a failed %s', async (fault) => {
+    const secureRead = jest.mocked(SecureStore.getItemAsync);
+    const remove = jest.mocked(AsyncStorage.removeItem);
+    const usualRemove = remove.getMockImplementation();
+    let fail = true;
+    let chunkReads = 0;
+    secureRead.mockImplementation(async (key) => {
+      if (fail && key.endsWith('_0_0')) {
+        chunkReads++;
+        if (fault === 'chunk write' || (fault === 'vault readback' && chunkReads === 2))
+          throw new Error('synthetic credential in native error');
+      }
+      return mockSecure.get(key) ?? null;
+    });
+    jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+      if (fail && fault === 'replacement write' && key === newKey)
+        throw new Error('synthetic credential in native error');
+      if (!(fail && fault === 'replacement readback' && key === newKey)) mockStorage[key] = value;
+    });
+    remove.mockImplementation(async (key) => {
+      if (fail && fault === 'source removal' && key === oldKey) throw new Error('busy');
+      delete mockStorage[key];
+    });
+    try {
+      await expect(runGlobalMigrations()).rejects.toThrow(
+        fault === 'source removal' ? 'busy' : 'index_to_pubkey'
+      );
+      expect(mockStorage[oldKey]).toBe(source);
+      expect(mockStorage[newKey]).toBe(fault === 'source removal' ? source : damaged);
+      expect(mockStorage[COMPLETED_KEY]).toBeUndefined();
+      fail = false;
+      await runGlobalMigrations();
+      expect(await archive().read()).toBe(damaged);
+      expect(mockStorage[newKey]).toBe(source);
+      expect(mockStorage[oldKey]).toBeUndefined();
+    } finally {
+      fail = false;
+      remove.mockImplementation(usualRemove);
+    }
+  });
+
+  it.each([
+    '{',
+    '{}',
+    '[]',
+    '{"state":[],"version":0}',
+    '{"state":{},"version":"0"}',
+    blob({}),
+    blob({ balance: 1 }, 1),
+  ])('keeps both rows for an unconfirmed source %s', async (row) => {
+    mockStorage[oldKey] = row;
+    await expect(runGlobalMigrations()).rejects.toThrow();
+    expect(mockStorage[oldKey]).toBe(row);
+    expect(mockStorage[newKey]).toBe(damaged);
+    expect(await archive().read()).toBeNull();
+  });
+
+  it.each(['null', '42', '"synthetic"'])(
+    'leaves a parseable scalar destination pending',
+    async (existing) => {
+      mockStorage[newKey] = existing;
+      await expect(runGlobalMigrations()).rejects.toThrow();
+      expect(mockStorage[oldKey]).toBe(source);
+      expect(mockStorage[newKey]).toBe(existing);
+      expect(await archive().read()).toBeNull();
+    }
+  );
+
+  it('preserves a different archive and both conflicting rows', async () => {
+    await archive().write('earlier damaged bytes');
+    await expect(runGlobalMigrations()).rejects.toThrow();
+    expect(mockStorage[oldKey]).toBe(source);
+    expect(mockStorage[newKey]).toBe(damaged);
+    expect(await archive().read()).toBe('earlier damaged bytes');
+  });
+
+  it.each([
+    [
+      { accountIndex: 1, pubkey: pubkey0 },
+      { accountIndex: 1, pubkey: pubkey1 },
+    ],
+    [
+      { accountIndex: 1, pubkey: pubkey1 },
+      { accountIndex: 2, pubkey: pubkey1.toUpperCase() },
+    ],
+  ])('refuses a conflicting profile mapping', async (first, second) => {
+    mockStorage['profile-store'] = blob({ profiles: [first, second] });
+    await expect(runGlobalMigrations()).rejects.toThrow();
+    expect(mockStorage[oldKey]).toBe(source);
+    expect(mockStorage[newKey]).toBe(damaged);
+    expect(await archive().read()).toBeNull();
+  });
 });
 
 it('keeps a finished migration marked when a later one fails', async () => {
@@ -170,22 +493,16 @@ it('fails a list entry that is global today unless the migration leaves its bare
   // Every name the index migration moves must still be per-profile, or be
   // listed as now-global. Otherwise a replay takes a live global store's data.
   const { declaredStores } = jest.requireActual('@/shared/lib/account/accountRegistry');
-  const source = jest
-    .requireActual('fs')
-    .readFileSync(require.resolve('@/shared/lib/migrations/globalMigrations'), 'utf8') as string;
-  const list = (start: string) => {
-    const from = source.indexOf(start);
-    const body = source.slice(from, source.indexOf(']', from));
-    return [...body.matchAll(/'([a-z0-9-]+)'/g)].map((match) => match[1]);
-  };
-  const moved = list('const INDEX_TO_PUBKEY_STORE_KEYS = [');
-  const exempt = new Set(list('const NOW_GLOBAL_STORE_KEYS'));
   const globalNow = (declaredStores as { name: string; scope: string }[])
     .filter((entry) => entry.scope === 'global')
     .map((entry) => entry.name);
 
-  expect(moved.length).toBeGreaterThan(20);
-  expect(moved.filter((name) => globalNow.includes(name) && !exempt.has(name))).toEqual([]);
+  expect(INDEX_TO_PUBKEY_STORE_KEYS.length).toBeGreaterThan(20);
+  expect(
+    INDEX_TO_PUBKEY_STORE_KEYS.filter(
+      (name) => globalNow.includes(name) && !NOW_GLOBAL_STORE_KEYS.has(name)
+    )
+  ).toEqual([]);
 });
 
 describe('upgrading from a released build', () => {

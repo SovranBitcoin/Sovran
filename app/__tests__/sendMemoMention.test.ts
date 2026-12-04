@@ -120,6 +120,26 @@ describe('send memo mention helpers', () => {
         { start: 10, end: 16, display: '@Alice', nprofile: NPROFILE },
       ]);
     });
+
+    it.each([
+      ['at the start of the memo', '@Alice x', '@@Alice x', 0],
+      ['in the middle of the memo', 'hi @Alice', 'hi @@Alice', 3],
+    ])('keeps a mention when "@" is typed directly before it %s', (_where, previous, next, at) => {
+      const entity = { start: at, end: at + 6, display: '@Alice', nprofile: NPROFILE };
+
+      const kept = reconcileMemoMentionEntities(previous, next, [entity]);
+
+      expect(kept).toEqual([{ ...entity, start: at + 1, end: at + 7 }]);
+      expect(serializeMemoWithMentions(next, kept)).toBe(next.replace('@Alice', NPROFILE));
+    });
+
+    it('keeps a mention when the "@" typed before it is deleted again', () => {
+      const entity = { start: 1, end: 7, display: '@Alice', nprofile: NPROFILE };
+
+      expect(reconcileMemoMentionEntities('@@Alice x', '@Alice x', [entity])).toEqual([
+        { ...entity, start: 0, end: 6 },
+      ]);
+    });
   });
 
   describe('formatMemoForDisplay', () => {

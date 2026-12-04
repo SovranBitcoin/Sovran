@@ -62,6 +62,23 @@ describe('formatAmount', () => {
     });
   });
 
+  // A token's unit is the sender's string. One the app cannot price must not
+  // be converted as if it were bitcoin (1000 `foo` read as 1000 BTC ≈ $63.9M).
+  it.each(['foo', 'msat', 'tusd'])('converts no amount out of the unknown unit %s', (unit) => {
+    expect(formatAmount({ amount: 1000, unit }, { displayAs: 'usd' })).toBe('');
+    expect(
+      formatAmount({ amount: 1000, unit }, { displayAs: 'usd', currencyDisplay: 'symbol' })
+    ).toBe('');
+    expect(formatAmount({ amount: 1000, unit }, { displayAs: 'sats' })).toBe('');
+  });
+
+  it('still shows an unknown unit as itself when no conversion is asked', () => {
+    expect(formatAmount({ amount: 1000, unit: 'foo' })).toBe('1,000.00');
+    expect(formatAmount({ amount: 1000, unit: 'foo' }, { currencyDisplay: 'name' })).toBe(
+      '1,000.00 foo'
+    );
+  });
+
   it('never renders a decimal for integer sats in sats mode', () => {
     mockDisplayBtc = 2;
 

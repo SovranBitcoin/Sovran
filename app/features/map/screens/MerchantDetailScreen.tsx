@@ -31,7 +31,6 @@ import { log, useLifecycleLogger } from '@/shared/lib/logger';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import { getMarkerColor } from '@/shared/lib/map/categories';
 import { BITCOIN_ACCENT } from '@/shared/lib/brandColors';
-import { isAbortError } from 'wallet/safeFetch';
 import { openExternalUrl } from '@/shared/lib/url';
 import { staticPopup } from '@/shared/lib/popup';
 import { formatDate } from '@/shared/lib/date';
@@ -94,7 +93,8 @@ async function loadMerchantDetails(ctx: {
     if (signal.aborted) return;
     setPlace(details);
   } catch (err) {
-    if (isAbortError(err)) return;
+    // Only this effect leaving is silent; the request's own timeout is a failure.
+    if (signal.aborted) return;
     log.error('map.merchant.fetch_failed', { error: err });
     setLoadFailed(true);
   } finally {

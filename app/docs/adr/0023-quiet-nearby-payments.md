@@ -88,6 +88,12 @@ is retained encrypted because Coco can discard it; rejection is not receipt and
 must not trigger a second automatic receive. Legacy token DMs remain receive-only
 compatibility input, with their existing trust and DLEQ checks.
 
+For a legacy Bluetooth token receipt, the receive queue stores the Bluetooth
+peer ID. A verified peer present at settlement can supply the history row's
+counterparty. If recovery finishes after restart and the peer is gone, history
+shows the Bluetooth badge alone. The queue does not retain a Nostr key solely
+to identify that peer later.
+
 ## Evidence has boundaries
 
 The [wire contract](../../modules/bitchat-module/docs/README.md) describes

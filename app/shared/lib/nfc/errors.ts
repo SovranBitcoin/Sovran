@@ -18,8 +18,9 @@ export class NfcError extends Error {
 
 /**
  * The user tapped Cancel on the iOS NFC system sheet (or the Android
- * equivalent). Not a failure — callers should treat it as a no-op and
- * skip the error popup.
+ * equivalent), or the flow stopped waiting before a tag was asked for
+ * (`cancelSessionRequest`). Not a failure — callers should treat it as a
+ * no-op and skip the error popup.
  *
  * `react-native-nfc-manager` raises `NfcError.UserCancel` from
  * `requestTechnology` on iOS sheet cancel, and a raw `'cancelled'`
@@ -28,5 +29,6 @@ export class NfcError extends Error {
 export function isUserCancelError(e: unknown): boolean {
   if (e instanceof NfcManagerError.UserCancel) return true;
   if (e instanceof Error && e.message === 'cancelled') return true;
+  if (e instanceof NfcError && e.code === 'CANCELLED') return true;
   return false;
 }

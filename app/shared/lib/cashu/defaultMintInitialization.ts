@@ -46,9 +46,12 @@ async function raceAttemptTimeout<T>(run: () => Promise<T>, timeoutMs: number): 
 
 /**
  * Idempotently trusts one curated default mint, retrying only after a complete
- * failed attempt. A late first attempt is observed through `isTrustedMint` on
- * the next pass (that also makes abandoning a timed-out attempt safe), and no
- * fallback ever marks an unverified mint as trusted.
+ * failed attempt, and no fallback ever marks an unverified mint as trusted.
+ *
+ * An attempt that times out leaves its add running, and the retry waits on
+ * that add again (still bounded) instead of starting another: two adds that
+ * both find the mint missing each save it and announce it, the later one
+ * possibly with older info. A new add starts only once the last one failed.
  */
 export async function ensureTrustedDefaultMint(
   mint: TrustedMintInitializer,
@@ -63,16 +66,24 @@ export async function ensureTrustedDefaultMint(
     throw new Error('default mint initialization requires at least one attempt');
   }
 
+  const trustOnce = async (): Promise<EnsureTrustedMintResult['status']> => {
+    if (await mint.isTrustedMint(mintUrl)) return 'already-trusted';
+    await mint.addMint(mintUrl, { trusted: true });
+    return 'added';
+  };
+  let running: Promise<EnsureTrustedMintResult['status']> | undefined;
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      return await raceAttemptTimeout(async () => {
-        if (await mint.isTrustedMint(mintUrl)) {
-          return { status: 'already-trusted' as const, attempts: attempt };
-        }
-        await mint.addMint(mintUrl, { trusted: true });
-        return { status: 'added' as const, attempts: attempt };
-      }, attemptTimeoutMs);
+      if (!running) {
+        const run = trustOnce();
+        running = run;
+        run.catch(() => {
+          if (running === run) running = undefined;
+        });
+      }
+      const run = running;
+      return { status: await raceAttemptTimeout(() => run, attemptTimeoutMs), attempts: attempt };
     } catch (error) {
       lastError = error;
       if (attempt < attempts) await sleep(retryDelayMs);

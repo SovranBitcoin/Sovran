@@ -13,6 +13,7 @@ export {
 export {
   getHistoryEntryOnchainMeltAddress,
   getHistoryEntryOnchainMintAddress,
+  getMintTimelineState,
   mintHistoryEntryExpired,
 } from "./context";
 export { timelinePhase } from "./phase";

@@ -67,6 +67,8 @@ const NOT_SWEPT: Record<string, string> = {
   'app.config.js': 'Expo config, build time',
   'babel.config.js': 'build config',
   'eslint.config.js': 'build config',
+  'eslint-plugin-jsx-render.js': 'the lint rule eslint.config.js loads, not bundled',
+  'eslint-plugin-reanimated.js': 'the lint rule eslint.config.js loads, not bundled',
   'eslint-plugin-view-state.js': 'lint rule, never bundled',
   'expo-env.d.ts': 'type declarations only',
   'jest.config.js': 'build config',

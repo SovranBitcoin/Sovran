@@ -111,6 +111,40 @@ test('large publication files go through a partial clone and a non-force git pus
   } finally { handle.mock.restore(); syncBuiltinESMExports(); }
 });
 
+test('a site tree too large for one API answer is published through git, and the tree is read once', async () => {
+  const childProcess = (await import('node:child_process')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const routes = [];
+  const site = (truncated) => ({ token: 'fake-canary-token', repository: 'SovranBitcoin/sovran.money', api: async (route, options) => {
+    routes.push(`${options?.method ?? 'GET'} ${route}`);
+    if (route === 'git/ref/heads/main') return { object: { sha: 'head' } };
+    if (route === 'git/commits/head') return { tree: { sha: 'tree' } };
+    if (route === 'git/trees/tree?recursive=1') return { truncated, tree: [{ path: 'public/releases/channels.json', sha: 'old-blob' }] };
+    return { sha: 'api-head' };
+  } });
+  const files = [{ path: 'public/releases/channels.json', bytes: Buffer.from('{}'), expectedSha: 'old-blob' }, { path: 'public/releases/0.1.4/artwork/manifest.json', bytes: Buffer.from('[]'), immutable: true }];
+  const calls = [];
+  const handle = mock.method(childProcess, 'execFileSync', (binary, args) => {
+    assert.equal(binary, 'git'); calls.push(args);
+    if (args[0] === 'rev-parse') return calls.some((c) => c[0] === 'push') ? 'git-head\n' : 'old-head\n';
+    if (args[0] === 'ls-tree') return args.at(-1) === 'public/releases/channels.json' ? '100644 blob old-blob\tpublic/releases/channels.json\n' : '';
+    return '';
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await commitFiles(site(true), files, 'chore: publish'), 'git-head');
+    assert.deepEqual(routes, ['GET git/ref/heads/main', 'GET git/commits/head', 'GET git/trees/tree?recursive=1'], 'nothing is written through the API');
+    assert.deepEqual(calls.filter((c) => c[0] === 'add').map((c) => c.at(-1)), files.map((file) => file.path));
+    assert.deepEqual(calls.find((c) => c[0] === 'push'), ['push', '--quiet', 'origin', 'HEAD:main']);
+    // A site change since the metadata was read still stops the git path.
+    await assert.rejects(commitFiles(site(true), [{ ...files[0], expectedSha: 'stale-blob' }], 'chore: publish'), /concurrently/);
+    routes.length = 0; calls.length = 0;
+    assert.equal(await commitFiles(site(false), files, 'chore: publish'), 'api-head');
+    assert.equal(routes.filter((route) => route.startsWith('GET git/trees/')).length, 1, 'a complete tree is read once for all files');
+    assert.deepEqual(calls, []);
+  } finally { handle.mock.restore(); syncBuiltinESMExports(); }
+});
+
 test('Freedom source keeps upstream Prettier formatting and date shape', async () => {
   const next = updateSource(source(), state());
   const entry = next.apps[0].versions[0];

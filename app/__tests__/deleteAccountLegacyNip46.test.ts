@@ -37,7 +37,7 @@ jest.mock('@/shared/lib/logger', () => ({
   redactError: (error: unknown) => error,
 }));
 
-import { prepareSecureDataReset } from '@/shared/lib/nostr/secureStorage';
+import { clearAllSecureData } from '@/shared/lib/nostr/secureStorage';
 import { clearLegacyPairingIntent } from '@/shared/lib/profile/legacyNip46Cleanup';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
@@ -59,8 +59,7 @@ it('wipes every profile’s bunker secrets and the pending pairing, though the i
   // An index from an install that used Remote Login: the secrets are not in it.
   mockSecureBacking.set('secure_key_index', JSON.stringify(['user_mnemonic']));
 
-  const clear = await prepareSecureDataReset([0, 1], [], [A, B]);
-  await expect(clear()).resolves.toBe(true);
+  await expect(clearAllSecureData([0, 1], [], [A, B])).resolves.toBe(true);
 
   expect(mockSecureBacking.has(`nip46_bunker_secrets_${A}`)).toBe(false);
   expect(mockSecureBacking.has(`nip46_bunker_secrets_${B}`)).toBe(false);
@@ -69,8 +68,7 @@ it('wipes every profile’s bunker secrets and the pending pairing, though the i
 });
 
 it('names no bunker key for a value that is not a pubkey', async () => {
-  const clear = await prepareSecureDataReset([0], [], ['not-a-pubkey']);
-  await expect(clear()).resolves.toBe(true);
+  await expect(clearAllSecureData([0], [], ['not-a-pubkey'])).resolves.toBe(true);
   const deleted = jest.mocked(SecureStore.deleteItemAsync).mock.calls.map(([key]) => key as string);
   expect(deleted.filter((key) => key.startsWith('nip46_bunker_secrets_'))).toEqual([]);
   expect(deleted).toContain('nip46_pending_pairing');

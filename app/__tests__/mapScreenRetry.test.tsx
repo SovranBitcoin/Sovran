@@ -5,7 +5,7 @@ import { MapScreen } from '@/features/map/screens/MapScreen';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockStore = {
-  placesCache: null,
+  placesCache: null as { data: unknown[]; timestamp: number } | null,
   isLoading: false,
   error: 'Network request failed' as string | null,
   fetchPlaces: jest.fn(() => Promise.reject(new Error('Network request failed'))),
@@ -82,4 +82,32 @@ it('fetches the places again when Retry is pressed after a failed load', async (
   });
 
   expect(mockStore.fetchPlaces.mock.calls.length).toBe(before + 1);
+});
+
+// A refresh that fails offline keeps the saved places on the map: the failure is
+// a notice with its own retry, not a page that hides the pins.
+it('keeps the map and offers a retry notice when a refresh fails with places saved', async () => {
+  mockStore.placesCache = { data: [{ id: 42, lat: 5, lon: 6, icon: 'restaurant' }], timestamp: 1 };
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(<MapScreen />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const texts = renderer.root
+      .findAll((node) => String(node.type) === 'Text')
+      .map((node) => node.props.children);
+    expect(texts).not.toContain('Retry');
+    const notice = renderer.root.find(
+      (node) => String(node.type) === 'Pressable' && node.props.testID === 'map-refresh-failed'
+    );
+    const before = mockStore.fetchPlaces.mock.calls.length;
+    await act(async () => {
+      notice.props.onPress();
+    });
+    expect(mockStore.fetchPlaces.mock.calls.length).toBe(before + 1);
+  } finally {
+    mockStore.placesCache = null;
+  }
 });

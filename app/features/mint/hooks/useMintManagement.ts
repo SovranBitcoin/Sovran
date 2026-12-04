@@ -13,8 +13,9 @@ import { deferWhileRecovering, withdrawDeferred } from '@/shared/lib/cashu/recov
 // same tick (boot + tab eager-mount), they used to issue concurrent SQL
 // queries for identical data. Sharing the in-flight promise dedupes them
 // down to one call; each consumer still gets its own React state, but
-// reads from the shared result.
-let inflightLoad: Promise<Mint[]> | null = null;
+// reads from the shared result. Joined only by consumers of the same Manager:
+// another account's read must never land in this one's list.
+let inflightLoad: { manager: unknown; promise: Promise<Mint[]> } | null = null;
 
 // Last successful trusted-mints load, kept so a freshly-mounted consumer
 // (notably the mint selector opening) renders the known mints synchronously
@@ -22,6 +23,9 @@ let inflightLoad: Promise<Mint[]> | null = null;
 // background. Keyed by the Manager it came from: a profile switch creates a
 // new Manager instance, so the prior profile's mints can never bleed across.
 let lastLoad: { manager: unknown; mints: Mint[] } | null = null;
+// The Manager that asked last: an older Manager's read finishing later must not replace its cache.
+let latestManager: unknown = null;
+const NO_MINTS: Mint[] = [];
 
 // Bodies live at module scope: their try/finally cannot be lowered by the
 // React Compiler and made every consumer of this hook carry an uncompiled
@@ -37,25 +41,28 @@ async function loadMintsImpl(
   // refresh runs underneath.
   const hasCached = lastLoad?.manager === manager && lastLoad.mints.length > 0;
   io.setIsLoading(!hasCached);
+  latestManager = manager;
 
   try {
     // Reuse an in-flight promise if another consumer is already loading.
-    let promise = inflightLoad;
+    let promise = inflightLoad?.manager === manager ? inflightLoad.promise : null;
     if (promise) {
       log.debug('mint.list.load.join_inflight', { reason });
     } else {
-      promise = inflightLoad = (async () => {
-        log.debug('mint.list.load.start', { reason });
-        try {
-          return await manager.mint.getAllTrustedMints();
-        } finally {
-          inflightLoad = null;
-          log.debug('mint.list.load.clear_inflight', { reason });
-        }
-      })();
+      log.debug('mint.list.load.start', { reason });
+      const read = Promise.resolve().then(() => manager.mint.getAllTrustedMints());
+      const entry = { manager, promise: read };
+      inflightLoad = entry;
+      // Clears only its own entry: another Manager's read may have replaced it.
+      const clear = () => {
+        if (inflightLoad === entry) inflightLoad = null;
+        log.debug('mint.list.load.clear_inflight', { reason });
+      };
+      read.then(clear, clear);
+      promise = read;
     }
     const allMints = await promise;
-    lastLoad = { manager, mints: allMints };
+    if (latestManager === manager) lastLoad = { manager, mints: allMints };
     io.setMints(allMints);
     log.info('mint.list.load.success', { reason, count: allMints.length });
   } catch (err) {
@@ -101,15 +108,27 @@ export function useMintManagement() {
   // on first frame with no loading flash; a stale Manager (post profile-switch)
   // falls through to an empty list + a fresh load.
   const cachedMints = lastLoad?.manager === manager ? lastLoad.mints : null;
-  const [mints, setMints] = useState<Mint[]>(() => cachedMints ?? []);
+  // The list is kept with the Manager it came from, so a Manager changing in
+  // place never shows the previous account's mints.
+  const [loaded, setLoaded] = useState(() => ({ manager, mints: cachedMints ?? NO_MINTS }));
+  const mints = loaded.manager === manager ? loaded.mints : (cachedMints ?? NO_MINTS);
   const [isLoading, setIsLoading] = useState(false);
+  // Only this consumer's latest load may set its state: an older one finishing later is stale.
+  const latestLoad = useRef(0);
   // One held reload per consumer: a shared key would keep only the last consumer's.
   const deferKey = `mint-management:${useId()}`;
   // A reload this consumer had deferred when its effect last ended.
   const owedReload = useRef(false);
 
   const loadMints = useCallback(
-    (reason: string = 'manual') => loadMintsImpl(manager, reason, { setIsLoading, setMints }),
+    (reason: string = 'manual') => {
+      const load = ++latestLoad.current;
+      const latest = () => latestLoad.current === load;
+      return loadMintsImpl(manager, reason, {
+        setIsLoading: (value) => latest() && setIsLoading(value),
+        setMints: (value) => latest() && setLoaded({ manager, mints: value }),
+      });
+    },
     [manager]
   );
 
@@ -175,11 +194,13 @@ registerAccountScoped(
   'mint.management-cache',
   async () => {
     try {
-      await inflightLoad;
+      // A failed read is logged by its own consumers; it must not fail the switch.
+      await inflightLoad?.promise.catch(() => undefined);
     } finally {
       inflightLoad = null;
       lastLoad = null;
+      latestManager = null;
     }
   },
-  () => inflightLoad === null && lastLoad === null
+  () => inflightLoad === null && lastLoad === null && latestManager === null
 );

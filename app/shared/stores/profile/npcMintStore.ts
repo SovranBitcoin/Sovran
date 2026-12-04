@@ -5,6 +5,7 @@ import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core';
 import { z } from 'zod';
 import { redactError, storeLog } from '@/shared/lib/logger';
 
+import { activeAccountKey } from '@/shared/lib/account/accountRegistry';
 import { createProfileScopedStorage } from '@/shared/lib/cashu/profileScopedStorage';
 import { persistConfig } from '@/shared/lib/persist/persistConfig';
 import { createNpcClient } from '@/shared/lib/cashu/npc';
@@ -78,6 +79,9 @@ export const useNpcMintStore = create<NpcMintStore>({ name: 'npc-mint-store', sc
           storeLog.info('store.npc_mint.update.start', { newMintUrl });
           const startTime = performance.now();
           set({ isUpdating: true });
+          // After a profile switch this store holds the new profile: leave it alone.
+          const account = activeAccountKey();
+          const sameAccount = () => activeAccountKey() === account;
           try {
             const client = npcClientForKey(privateKey);
             await client.settings.setMintUrl(newMintUrl);
@@ -86,13 +90,13 @@ export const useNpcMintStore = create<NpcMintStore>({ name: 'npc-mint-store', sc
               newMintUrl,
               duration_ms: Math.round((performance.now() - startTime) * 100) / 100,
             });
-            set({ mintUrl: newMintUrl });
+            if (sameAccount()) set({ mintUrl: newMintUrl });
             return true;
           } catch (error) {
             storeLog.error('store.npc_mint.update_failed', { error: redactError(error) });
             return false;
           } finally {
-            set({ isUpdating: false });
+            if (sameAccount()) set({ isUpdating: false });
           }
         },
       }),

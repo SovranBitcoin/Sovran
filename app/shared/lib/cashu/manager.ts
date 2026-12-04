@@ -1,6 +1,6 @@
 import { createCredentialStaging } from '@/shared/lib/cashu/credentialStaging';
 import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import type { Manager, WebSocketFactory, WebSocketLike } from '@cashu/coco-core';
 import type { Plugin } from '@cashu/coco-core/plugin';
 import {
@@ -11,6 +11,7 @@ import {
   disposeReusableQuoteFlights,
   resetMeltTarget,
 } from 'wallet';
+import { sqliteFiles, numberedJournalSuffixes } from '@/shared/platform/walletDatabaseFiles';
 import { CocoCoreLogger } from './cocoLogger';
 import {
   ExpoSqliteRepositories,
@@ -51,6 +52,7 @@ import { checkStagedCredentials } from '@/shared/lib/nostr/accountIntegrity';
 import { AccountIntegrityError } from '@/shared/lib/nostr/derivationIntegrity';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core';
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
 import * as Sharing from 'expo-sharing';
 import { cashuLog, initLog, initPhase, redactError } from '../logger';
 import { withCallTiming } from '../loggerCallTiming';
@@ -364,6 +366,7 @@ const BACKGROUND_DRAIN_MS = 3_000;
 
 /** A wallet whose plugins have started, and the database it runs on. */
 interface OpenWallet {
+  accountIndex: number;
   instance: Manager;
   db: SQLite.SQLiteDatabase;
 }
@@ -513,25 +516,6 @@ export class CocoManager {
     return accountIndex === 0 ? 'coco.db' : `coco-${accountIndex}.db`;
   }
 
-  /**
-   * The wallet databases that have any file in the SQLite directory: the
-   * database itself, a journal beside it, or a pre-v2 backup of it.
-   */
-  private static async walletDatabasesOnDisk(): Promise<string[]> {
-    const directory = `${FileSystem.documentDirectory}SQLite/`;
-    // No directory yet means no databases. A directory that is there and
-    // cannot be listed is different: what it holds is unknown, and a wipe that
-    // went on would report success over databases it never saw.
-    if (!(await FileSystem.getInfoAsync(directory)).exists) return [];
-    const files = await FileSystem.readDirectoryAsync(directory);
-    const names = new Set<string>();
-    for (const file of files) {
-      const name = /^(coco(?:-\d+)?\.db)(?:$|[-.])/.exec(file)?.[1];
-      if (name) names.add(name);
-    }
-    return [...names];
-  }
-
   /** File-system paths for a coco database and its pre-v2 backup set. */
   private static getDbPaths(dbName: string) {
     const dbPath = `${FileSystem.documentDirectory}SQLite/${dbName}`;
@@ -539,7 +523,14 @@ export class CocoManager {
       dbPath,
       sidecars: [`${dbPath}-wal`, `${dbPath}-shm`] as const,
       backupPath: `${dbPath}.pre-v2`,
+      /** The main file's copy until it is whole; it holds proofs like the backup. */
+      backupStagingPath: `${dbPath}.pre-v2.partial`,
       backupSidecars: [`${dbPath}.pre-v2-wal`, `${dbPath}.pre-v2-shm`] as const,
+      /** Where a journal copy left by a backup that never finished is kept. */
+      unfinishedBackupSidecars: [
+        `${dbPath}.pre-v2-wal.unfinished`,
+        `${dbPath}.pre-v2-shm.unfinished`,
+      ] as const,
     };
   }
 
@@ -583,10 +574,14 @@ export class CocoManager {
    * wallet can be manually restored, and log schema + ready-proof snapshots
    * so the migration outcome is verifiable from log.txt.
    *
-   * Never throws — a failed backup logs and lets init proceed. Returns the
-   * live DB handle (reopened when the backup had to close it), the pre-init
-   * migration count (-1 when unknown), and whether the database held no
-   * tables: the file was missing and SQLite has just created it.
+   * Never throws — a failed backup logs and lets init proceed. A file at the
+   * backup path is how the next open knows the copy was taken, so it is put
+   * there last and whole, and what this open wrote of a copy that stopped
+   * part-way is removed. A journal copy an earlier, unfinished backup left is
+   * never deleted: it is moved aside under a name of its own.
+   * Returns the live DB handle (reopened when the backup had to close it),
+   * the pre-init migration count (-1 when unknown), and whether the database
+   * held no tables: the file was missing and SQLite has just created it.
    */
   private static async runPreInitSafetyRails(
     db: SQLite.SQLiteDatabase,
@@ -597,6 +592,8 @@ export class CocoManager {
     migrationExpected: boolean;
     wasEmpty: boolean;
   }> {
+    /** The backup files this open began to write and has not finished. */
+    let unfinishedCopy: readonly string[] = [];
     try {
       const { tables, migrationCount } = await this.dumpSchemaState(db);
       const isPreV2 = tables.length > 0 && !tables.includes('coco_cashu_canonical_mint_quotes');
@@ -617,7 +614,17 @@ export class CocoManager {
       cashuLog.info('cashu.manager.balance_snapshot.pre_migration', { dbName, balances });
       await this.scanNonCanonicalAmounts(db, dbName, tables).catch(() => undefined);
 
-      const { dbPath, sidecars, backupPath, backupSidecars } = this.getDbPaths(dbName);
+      const {
+        dbPath,
+        sidecars,
+        backupPath,
+        backupStagingPath,
+        backupSidecars,
+        unfinishedBackupSidecars,
+      } = this.getDbPaths(dbName);
+      // Taken as it is, whole or not. 0.1.2 and 0.1.3 copied straight to this
+      // name, so one killed mid-copy left half a file here; it may still be
+      // the only v1 copy, and it is never replaced.
       const existing = await FileSystem.getInfoAsync(backupPath);
       if (existing.exists) {
         cashuLog.info('cashu.manager.db_backup.skipped', { dbName, reason: 'backup_exists' });
@@ -626,15 +633,34 @@ export class CocoManager {
 
       cashuLog.info('cashu.manager.db_backup.start', { dbName });
       // Close first so the WAL checkpoint lands in the main file, then copy
-      // the full file set and reopen for the migration run.
+      // the full file set and reopen for the migration run. The main file is
+      // copied under another name and renamed last, after the journals: an
+      // app killed at any point leaves no file at `backupPath`, and the next
+      // open copies again over what is left.
       await db.closeAsync();
-      await FileSystem.copyAsync({ from: dbPath, to: backupPath });
+      // A journal copy already here was left by a backup that never finished
+      // (a finished one returned above). SQLite would replay it over the new
+      // copy, so it cannot stay beside it; it is moved aside under its own
+      // name, not deleted. Keep every generation when several backups were interrupted.
+      for (let i = 0; i < backupSidecars.length; i++) {
+        if (!(await FileSystem.getInfoAsync(backupSidecars[i])).exists) continue;
+        const base = unfinishedBackupSidecars[i];
+        let archive: string = base;
+        for (let generation = 1; (await FileSystem.getInfoAsync(archive)).exists; generation++) {
+          archive = `${base}.${generation}`;
+        }
+        await FileSystem.moveAsync({ from: backupSidecars[i], to: archive });
+      }
+      // From here the backup names hold only what this open writes.
+      unfinishedCopy = [backupStagingPath, ...backupSidecars];
       for (let i = 0; i < sidecars.length; i++) {
-        const info = await FileSystem.getInfoAsync(sidecars[i]);
-        if (info.exists) {
+        if ((await FileSystem.getInfoAsync(sidecars[i])).exists) {
           await FileSystem.copyAsync({ from: sidecars[i], to: backupSidecars[i] });
         }
       }
+      await FileSystem.copyAsync({ from: dbPath, to: backupStagingPath });
+      await FileSystem.moveAsync({ from: backupStagingPath, to: backupPath });
+      unfinishedCopy = [];
       const backupInfo = await FileSystem.getInfoAsync(backupPath);
       const reopened = await SQLite.openDatabaseAsync(dbName);
       cashuLog.info('cashu.manager.db_backup.done', {
@@ -644,6 +670,13 @@ export class CocoManager {
       return { db: reopened, migrationCount, migrationExpected: true, wasEmpty: false };
     } catch (error) {
       cashuLog.error('cashu.manager.db_backup.failed', { dbName, error });
+      // Only what this open was writing. A backup an earlier open finished is
+      // never in this list, whatever failed here.
+      for (const filePath of unfinishedCopy) {
+        await FileSystem.deleteAsync(filePath, { idempotent: true }).catch((deleteError) => {
+          cashuLog.warn('cashu.manager.db_backup.partial_kept', { dbName, error: deleteError });
+        });
+      }
       // The handle may have been closed mid-backup; make sure init still gets a live one.
       try {
         await db.getFirstAsync('SELECT 1');
@@ -1044,7 +1077,7 @@ export class CocoManager {
         dbName,
       });
 
-      return { instance: wallet, db };
+      return { instance: wallet, db, accountIndex };
     } catch (error) {
       await closeAcquired();
       cashuLog.error('cashu.manager.init_failed', { error });
@@ -1210,6 +1243,18 @@ export class CocoManager {
     await gate?.dispose();
   }
 
+  static databaseForNostrPayment(manager: Manager, activeIndex: number | undefined) {
+    const wallet = CocoManager.life;
+    if (
+      wallet.phase !== 'ready' ||
+      wallet.instance !== manager ||
+      wallet.accountIndex !== activeIndex
+    ) {
+      throw new Error('Wallet profile changed');
+    }
+    return wallet.db;
+  }
+
   /**
    * Get the initialized Manager instance
    * Throws if not initialized
@@ -1292,7 +1337,10 @@ export class CocoManager {
       complete = await life.closed;
     } else {
       const holding = {
-        wallet: life.phase === 'ready' ? { instance: life.instance, db: life.db } : null,
+        wallet:
+          life.phase === 'ready'
+            ? { instance: life.instance, db: life.db, accountIndex: life.accountIndex }
+            : null,
       };
       const closing: Extract<WalletLife, { phase: 'closing' }> = {
         phase: 'closing',
@@ -1594,8 +1642,9 @@ export class CocoManager {
    * backups could not be removed: both hold spendable proofs, and a delete-all
    * that reported success over them would clear the keys and leave the money.
    */
-  private static async deleteDatabase(dbName: string): Promise<void> {
-    const { dbPath, backupPath, backupSidecars } = this.getDbPaths(dbName);
+  private static async deleteDatabase(dbName: string, files?: string[]): Promise<void> {
+    const { dbPath, backupPath, backupStagingPath, backupSidecars, unfinishedBackupSidecars } =
+      this.getDbPaths(dbName);
     try {
       await SQLite.deleteDatabaseAsync(dbName);
       cashuLog.info('cashu.manager.db_deleted', { dbName });
@@ -1616,7 +1665,15 @@ export class CocoManager {
     // Pre-v2 migration backups hold spendable proofs — account deletion must
     // remove them along with the live database.
     try {
-      for (const filePath of [backupPath, ...backupSidecars]) {
+      for (const filePath of [
+        backupPath,
+        backupStagingPath,
+        ...backupSidecars,
+        ...unfinishedBackupSidecars,
+        ...numberedJournalSuffixes(files ?? (await sqliteFiles()), dbName).map(
+          (suffix) => dbPath + suffix
+        ),
+      ]) {
         await FileSystem.deleteAsync(filePath, { idempotent: true });
       }
       cashuLog.debug('cashu.manager.db_backup_deleted', { dbName });
@@ -1678,17 +1735,27 @@ export class CocoManager {
       // that lost an entry), so the directory is read as well as the list.
       // The listed ones are deleted whatever happens to the listing; a listing
       // that fails is thrown after them, so the wipe is reported incomplete.
-      let unlisted: string[] = [];
+      let files: string[] = [];
       let listingError: unknown = null;
       try {
-        unlisted = await this.walletDatabasesOnDisk();
+        files = await sqliteFiles();
       } catch (error) {
         listingError = error;
         cashuLog.error('cashu.manager.db_directory_unreadable', { error: redactError(error) });
       }
-      for (const dbName of unlisted) dbNames.add(dbName);
+      for (const file of files) {
+        const dbName = /^(coco(?:-\d+)?\.db)(?:$|[-.])/.exec(file)?.[1];
+        if (dbName) dbNames.add(dbName);
+      }
       for (const dbName of dbNames) {
-        await this.deleteDatabase(dbName);
+        await this.deleteDatabase(dbName, files);
+      }
+      // Database exports hold spendable proofs too: older builds left theirs
+      // in the documents folder, an app killed while sharing leaves one in the
+      // cache, and on Android a shared one stays there until the next export.
+      // A copy that stays makes the wipe incomplete.
+      for (const directory of [FileSystem.documentDirectory, FileSystem.cacheDirectory]) {
+        await this.removeExportCopies(directory);
       }
       if (listingError) throw new Error('Wallet databases could not be listed');
 
@@ -1700,50 +1767,92 @@ export class CocoManager {
     }
   }
 
-  static async exportDatabase(): Promise<string> {
-    const dbName = this.getDbName();
-    const dbDirectory = FileSystem.documentDirectory;
-    const dbPath = `${dbDirectory}SQLite/${dbName}`;
-
-    // Copy to a shareable location
-    const exportPath = `${dbDirectory}coco-export.db`;
-
-    // Also copy WAL file if it exists (contains uncommitted transactions)
-    const walPath = `${dbPath}-wal`;
-
-    try {
-      await FileSystem.copyAsync({
-        from: dbPath,
-        to: exportPath,
-      });
-
-      // Try to copy WAL file too
-      try {
-        const walInfo = await FileSystem.getInfoAsync(walPath);
-        if (walInfo.exists) {
-          await FileSystem.copyAsync({
-            from: walPath,
-            to: `${exportPath}-wal`,
-          });
+  /**
+   * Remove a database export, and the -wal builds before the export was one
+   * self-contained file left beside it, from one folder.
+   */
+  private static async removeExportCopies(directory: string | null): Promise<void> {
+    if (!directory) return;
+    const path = `${directory}coco-export.db`;
+    for (const file of [path, `${path}-wal`]) {
+      await FileSystem.deleteAsync(file, { idempotent: true });
+    }
+    if (Platform.OS === 'android' && directory === FileSystem.cacheDirectory) {
+      for (const name of await FileSystem.readDirectoryAsync(directory)) {
+        if (/^coco-export-[0-9a-f]{32}\.db$/.test(name)) {
+          await FileSystem.deleteAsync(directory + name, { idempotent: true });
         }
-      } catch {
-        // WAL might not exist, that's okay
       }
+    }
+  }
 
+  /** A second tap joins the export under way. */
+  private static exportInFlight: Promise<void> | null = null;
+
+  /**
+   * Share a copy of the wallet database. The copy holds spendable proofs, so
+   * it goes to the cache (not backed up, purgeable). On iOS it is removed once
+   * sharing has finished. On Android it stays until the next export or Delete
+   * All: the share call returns when the chooser closes, before the chosen app
+   * has read the file, and nothing says when it has. It holds nothing the
+   * wallet database beside it does not.
+   */
+  static exportDatabase(): Promise<void> {
+    this.exportInFlight ??= this.shareDatabaseCopy().finally(() => {
+      this.exportInFlight = null;
+    });
+    return this.exportInFlight;
+  }
+
+  private static async shareDatabaseCopy(): Promise<void> {
+    if (!FileSystem.cacheDirectory) throw new Error('Wallet export cache unavailable');
+    // Android read grants follow the path, even after the original file is removed.
+    const exportPath =
+      Platform.OS === 'android'
+        ? `${FileSystem.cacheDirectory}coco-export-${bytesToHex(randomBytes(16))}.db`
+        : `${FileSystem.cacheDirectory}coco-export.db`;
+    const dbName = this.getDbName();
+    // Set once an Android app has been handed the file and may still be reading it.
+    let stillBeingRead = false;
+    try {
+      // VACUUM INTO refuses a target that already exists.
+      await this.removeExportCopies(FileSystem.cacheDirectory);
+      // Opening a database that is not there would create an empty one.
+      if (!(await FileSystem.getInfoAsync(this.getDbPaths(dbName).dbPath)).exists) {
+        throw new Error('There is no wallet database to export');
+      }
+      // A connection of the export's own: Coco's may be inside a transaction,
+      // where SQLite refuses VACUUM. VACUUM INTO reads every committed write,
+      // the journal's too, so the one shared file is the whole wallet.
+      const source = await SQLite.openDatabaseAsync(dbName, { useNewConnection: true });
+      try {
+        const target = decodeURIComponent(exportPath.replace(/^file:\/\//, ''));
+        await source.execAsync(`VACUUM INTO '${target.replaceAll("'", "''")}'`);
+      } finally {
+        await source
+          .closeAsync()
+          .catch((error: unknown) =>
+            cashuLog.warn('cashu.manager.db_export_close_failed', { error })
+          );
+      }
       cashuLog.info('cashu.manager.db_exported', { exportPath });
 
-      // Share the file
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(exportPath, {
           mimeType: 'application/x-sqlite3',
           dialogTitle: 'Export Coco Database',
         });
+        stillBeingRead = Platform.OS === 'android';
       }
-
-      return exportPath;
     } catch (error) {
       cashuLog.error('cashu.manager.db_export_failed', { error });
       throw error;
+    } finally {
+      if (!stillBeingRead) {
+        await FileSystem.deleteAsync(exportPath, { idempotent: true }).catch((error: unknown) =>
+          cashuLog.warn('cashu.manager.db_export_cleanup_failed', { error })
+        );
+      }
     }
   }
 }

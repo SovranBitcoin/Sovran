@@ -25,6 +25,8 @@ export async function writeTokenToNFC(token: string): Promise<void> {
   // Support/enabled preflight (typed NOT_SUPPORTED / NOT_ENABLED throws) is
   // owned by acquireSession inside withSession.
   try {
+    // Throws NDEF_TOO_LARGE before any tag is asked for.
+    const ndefLength = buildTextNdef(token).length;
     await withSession(async () => {
       await selectNdefApplication();
       // A passive tag has a fixed NDEF file: learn its size and write limits
@@ -33,7 +35,6 @@ export async function writeTokenToNFC(token: string): Promise<void> {
       // skips this: a terminal's file is large and its clock is running.)
       const cc = await readCapabilityContainer();
       await selectNdefFile();
-      const ndefLength = buildTextNdef(token).length;
       if (cc && !cc.writable) {
         throw new NfcError('This tag is read-only.', 'TAG_READ_ONLY');
       }

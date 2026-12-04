@@ -5,6 +5,9 @@ import { NostrHexId } from '../../schemas';
 /** An id Primal names in passing: one that is not an id is read as absent. */
 const optionalId = NostrHexId.optional().catch(undefined);
 
+/** A count or time that is not a whole, non-negative number is read as absent. */
+const optionalCount = z.number().int().nonnegative().optional().catch(undefined);
+
 // ---------------------------------------------------------------------------
 // Primal synthetic-kind wire shapes
 //
@@ -19,10 +22,10 @@ const optionalId = NostrHexId.optional().catch(undefined);
 /** kind 10000105 — USER_PROFILE aggregate stats (counts + `time_joined`). */
 export const PrimalUserProfileContent = z.object({
   pubkey: optionalId,
-  follows_count: z.number().optional(),
-  followers_count: z.number().optional(),
-  note_count: z.number().optional(),
-  time_joined: z.number().nullish(),
+  follows_count: optionalCount,
+  followers_count: optionalCount,
+  note_count: optionalCount,
+  time_joined: optionalCount,
 });
 export type PrimalUserProfileContent = z.infer<typeof PrimalUserProfileContent>;
 

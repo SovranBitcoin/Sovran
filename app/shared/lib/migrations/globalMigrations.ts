@@ -1,76 +1,21 @@
-/**
- * @fileoverview Global Migration Registry
- *
- * Centralised, ordered list of app-wide migrations that run once at startup
- * before any account-scoped provider mounts. Each migration is tracked by a
- * unique ID persisted in a single AsyncStorage key so it only executes once.
- *
- * Adding a migration:
- *   1. Write an idempotent async function.
- *   2. Append a new entry to MIGRATIONS with a unique id.
- *   3. The runner executes entries in array order, skipping already-completed IDs.
- */
-
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
 
 import { deriveNostrKeys, getRootSeed } from '@/shared/lib/nostr/keyDerivation';
 import { phraseDerivesPubkey } from '@/shared/lib/nostr/derivationIntegrity';
+import { createSecureVault } from '@/shared/lib/persist/secureVault';
+import { isNostrPubkeyHex } from '@/shared/lib/protocolIds';
 import { retrieveMnemonic } from '@/shared/lib/nostr/secureStorage';
+import { setAsideUnreadable, unreadableKeys } from '@/shared/lib/persist/preserveUnreadable';
 import { PROFILE_PRIMARY_UNIT_ID, isBuiltinColorTheme } from '@/shared/lib/theme/builtinAlbums';
 import { log } from '../logger';
+import {
+  INDEX_TO_PUBKEY_STORE_KEYS,
+  NOW_GLOBAL_STORE_KEYS,
+  damagedVaultName,
+} from './legacyStoreKeys';
 
 const GLOBAL_MIGRATIONS_COMPLETED_KEY = 'global-migrations-completed';
-
-/**
- * The store keys the index-to-pubkey migration moves. Frozen as they stood when
- * the migration shipped: it is a record of what older installs wrote, so it
- * must not follow the live store registry. Some names no longer have a store.
- */
-const INDEX_TO_PUBKEY_STORE_KEYS = [
-  'mint-store',
-  'mint-distribution-store',
-  'npc-mint-store',
-  'routstr-store',
-  'ai-provider-directory-store',
-  'scan-history-store',
-  'search-history-store',
-  'recent-people-store',
-  'dm-last-message-store',
-  'swap-transactions-store',
-  'transaction-location-store',
-  'transaction-distribution-store',
-  'nostr-social-store',
-  'own-content-store',
-  'own-profile-metadata-store',
-  'vertex-budget-store',
-  'nostr-relay-list-store',
-  'nostr-media-server-store',
-  'nostr-metadata-cache',
-  'theme-store',
-  'bitchat-dm-messages-store',
-  'feed-ignore-store',
-  'notification-policy-store',
-  'nip46-connections-store',
-  'nip46-activity-store',
-  'transaction-annotation-store',
-  'owned-media-store',
-  'data-migration-store',
-  'feed-cache',
-  'notifications-cache',
-  'dm-conversations-cache',
-  'dm-messages-cache',
-  'own-profile-stats-cache',
-] as const;
-
-/**
- * Names from the list above that a later release turned into a global store,
- * which reads and writes the bare key. For account 0 the bare key was also the
- * old per-account key, so moving it would take a live global store's data away
- * whenever this migration is replayed. All of them are caches: an index-keyed
- * install that still has one loses nothing by leaving it where it is.
- */
-const NOW_GLOBAL_STORE_KEYS: ReadonlySet<string> = new Set(['own-profile-stats-cache']);
 
 /**
  * A migration that returns this is not recorded as done and runs again on the
@@ -129,12 +74,8 @@ interface PersistedProfiles {
  * readable blob without a profile list reads as no profiles.
  */
 function readPersistedProfiles(raw: string): PersistedProfiles | null {
-  let json: unknown;
-  try {
-    json = JSON.parse(raw);
-  } catch {
-    return null;
-  }
+  const json = parseStoreRow(raw);
+  if (json === invalidJson) return null;
   const store = PersistedProfileStore.safeParse(json);
   const rows = store.success ? store.data.state.profiles : [];
 
@@ -150,30 +91,20 @@ function readPersistedProfiles(raw: string): PersistedProfiles | null {
   };
 }
 
-/**
- * Carry over an install from before profiles existed (0.0.45 to 0.0.56). It has
- * no `profile-store`; its one account's stores sit under bare keys and its root
- * phrase is in SecureStore. The keys provider is about to create account 0 from
- * that phrase, so the pubkey is derived here the same way and each bare value is
- * copied to that account's key.
- *
- * The bare keys are left for this launch. Until account 0 has a row, a store
- * that loads reads its bare key, and one that found it gone would later save
- * defaults over the copy. `RUN_AGAIN` brings the migration back next launch,
- * when the row exists and the loop in `migrateIndexKeysToPubkeyKeys` removes
- * them.
- *
- * Without a readable, valid phrase nothing is copied and nothing is removed,
- * and the migration comes back next launch.
- */
-async function copyPreProfileStoresToAccountZero(): Promise<void | typeof RUN_AGAIN> {
-  const bareStores: [base: string, data: string][] = [];
+async function legacyBareStores(): Promise<[string, string][]> {
+  const rows: [string, string][] = [];
   for (const base of INDEX_TO_PUBKEY_STORE_KEYS) {
     if (NOW_GLOBAL_STORE_KEYS.has(base)) continue;
     const data = await AsyncStorage.getItem(base);
-    if (data) bareStores.push([base, data]);
+    if (data) rows.push([base, data]);
   }
-  // A fresh install ends here, before the keychain is read.
+  return rows;
+}
+
+/** Before 0.0.57, account zero had no profile row. Copy its bare keys now and
+ * keep them until its row exists, since stores can still load from bare keys. */
+async function copyPreProfileStoresToAccountZero(): Promise<void | typeof RUN_AGAIN> {
+  const bareStores = await legacyBareStores();
   if (bareStores.length === 0) return;
 
   let pubkey: string;
@@ -223,12 +154,7 @@ async function copyPreProfileStoresToAccountZero(): Promise<void | typeof RUN_AG
  * leftover stays where it is. A copy is read back before its source goes.
  */
 async function adoptLeftoverBareStores(): Promise<void | typeof RUN_AGAIN> {
-  const leftovers: [base: string, data: string][] = [];
-  for (const base of INDEX_TO_PUBKEY_STORE_KEYS) {
-    if (NOW_GLOBAL_STORE_KEYS.has(base)) continue;
-    const data = await AsyncStorage.getItem(base);
-    if (data) leftovers.push([base, data]);
-  }
+  const leftovers = await legacyBareStores();
   if (leftovers.length === 0) return;
 
   const raw = await AsyncStorage.getItem('profile-store');
@@ -239,28 +165,12 @@ async function adoptLeftoverBareStores(): Promise<void | typeof RUN_AGAIN> {
   // list cannot be read. Either way, look again next launch.
   if (!accountZero) return RUN_AGAIN;
 
-  // The leftovers were written by the first account of the stored phrase. An
-  // imported identity at index 0, or one from another phrase, is not their
-  // owner: they stay where they are.
-  // The one checker decides, so this and startup cannot disagree about whose
-  // key the phrase derives.
+  // Bare rows belong to the first identity derived from the stored phrase.
   const owner = accountZero.pubkey;
-  let ownsLeftovers: boolean;
-  try {
-    const phrase = await retrieveMnemonic();
-    if (!phrase) return RUN_AGAIN;
-    ownsLeftovers = phraseDerivesPubkey(getRootSeed(phrase), 0, owner);
-  } catch {
-    // The error is not logged: it may quote the phrase.
-    return RUN_AGAIN;
-  }
-  if (!ownsLeftovers) {
+  if (!(await ownsBareStores(owner))) {
     log.warn('migrations.global.leftover_bare_stores.not_owner', {
       leftoverCount: leftovers.length,
     });
-    // Nothing is moved, and it is not recorded as done: the phrase on the
-    // device may be the wrong one for now. Once the person has entered the
-    // phrase account 0 was made with, the next launch adopts them.
     return RUN_AGAIN;
   }
 
@@ -275,11 +185,7 @@ async function adoptLeftoverBareStores(): Promise<void | typeof RUN_AGAIN> {
       // A read-back that throws is treated as one that differs.
       const copied = await AsyncStorage.getItem(ownKey).catch(() => null);
       if (copied !== data) {
-        // A save can be dropped, or land damaged, without an error. Whatever
-        // is there now is this copy's own doing (the key was empty a moment
-        // ago), and left in place it would pass for the account's own data on
-        // the next launch and never be corrected. Take it back and try again
-        // next launch.
+        // This attempt created the bad copy. Remove it so adoption can retry.
         await AsyncStorage.removeItem(ownKey);
         unconfirmed = true;
         continue;
@@ -297,23 +203,46 @@ async function adoptLeftoverBareStores(): Promise<void | typeof RUN_AGAIN> {
   if (unconfirmed) return RUN_AGAIN;
 }
 
-/**
- * Migrate all profile-scoped Zustand stores from the old index-based
- * AsyncStorage key format to the current pubkey-based format.
- *
- * Old (v0.0.60):
- *   account 0  → bare key    e.g. `routstr-store`
- *   account N  → `{base}:profile:{N}` e.g. `routstr-store:profile:1`
- *
- * New:
- *   all accounts → `{base}:profile:{pubkey}`
- *
- * Reads profile-store directly from AsyncStorage (no Zustand dependency)
- * so it can run before any store hydrates.
- *
- * An install with no profile-store at all predates profiles and is handled by
- * `copyPreProfileStoresToAccountZero`.
- */
+async function ownsBareStores(owner: string): Promise<boolean> {
+  try {
+    const phrase = await retrieveMnemonic();
+    return !!phrase && phraseDerivesPubkey(getRootSeed(phrase), 0, owner);
+  } catch {
+    return false;
+  }
+}
+
+const invalidJson = Symbol('invalid JSON');
+function parseStoreRow(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return invalidJson;
+  }
+}
+
+const legacyEnvelope = z.object({
+  state: z.record(z.string(), z.unknown()).refine((state) => Object.keys(state).length > 0),
+  version: z.literal(0), // E07–E14 wrote Zustand's default envelope version.
+});
+
+/** An earlier attempt may have archived the destination before it stopped. */
+async function archiveDamagedRow(owner: string, base: string, damaged: string): Promise<void> {
+  try {
+    const vault = createSecureVault(owner, damagedVaultName(base));
+    const archived = await vault.read();
+    if (archived === damaged) return;
+    if (archived === null) {
+      await vault.write(damaged);
+      if ((await vault.read()) === damaged) return;
+    }
+  } catch {
+    // Native errors and malformed manifests may quote sensitive data.
+  }
+  throw new Error(`index_to_pubkey cannot verify damaged copy of ${base}`);
+}
+
+/** Move 0.0.60's bare (account zero) or index-suffixed rows to pubkey keys before hydration. */
 async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> {
   const raw = await AsyncStorage.getItem('profile-store');
   if (raw === null) return copyPreProfileStoresToAccountZero();
@@ -330,8 +259,12 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
   if (profiles.length === 0) return;
 
   let migratedCount = 0;
+  let needsOwner = false;
 
   for (const profile of profiles) {
+    const sharedIndex = profiles.some(
+      (other) => other.accountIndex === profile.accountIndex && other.pubkey !== profile.pubkey
+    );
     for (const base of INDEX_TO_PUBKEY_STORE_KEYS) {
       const oldKey = profile.accountIndex === 0 ? base : `${base}:profile:${profile.accountIndex}`;
       const newKey = `${base}:profile:${profile.pubkey}`;
@@ -342,9 +275,45 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
       const oldData = await AsyncStorage.getItem(oldKey);
       if (!oldData) continue;
 
-      // A partially completed upgrade may already have newer profile data.
-      if ((await AsyncStorage.getItem(newKey)) === null) {
-        await AsyncStorage.setItem(newKey, oldData);
+      const existing = await AsyncStorage.getItem(newKey);
+      if (existing !== null && existing !== oldData) {
+        const row = parseStoreRow(existing);
+        // A parseable object could be a newer live row. Preserve both copies.
+        if (row !== null && typeof row === 'object') continue;
+        if (
+          row !== invalidJson ||
+          sharedIndex ||
+          profiles.some(
+            (other) =>
+              other !== profile && other.pubkey.toLowerCase() === profile.pubkey.toLowerCase()
+          ) ||
+          skippedCount ||
+          !isNostrPubkeyHex(profile.pubkey) ||
+          profile.accountIndex < 0 ||
+          profile.accountIndex > 0x7fffffff ||
+          !legacyEnvelope.safeParse(parseStoreRow(oldData)).success ||
+          (profile.accountIndex === 0 && !(await ownsBareStores(profile.pubkey)))
+        ) {
+          throw new Error(`index_to_pubkey found an unreadable conflicting copy of ${base}`);
+        }
+        await archiveDamagedRow(profile.pubkey, base, existing);
+      }
+      if (sharedIndex) {
+        // Keep the source until the index identifies one destination. Other accounts can still open.
+        needsOwner = true;
+        continue;
+      }
+      if (existing !== oldData) {
+        await AsyncStorage.setItem(newKey, oldData).catch((error: unknown) => {
+          if (existing === null) throw error;
+          throw new Error(`index_to_pubkey could not replace damaged copy of ${base}`);
+        });
+        if ((await AsyncStorage.getItem(newKey).catch(() => null)) !== oldData) {
+          // Roll back a failed first copy only. A pre-existing row is archived
+          // and whatever the replacement wrote must survive for the retry.
+          if (existing === null) await AsyncStorage.removeItem(newKey);
+          throw new Error(`index_to_pubkey copy of ${base} did not read back`);
+        }
       }
       await AsyncStorage.removeItem(oldKey);
       migratedCount++;
@@ -352,6 +321,7 @@ async function migrateIndexKeysToPubkeyKeys(): Promise<void | typeof RUN_AGAIN> 
   }
 
   log.info('migrations.global.index_to_pubkey', { migratedCount, profileCount: profiles.length });
+  if (needsOwner) return RUN_AGAIN;
 }
 
 /**
@@ -455,6 +425,29 @@ async function migrateLegacyGlobalThemeToProfile(): Promise<void> {
   await writeGlobalStoreRow('settings-store', JSON.stringify(settingsParsed));
 }
 
+/**
+ * A lifecycle record that is not JSON cannot be loaded, and the app does not
+ * start without this store, so it cannot be left as it is. Its bytes are set
+ * aside first, where the store's own guard would put them; a throw here leaves
+ * the record alone and stops on the retry screen. Then a record that claims
+ * nothing takes its place and the restore gate decides afresh: with a phrase in
+ * the keychain and no seed date, it asks for a restore. Whatever the settings
+ * say, "not needed" is not written: the lost record may have been waiting on one.
+ */
+async function replaceUnparseableLifecycle(raw: string): Promise<void> {
+  const outcome = await setAsideUnreadable('wallet-lifecycle', raw, AsyncStorage);
+  if (outcome !== 'kept') throw new Error(`wallet-lifecycle could not be set aside (${outcome})`);
+  const undecided = {
+    state: { seedCreatedAt: null, restoreStatus: 'unknown', lastRestoreAt: null },
+    version: 0,
+  };
+  const replacement = JSON.stringify(undecided);
+  await writeGlobalStoreRow('wallet-lifecycle', replacement);
+  if ((await AsyncStorage.getItem('wallet-lifecycle')) !== replacement)
+    throw new Error('wallet-lifecycle repair did not read back');
+  log.warn('migrations.global.lifecycle_unparseable_set_aside', { bytes: raw.length });
+}
+
 /** The terms as every release up to 0.0.61 saved them once accepted. */
 const PersistedAcceptedTerms = z.looseObject({ termsAccepted: z.literal(true) });
 
@@ -487,22 +480,31 @@ const PersistedAcceptedTerms = z.looseObject({ termsAccepted: z.literal(true) })
  * `seedCreatedAt`, or records any restore decision. New installs (no settings
  * store, or `hasSeenOnboarding` saved as false) are untouched — the lifecycle
  * gate evaluates them normally.
+ *
+ * A record that is not JSON is never stamped: see `replaceUnparseableLifecycle`.
  */
 async function stampSeedCreatedForExistingUsers(): Promise<void> {
   const lifecycleRaw = await AsyncStorage.getItem('wallet-lifecycle');
-  if (lifecycleRaw) {
+  if (lifecycleRaw !== null) {
+    let parsed: { state?: { seedCreatedAt?: unknown; restoreStatus?: unknown } } | null;
     try {
-      const parsed = JSON.parse(lifecycleRaw);
-      if (parsed?.state?.seedCreatedAt != null) return;
-      // A restore that has been asked for or started is a decision, not a
-      // missing stamp. The stamp exists for upgraders who never had this
-      // store; if this migration is ever replayed (its completion marker
-      // could not be read), it must not turn a pending restore into
-      // "not needed" and let the wallet skip it.
-      const restoreStatus: unknown = parsed?.state?.restoreStatus;
-      if (restoreStatus !== undefined && restoreStatus !== 'unknown') return;
+      parsed = JSON.parse(lifecycleRaw);
     } catch {
-      // unparseable — overwrite below
+      await replaceUnparseableLifecycle(lifecycleRaw);
+      return;
+    }
+    if (parsed?.state?.seedCreatedAt != null) return;
+    // A restore that has been asked for or started is a decision, not a
+    // missing stamp. The stamp exists for upgraders who never had this
+    // store; if this migration is ever replayed (its completion marker
+    // could not be read), it must not turn a pending restore into
+    // "not needed" and let the wallet skip it.
+    const restoreStatus = parsed?.state?.restoreStatus;
+    if (restoreStatus !== undefined && restoreStatus !== 'unknown') return;
+    // A repair can land before its completion marker. Its original is still
+    // set aside, so onboarding cannot resolve this wallet's restore decision.
+    for (const side of unreadableKeys('wallet-lifecycle')) {
+      if ((await AsyncStorage.getItem(side)) !== null) return;
     }
   }
 

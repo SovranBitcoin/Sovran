@@ -414,8 +414,12 @@ operationally simpler but exposes that publishing identity to its isolated job.
 APK certificate-linking is skipped: Google's private app-signing key may be
 unexportable, and the upload key cannot create that ownership proof. Nostr events
 and APK signatures/hashes are still verified independently.
-Existing Zapstore listing text and images are preserved. A first listing gets
-basic app metadata; iOS screenshots are not relabeled as Android screenshots.
+Existing Zapstore listing text and images are preserved. A relay answer with no
+listing stops the stage instead of publishing basic metadata over the real
+listing. A first listing gets basic app metadata, and only when
+`zapstoreFirstListing` is `true` in `release/config.json` and no release is
+recorded on Zapstore; set it back to `false` once that release is confirmed.
+iOS screenshots are not relabeled as Android screenshots.
 
 ## Website setup and limits
 

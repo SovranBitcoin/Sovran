@@ -1,5 +1,5 @@
 /**
- * Every effect that runs one operation ends the same four ways: its result,
+ * Every effect that checks the turn itself ends the same four ways: its result,
  * its failure, and `stale` for either once the machine has left the turn. The
  * machine is asked about the operation by name, and about its failure as
  * `<name>.catch`.
@@ -41,18 +41,6 @@ const CASES: { op: string; result: unknown; run: Run; kind: string }[] = [
       }),
   },
   {
-    op: 'executeMelt',
-    result: { historyEntry: entry },
-    kind: 'completed',
-    run: (operation, isStale) =>
-      effects.runConfirmMeltEffect({
-        data: { ...preview, meltTarget: 'lnbc1' } as never,
-        operation: operation as never,
-        context,
-        isStale,
-      }),
-  },
-  {
     op: 'quoteMelt',
     result: { quoteId: 'q-1', unit: 'sat' },
     kind: 'completed',
@@ -60,18 +48,6 @@ const CASES: { op: string; result: unknown; run: Run; kind: string }[] = [
       effects.runMeltQuotePreviewEffect({
         data: { ...preview, meltTarget: 'lnbc1' } as never,
         operation: operation as never,
-        isStale,
-      }),
-  },
-  {
-    op: 'executePaymentRequest',
-    result: { historyEntry: entry },
-    kind: 'completed',
-    run: (operation, isStale) =>
-      effects.runConfirmPaymentRequestEffect({
-        data: { ...preview, paymentRequest: 'creqA' } as never,
-        operation: operation as never,
-        context,
         isStale,
       }),
   },
@@ -168,7 +144,6 @@ it('a melt is executed against the approved quote and says when it is prepared',
     operation,
     onPrepared,
     context,
-    isStale: () => false,
   });
   expect(operation).toHaveBeenCalledWith({
     ...preview,

@@ -23,7 +23,7 @@ import { getMintDisplayName } from '@/shared/lib/url';
 import { Log } from '@/shared/lib/logger';
 
 import type { TransferStep } from './rebalancePlanner';
-import type { StepStatus } from './RebalanceStepRow';
+import { TRANSFER_FAILED, type StepStatus } from './RebalanceStepRow';
 import type { ChainGroup, StepState } from './groupSteps';
 
 interface MintInfo {
@@ -100,9 +100,9 @@ export const RebalanceChainCard: React.FC<RebalanceChainCardProps> = ({
           })}
 
           {/* ── Error banner + actions for the first failed hop ── */}
-          {failedStep && failedState?.errorMessage && (
+          {failedStep && (
             <VStack gap={8} className="pb-3">
-              <TransferErrorBanner message={failedState.errorMessage} />
+              <TransferErrorBanner message={failedState?.errorMessage || TRANSFER_FAILED} />
 
               <HStack gap={8} className="px-4">
                 {!isRunning && onRetry && (

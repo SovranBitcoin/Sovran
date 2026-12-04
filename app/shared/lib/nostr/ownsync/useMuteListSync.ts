@@ -5,6 +5,7 @@ import { useNostrKeysContext } from '@/shared/providers/NostrKeysProvider';
 import { syncMuteList } from '../moderation';
 import { useRelayListStore } from '../outbox/relayListStore';
 import { useFeedIgnoreStore } from '@/shared/stores/profile/ignoreStore';
+import { nostrLog } from '@/shared/lib/logger';
 
 /** Restore imported-account lists at startup and refresh cross-client edits on foreground. */
 export function useMuteListSync() {
@@ -23,7 +24,13 @@ export function useMuteListSync() {
       if (loading || !useFeedIgnoreStore.persist.hasHydrated()) return;
       loading = true;
       void syncMuteList(client, pubkey)
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          // Blocks already on this device stay in force. The next foreground, a
+          // change of write relays or of account restores again.
+          nostrLog.warn('nostr.mute_list.sync_failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        })
         .finally(() => {
           loading = false;
         });

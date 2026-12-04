@@ -64,10 +64,12 @@ export function SwipeableRow({ children, onCommit, enabled = true, testID }: Swi
             runOnJS(tickHaptic)();
           }
         })
-        .onEnd((event) => {
+        .onEnd((event, success) => {
           'worklet';
           armed.set(0);
-          const past = event.translationX >= COMMIT_PX;
+          // `success` is false when the pan was cancelled or failed (a system
+          // interruption, or the row disabled mid-drag): only a release commits.
+          const past = success && event.translationX >= COMMIT_PX;
           if (past) {
             runOnJS(commitHaptic)();
             // Spring the row back to rest — the spinner takes over visual

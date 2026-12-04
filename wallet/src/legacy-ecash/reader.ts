@@ -41,6 +41,7 @@ export interface LegacyEcashGroup {
 
 /** A Lightning receive the old app never recorded as paid. */
 export interface LegacyMintQuote {
+  profilePubkeyHex: string | null;
   mintUrl: string;
   mintQuoteId: string;
   amount: number;
@@ -222,7 +223,7 @@ export function readLegacyEcash(raw: string | null): LegacyEcashRead {
         skipped += 1;
         continue;
       }
-      mintQuotes.set(key, { mintUrl, mintQuoteId, amount, unit });
+      mintQuotes.set(key, { profilePubkeyHex: pubkeyOf(profileIndex), mintUrl, mintQuoteId, amount, unit });
     }
   });
 

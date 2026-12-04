@@ -1,11 +1,12 @@
 /**
  * Local test-mint detector. A FakeWallet mint marks an unpaid 1-unit NUT-04
  * bolt11 quote PAID without anyone paying it (at once or within ~1–2 s), and a
- * mint on testnet, signet or regtest hands out an invoice for that network.
+ * mint on testnet, signet, regtest or simnet hands out an invoice for that network.
  * A real mainnet Lightning mint does neither.
  */
 import { z } from 'zod';
 import { parseWith } from '@sovranbitcoin/schemas';
+import { decodeBolt11Invoice } from 'wallet';
 import { fetchJson } from '@/shared/lib/apiClient';
 import { isKnownTestnutHost } from './knownTestnutHosts';
 
@@ -37,11 +38,13 @@ const parseQuote = parseWith(QuoteSchema, 'mint/v1/mint/quote/bolt11');
 
 type QuotePayload = z.infer<typeof QuoteSchema>;
 
-/** An invoice for testnet, signet or regtest (`lntb`, `lntbs`, `lnbcrt`) is test money. */
+/**
+ * A well-formed invoice for testnet, signet, regtest or lnd's simnet (`lntb`, `lntbs`, `lnbcrt`,
+ * `lnsb`) is test money. The networks are named and the decoder checks the encoding, so other
+ * `ln…` strings (`lnurl1…`, a BOLT 12 `lno1…`, a bare `lntb1q`) are no verdict.
+ */
 const forTestNetwork = (invoice = '') =>
-  /^ln(?!bc(\d|$))[a-z]+(\d+[munp]?)?$/.test(
-    invoice.slice(0, invoice.lastIndexOf('1')).toLowerCase()
-  );
+  /^ln(tbs?|bcrt|sb)\d/i.test(invoice) && decodeBolt11Invoice(invoice) !== null;
 
 function interpretQuoteState(payload: QuotePayload): boolean | null {
   if (payload.paid === true) return true;

@@ -20,6 +20,8 @@ let mockNeverAnswers = false;
 let mockStalledOpenFails: (() => void) | undefined;
 let mockMissingWallet = false;
 let mockFileFailure = false;
+/** A copy of the wallet database, by the ending of its file name, that is on the phone. */
+let mockBackupSuffix: string | null = null;
 let mockSecureFailure = false;
 const mockDeleted = new Set<string>();
 const mockTables = [
@@ -47,8 +49,16 @@ jest.mock('expo-secure-store', () => ({
 }));
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'fixture/',
+  readDirectoryAsync: jest.fn(async () =>
+    mockBackupSuffix ? ['coco-1.db' + mockBackupSuffix] : []
+  ),
   getInfoAsync: jest.fn(async (path: string) => ({
-    exists: !mockMissingWallet && path.endsWith('.db') && !mockDeleted.has(path),
+    exists:
+      !mockMissingWallet &&
+      (path.endsWith('SQLite/') ||
+        path.endsWith('.db') ||
+        (mockBackupSuffix !== null && path.endsWith(mockBackupSuffix))) &&
+      !mockDeleted.has(path),
   })),
   deleteAsync: jest.fn(async (path: string) => {
     if (mockFileFailure) throw new Error('file locked');
@@ -119,6 +129,7 @@ beforeEach(async () => {
   mockNeverAnswers = false;
   mockMissingWallet = false;
   mockFileFailure = false;
+  mockBackupSuffix = null;
   mockSecureFailure = false;
   target = (++sequence).toString(16).padStart(64, '0');
   await useProfileStore.persist.rehydrate();
@@ -152,6 +163,16 @@ test('registry-driven removal preserves every other profile blob byte for byte a
     kept.set(key, value);
     await AsyncStorage.setItem(key, value);
     await AsyncStorage.setItem(`${name}:profile:${target}`, '{"state":{},"owner":"removed"}');
+    // Both copies a store may have set aside belong to the account too. A
+    // query cache is replaced, never set aside.
+    const sides = persistedStoreKeys('profile').includes(name)
+      ? [`${name}:unreadable`, `${name}:unreadable:2`]
+      : [];
+    for (const side of sides) {
+      kept.set(`${side}:profile:${other}`, value);
+      await AsyncStorage.setItem(`${side}:profile:${other}`, value);
+      await AsyncStorage.setItem(`${side}:profile:${target}`, 'set aside');
+    }
   }
   mockSecure.set('user_mnemonic', 'fixture-root');
   mockSecure.set('derived_keys_0', 'fixture-other');
@@ -162,8 +183,7 @@ test('registry-driven removal preserves every other profile blob byte for byte a
   await AsyncStorage.setItem('whitenoise:0:history:fixture', 'keep');
   const result = await remove();
   expect(result.kind).toBe('removed');
-  for (const name of names)
-    expect(await AsyncStorage.getItem(`${name}:profile:${target}`)).toBeNull();
+  expect((await AsyncStorage.getAllKeys()).filter((key) => key.endsWith(target))).toEqual([]);
   for (const [key, value] of kept) expect(await AsyncStorage.getItem(key)).toBe(value);
   expect(mockSecure.get('user_mnemonic')).toBe('fixture-root');
   expect(mockSecure.get('derived_keys_0')).toBe('fixture-other');
@@ -174,8 +194,26 @@ test('registry-driven removal preserves every other profile blob byte for byte a
   expect(await AsyncStorage.getItem('whitenoise:0:history:fixture')).toBe('keep');
   expect(useProfileStore.getState().profiles.map((p) => p.accountIndex)).toEqual([0]);
   expect(mockDeleted.has('fixture/SQLite/coco-1.db')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2.partial')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2-wal.unfinished')).toBe(true);
+  expect(mockDeleted.has('fixture/SQLite/coco-1.db.pre-v2-shm.unfinished')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/nostr-1')).toBe(true);
   expect(mockDeleted.has('fixture/SQLite/coco.db')).toBe(false);
+});
+
+// A copy taken before the Coco 2 migration holds proofs nothing here can
+// read, and so does one that was never finished.
+test.each([
+  '.pre-v2',
+  '.pre-v2.partial',
+  '.pre-v2-wal',
+  '.pre-v2-wal.unfinished',
+  '.pre-v2-shm.unfinished.7',
+])('a wallet with a %s copy of its database refuses before deleting anything', async (suffix) => {
+  mockBackupSuffix = suffix;
+  expect(await remove()).toEqual({ kind: 'refused', reason: 'unreadable' });
+  expect(mockDeleted.size).toBe(0);
 });
 
 test.each(['balance', 'pending', 'unreadable', 'active', 'last'] as const)(

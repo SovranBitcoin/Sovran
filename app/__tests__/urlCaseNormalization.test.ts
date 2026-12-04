@@ -17,6 +17,15 @@ describe('URL scheme case-insensitivity', () => {
     );
   });
 
+  // A mint is the address it answers at: Coco, cdk, nutshell and Numo all keep
+  // `www.`, so a mint typed or imported with it is asked, and added, there.
+  it('normalizeUrlForApi keeps www. as part of the address', () => {
+    expect(normalizeUrlForApi('www.mint.example')).toBe('https://www.mint.example');
+    expect(normalizeUrlForApi('Https://WWW.Mint.Example/Bitcoin')).toBe(
+      'https://www.mint.example/Bitcoin'
+    );
+  });
+
   it('normalizeMintUrlKey keys capitalized-scheme URLs identically', () => {
     expect(normalizeMintUrlKey('Https://testnut.cashu.space')).toBe(
       normalizeMintUrlKey('https://testnut.cashu.space')

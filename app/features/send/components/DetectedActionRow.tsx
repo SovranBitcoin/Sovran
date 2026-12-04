@@ -8,8 +8,11 @@
  * lockKey) render an icon-circle row whose colada-resolved label already carries
  * the amount, and tap → `onExecute` (the same canonical `machine.scan` the Paste
  * button and input submit use). Person kinds (npub / lightning address) resolve
- * the Nostr identity (name + pfp) and tap → `onStartContactSend`, mirroring
- * selecting a contact.
+ * the Nostr identity (name + pfp). An npub taps → `onStartContactSend`,
+ * mirroring selecting a contact. A lightning address taps → `onExecute` and
+ * pays by Lightning only: the key its domain's NIP-05 names dresses the row and
+ * is never handed to the contact send, which offers that key ecash by message.
+ * A domain lookup must not choose where ecash goes (ADR 0024).
  *
  * `lockKey` — a wallet's raw compressed P2PK receive key — deliberately stays on
  * the protocol side: there is no profile behind it, so hydrating a name or
@@ -102,13 +105,14 @@ export function DetectedActionRow({
 
   const lnaddrHex =
     resolvedAddress?.address === lightningAddress ? resolvedAddress?.pubkey : undefined;
+  // Whose name and picture the row shows. Only `npubHex` is ever paid as a contact.
   const personPubkey = npubHex ?? lnaddrHex ?? undefined;
   // Warm the kind:10019 lookup the amount screen's lock option depends on, the
   // moment the identity is known — not when the user reaches the menu and has
   // to watch it say "Checking how they receive ecash…".
   useEffect(() => {
-    prefetchNutzapProfile(personPubkey);
-  }, [personPubkey]);
+    prefetchNutzapProfile(npubHex);
+  }, [npubHex]);
   // Always called (tolerates undefined → no-op for non-person kinds) so hooks
   // stay unconditional.
   const { metadata } = useNostrProfileMetadata(personPubkey);
@@ -136,17 +140,18 @@ export function DetectedActionRow({
         accessibilityLabel={title}
         testID={`${testIDPrefix}-${descriptor.kind}`}
         onPress={() => {
-          if (personPubkey) {
+          if (npubHex) {
             paymentLog.info('send.detected.contact', { kind: descriptor.kind });
             onStartContactSend({
-              pubkey: personPubkey,
+              pubkey: npubHex,
               displayName: resolvedName,
               picture: metadata?.picture ?? null,
               nip05: metadata?.nip05 ?? null,
-              lud16: metadata?.lud16 ?? (ref?.type === 'lightningAddress' ? ref.value : null),
+              lud16: metadata?.lud16 ?? null,
             });
           } else {
-            // Identity not resolved yet — fall back to the generic route.
+            // A pasted address is the destination, paid over Lightning by the
+            // generic route whether or not its NIP-05 key resolved.
             onExecute();
           }
         }}

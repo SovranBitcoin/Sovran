@@ -26,7 +26,7 @@ const mockNotifications = { kind: 'notifications' };
 const mockHandlerMap = { kind: 'handler map' };
 const mockBridge = { kind: 'screen actions bridge' };
 let mockUrl: string | null = null;
-let mockKeys: { pubkey: string } | null = { pubkey: 'ab'.repeat(32) };
+let mockKeys: { pubkey: string; privateKey?: Uint8Array } | null = { pubkey: 'ab'.repeat(32) };
 let mockOffline = false;
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -60,8 +60,15 @@ jest.mock('@/shared/hooks/useGuardedRouter', () => ({
     return mockRouter;
   },
 }));
-jest.mock('expo-linking', () => ({ useURL: () => mockUrl }));
+jest.mock('@/navigation/useLinkToScan', () => ({
+  useLinkToScan: () => mockUrl,
+  linkScanned: jest.fn(),
+}));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => undefined) }));
+jest.mock('@/shared/lib/nostr/sendDirectMessage', () => ({
+  ...jest.requireActual('@/shared/lib/nostr/sendDirectMessage'),
+  sendDirectMessageToRelays: jest.fn(async () => undefined),
+}));
 jest.mock('@/shared/providers/NostrKeysProvider', () => ({
   useNostrKeysContext: () => ({ keys: mockKeys }),
 }));
@@ -100,7 +107,7 @@ import { Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { URDecoder } from '@gandlaf21/bc-ur';
 import { act, render } from '@testing-library/react-native';
-import type { MachineOperations, NavigationCallbacks } from 'wallet';
+import type { createColada, MachineOperations, NavigationCallbacks } from 'wallet';
 import type { DeepLinkConfig } from 'wallet/react';
 
 import { SovranColadaProvider } from '@/features/send/providers/Colada';
@@ -113,9 +120,13 @@ import { createSovranScreenActionsBridge } from '@/features/send/lib/createSovra
 import { prepareMintQuote } from '@/shared/lib/cashu/cocoOperations';
 import { runDataMigrations } from '@/shared/lib/migrations/dataMigrations';
 import { clearPaymentContext } from '@/shared/stores/runtime/clearPaymentContext';
+import { linkScanned } from '@/navigation/useLinkToScan';
 import { staticPopup } from '@/shared/lib/popup';
 import { buildDetectors } from '@/shared/config/featureDetectors';
 import { transactionAnnotationAdapter } from '@/shared/stores/profile/transactionAnnotationStore';
+import { CocoManager } from '@/shared/lib/cashu/manager';
+import { sendDirectMessageToRelays } from '@/shared/lib/nostr/sendDirectMessage';
+import { useProfileStore } from '@/shared/stores/global/profileStore';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
 import { useSettingsStore } from '@/shared/stores/global/settingsStore';
 
@@ -138,7 +149,7 @@ function props() {
   return mockBaseProps.current as {
     handlers: (machine: unknown, refs: { getOptionDismiss: () => unknown }) => unknown;
     detectors: unknown;
-    instance: { dispose: () => void; operations: MachineOperations; config: { manager: unknown } };
+    instance: ReturnType<typeof createColada>;
     annotationStore: unknown;
     operations: MachineOperations & {
       npcAddressForPubkey: unknown;
@@ -215,6 +226,29 @@ describe('ports handed to the wallet provider', () => {
       getManager: () => unknown;
     };
     expect(notificationsConfig.getManager()).toBe(mockManagerHolder.current);
+  });
+
+  it('checks the active profile again before publishing a prepared payment', async () => {
+    const payingProfile = { accountIndex: 1, pubkey: 'ab'.repeat(32), addedAt: 1 };
+    const active = jest
+      .spyOn(useProfileStore.getState(), 'getActiveProfile')
+      .mockReturnValue(payingProfile);
+    const database = jest.spyOn(CocoManager, 'databaseForNostrPayment').mockReturnValue(loose({}));
+    const key = new Uint8Array(32).fill(1);
+    mockKeys = { pubkey: payingProfile.pubkey, privateKey: key };
+    await mount();
+    const send = props().instance.config.sendNostrDM!;
+    const dm = { nprofile: 'test-recipient', message: 'test-payment' };
+
+    active.mockReturnValue({ ...payingProfile, pubkey: 'cd'.repeat(32) });
+    await expect(send(dm)).rejects.toThrow('Wallet profile changed');
+    expect(sendDirectMessageToRelays).not.toHaveBeenCalled();
+
+    active.mockReturnValue(payingProfile);
+    await send(dm);
+    expect(database).toHaveBeenCalledWith(mockManagerHolder.current, payingProfile.accountIndex);
+    expect(sendDirectMessageToRelays).toHaveBeenCalledTimes(1);
+    expect(sendDirectMessageToRelays).toHaveBeenCalledWith({ ...dm, senderPrivateKey: key });
   });
 
   it('builds the step handlers from the machine with the live manager', async () => {
@@ -372,6 +406,8 @@ describe('deep links', () => {
 
     links.onBeforeScan!();
     expect(clearPaymentContext).toHaveBeenCalledWith('send.deeplink');
+    // So a wallet mounted later is not handed the launch link again.
+    expect(linkScanned).toHaveBeenCalledWith('sovran://cashuBtoken');
     links.onError!(new Error('bad link'));
     expect(staticPopup).toHaveBeenCalledWith('deeplink-failed');
   });

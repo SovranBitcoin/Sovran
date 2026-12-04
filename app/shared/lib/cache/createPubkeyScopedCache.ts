@@ -15,6 +15,9 @@ import { registerAccountScoped } from '@/shared/lib/account/accountRegistry';
  * The negative-cache (failed-key memoization) is a separate persisted
  * blob so a flood of malformed keys can't evict legitimate decryptions.
  * Disabled by omitting `storagePrefixNeg` from opts.
+ *
+ * An entry holding ecash anyone could spend stays in memory only, for every
+ * cache built here: storage is plaintext and is copied into device backups.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -38,12 +41,33 @@ interface PubkeyScopedCacheOpts<T> {
    * against partial / corrupt blobs without wiping the whole cache.
    */
   validate: (value: unknown) => value is T;
-  /**
-   * Optional predicate controlling whether an in-memory entry may be written
-   * to AsyncStorage. Return `false` for sensitive payloads (e.g. bearer ecash
-   * tokens) that should remain memory-only and never reach plaintext disk.
-   */
-  shouldPersist?: (value: T) => boolean;
+}
+
+/**
+ * A `cashuA`/`cashuB` token (NUT-00) or a NUT-18 `proofs` payload. No word
+ * boundary and any case, as `extractCashuToken` reads them: a miss here leaves
+ * spendable money on disk, a false match only costs one more decryption.
+ */
+const BEARER_ECASH_RE = /cashu[ab][a-z0-9_-]{8,}|"proofs"/i;
+
+/** Whether any string inside `value` (content, tags, any field) carries bearer ecash. */
+function holdsBearerEcash(value: unknown): boolean {
+  if (typeof value === 'string') {
+    if (BEARER_ECASH_RE.test(value)) return true;
+    if (!value.includes('\\')) return false;
+    // JSON may spell any character as an escape (`pr\u006fofs`, `\"proofs\"`), which
+    // the pattern cannot see: look at what a reader that parses it would get.
+    try {
+      return holdsBearerEcash(JSON.parse(value));
+    } catch (error) {
+      // Not JSON: no reader turns it into a token. Too deep to walk: keep it off storage.
+      return !(error instanceof SyntaxError);
+    }
+  }
+  if (value && typeof value === 'object') {
+    return 'proofs' in value || Object.values(value).some(holdsBearerEcash);
+  }
+  return false;
 }
 
 interface PubkeyScopedCache<T> {
@@ -75,7 +99,10 @@ interface PerScopeCache<T> {
 
 const scopedCacheRemovers: ((pubkey: string) => Promise<void>)[] = [];
 export async function removePlaintextCaches(pubkey: string): Promise<void> {
-  for (const remove of scopedCacheRemovers) await remove(pubkey);
+  // Every cache gets its turn: one that fails must not leave the others' messages on disk.
+  const results = await Promise.allSettled(scopedCacheRemovers.map((remove) => remove(pubkey)));
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): PubkeyScopedCache<T> {
@@ -98,9 +125,14 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
   });
   registerAccountScoped(
     `plaintext-cache:${opts.storagePrefix}`,
-    () => {
+    async () => {
+      // Save the last debounce window first: each scope writes only its own key.
       for (const state of scopes.values()) {
         if (state.flushTimer) clearTimeout(state.flushTimer);
+        state.flushTimer = null;
+        if (state.dirty || state.dirtyNeg) await flush(state).catch(() => undefined);
+      }
+      for (const state of scopes.values()) {
         state.memory.clear();
         state.negative.clear();
         state.dirty = false;
@@ -150,7 +182,10 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
   }
 
   async function flush(s: PerScopeCache<T>): Promise<void> {
-    if (!s.dirty && !s.dirtyNeg) return;
+    // A save replaces the whole blob, so it waits until this scope has read what
+    // is saved. While that read fails the entries stay dirty for the next save.
+    await cache.hydrate(s.scope);
+    if (!s.hydrated || (!s.dirty && !s.dirtyNeg)) return;
     const t0 = performance.now();
     // Snapshot up-front so a write landing during the await doesn't get
     // dropped. Failed writes restore the dirty flag for retry.
@@ -163,9 +198,7 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
     if (wasDirty) {
       const obj: Record<string, CacheEntry<T>> = {};
       for (const [k, v] of s.memory) {
-        if (!opts.shouldPersist || opts.shouldPersist(v.value)) {
-          obj[k] = v;
-        }
+        if (!holdsBearerEcash(v.value)) obj[k] = v;
       }
       writes.push(AsyncStorage.setItem(s.storageKey, JSON.stringify(obj)));
     }
@@ -191,7 +224,7 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
     });
   }
 
-  return {
+  const cache: PubkeyScopedCache<T> = {
     async hydrate(scope: string): Promise<void> {
       const s = getScope(scope);
       if (s.hydrated) return;
@@ -202,12 +235,23 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
         const reads: Promise<string | null>[] = [AsyncStorage.getItem(s.storageKey)];
         if (s.storageKeyNeg) reads.push(AsyncStorage.getItem(s.storageKeyNeg));
         const [posRes, negRes] = await Promise.allSettled(reads);
+        // A read that failed says nothing about what is saved: the next call reads again.
+        if (posRes.status === 'rejected' || negRes?.status === 'rejected') {
+          s.hydratePromise = null;
+          log.warn(`${opts.storagePrefix}.hydrate_read_failed`, { scope: scope.slice(0, 8) });
+          return;
+        }
 
-        if (posRes.status === 'fulfilled' && posRes.value) {
+        if (posRes.value) {
           try {
             const parsed = JSON.parse(posRes.value) as Record<string, CacheEntry<unknown>>;
             for (const [key, entry] of Object.entries(parsed)) {
-              if (entry && typeof entry.cachedAt === 'number' && validate(entry.value)) {
+              if (
+                entry &&
+                typeof entry.cachedAt === 'number' &&
+                validate(entry.value) &&
+                !holdsBearerEcash(entry.value)
+              ) {
                 s.memory.set(key, { value: entry.value, cachedAt: entry.cachedAt });
               }
             }
@@ -219,7 +263,7 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
           }
         }
 
-        if (negRes && negRes.status === 'fulfilled' && negRes.value) {
+        if (negRes?.value) {
           try {
             const parsed = JSON.parse(negRes.value) as Record<string, number>;
             for (const [key, cachedAt] of Object.entries(parsed)) {
@@ -300,4 +344,5 @@ export function createPubkeyScopedCache<T>(opts: PubkeyScopedCacheOpts<T>): Pubk
       }
     },
   };
+  return cache;
 }

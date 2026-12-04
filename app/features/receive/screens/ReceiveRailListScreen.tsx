@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { withAlpha } from '@/shared/lib/color';
 
 import type { Manager } from '@cashu/coco-core';
-import { isTestnutUnit, standingPaymentRequestKey } from 'wallet';
+import { standingPaymentRequestKey } from 'wallet';
 import { useColadaManager } from 'wallet/react';
 import {
   buildBolt12Items,
@@ -46,6 +46,7 @@ import { View } from '@/shared/ui/primitives/View/View';
 import { HStack } from '@/shared/ui/primitives/View/HStack';
 import { isTestnutMint } from '@/shared/stores/global/mintTestnutStore';
 import { useMintStore } from '@/shared/stores/profile/mintStore';
+import { useActiveUnit } from '@/features/wallet/hooks/useActiveUnit';
 import { useThemeColor } from '@/shared/hooks/useThemeColor';
 import { useRouteParams } from '@/shared/lib/nav/useRouteParams';
 import { truncateMiddle } from '@/shared/lib/strings';
@@ -109,22 +110,24 @@ function railRowHaptics(item: ReceiveRailItem): false | undefined {
 async function loadRailItems(
   manager: Manager,
   rail: ReceiveRail,
-  unit: string
+  unit: string,
+  testnutAccount: boolean
 ): Promise<ReceiveRailItem[]> {
-  const standingQuotes = useMintStore.getState().standingQuotes;
+  const { standingQuotes } = useMintStore.getState();
+  // Coco lists every mint's requests and quotes; keep the active account's
+  // side of the testnut split so a test mint's never sit among real ones.
+  const inAccount = (mintUrl: string) => isTestnutMint(mintUrl) === testnutAccount;
   if (rail === 'paymentRequest') {
     return buildPaymentRequestItems(manager, {
       standingId: standingQuotes[standingPaymentRequestKey(unit)],
+      includeMint: inAccount,
     });
   }
   const standingIds = new Set(Object.values(standingQuotes));
   const items = await (rail === 'onchain'
     ? buildOnchainItems(manager, { standingIds })
     : buildBolt12Items(manager, { standingIds }));
-  // Coco lists every mint's quotes; keep the active account's side of the
-  // testnut split so a test mint's addresses never sit among real ones.
-  const testnutAccount = isTestnutUnit(useMintStore.getState().activeUnit);
-  return items.filter((item) => !item.mintUrl || isTestnutMint(item.mintUrl) === testnutAccount);
+  return items.filter((item) => !item.mintUrl || inAccount(item.mintUrl));
 }
 
 // Live "coco is watching this for a payment" indicator for the reusable rails
@@ -263,6 +266,8 @@ export function ReceiveRailListScreen() {
 
   const rail = params?.rail;
   const unit = params?.unit ?? 'sat';
+  // The account Receive shows: a saved one no mint serves any more reads as sats.
+  const { testnut } = useActiveUnit();
   const [state, setState] = useState<{
     loading: boolean;
     failed: boolean;
@@ -309,7 +314,7 @@ export function ReceiveRailListScreen() {
     );
     void (async () => {
       try {
-        const items = await loadRailItems(manager, rail, unit);
+        const items = await loadRailItems(manager, rail, unit, testnut);
         if (!cancelled) setState({ loading: false, failed: false, items, loadedFor: loadingFor });
       } catch (error) {
         paymentLog.warn('receive.rail_list.load_failed', {
@@ -327,7 +332,7 @@ export function ReceiveRailListScreen() {
     return () => {
       cancelled = true;
     };
-  }, [manager, rail, unit, reloadCount]);
+  }, [manager, rail, unit, testnut, reloadCount]);
   useFocusEffect(loadOnFocus);
 
   const copyItem = useCallback(

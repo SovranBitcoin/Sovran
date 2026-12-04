@@ -59,6 +59,7 @@ export {
   bucketTransaction,
   getCardLabel,
   getHistoryEntryRefreshLabel,
+  getMintTimelineState,
   getSendTokenReachabilityWarning,
   getStatusColorType,
   getStatusHeader,
@@ -70,9 +71,9 @@ export {
   normalizeHistoryEntry,
   entryStateRank,
   isTerminalFailureState,
+  mintNothingRestored,
   normalizeContractState,
   normalizeTimelineMeltState,
-  normalizeTimelineMintState,
   cancellableSendsNow,
   isCancellablePendingEcash,
   railHeaderTitle,
@@ -140,6 +141,8 @@ export type {
   ColadaSubscriptionBus,
   ColadaSubscriptionEvent,
 } from "./subscriptions";
+
+export { mintIssuerKey } from "./core/mintIssuerKey";
 
 // Mint rebalance engine (Coco ops.mintSwap hops, middleman routing,
 // bounded re-preparation, error classification)
@@ -287,6 +290,7 @@ export {
   type Nip05Verification,
 } from "./nip05";
 export { normalizeNostrPubkey, parseNostrRecipient } from "./recipient";
+export { markNeverSent } from "./errors";
 
 // Cancellable-fetch primitives (timeout + AbortSignal). Hermes lacks
 // `DOMException`, so callers must duck-type aborts via `isAbortError`
