@@ -1,6 +1,5 @@
 ---
-import { siteCopy } from '../../../copy/src/site';
-import { channelLabels } from '../lib/releases';
+import { channelLabels, defaultReleases } from '../lib/releases';
 // Original sovran.money badge paths, imported as static SVG without React.
 import appStore from '../../public/downloads/app-store.svg?raw';
 import freedomStore from '../../public/downloads/freedom-store.svg?raw';
@@ -11,36 +10,59 @@ interface Props { compact?: boolean }
 // Compact: the home page shows primary store badges only (App Store + Google Play);
 // all five channels, version/build details, publisher fingerprints and QR live on /download.
 const { compact = false } = Astro.props;
-const copy = siteCopy.downloads;
 const badges = { appStore, freedomStore, zapstore, googlePlay, githubApk };
 const fullGroups = [
-  { label: 'iOS', channels: ['appStore', 'freedomStore'] },
-  { label: 'Android', channels: ['zapstore', 'googlePlay', 'githubApk'] },
-] as const;
+  { label: 'iOS', channels: ['appStore', 'freedomStore'] as const },
+  { label: 'Android', channels: ['zapstore', 'googlePlay', 'githubApk'] as const },
+].map((group) => ({
+  ...group,
+  fingerprints: group.channels
+    .map((channel) => ({ channel, release: defaultReleases[channel] }))
+    .filter((entry): entry is { channel: (typeof group.channels)[number]; release: NonNullable<typeof entry.release> } => Boolean(entry.release?.sha256)),
+}));
 const compactChannels = ['appStore', 'googlePlay'] as const;
 ---
-<section class:list={['downloads', { 'downloads-compact': compact }]} data-downloads data-compact={compact ? 'true' : 'false'} data-state="loading" data-failure={copy.failure} data-ready={copy.ready} aria-labelledby="download-heading">
+<section class:list={['downloads', { 'downloads-compact': compact }]} data-downloads data-compact={compact ? 'true' : 'false'} aria-labelledby="download-heading">
   <h2 id="download-heading" class="visually-hidden">Download Sovran</h2>
   <div class="download-options-layout">
     {compact ? <ul class="official-store-badges official-store-badges-primary" aria-label="Primary downloads">
-      {compactChannels.map((channel) => <li class="store-card" data-channel={channel}>
-        <a class="store-badge" data-action aria-label={`Download from ${channelLabels[channel]}`} aria-disabled="true" tabindex="-1">
-          <Fragment set:html={badges[channel]} />
-        </a>
-      </li>)}
+      {compactChannels.map((channel) => {
+        const release = defaultReleases[channel]!;
+        return <li class="store-card" data-channel={channel}>
+          <a class="store-badge" data-action href={release.url} target="_blank" rel="noopener noreferrer" aria-label={`Download from ${channelLabels[channel]}`}>
+            <Fragment set:html={badges[channel]} />
+          </a>
+        </li>;
+      })}
     </ul> : <div class="download-platforms" aria-label="Download options">
-      {fullGroups.map((group) => <section class="download-platform-row" data-platform-row={group.label.toLowerCase()} aria-label={`${group.label} downloads`}>
-        <h3 class="download-platform-label">{group.label}</h3>
-        <ul class="official-store-badges">
-          {group.channels.map((channel) => <li class="store-card" data-channel={channel}>
-            <a class="store-badge" data-action aria-label={channel === 'githubApk' ? 'Download the APK from GitHub' : `Download from ${channelLabels[channel]}`} aria-disabled="true" tabindex="-1" aria-describedby={`${channel}-version`}>
-              <Fragment set:html={badges[channel]} />
-            </a>
-            <p class="store-card-meta" id={`${channel}-version`} data-version><span class="store-card-status">Not verified</span></p>
-          </li>)}
-        </ul>
-        <div class="platform-integrity" data-platform-integrity></div>
-      </section>)}
+      {fullGroups.map((group) => (
+        <section class="download-platform-row" data-platform-row={group.label.toLowerCase()} aria-label={`${group.label} downloads`}>
+          <h3 class="download-platform-label">{group.label}</h3>
+          <ul class="official-store-badges">
+            {group.channels.map((channel) => {
+              const release = defaultReleases[channel]!;
+              return <li class="store-card" data-channel={channel}>
+                <a class="store-badge" data-action href={release.url} target="_blank" rel="noopener noreferrer" aria-label={channel === 'githubApk' ? 'Download the APK from GitHub' : `Download from ${channelLabels[channel]}`} aria-describedby={`${channel}-version`}>
+                  <Fragment set:html={badges[channel]} />
+                </a>
+                <p class="store-card-meta" id={`${channel}-version`} data-version>
+                  <span class="store-card-version">v{release.version}</span>
+                  <span class="store-card-build">build {release.build}</span>
+                </p>
+              </li>;
+            })}
+          </ul>
+          <div class="platform-integrity" data-platform-integrity>
+            {group.fingerprints.length > 0 && <details>
+              <summary>Publisher fingerprints</summary>
+              <div class="platform-integrity-list">
+                {group.fingerprints.map(({ channel, release }) => <p>{channelLabels[channel]} — SHA-256: {release.sha256}{release.certificateSha256 ? `; signing certificate SHA-256: ${release.certificateSha256}` : ''}.</p>)}
+                <p class="platform-integrity-note">Compare with a trusted source before installing. This page does not verify downloaded bytes.</p>
+              </div>
+            </details>}
+          </div>
+        </section>
+      ))}
     </div>}
     {!compact && <a href="/download" class="download-qr-card" aria-label="Open the Sovran universal download link">
       <img src="/downloads/download-qr.svg" alt="QR code for the Sovran download page" width="168" height="168" loading="lazy" />
@@ -48,12 +70,9 @@ const compactChannels = ['appStore', 'googlePlay'] as const;
       <small>sovran.money/download</small>
     </a>}
   </div>
-  <div class="download-feedback">
-    <p class="download-status" role="status" aria-live="polite" aria-atomic="true">Checking availability...</p>
-    <button type="button" data-retry hidden disabled>{copy.retry}</button>
-    {compact && <a class="download-more" href="/download">Freedomstore, Zapstore &amp; APK →</a>}
-  </div>
-  <noscript><p>Enable JavaScript to check download availability. Store links stay disabled until checked.</p></noscript>
+  {compact && <div class="download-feedback">
+    <a class="download-more" href="/download">Freedomstore, Zapstore &amp; APK →</a>
+  </div>}
 </section>
 <script>
   import { fetchAvailability, channels, channelLabels } from '../lib/releases';
@@ -68,97 +87,54 @@ const compactChannels = ['appStore', 'googlePlay'] as const;
         container.prepend(matchingRow);
       }
     }
-    const status = root.querySelector<HTMLElement>('[role="status"]')!;
-    const retry = root.querySelector<HTMLButtonElement>('[data-retry]')!;
-    async function refresh() {
-      root.dataset.state = 'loading';
-      retry.disabled = true;
-      retry.hidden = true;
-      status.textContent = 'Checking availability...';
-      // Remove every previous link before checking again: never retain stale success.
+    // Silently refresh versions/links if live release metadata is reachable; never disable working links on error.
+    void fetchAvailability().then((available) => {
+      const integrityByPlatform = new Map<HTMLElement, string[]>();
       for (const channel of channels) {
         const row = root.querySelector<HTMLElement>(`[data-channel="${channel}"]`);
-        if (!row) continue;
+        const release = available[channel];
+        if (!row || !release) continue;
+        const link = row.querySelector<HTMLAnchorElement>('[data-action]')!;
+        link.href = release.url;
         const versionEl = row.querySelector('[data-version]');
         if (versionEl) {
-          const meta = document.createElement('span');
-          meta.className = 'store-card-status';
-          meta.textContent = 'Not verified';
-          versionEl.replaceChildren(meta);
+          const version = document.createElement('span');
+          version.className = 'store-card-version';
+          version.textContent = `v${release.version}`;
+          const build = document.createElement('span');
+          build.className = 'store-card-build';
+          build.textContent = `build ${release.build}`;
+          versionEl.replaceChildren(version, build);
         }
-        const action = row.querySelector<HTMLAnchorElement>('[data-action]')!;
-        action.removeAttribute('href');
-        action.removeAttribute('target');
-        action.removeAttribute('rel');
-        action.setAttribute('aria-disabled', 'true');
-        action.tabIndex = -1;
+        if (release.sha256) {
+          const platformRow = row.closest<HTMLElement>('[data-platform-row]');
+          if (platformRow) {
+            const entries = integrityByPlatform.get(platformRow) ?? [];
+            entries.push(`${channelLabels[channel]} — SHA-256: ${release.sha256}${release.certificateSha256 ? `; signing certificate SHA-256: ${release.certificateSha256}` : ''}.`);
+            integrityByPlatform.set(platformRow, entries);
+          }
+        }
       }
-      for (const box of root.querySelectorAll('[data-platform-integrity]')) box.replaceChildren();
-      try {
-        const available = await fetchAvailability();
-        const integrityByPlatform = new Map<HTMLElement, string[]>();
-        for (const channel of channels) {
-          const row = root.querySelector<HTMLElement>(`[data-channel="${channel}"]`);
-          if (!row) continue;
-          const release = available[channel];
-          const versionEl = row.querySelector('[data-version]');
-          if (versionEl) {
-            const version = document.createElement('span');
-            version.className = release ? 'store-card-version' : 'store-card-status';
-            version.textContent = release ? `v${release.version}` : 'Not available yet';
-            versionEl.replaceChildren(version);
-            if (release) {
-              const build = document.createElement('span');
-              build.className = 'store-card-build';
-              build.textContent = `build ${release.build}`;
-              versionEl.append(build);
-            }
-          }
-          if (!release) continue;
-          const link = row.querySelector<HTMLAnchorElement>('[data-action]')!;
-          link.href = release.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.removeAttribute('aria-disabled');
-          link.removeAttribute('tabindex');
-          if (release.sha256) {
-            const platformRow = row.closest<HTMLElement>('[data-platform-row]');
-            if (platformRow) {
-              const entries = integrityByPlatform.get(platformRow) ?? [];
-              entries.push(`${channelLabels[channel]} — SHA-256: ${release.sha256}${release.certificateSha256 ? `; signing certificate SHA-256: ${release.certificateSha256}` : ''}.`);
-              integrityByPlatform.set(platformRow, entries);
-            }
-          }
+      for (const [platformRow, entries] of integrityByPlatform) {
+        const target = platformRow.querySelector('[data-platform-integrity]');
+        if (!target || !entries.length) continue;
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Publisher fingerprints';
+        const list = document.createElement('div');
+        list.className = 'platform-integrity-list';
+        for (const line of entries) {
+          const p = document.createElement('p');
+          p.textContent = line;
+          list.append(p);
         }
-        for (const [platformRow, entries] of integrityByPlatform) {
-          const target = platformRow.querySelector('[data-platform-integrity]');
-          if (!target || !entries.length) continue;
-          const details = document.createElement('details');
-          const summary = document.createElement('summary');
-          summary.textContent = 'Publisher fingerprints';
-          const list = document.createElement('div');
-          list.className = 'platform-integrity-list';
-          for (const line of entries) {
-            const p = document.createElement('p');
-            p.textContent = line;
-            list.append(p);
-          }
-          const note = document.createElement('p');
-          note.className = 'platform-integrity-note';
-          note.textContent = 'Compare with a trusted source before installing. This page does not verify downloaded bytes.';
-          list.append(note);
-          details.append(summary, list);
-          target.append(details);
-        }
-        status.textContent = root.dataset.ready!;
-        root.dataset.state = 'ready';
-      } catch {
-        status.textContent = root.dataset.failure!;
-        root.dataset.state = 'failure';
-        retry.hidden = false;
-      } finally { retry.disabled = false; }
-    }
-    retry.addEventListener('click', refresh);
-    void refresh();
+        const note = document.createElement('p');
+        note.className = 'platform-integrity-note';
+        note.textContent = 'Compare with a trusted source before installing. This page does not verify downloaded bytes.';
+        list.append(note);
+        details.append(summary, list);
+        target.replaceChildren(details);
+      }
+    }).catch(() => {});
   }
 </script>
